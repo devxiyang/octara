@@ -1,0 +1,224 @@
+//! Headless execution using the same cycles, geometry, and hit testing as the native host.
+
+mod native;
+
+use crate::{
+    InspectHost, Inspector,
+    protocol::{AgentReceipt, AgentRequest, Capture},
+};
+use native::NativeHost;
+use octara::{
+    App, AppDefinition,
+    module::HostLifecycleEvent,
+    runtime::{
+        HostCommand, Input, WindowRuntime,
+        cycle::{AppError, CycleReceipt},
+    },
+};
+use octara_model::{
+    ask::{PrintOutcome, ServiceError, ServiceId, ServiceOutcome},
+    capture::{CaptureSource, PaintSample},
+    identity::WindowId,
+    input::HostReply,
+    paint::FrameScene,
+};
+use octara_pipeline::NativeEngineConfig;
+use octara_render::CpuRenderer;
+use std::time::Duration;
+
+pub struct HeadlessDriver {
+    host: HeadlessHost,
+    app: App,
+    inspector: Inspector,
+}
+
+impl Default for HeadlessDriver {
+    fn default() -> Self {
+        Self::new(NativeEngineConfig::default())
+    }
+}
+
+impl HeadlessDriver {
+    pub fn new(config: NativeEngineConfig) -> Self {
+        let host = HeadlessHost::default();
+        let app = App::new(host.native.engine_factory(config));
+        Self { app, inspector: Inspector::default(), host }
+    }
+
+    pub fn with_namespace(namespace: [u64; 2], config: NativeEngineConfig) -> Self {
+        let host = HeadlessHost::default();
+        let app = App::with_namespace(namespace, host.native.engine_factory(config));
+        Self { app, inspector: Inspector::default(), host }
+    }
+
+    /// Install the application's audit rules, payload codec, or trace recorder before launch.
+    pub fn with_inspector(mut self, inspector: Inspector) -> Self {
+        self.inspector = inspector;
+        self.inspector.attach_module_trace(&mut self.app);
+        self
+    }
+
+    pub fn launch(&mut self, definition: AppDefinition) -> Result<Vec<WindowId>, AppError> {
+        let windows = definition.launch(&mut self.app, None)?;
+        self.sync_native_views()?;
+        Ok(windows)
+    }
+
+    pub fn app(&self) -> &App {
+        &self.app
+    }
+
+    pub fn app_mut(&mut self) -> &mut App {
+        &mut self.app
+    }
+
+    pub fn execute(&mut self, request: AgentRequest) -> AgentReceipt {
+        self.inspector.execute(&mut self.app, &mut self.host, request)
+    }
+
+    pub fn exchange(&mut self, payload: &[u8]) -> Vec<u8> {
+        self.inspector.exchange(&mut self.app, &mut self.host, payload)
+    }
+
+    pub fn dispatch(&mut self, window: WindowId, input: Input) -> Result<CycleReceipt, AppError> {
+        self.inspector.record_input(&self.app, window, &input);
+        let receipt = self.app.dispatch(window, input)?;
+        self.sync_native_views()?;
+        #[cfg(debug_assertions)]
+        self.finish_repro_cycle(receipt);
+        Ok(receipt)
+    }
+
+    pub fn advance_to(&mut self, time: Duration) -> Result<CycleReceipt, AppError> {
+        #[cfg(debug_assertions)]
+        self.inspector.record_repro_entry(crate::replay::clock_entry(&self.app, time, crate::replay::ClockMode::Settle));
+        let receipt = self.app.advance_to(time)?;
+        self.sync_native_views()?;
+        #[cfg(debug_assertions)]
+        self.finish_repro_cycle(receipt);
+        Ok(receipt)
+    }
+
+    /// Drive the same lifecycle stream an actual host supplies.
+    pub fn dispatch_lifecycle(&mut self, event: HostLifecycleEvent) -> Result<CycleReceipt, AppError> {
+        #[cfg(debug_assertions)]
+        self.inspector.record_repro_entry(crate::replay::lifecycle_entry(&self.app, &event));
+        let receipt = self.app.runtime_mut().dispatch_lifecycle(event)?;
+        self.sync_native_views()?;
+        #[cfg(debug_assertions)]
+        self.finish_repro_cycle(receipt);
+        Ok(receipt)
+    }
+
+    #[cfg(debug_assertions)]
+    fn finish_repro_cycle(&mut self, receipt: CycleReceipt) {
+        self.inspector.record_repro_cycle(&self.app, receipt);
+        self.inspector.check_repro_triggers(&self.app, &mut self.host);
+    }
+
+    /// Synchronize registered native views after using the application directly through `app_mut`.
+    pub fn sync_native_views(&mut self) -> Result<(), AppError> {
+        self.host.synchronize(&mut self.app)?;
+        self.inspector.sample_live_events(&self.app, &self.host);
+        Ok(())
+    }
+
+    pub fn replay(&mut self, recording: &crate::replay::Replay) -> Result<Vec<crate::replay::Step>, crate::replay::ReplayError> {
+        recording.play(&mut self.app, &mut self.inspector, &mut self.host)
+    }
+
+    pub(crate) fn replay_repro_range(
+        &mut self,
+        recording: &crate::replay::Replay,
+        range: std::ops::Range<usize>,
+        cycles: &mut Vec<crate::repro::CycleRecord>,
+    ) -> Result<(), crate::replay::ReplayError> {
+        recording.play_range(&mut self.app, &mut self.inspector, &mut self.host, range, |at, step| {
+            let receipt = match step {
+                crate::replay::Step::Input(receipt) => Some(receipt),
+                crate::replay::Step::Agent(receipt) => receipt.cycle,
+                _ => None,
+            };
+            if let Some(receipt) = receipt {
+                cycles.push(crate::repro::CycleRecord::new(at, receipt));
+            }
+        })
+    }
+
+    pub fn repro_reference(&mut self) -> Result<crate::repro::Reference, crate::repro::ReproError> {
+        crate::repro::Reference::capture(&self.app, &mut self.host)
+    }
+
+    pub fn take_host_commands(&mut self) -> Vec<HostCommand> {
+        self.app.runtime_mut().take_host_commands()
+    }
+
+    /// Complete the print request observed in [Self::take_host_commands] without a platform dialog.
+    pub fn complete_print(
+        &mut self,
+        window: WindowId,
+        id: ServiceId,
+        result: Result<PrintOutcome, ServiceError>,
+    ) -> Result<CycleReceipt, AppError> {
+        let outcome = result.map_or_else(ServiceOutcome::Error, ServiceOutcome::Print);
+        self.dispatch(window, Input::Host(HostReply::ServiceReply { id, outcome }))
+    }
+}
+
+#[derive(Default)]
+struct HeadlessHost {
+    native: NativeHost,
+    capture: PaintedCapture,
+}
+
+impl InspectHost for HeadlessHost {
+    fn supports_devtools(&self) -> bool {
+        cfg!(debug_assertions)
+    }
+
+    fn synchronize(&mut self, app: &mut App) -> Result<(), AppError> {
+        self.native.sync(app)
+    }
+
+    fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {
+        if source == CaptureSource::Painted
+            && let Some((draw, sample)) = self.native.sample_scene(window.id(), now)
+        {
+            return self.capture.paint(&draw, window.options().viewport.scale, sample);
+        }
+        self.capture.capture(window, source, now)
+    }
+}
+
+/// CPU paint capture for an inspection bridge with a native frame scene.
+pub struct PaintedCapture {
+    renderer: CpuRenderer,
+}
+
+impl Default for PaintedCapture {
+    fn default() -> Self {
+        Self { renderer: CpuRenderer::new() }
+    }
+}
+
+impl PaintedCapture {
+    fn paint(&mut self, draw: &FrameScene, scale: f32, sample: PaintSample) -> Result<Capture, String> {
+        let painted = self.renderer.paint_with_receipts(draw, scale, Some(sample))?;
+        Ok(Capture { source: CaptureSource::Painted, sample, picture: painted.picture, effects: painted.effects })
+    }
+}
+
+impl InspectHost for PaintedCapture {
+    fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, _now: Duration) -> Result<Capture, String> {
+        if source != CaptureSource::Painted {
+            return Err("this inspection bridge supplies painted capture only".into());
+        }
+        let commit = window.last_commit().ok_or("the window has no committed frame")?;
+        let draw = commit.draw.as_deref().ok_or("the frame has no frame scene")?;
+        let sample = PaintSample {
+            revision: commit.frame.ok_or("the frame has no sequence")?,
+            sampled_at: window.committed_at().ok_or("the committed frame has no sample time")?,
+        };
+        self.paint(draw, window.options().viewport.scale, sample)
+    }
+}

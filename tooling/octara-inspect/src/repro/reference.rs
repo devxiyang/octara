@@ -1,0 +1,110 @@
+use super::ReproError;
+use crate::InspectHost;
+use octara::{App, runtime::WindowRuntime};
+use octara_model::{
+    capture::CaptureSource,
+    geometry::{Edges, Rect, WindowViewport},
+    identity::WindowId,
+    paint::Picture,
+    telemetry::FrameTelemetrySnapshot,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reference {
+    pub at: Duration,
+    pub windows: Vec<WindowReference>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowReference {
+    pub id: WindowId,
+    pub layout: [u8; 32],
+    pub pixels: [u8; 32],
+    /// Wall-clock stage timings and host admission data retained for diagnosis.
+    pub telemetry: Option<FrameTelemetrySnapshot>,
+}
+
+impl Reference {
+    pub fn capture(app: &App, host: &mut impl InspectHost) -> Result<Self, ReproError> {
+        Self::capture_where(app, host, |_| true)
+    }
+
+    pub fn capture_where(app: &App, host: &mut impl InspectHost, mut include: impl FnMut(WindowId) -> bool) -> Result<Self, ReproError> {
+        let at = app.runtime().now();
+        let windows = app
+            .runtime()
+            .windows()
+            .filter(|&(&id, _)| include(id))
+            .map(|(&id, window)| {
+                let sampled_at = window.committed_at().unwrap_or(at);
+                let capture = host
+                    .capture(window, CaptureSource::Painted, sampled_at)
+                    .map_err(|reason| ReproError::Capture { window: id, reason })?;
+                Ok(WindowReference {
+                    id,
+                    layout: layout_digest(window),
+                    pixels: pixel_digest(&capture.picture),
+                    telemetry: window.frame_telemetry().map(|history| history.snapshot()),
+                })
+            })
+            .collect::<Result<_, ReproError>>()?;
+        Ok(Self { at, windows })
+    }
+}
+
+fn pixel_digest(picture: &Picture) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(picture.width().to_le_bytes());
+    digest.update(picture.height().to_le_bytes());
+    digest.update(picture.rgba());
+    digest.finalize().into()
+}
+
+fn layout_digest(window: &WindowRuntime) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    let WindowViewport { size, scale, safe_area, keyboard_inset } = window.options().viewport;
+    floats(&mut digest, [size.width, size.height, scale, keyboard_inset]);
+    if let Some(rect) = mark_optional(&mut digest, safe_area) {
+        floats(&mut digest, rect_coordinates(rect));
+    }
+    let tree = window.tree();
+    for (node, _) in tree.nodes() {
+        digest.update(node.bits().to_le_bytes());
+        digest.update(tree.physical_parent(node).unwrap_or_default().bits().to_le_bytes());
+        digest.update([u8::from(tree.is_shown(node))]);
+        if let Some(geometry) = mark_optional(&mut digest, window.geometry(node)) {
+            floats(&mut digest, rect_coordinates(geometry.rect));
+            floats(&mut digest, edge_coordinates(geometry.padding));
+            floats(&mut digest, edge_coordinates(geometry.border));
+        }
+        if let Some(origin) = mark_optional(&mut digest, tree.slot_origin(node)) {
+            floats(&mut digest, [origin.0.x, origin.0.y]);
+        }
+        if let Some(scroll) = mark_optional(&mut digest, tree.scroll(node)) {
+            floats(&mut digest, [scroll.offset.x, scroll.offset.y]);
+        }
+    }
+    digest.finalize().into()
+}
+
+fn mark_optional<T>(digest: &mut Sha256, value: Option<T>) -> Option<T> {
+    digest.update([u8::from(value.is_some())]);
+    value
+}
+
+fn floats(digest: &mut Sha256, values: impl IntoIterator<Item = f32>) {
+    for value in values {
+        digest.update(value.to_bits().to_le_bytes());
+    }
+}
+
+fn rect_coordinates(rect: Rect) -> [f32; 4] {
+    [rect.x, rect.y, rect.w, rect.h]
+}
+
+fn edge_coordinates(edges: Edges) -> [f32; 4] {
+    [edges.top, edges.right, edges.bottom, edges.left]
+}

@@ -1,0 +1,56 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+layout(local_size_x_id = 0) in;
+
+// DrawInst is a 64-byte record. Copy its words without floating-point math.
+struct DrawInst {
+    uvec4 words[4];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Input {
+    DrawInst rows[];
+};
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer Output {
+    DrawInst rows[];
+};
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer Indirect {
+    uvec4 draw;
+};
+
+layout(push_constant, std430) uniform Push {
+    Input source;
+    Output target;
+    Indirect indirect;
+    uint mask[8];
+    uint first;
+    uint count;
+} job;
+
+uint preceding_bits(uint end) {
+    uint total = 0u;
+    for (uint word = 0u; word < (end >> 5u); ++word) {
+        total += uint(bitCount(job.mask[word]));
+    }
+    uint remaining = end & 31u;
+    if (remaining != 0u) {
+        total += uint(bitCount(job.mask[end >> 5u] & ((1u << remaining) - 1u)));
+    }
+    return total;
+}
+
+void main() {
+    uint begin = gl_WorkGroupID.x * gl_SubgroupSize;
+    uint candidate = begin + gl_SubgroupInvocationID;
+    // Every lane can address the padded mask, including the lanes in the last group.
+    uint visible = ((job.mask[candidate >> 5u] >> (candidate & 31u)) & 1u) & uint(candidate < job.count);
+    uint offset = subgroupExclusiveAdd(visible);
+    if (visible != 0u) {
+        job.target.rows[preceding_bits(begin) + offset] = job.source.rows[job.first + candidate];
+    }
+    if (candidate == 0u) {
+        job.indirect.draw = uvec4(4u, preceding_bits(job.count), 0u, 0u);
+    }
+}

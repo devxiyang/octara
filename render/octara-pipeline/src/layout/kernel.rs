@@ -1,0 +1,388 @@
+//! Incremental layout scheduling and projection lifecycle.
+
+mod sync;
+
+use super::anchor::{AnchorIndex, AnchorPlacement, Fit, NaturalSize, isolated_anchor};
+use super::compute::{BoundaryProbes, BoundaryState, Compute, is_measure_leaf};
+use super::slots::{SlotConstraints, VirtualPort, virtual_parent};
+use super::text::{LayoutText, TextMeasure};
+use super::viewport::{ContentAnchor, EditorProjection, Frame, rect_size, rounded_clip};
+use super::work::SubtreeWork;
+use crate::projected::DenseProjected;
+use octara_model::geometry::{Rect, Size, Vec2, WindowViewport};
+use octara_model::identity::EntityMap;
+use octara_model::overlay::AnchorTarget;
+use octara_model::style::{Contain, State};
+use octara_model::telemetry::LayoutWork;
+use octara_model::text::TextStyle;
+use octara_tree::{DirtyBitmap, NodeId, NodeKind, RetiredNode, RuntimeOp, Tree, TreeDelta};
+use smallvec::SmallVec;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::RwLock,
+    time::Duration,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Measurement {
+    SingleLine(f32),
+    FixedRows { rows: u16, line_height: f32 },
+    Multiline { value_rev: u64, secure: bool, rows: (u16, u16), style: TextStyle },
+    Text { revision: u64, style: TextStyle, mono: &'static str },
+    Leaf(u32),
+}
+
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(super) struct LayoutFlags: u16 {
+        const DIRTY = 1 << 0;
+        const SUBTREE_DIRTY = 1 << 1;
+        const BOUNDARY_IMPLICIT = 1 << 2;
+        const BOUNDARY_EXPLICIT = 1 << 3;
+        const HAS_ESCAPING_OOF = 1 << 4;
+        const LIVE = 1 << 5;
+        const DEFERRED_RESIZE_DIRTY = 1 << 6;
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(super) struct LayoutMeta {
+    pub(super) layout_epoch: u32,
+    pub(super) flags: LayoutFlags,
+    depth: u16,
+}
+
+const _: () = assert!(std::mem::size_of::<LayoutMeta>() == 8);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct InputRevision {
+    layout: u32,
+    style: u32,
+    parent: Option<NodeId>,
+}
+
+#[derive(Default)]
+pub struct LayoutKernel {
+    pub(super) meta: EntityMap<LayoutMeta>,
+    pub(super) layouts: EntityMap<taffy::Layout>,
+    pub(super) caches: EntityMap<Box<taffy::Cache>>,
+    pub(super) boundary_states: EntityMap<Box<BoundaryState>>,
+    pub(super) boundary_probes: EntityMap<Box<BoundaryProbes>>,
+    pub(super) hoisted_oof: EntityMap<SmallVec<[NodeId; 2]>>,
+    pub(super) hoisted_by: EntityMap<NodeId>,
+    pub(super) grid_info: EntityMap<taffy::DetailedLayoutInfo<String>>,
+    pub(super) excluded_children: EntityMap<SmallVec<[usize; 2]>>,
+    pub(super) virtual_ports: EntityMap<VirtualPort>,
+    pub(super) virtual_slots: EntityMap<SlotConstraints>,
+    revisions: EntityMap<InputRevision>,
+    pub(super) epoch: u32,
+    dirty_roots: BTreeSet<(u16, NodeId)>,
+    dirty_caches: DirtyBitmap,
+    layout_touched: DirtyBitmap,
+    stage_layout_touched: DirtyBitmap,
+    rollback_dirty: DirtyBitmap,
+    pub(super) frames: DenseProjected<Frame>,
+    pub(super) clip_cache: RwLock<EntityMap<(u64, Rect)>>,
+    pub(super) clip_revision: u64,
+    pub(super) scroll_anchors: DenseProjected<ContentAnchor>,
+    keyboard_focus: Option<NodeId>,
+    cold_editor_size: Option<(NodeId, Size)>,
+    committed_keyboard_focus: Option<NodeId>,
+    pub(super) links: DenseProjected<Frame>,
+    pub(super) changed: DirtyBitmap,
+    local_changed: DirtyBitmap,
+    scroll_changed: DirtyBitmap,
+    pub(super) anchors: AnchorIndex,
+    pub(super) placement: DenseProjected<AnchorPlacement>,
+    pub(super) fits: EntityMap<Fit>,
+    pub(super) natural_sizes: EntityMap<NaturalSize>,
+    measurements: EntityMap<Measurement>,
+    pub(super) native_sizes: EntityMap<Size>,
+    native_dirty: BTreeSet<NodeId>,
+    pub(super) viewport: Option<WindowViewport>,
+    pub(super) window: Rect,
+    committed_window: Rect,
+    text_revision: u64,
+    pub(super) work: LayoutWork,
+    pub(super) pending_boundaries: BTreeMap<NodeId, taffy::LayoutInput>,
+    pub(super) deferred_resize: BTreeSet<NodeId>,
+    pub(super) split_boundaries: bool,
+    eager_boundaries: bool,
+    #[cfg(feature = "text")]
+    pub(crate) parallel: bool,
+    pub(crate) live_resize: bool,
+    pub(super) resize_deadline: Option<Duration>,
+    pub(super) resize_budget: usize,
+    #[cfg(all(test, feature = "text"))]
+    pub(super) parallel_batches: usize,
+}
+
+impl LayoutKernel {
+    #[cfg(feature = "text")]
+    pub(super) fn worker_scratch(&self) -> Self {
+        Self { window: self.window, epoch: self.epoch, ..Self::default() }
+    }
+
+    #[cfg(feature = "text")]
+    pub(super) fn layout_was_touched(&self, node: NodeId) -> bool {
+        self.layout_touched.contains(&node)
+    }
+
+    /// Stage the viewport's geometry and return operations to reconcile the tree.
+    ///
+    /// Call `commit_stage` after accepting the result, or `rollback_stage` if the
+    /// frame is discarded.
+    pub fn project(&mut self, tree: &Tree, delta: &TreeDelta, viewport: WindowViewport, mut text: &mut impl TextMeasure) -> Vec<RuntimeOp> {
+        self.project_with_text(tree, delta, viewport, &mut text)
+    }
+
+    pub(crate) fn project_with_text(
+        &mut self,
+        tree: &Tree,
+        delta: &TreeDelta,
+        viewport: WindowViewport,
+        text: &mut impl LayoutText,
+    ) -> Vec<RuntimeOp> {
+        self.frames.begin_stage();
+        self.links.begin_stage();
+        self.scroll_anchors.begin();
+        self.placement.begin();
+        self.changed.clear();
+        self.local_changed.clear();
+        self.scroll_changed.clear();
+        self.split_boundaries = !self.eager_boundaries;
+
+        let previous_viewport = self.viewport.replace(viewport);
+        let window = Rect::new(0.0, 0.0, viewport.size.width, viewport.size.height);
+        if self.window != window {
+            self.window = window;
+            self.invalidate_clip_cache();
+        }
+
+        let cold_editor_size = self.cold_editor_size.take();
+        let mut projection = Projection::new(
+            viewport,
+            EditorProjection {
+                previous_size: tree.focus().and_then(|node| {
+                    cold_editor_size
+                        .filter(|&(focus, _)| focus == node)
+                        .map(|(_, size)| size)
+                        .or_else(|| self.local_content(node).map(rect_size))
+                }),
+                reveal: tree.focus().is_some_and(|node| delta.editor_dirty.contains(&node)),
+            },
+        );
+        self.sync(tree, delta, previous_viewport.is_none(), &mut projection);
+        if previous_viewport.is_none_or(|previous| previous.size != viewport.size) {
+            self.invalidate(tree, tree.root(), false);
+            for node in self.anchors.targets.keys().filter(|&node| isolated_anchor(tree, node)) {
+                self.natural_sizes.remove(node);
+                projection.queue_anchor(tree, node);
+            }
+        }
+        if self.text_revision != text.revision() {
+            self.text_revision = text.revision();
+            for (node, core) in tree.nodes() {
+                if matches!(core.kind, NodeKind::Text | NodeKind::TextInput) {
+                    self.invalidate(tree, node, false);
+                }
+            }
+        }
+        for &node in &std::mem::take(&mut self.native_dirty) {
+            self.invalidate(tree, node, false);
+        }
+
+        let mut updates = Vec::new();
+        let computes = self.work.computes;
+        self.next_epoch();
+        self.relayout(tree, text, &mut projection);
+        projection.layout_dirty.union_with(&self.layout_touched);
+        projection.layout_dirty.union_with(&self.rollback_dirty);
+        self.layout_touched.clear();
+        self.rollback_dirty.clear();
+
+        let mut roots = projection.layout_dirty.clone();
+        roots.union_with(&delta.scroll_dirty);
+        roots.union_with(&delta.editor_dirty);
+        roots.union_with(&delta.overlay_dirty);
+        if previous_viewport != Some(viewport)
+            || !delta.scroll_dirty.is_empty()
+            || !delta.virtual_origins.is_empty()
+            || !delta.overlay_dirty.is_empty()
+            || !delta.editor_dirty.is_empty()
+            || !projection.layout_dirty.is_empty()
+            || self.resize_budget != 0
+        {
+            roots.extend(self.deferred_resize.iter().copied().filter(|&node| tree.is_live(node)));
+        }
+        roots.extend(
+            delta
+                .paint_dirty
+                .iter()
+                .filter(|&node| self.frames.get(node).is_some_and(|frame| frame.rounded_clip != rounded_clip(tree, node, frame.clip_axes))),
+        );
+        roots.extend(delta.semantics_dirty.iter().filter(|&node| self.frames.contains_key(node) && !tree.is_live(node)));
+        let viewport_changed = previous_viewport != Some(viewport);
+        for node in tree.overlay_nodes() {
+            if tree.overlay(node).is_some_and(|slot| slot.mount.is_some()) && self.frames.contains_key(node) != tree.is_shown(node) {
+                roots.insert(node);
+            }
+        }
+        let mut roots: SmallVec<[_; 16]> = roots.iter().collect();
+        roots.sort_unstable_by_key(|&node| (self.meta.get(node).map_or(u16::MAX, |meta| meta.depth), node));
+        for node in roots {
+            if isolated_anchor(tree, node) {
+                projection.refresh_anchors.insert(node);
+                projection.queue_anchor(tree, node);
+            } else if !projection.visited.contains(&node) && !projection.waits_for_parent(self, tree, node) {
+                self.collect_frames(tree, text, node, &mut projection);
+            }
+        }
+        self.finish_subtrees(tree, text, &mut projection);
+        let recomputed = self.work.computes != computes;
+        for node in delta.overlay_dirty.iter() {
+            if tree.overlay(node).is_some_and(|slot| slot.target.is_some()) {
+                projection.queue_anchor(tree, node);
+            }
+        }
+        for node in delta.layout_dirty.iter().filter(|&node| tree.text(node).is_some()) {
+            self.queue_anchor_watchers(tree, node, &mut projection);
+        }
+        if viewport_changed
+            || recomputed
+            || !delta.editor_dirty.is_empty()
+            || !delta.semantics_dirty.is_empty()
+            || !delta.scroll_dirty.is_empty()
+        {
+            for node in self.anchors.targets.keys() {
+                if viewport_changed
+                    || tree
+                        .overlay(node)
+                        .and_then(|slot| slot.target)
+                        .is_some_and(|(target, _)| matches!(target, AnchorTarget::EditorCaret(_) | AnchorTarget::TextSelection(_)))
+                {
+                    projection.queue_anchor(tree, node);
+                }
+            }
+        }
+        let keyboard_focus = tree.focus().filter(|&node| tree.node(node).is_some_and(|core| core.state.contains(State::FOCUS_VISIBLE)));
+        if keyboard_focus != self.keyboard_focus {
+            self.keyboard_focus = keyboard_focus;
+            if let Some(focus) = keyboard_focus {
+                self.reveal_focus(tree, text, focus, &mut projection);
+            }
+        }
+        self.place_anchors(tree, text, &mut projection, &mut updates);
+        self.layout_touched.clear();
+        self.report_scroll(tree, &projection.scroll, &mut updates);
+        self.record_scroll_anchors(tree, &projection.scroll);
+
+        Self::frame_changes(&self.frames, &mut self.changed, &mut self.local_changed, &mut self.scroll_changed);
+        text.project(tree, delta, self);
+        self.project_links(tree, text);
+        Self::frame_changes(&self.links, &mut self.changed, &mut self.local_changed, &mut self.scroll_changed);
+        updates
+    }
+
+    pub fn commit_stage(&mut self) {
+        self.frames.commit();
+        self.scroll_anchors.commit();
+        self.committed_keyboard_focus = self.keyboard_focus;
+        self.committed_window = self.window;
+        self.links.commit();
+        self.placement.commit();
+        self.stage_layout_touched.clear();
+    }
+
+    pub fn rollback_stage(&mut self) {
+        self.rollback_dirty.extend(self.frames.undo_keys());
+        self.rollback_dirty.extend(self.placement.undo_keys());
+        self.frames.rollback();
+        self.scroll_anchors.rollback();
+        self.keyboard_focus = self.committed_keyboard_focus;
+        self.window = self.committed_window;
+        self.links.rollback();
+        self.placement.rollback();
+        self.changed.clear();
+        self.local_changed.clear();
+        self.scroll_changed.clear();
+        self.invalidate_clip_cache();
+        // The authored tree is already current. Reproject the warm geometry that
+        // was calculated against it, including changes beyond the authored delta.
+        self.rollback_dirty.union_with(&self.stage_layout_touched);
+        self.stage_layout_touched.clear();
+    }
+
+    pub fn work(&self) -> LayoutWork {
+        self.work
+    }
+
+    pub fn set_native_measure(&mut self, node: NodeId, size: Size) {
+        if size.width.is_finite()
+            && size.height.is_finite()
+            && size.width >= 0.0
+            && size.height >= 0.0
+            && self.meta.contains_key(node)
+            && self.native_sizes.insert(node, size) != Some(size)
+        {
+            self.native_dirty.insert(node);
+        }
+    }
+
+    pub fn changed(&self) -> &DirtyBitmap {
+        &self.changed
+    }
+
+    pub fn local_changed(&self) -> &DirtyBitmap {
+        &self.local_changed
+    }
+
+    pub fn scroll_changed(&self) -> &DirtyBitmap {
+        &self.scroll_changed
+    }
+}
+
+pub(super) struct Projection {
+    pub(super) viewport: WindowViewport,
+    pub(super) editor: EditorProjection,
+    pub(super) focus_reveals: SmallVec<[(NodeId, Vec2); 4]>,
+    pub(super) scroll: DirtyBitmap,
+    pub(super) anchors: BTreeSet<(usize, NodeId)>,
+    pub(super) placed: DirtyBitmap,
+    pub(super) refresh_anchors: DirtyBitmap,
+    pub(super) layout_dirty: DirtyBitmap,
+    pub(super) visited: DirtyBitmap,
+    pub(super) subtrees: Vec<SubtreeWork>,
+    pub(super) awaiting_subtrees: DirtyBitmap,
+}
+
+impl Projection {
+    fn new(viewport: WindowViewport, editor: EditorProjection) -> Self {
+        Self {
+            viewport,
+            editor,
+            focus_reveals: SmallVec::new(),
+            scroll: DirtyBitmap::default(),
+            anchors: BTreeSet::new(),
+            placed: DirtyBitmap::default(),
+            refresh_anchors: DirtyBitmap::default(),
+            layout_dirty: DirtyBitmap::default(),
+            visited: DirtyBitmap::default(),
+            subtrees: Vec::new(),
+            awaiting_subtrees: DirtyBitmap::default(),
+        }
+    }
+
+    fn waits_for_parent(&self, layout: &LayoutKernel, tree: &Tree, node: NodeId) -> bool {
+        if self.awaiting_subtrees.is_empty() && layout.deferred_resize.is_empty() {
+            return false;
+        }
+        std::iter::successors(tree.physical_parent(node), |&parent| tree.physical_parent(parent))
+            .any(|parent| self.awaiting_subtrees.contains(&parent) || layout.deferred_resize.contains(&parent))
+    }
+}
+
+fn physical_depth(tree: &Tree, node: NodeId) -> usize {
+    std::iter::successors(tree.physical_parent(node), |&parent| tree.physical_parent(parent)).count()
+}

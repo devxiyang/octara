@@ -1,0 +1,10 @@
+[module]
+id = "octara.biometrics"
+schema = 1
+
+[apple.frameworks]
+ios = ["LocalAuthentication"]
+macos = ["LocalAuthentication"]
+
+[ios.info_plist]
+NSFaceIDUsageDescription = "${face_id_usage_description}"

@@ -1,0 +1,14 @@
+[module]
+id = "octara.location"
+schema = 1
+
+[apple.frameworks]
+ios = ["CoreLocation"]
+macos = ["CoreLocation"]
+
+[ios.info_plist]
+NSLocationWhenInUseUsageDescription = "${location_usage_description}"
+
+[macos.info_plist]
+NSLocationUsageDescription = "${location_usage_description}"
+NSLocationWhenInUseUsageDescription = "${location_usage_description}"

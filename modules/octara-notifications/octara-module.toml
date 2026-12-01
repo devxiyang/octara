@@ -1,0 +1,13 @@
+[module]
+id = "octara.notifications"
+schema = 1
+
+[apple.frameworks]
+ios = ["UIKit", "UserNotifications"]
+macos = ["AppKit", "UserNotifications"]
+
+[ios.optional_entitlements]
+aps-environment = "${aps_environment}"
+
+[macos.optional_entitlements]
+"com.apple.developer.aps-environment" = "${aps_environment}"

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="/">
+<title>Octara Dev</title>
+<style>html, body, #octara { width: 100%; height: 100%; margin: 0; }</style>
+</head>
+<body>
+<div id="octara"></div>
+<script type="module">
+const revision = "$REVISION";
+const { default: init, mount } = await import(`/__octara/${revision}/app.js`);
+await init();
+const key = "octara-dev-restart";
+const app = mount(document.getElementById("octara"), sessionStorage.getItem(key) ?? undefined);
+sessionStorage.removeItem(key);
+async function watch() {
+    try {
+        const response = await fetch("/__octara/revision", { cache: "no-store" });
+        if (response.ok && await response.text() !== revision) {
+            const state = app.snapshot();
+            if (state !== undefined) sessionStorage.setItem(key, state);
+            location.reload();
+            return;
+        }
+    } catch (error) {
+        if (!(error instanceof TypeError)) console.error(error);
+    }
+    setTimeout(watch, 200);
+}
+watch();
+</script>
+</body>
+</html>

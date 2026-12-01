@@ -1,0 +1,53 @@
+[package]
+name = "octara-render-metal"
+description = "Native Metal encoding for Octara's device-free render plans."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+publish = true
+
+[features]
+default = []
+live-shaders = ["octara-model/live-shaders", "octara-inspect/live-shaders"]
+wgpu = ["octara-render/wgpu"]
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+octara-kernel.workspace = true
+octara-model.workspace = true
+octara-render = { workspace = true, features = ["plan"] }
+block2.workspace = true
+libc = "0.2"
+sha2.workspace = true
+tempfile.workspace = true
+objc2.workspace = true
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+    "std", "objc2", "objc2-metal", "CVBase", "CVBuffer", "CVImageBuffer", "CVMetalTexture",
+    "CVMetalTextureCache", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2-io-surface",
+] }
+objc2-foundation.workspace = true
+objc2-io-surface = { version = "0.3.2", default-features = false, features = [
+    "std", "objc2", "objc2-core-foundation", "IOSurfaceRef",
+] }
+objc2-metal = { workspace = true, features = [
+    "std", "block2", "MTLAllocation", "MTLBinaryArchive", "MTLBlitCommandEncoder", "MTLBuffer",
+    "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePipeline", "MTLDepthStencil", "MTLDevice",
+    "MTLDrawable", "MTLEvent", "MTLFence", "MTLHeap", "MTLLibrary", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder",
+    "MTLRenderPass", "MTLRenderPipeline", "MTLResidencySet", "MTLResource", "MTLSampler", "MTLTexture", "MTLTypes", "objc2-io-surface",
+] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFNumber"] }
+octara-fonts = { workspace = true, features = ["cjk"] }
+swash.workspace = true
+octara.workspace = true
+octara-inspect.workspace = true
+octara-pipeline.workspace = true
+octara-shader-macros.workspace = true
+serde_json.workspace = true

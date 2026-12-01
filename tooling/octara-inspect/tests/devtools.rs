@@ -1,0 +1,116 @@
+#![cfg(all(debug_assertions, feature = "native", not(target_arch = "wasm32")))]
+
+use octara::prelude::*;
+use octara_inspect::protocol::devtools::{LayoutProbe, LivePatch, ReactiveKind, ThemeTokens};
+use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, HeadlessDriver, Inspector};
+use octara_model::style::Contain;
+use octara_model::theme::{ColorToken, FontSizeToken, RadiusToken, TextScale, rgb};
+use std::time::{Duration, Instant};
+
+fn inspect(driver: &mut HeadlessDriver, window: WindowId, command: AgentCommand) -> AgentReceipt {
+    let command = AgentRequest::new(Some(window), command);
+    let response = driver.exchange(&serde_json::to_vec(&command).unwrap());
+    let receipt = serde_json::from_slice(&response).unwrap();
+    octara_inspect::conformance::verify_receipt(&command, &receipt).unwrap();
+    receipt
+}
+
+#[test]
+fn theme_and_layout_round_trip_over_the_inspection_wire_in_under_50_ms() {
+    let mut driver = HeadlessDriver::default();
+    let window = driver
+        .app_mut()
+        .open_window(WindowOptions::default(), |_| el().w(100).h(30).contain(Contain::PAINT).bg(ColorToken::Accent).test_id("preview"))
+        .unwrap();
+    let before = inspect(&mut driver, window, AgentCommand::InspectDevtools);
+    let target = before.snapshot.unwrap().nodes.into_iter().find(|node| node.test_id.as_deref() == Some("preview")).unwrap().target;
+    let node = target.node().unwrap();
+    let tokens = ThemeTokens {
+        spacing: Some(6.0),
+        colors: [("accent".into(), [17, 34, 51, 255])].into(),
+        radii: [(RadiusToken::Md, 10.0)].into(),
+        typography: [(FontSizeToken::Base, TextScale::new(22.0, 27.0))].into(),
+    };
+    for _ in 0..3 {
+        let start = Instant::now();
+        let theme = inspect(&mut driver, window, AgentCommand::LivePatch { patch: LivePatch::Theme { tokens: tokens.clone() } });
+        assert!(theme.ok, "{theme:?}");
+        assert!(start.elapsed() < Duration::from_millis(50));
+        let current = driver.app().window(window).unwrap();
+        let theme = current.runtime().tree().theme();
+        assert_eq!(theme.get(ColorToken::Accent), rgb(0x112233));
+        assert_eq!(theme.spacing, 6.0);
+        assert_eq!(theme.radius_of(RadiusToken::Md), 10.0);
+        assert_eq!(theme.text_scale_of(FontSizeToken::Base), TextScale::new(22.0, 27.0));
+        let start = Instant::now();
+        let layout = inspect(
+            &mut driver,
+            window,
+            AgentCommand::LivePatch {
+                patch: LivePatch::Layout { target, probe: Some(LayoutProbe { width: Some(140.0), ..LayoutProbe::default() }) },
+            },
+        );
+        assert!(layout.ok, "{layout:?}");
+        assert!(start.elapsed() < Duration::from_millis(50));
+        assert_eq!(driver.app().window(window).unwrap().runtime().geometry(node).unwrap().rect.w, 140.0);
+        assert!(inspect(&mut driver, window, AgentCommand::LivePatch { patch: LivePatch::Layout { target, probe: None } }).ok);
+        assert!(inspect(&mut driver, window, AgentCommand::LivePatch { patch: LivePatch::Theme { tokens: ThemeTokens::default() } }).ok);
+        assert_eq!(driver.app().window(window).unwrap().runtime().geometry(node).unwrap().rect.w, 100.0);
+    }
+    let after = inspect(&mut driver, window, AgentCommand::InspectDevtools);
+    let data = after.devtools.unwrap();
+    let model = data.nodes.iter().find(|model| model.target == target).unwrap();
+    assert_eq!(model.border.w, 100.0);
+    assert_eq!(model.contain, Contain::PAINT);
+    assert!(data.chunks.iter().any(|chunk| chunk.target == Some(target)));
+    assert!(!after.telemetry.unwrap().frames.is_empty());
+}
+
+#[test]
+fn reactive_dag_reports_early_cutoffs_and_updates_from_the_action_cycle() {
+    let mut driver = HeadlessDriver::default();
+    let window = driver
+        .app_mut()
+        .open_window(WindowOptions::default(), |b| {
+            let value = b.signal(0u32);
+            let parity = b.memo(move |r| r.get(value) % 2);
+            col()
+                .child(el().w(130).h(40).role(Role::Button).test_id("advance").on_press(move |w| w.update(value, |n| *n += 2)))
+                .child(text(move |r: &mut ReadCx<'_>| format!("Total {}", r.get(value))))
+                .child(text(move |r: &mut ReadCx<'_>| format!("Parity {}", r.get(parity))))
+        })
+        .unwrap();
+    let before = inspect(&mut driver, window, AgentCommand::InspectDevtools);
+    let target = before.snapshot.unwrap().nodes.into_iter().find(|node| node.test_id.as_deref() == Some("advance")).unwrap().target;
+    assert!(
+        inspect(
+            &mut driver,
+            window,
+            AgentCommand::Act { target, action: AgentAction::Accessibility { action: octara_model::semantics::A11yAction::Press } }
+        )
+        .ok
+    );
+    let graph = inspect(&mut driver, window, AgentCommand::InspectDevtools).devtools.unwrap().graph;
+    let cycle = graph.cycle.unwrap();
+    assert!(cycle.delivered && cycle.handled);
+    let node = graph.nodes.iter().find(|node| node.kind == ReactiveKind::Memo && cycle.early_cutoffs.contains(&node.id)).unwrap();
+    assert!(node.sources.iter().any(|id| cycle.writes.contains(id)));
+    assert!(graph.nodes.iter().any(|node| cycle.bindings.contains(&node.id) && node.target.is_some()));
+}
+
+#[test]
+fn normal_inspection_cannot_submit_live_patches() {
+    let mut driver = HeadlessDriver::default();
+    let window = driver.app_mut().open_window(WindowOptions::default(), |_| el()).unwrap();
+    let receipt = Inspector::default().execute(
+        driver.app_mut(),
+        &mut (),
+        AgentRequest::new(
+            Some(window),
+            AgentCommand::LivePatch { patch: LivePatch::Theme { tokens: ThemeTokens { spacing: Some(20.0), ..Default::default() } } },
+        ),
+    );
+    assert!(!receipt.ok);
+    assert_eq!(receipt.code.as_deref(), Some("INSPECT_DEVTOOLS_UNAVAILABLE"));
+    assert_eq!(driver.app().window(window).unwrap().runtime().tree().theme().spacing, 4.0);
+}

@@ -1,0 +1,19 @@
+[package]
+name = "octara-devtools"
+description = "Octara's self-hosted native Inspector HUD and companion window."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+octara.workspace = true
+octara-inspect.workspace = true
+octara-kit.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

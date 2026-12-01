@@ -1,0 +1,17 @@
+[package]
+name = "octara-kernel"
+description = "Hardware-oriented data structures for the Octara engine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = true
+
+[features]
+default = ["vm-arena"]
+vm-arena = []

@@ -1,0 +1,45 @@
+# Octara Roadmap
+
+## Released Milestones
+
+### `0.1.0` – `0.1.5` — Core Runtime, Direct GPU Renderers & Modular Platform Ecosystem
+- Layered v2 architecture enforced by `tools/check_layers.py` (`core/*`, `render/*`, `ui/*`, `hosts/*`, `modules/*`, `tooling/*`).
+- Direct Metal renderer (`octara-render-metal`) and Vulkan/wgpu path (`octara-render-vulkan`, `octara-gpu`) with compile-time WGSL shader validation (`octara-shader-compiler`, `octara-shader-macros`).
+- Reactive runtime, keyed list derivation, `#[ui]` static subtree hoisting, `octara-headless` + `octara-kit`, streaming `octara-markdown` (`math` + `composer`), and 14 optional `octara::module` packages.
+- Full `octara` CLI toolchain (`vocab`, `explain`, `check`, `audit`, `inspect`, `launch`, `run`, `dev`, `bundle`, `modules merge`, `replay`, `web`, `release`, `skill`).
+
+### `0.1.6` – `0.1.10` — Single-Track Retained Pipeline, Low-Latency Apple Presentation, Phosphor Icons & Kit Polish
+- **Unified Retained Pipeline & Zero-Alloc Worker (`0.1.6`–`0.1.7`)**: Eliminated legacy display-list abstractions in favor of a single-track `FrameScene` planner and unified `FrameGraph`, reaching **0 Rust allocator calls/frame** end-to-end across Host and Metal worker.
+- **Unified Apple `CADisplayLink` + Direct Metal Presentation (`0.1.8`–`0.1.9`)**: Unified macOS and iOS onto pure `CADisplayLink` + `CAMetalLayer::nextDrawable()` with `framebufferOnly = true` (direct scanout), 3-drawable non-blocking swapchain pacing, and immediate `DrawTrigger::Wake` on discrete updates.
+- **Phosphor Icons, Kit Slots & Built-In Theme Polish (`0.1.10`)**: Replaced Lucide with MIT-licensed **Phosphor Icons** (`@phosphor-icons/core@2.1.1`, 1,512 icons in `Regular` and `Fill`), added `IconButton::icon_size`, `Switch` / `EmptyState` / `CommandPalette` style slots & shortcuts, intrinsic-width `Segmented`, sans-serif `Kbd`, WCAG AA 4.5:1 built-in Light/Dark theme refinements, and a CLI-first `octara` agent skill.
+
+---
+
+## Upcoming
+
+### `0.2.0` — Tier-2 Platform Expansion: Windows, Android & High-Performance TUI
+- **Windows**: DirectX 12 GPU backend, native titlebar Mica/Acrylic material, IME candidate positioning, multimodal clipboard, WebView2 & native Windows module backends, `.msi`/`.exe` bundling in `octara-cli`.
+- **Android**: `HostSurfaceKind::Android`, `android-activity` / `SurfaceView` / JNI host bridge, TalkBack accessibility, Android module backends, `.apk`/`.aab` bundling in `octara-cli`.
+- **Terminal (`octara-host-tui`)**: Additive 120 Hz terminal host built on the decoupled layout kernel with SIMD cell diffing, DEC Mode 2026 synchronized output, Kitty Keyboard Protocol, and `AltScreen` / `InlineScrollback` modes.
+
+---
+
+## Platform Verification Matrix
+
+Platform verification currently prioritizes **macOS 15.4+**, **iOS 18.4+**, **Web (Wasm / DOM / WebGPU)**, and **Linux (Wayland / X11)**.
+
+| Area | Verification Entry Point |
+| --- | --- |
+| Editing, reordering, modals, and touch scrolling | [Headless regression tests](../tooling/octara-inspect/tests/headless.rs) |
+| Multiple windows, virtual clock, and replay | [Deterministic simulation](../tooling/octara-inspect/src/dst.rs) |
+| GPU queues, color, and readback | [Rendering tests](../render/octara-render/tests/integration/) · [Device executor](../render/octara-gpu/src/executor.rs) |
+| First frame in a native macOS window | [Native host smoke example](../hosts/octara-host-native/examples/smoke.rs) |
+| Live DOM, selection, and rollback in Chromium | [Browser examples](../hosts/octara-host-web/examples/) |
+
+## Release Quality Gates
+
+Every release satisfies:
+1. `python3 tools/check_layers.py` and `python3 tools/check_profiles.py` pass with zero boundary violations.
+2. `cargo clippy --workspace --all-targets -- -D warnings` passes cleanly.
+3. Cross-target checks pass for `wasm32-unknown-unknown` (default & `--features webgpu`) and `aarch64-apple-ios-sim`.
+4. `cargo test --workspace --locked`, `cargo test -p octara-cli --doc --locked`, and `cargo publish --workspace --dry-run --locked` pass with zero failures.

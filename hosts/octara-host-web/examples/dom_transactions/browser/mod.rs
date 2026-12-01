@@ -1,0 +1,68 @@
+//! Shared setup for Wasm DOM regression fixtures.
+
+use octara::runtime::engine::HostEngine;
+use octara::tree::tables::AuthoredStyle;
+use octara::tree::{NodeChange, Tree, TreeDelta};
+use octara_host_web::DomEngine;
+use octara_model::geometry::{Rect, Size, WindowViewport};
+use octara_model::paint::{Canvas, CanvasOp, Path};
+use octara_model::style::StyleProp;
+use octara_model::theme::rgb;
+use std::sync::Arc;
+use wasm_bindgen::JsCast;
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlElement};
+
+mod clipboard;
+mod interaction;
+mod layout;
+mod motion;
+mod scroll;
+mod text;
+mod transactions;
+
+const VIEWPORT: WindowViewport = WindowViewport { size: Size::new(400.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+
+fn style(props: impl IntoIterator<Item = StyleProp>) -> NodeChange {
+    NodeChange::Style(Box::new(AuthoredStyle { base: props.into_iter().collect(), ..Default::default() }))
+}
+
+fn drawing(color: u32) -> Arc<[CanvasOp]> {
+    let mut canvas = Canvas::new(40.0, 30.0);
+    canvas.clip(Rect::new(0.0, 0.0, 40.0, 30.0), 2.0, |canvas| {
+        canvas.fill(&Path::rect(Rect::new(0.0, 0.0, 40.0, 30.0)), rgb(color));
+    });
+    canvas.into_ops().into()
+}
+
+fn settle(engine: &mut DomEngine, tree: &mut Tree, mut delta: TreeDelta) {
+    for _ in 0..32 {
+        let feedback = engine.project(tree, &delta, VIEWPORT, 0.0).unwrap();
+        if feedback.updates.is_empty() {
+            engine.commit();
+            return;
+        }
+        delta = TreeDelta::default();
+        for update in feedback.updates {
+            delta.merge(tree.apply_runtime(update));
+        }
+    }
+    panic!("DOM feedback did not converge");
+}
+
+fn element(surface: &HtmlElement, name: &str) -> HtmlElement {
+    surface.query_selector(&format!("[data-octara-id={name}]")).unwrap().unwrap().dyn_into().unwrap()
+}
+
+fn pixel_at(element: &HtmlElement, x: f64) -> Vec<u8> {
+    element
+        .unchecked_ref::<HtmlCanvasElement>()
+        .get_context("2d")
+        .unwrap()
+        .unwrap()
+        .dyn_into::<CanvasRenderingContext2d>()
+        .unwrap()
+        .get_image_data(x, 0.0, 1.0, 1.0)
+        .unwrap()
+        .data()
+        .0
+}

@@ -1,0 +1,81 @@
+#![cfg(all(debug_assertions, feature = "native", not(target_arch = "wasm32")))]
+
+use octara::prelude::*;
+use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, HeadlessDriver, Inspector, conformance, repro::Archive};
+use octara_model::semantics::A11yAction;
+
+const ENTRY: &str = "fixture::startup";
+
+fn startup() -> AppDefinition {
+    AppDefinition::new().state_schema("repro/1").window(WindowDefinition::new(WindowOptions::default(), |build| {
+        let count = build.persisted("count", || 0u32);
+        el().test_id("increment")
+            .role(Role::Button)
+            .w(140)
+            .h(40)
+            .bg(ColorToken::Accent)
+            .on_press(move |write| write.update(count, |count| *count += 1))
+            .child(text(move |read: &mut ReadCx<'_>| format!("Count {}", read.get(count))).text_color(move |read: &mut ReadCx<'_>| {
+                if read.get(count) == 0 { ColorToken::Text } else { ColorToken::custom("repro-unregistered-color") }
+            }))
+    }))
+}
+
+fn send(driver: &mut HeadlessDriver, window: Option<WindowId>, command: AgentCommand) -> AgentReceipt {
+    let request = AgentRequest::new(window, command);
+    let bytes = driver.exchange(&serde_json::to_vec(&request).unwrap());
+    let receipt = serde_json::from_slice(&bytes).unwrap();
+    conformance::verify_receipt(&request, &receipt).unwrap();
+    receipt
+}
+
+#[test]
+fn budget_trigger_captures_a_replayable_archive_and_the_exact_action_cycle() {
+    let mut driver = HeadlessDriver::default().with_inspector(Inspector::default().with_repro_app(ENTRY));
+    let window = driver.launch(startup()).unwrap()[0];
+    let started = send(&mut driver, None, AgentCommand::StartRepro { frame_budget_ms: Some(0.000_001), diagnostic: None });
+    assert!(started.ok, "{started:?}");
+    let pending = send(&mut driver, None, AgentCommand::CaptureRepro { automatic: true });
+    assert!(pending.repro.unwrap().decode_archive().unwrap().is_none());
+    let initial = send(&mut driver, Some(window), AgentCommand::Observe).snapshot.unwrap();
+    let target = initial.nodes.into_iter().find(|node| node.test_id.as_deref() == Some("increment")).unwrap().target;
+    let clicked =
+        send(&mut driver, Some(window), AgentCommand::Act { target, action: AgentAction::Accessibility { action: A11yAction::Press } });
+    assert!(clicked.cycle.is_some_and(|cycle| cycle.delivered && cycle.handled));
+    let captured = send(&mut driver, None, AgentCommand::CaptureRepro { automatic: true }).repro.unwrap();
+    assert!(captured.trigger.as_deref().is_some_and(|trigger| trigger.contains("exceeded")));
+    let bytes = captured.decode_archive().unwrap().unwrap();
+    let archive = Archive::read(bytes.as_slice()).unwrap();
+    assert_eq!(archive.cycles.len(), 1);
+    assert!(!archive.reference.windows[0].telemetry.as_ref().unwrap().frames.is_empty());
+    let first = archive.verify(ENTRY, startup()).unwrap();
+    let second = archive.verify(ENTRY, startup()).unwrap();
+    assert_eq!(serde_json::to_value(first).unwrap(), serde_json::to_value(second).unwrap());
+}
+
+#[test]
+fn named_debug_host_is_required_and_repro_requests_are_application_scoped() {
+    let mut driver = HeadlessDriver::default();
+    let window = driver.launch(startup()).unwrap()[0];
+    let start = AgentCommand::StartRepro { frame_budget_ms: None, diagnostic: None };
+    let wrong_scope = send(&mut driver, Some(window), start.clone());
+    assert_eq!(wrong_scope.code.as_deref(), Some("INSPECT_REQUEST"));
+    let no_entry = send(&mut driver, None, start);
+    assert_eq!(no_entry.code.as_deref(), Some("INSPECT_REPRO_UNAVAILABLE"));
+}
+
+#[test]
+fn registered_diagnostic_triggers_capture_before_the_receipt_drains_it() {
+    let mut driver = HeadlessDriver::default().with_inspector(Inspector::default().with_repro_app(ENTRY));
+    let window = driver.launch(startup()).unwrap()[0];
+    let diagnostic = "MISSING_THEME_TOKEN";
+    assert!(send(&mut driver, None, AgentCommand::StartRepro { frame_budget_ms: None, diagnostic: Some(diagnostic.into()) }).ok);
+    let nodes = send(&mut driver, Some(window), AgentCommand::Observe).snapshot.unwrap().nodes;
+    let target = nodes.into_iter().find(|node| node.test_id.as_deref() == Some("increment")).unwrap().target;
+    let clicked =
+        send(&mut driver, Some(window), AgentCommand::Act { target, action: AgentAction::Accessibility { action: A11yAction::Press } });
+    assert!(clicked.diagnostics.iter().any(|item| item.code.id == diagnostic));
+    let captured = send(&mut driver, None, AgentCommand::CaptureRepro { automatic: true }).repro.unwrap();
+    assert_eq!(captured.trigger.as_deref(), Some("diagnostic MISSING_THEME_TOKEN"));
+    assert!(captured.decode_archive().unwrap().is_some());
+}
