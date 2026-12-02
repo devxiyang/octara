@@ -80,11 +80,4 @@ vec4 world_rect(WorldSpatial world, vec4 local) {
 vec4 intersect_rect(vec4 a, vec4 b) { return vec4(max(a.xy,b.xy), min(a.zw,b.zw)); }
 bool nonempty_rect(vec4 r) { return all(greaterThan(r.zw, r.xy)); }
 
-struct GlyphRecord { vec4 uv; vec2 bearing; vec2 extent; uint image; uint monochrome; uint pad[2]; };
-layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Glyphs { GlyphRecord item[]; };
-
-vec4 glyph_rect(SceneRoot root, uint reference, vec4 baseline) {
-    GlyphRecord glyph = Glyphs(root.glyph_table_ptr).item[reference];
-    vec2 origin = baseline.xy + glyph.bearing;
-    return vec4(origin, origin + glyph.extent);
-}
+#include "glyphs.glsl"

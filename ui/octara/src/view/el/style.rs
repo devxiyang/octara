@@ -182,13 +182,17 @@ impl<C> El<C> {
         self
     }
 
+    /// Paints the node with a program and retains its inputs with the node.
+    ///
+    /// For native GPU materials and meshes, pass a registered material or mesh binding
+    /// from `octara-render`. The four input parameters become the draw's shader uniforms.
     pub fn paint(mut self, program: impl Into<PaintProgram>, input: impl IntoProp<PaintInput>) -> Self {
         self.props.rare_mut().set_paint((program.into(), input.into_prop()));
         self
     }
 
-    /// Apply a native filter to the content behind this box, using its corner radii and clip.
-    /// The box's ordinary background and border provide its fallback paint.
+    /// Filters the content behind this box using its corner radii and clip.
+    /// The filter supplies the fill and the ordinary border draws over its result.
     pub fn backdrop_filter(self, filter: octara_model::backdrop::BackdropFilter) -> Self {
         self.paint(filter, PaintInput::default())
     }

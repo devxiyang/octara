@@ -10,7 +10,21 @@ fn main() {
     let compiler = env::var_os("GLSLANG_VALIDATOR").unwrap_or_else(|| "glslangValidator".into());
     let headers = PathBuf::from(env::var_os("DEP_OCTARA_GPU_SCENE_ABI_DIR").expect("octara-render generates shader headers"));
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
-    for shader in ["stages.comp", "cull.comp", "prefix.comp", "render.vert", "render.frag"] {
+    for shader in [
+        "extension_ranges.comp",
+        "stages.comp",
+        "cull.comp",
+        "prefix.comp",
+        "render.vert",
+        "render.frag",
+        "atlas_prepare.comp",
+        "atlas.vert",
+        "atlas.frag",
+        "backdrop_ranges.comp",
+        "backdrop.vert",
+        "backdrop.frag",
+        "media.comp",
+    ] {
         let command = Command::new(&compiler)
             .args(["--target-env", "vulkan1.3", "-V", "-Os"])
             .arg(format!("-I{}", headers.display()))

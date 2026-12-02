@@ -5,6 +5,8 @@ use crate::{
     assets::Assets,
     compute::SpatialCompute,
     cull::CullCompute,
+    effects::{EffectPipelines, Kawase},
+    glyphs::GlyphStage,
     target::{Device, Queue},
 };
 use dispatch2::DispatchData;
@@ -35,6 +37,7 @@ pub(crate) struct PassPipelines {
     pub(crate) glyph: RenderPipeline,
     pub(crate) curve: RenderPipeline,
     pub(crate) cutout: RenderPipeline,
+    pub(crate) effects: EffectPipelines,
 }
 
 /// Shared pipeline states, command queue, and asset storage for one Apple GPU.
@@ -44,9 +47,12 @@ pub struct GpuContext {
     pub(crate) pipelines: [(MTLPixelFormat, PassPipelines); 5],
     pub(crate) spatial_compute: SpatialCompute,
     pub(crate) cull_compute: CullCompute,
+    pub(crate) kawase: Kawase,
+    pub(crate) glyphs: GlyphStage,
     pub(crate) opaque_depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     pub(crate) alpha_depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     pub(crate) assets: Mutex<Assets>,
+    pub(crate) extensions: crate::extensions::Registry,
     _archive: Archive,
 }
 
@@ -82,6 +88,21 @@ impl GpuContext {
         &self.queue
     }
 
+    /// Allows the atlas to become volatile once the device's glyph readers retire.
+    pub fn set_glyph_memory_pressure(&self, pressure: octara_model::memory::MemoryPressure) {
+        self.glyphs.set_memory_pressure(pressure);
+    }
+
+    /// Maximum resident glyph-coverage storage for this device.
+    pub fn glyph_atlas_bytes(&self) -> usize {
+        self.glyphs.atlas_bytes()
+    }
+
+    /// Reclaim unused images and shared heap blocks after their readers retire.
+    pub fn trim_unused_images(&self) {
+        self.assets.lock().expect("Metal assets").trim();
+    }
+
     fn new(device: Retained<Device>) -> Result<Self, MetalError> {
         let queue = device.newCommandQueue().ok_or("Could not create the Metal command queue")?;
         let library = device
@@ -90,18 +111,19 @@ impl GpuContext {
         let archive = device.newBinaryArchiveWithDescriptor_error(&MTLBinaryArchiveDescriptor::new()).map_err(|error| error.to_string())?;
         let function = |name| library.newFunctionWithName(&NSString::from_str(name)).ok_or_else(|| format!("Missing Metal shader {name}"));
         let solid_vertex = function("octara_solid_vertex")?;
-        let solid_fragment = function("octara_solid_fragment")?;
         let cutout_vertex = function("octara_cutout_vertex")?;
         let cutout_fragment = function("octara_cutout_fragment")?;
         let quad_vertex = function("octara_quad_vertex")?;
-        let quad_fragment = function("octara_quad_fragment")?;
         let shadow_vertex = function("octara_shadow_vertex")?;
-        let shadow_fragment = function("octara_shadow_fragment")?;
         let glyph_vertex = function("octara_glyph_vertex")?;
-        let glyph_fragment = function("octara_glyph_fragment")?;
         let curve_vertex = function("octara_curve_vertex")?;
-        let curve_fragment = function("octara_curve_fragment")?;
         let pipeline = |format| {
+            let display = |name| crate::media::display_function(&library, name, format);
+            let solid_fragment = display("octara_solid_fragment")?;
+            let quad_fragment = display("octara_quad_fragment")?;
+            let shadow_fragment = display("octara_shadow_fragment")?;
+            let glyph_fragment = display("octara_glyph_fragment")?;
+            let curve_fragment = display("octara_curve_fragment")?;
             let create = |vertex: &ProtocolObject<dyn MTLFunction>, fragment: &ProtocolObject<dyn MTLFunction>, blending| {
                 let descriptor = MTLRenderPipelineDescriptor::new();
                 descriptor.setVertexFunction(Some(vertex));
@@ -115,9 +137,13 @@ impl GpuContext {
                 attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
                 attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
                 attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-                archive.addRenderPipelineFunctionsWithDescriptor_error(&descriptor).map_err(|error| error.to_string())?;
+                archive
+                    .addRenderPipelineFunctionsWithDescriptor_error(&descriptor)
+                    .map_err(|error| format!("Archiving Metal pipeline {} for {format:?}: {error}", fragment.name()))?;
                 descriptor.setBinaryArchives(Some(&NSArray::from_slice(&[&*archive])));
-                device.newRenderPipelineStateWithDescriptor_error(&descriptor).map_err(|error| error.to_string())
+                device
+                    .newRenderPipelineStateWithDescriptor_error(&descriptor)
+                    .map_err(|error| format!("Creating Metal pipeline {} for {format:?}: {error}", fragment.name()))
             };
             Ok::<_, MetalError>((
                 format,
@@ -128,6 +154,7 @@ impl GpuContext {
                     glyph: create(&glyph_vertex, &glyph_fragment, true)?,
                     curve: create(&curve_vertex, &curve_fragment, true)?,
                     cutout: create(&cutout_vertex, &cutout_fragment, false)?,
+                    effects: EffectPipelines::new(&device, &library, &archive, format)?,
                 },
             ))
         };
@@ -140,25 +167,33 @@ impl GpuContext {
         ];
         let opaque_depth = depth_state(&device, true)?;
         let alpha_depth = depth_state(&device, false)?;
-        let mut assets = Assets::new(&device, queue.clone())?;
+        let mut assets = Assets::new(&device, queue.clone(), &library)?;
         for (_, pass) in &pipelines {
             for state in [&pass.opaque, &pass.cutout, &pass.quad, &pass.shadow, &pass.glyph, &pass.curve] {
                 assets.resident(ProtocolObject::from_ref(&**state));
             }
+            assets.resident(ProtocolObject::from_ref(&*pass.effects.backdrop));
+            assets.resident(ProtocolObject::from_ref(&*pass.effects.ordered_cutout));
         }
         assets.commit();
         let assets = Mutex::new(assets);
         let spatial_compute = SpatialCompute::new(&device, &library)?;
         let cull_compute = CullCompute::new(&device, &library)?;
+        let kawase = Kawase::new(&device, &library)?;
+        let glyphs = GlyphStage::new(&device, queue.clone(), &library)?;
+        let extensions = crate::extensions::Registry::new(&library)?;
         Ok(Self {
             device,
             queue,
             pipelines,
             spatial_compute,
             cull_compute,
+            kawase,
+            glyphs,
             opaque_depth,
             alpha_depth,
             assets,
+            extensions,
             _archive: Archive { _archive: archive },
         })
     }

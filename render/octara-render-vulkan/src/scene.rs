@@ -1,9 +1,4 @@
-use crate::{
-    GpuContext, VulkanError,
-    assets::{DescriptorImages, GlyphRecord},
-    context::Device,
-    memory::Buffer,
-};
+use crate::{GpuContext, VulkanError, assets::DescriptorImages, context::Device, glyphs::WindowGlyphs, memory::Buffer};
 use ash::vk;
 use bytemuck::Pod;
 use octara_render::{GpuScene, abi::*};
@@ -12,6 +7,7 @@ use std::sync::Arc;
 pub(crate) struct SceneBuffers {
     pub(crate) root: Buffer,
     pub(crate) descriptors: DescriptorImages,
+    pub(crate) glyphs: WindowGlyphs,
     pub(crate) opaque: Buffer,
     pub(crate) slots: [SpatialSlot; 2],
     pub(crate) params: SceneRoot,
@@ -32,7 +28,7 @@ pub(crate) struct SceneBuffers {
     spans: Buffer,
     code_grids: Buffer,
     selections: Buffer,
-    glyphs: Buffer,
+    backdrop_parameters: Buffer,
     premultiplied: Buffer,
     bands: Buffer,
     curves: Buffer,
@@ -81,6 +77,7 @@ impl SceneBuffers {
         Ok(Self {
             root,
             descriptors: DescriptorImages::new(context)?,
+            glyphs: WindowGlyphs::new(context)?,
             opaque,
             alpha,
             slots,
@@ -102,7 +99,7 @@ impl SceneBuffers {
             spans: mapped(d, 0)?,
             code_grids: mapped(d, 0)?,
             selections: mapped(d, 0)?,
-            glyphs: mapped(d, 0)?,
+            backdrop_parameters: mapped(d, 0)?,
             premultiplied: mapped(d, 0)?,
             bands: mapped(d, 0)?,
             curves: mapped(d, 0)?,
@@ -118,9 +115,11 @@ impl SceneBuffers {
         let identity = (scene.id(), scene.scene_revision());
         let new_scene = self.committed_scene.is_none_or(|previous| previous.0 != identity.0);
         let page_changes = self.committed_scene != Some(identity);
+        self.glyphs.update(context, scene)?;
         if page_changes {
             self.prepare_pages(context, scene, new_scene)?;
         }
+        self.params.glyph_table_ptr = self.glyphs.frame.address;
         self.params.spatial_nodes_ptr = put(device, &mut self.spatial, &scene.spatial_nodes)?;
         self.params.tracks_ptr = put(device, &mut self.tracks, &scene.tracks)?;
         self.params.anchors_ptr = put(device, &mut self.anchor, &scene.anchors)?;
@@ -129,6 +128,7 @@ impl SceneBuffers {
         self.params.word_spans_ptr = put(device, &mut self.spans, &scene.word_spans)?;
         self.params.code_grids_ptr = put(device, &mut self.code_grids, &scene.code_grids)?;
         self.params.selections_ptr = put(device, &mut self.selections, &scene.selections)?;
+        self.params.backdrop_parameters_ptr = put(device, &mut self.backdrop_parameters, &scene.backdrop_parameters)?;
         self.params.track_values_ptr =
             grow(device, &mut self.track_values, size_of::<[f32; 4]>() * scene.tracks.len(), true, vk::BufferUsageFlags::STORAGE_BUFFER)?.0;
         self.params.spatial_node_count = scene.spatial_nodes.len() as u32;
@@ -174,8 +174,7 @@ impl SceneBuffers {
         {
             return Err(VulkanError::Invalid("a Vulkan page references a missing chunk bound"));
         }
-        let assets = self.descriptors.prepare(context, scene)?;
-        self.params.glyph_table_ptr = put::<GlyphRecord>(device, &mut self.glyphs, &assets.glyphs)?;
+        let assets = self.descriptors.prepare(context, scene, &self.glyphs.images)?;
         self.params.bindless_textures_ptr = put(device, &mut self.premultiplied, &assets.premultiplied)?;
         self.params.chunk_bounds_ptr = put(device, &mut self.chunks, &scene.chunk_bounds)?;
         if new_scene || self.order_revision != scene.order_revision() {
@@ -242,6 +241,13 @@ impl SceneBuffers {
             let original = scene.segment(page.segment_index()).expect("page has segment");
             let header_start = page.page_in_segment as usize * PRIMS_PER_PAGE;
             let payload_start = page.payload_page_slot as usize * PRIMS_PER_PAGE;
+            for header in &original.headers()[header_start..header_start + page.primitive_count()] {
+                if header.kind() == Some(PrimKind::BackdropEffect)
+                    && original.payloads()[payload_start + header.payload_slot as usize].words[7] as usize > scene.backdrop_parameters.len()
+                {
+                    return Err(VulkanError::Invalid("a Vulkan backdrop references missing optical parameters"));
+                }
+            }
             headers
                 .write_at(header_start * size_of::<PrimHeader>(), &original.headers()[header_start..header_start + page.primitive_count()]);
             payloads.write_at(

@@ -2,96 +2,90 @@
 
 use crate::{
     MetalError,
-    external::MetalImage,
+    external::{MetalImage, MetalTextureCache, PlanarImage},
+    media::{ImageResources, PreparedImage},
     residency::Residency,
-    target::{self, Buffer, Device, Queue, Texture},
+    target::{self, Buffer, Device, Library, Queue, Texture},
 };
 use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2_core_video::CVPixelBuffer;
 use objc2_metal::*;
-use octara_model::{image::ExternalTextureHandle, paint::FontFace};
-use octara_render::pages::SceneTexture;
+use octara_model::image::{CoreVideoFrame, ExternalTextureHandle};
+use octara_render::{pages::SceneTexture, video::MediaSampling};
 use std::{
     collections::HashMap,
     ptr,
     sync::{Arc, Weak},
 };
-use swash::{
-    FontRef,
-    scale::{Render, ScaleContext, Source, StrikeWith},
-    zeno::Format,
-};
 
 const TABLE_SIZE: usize = 16_384;
-const GLYPH_RASTER_SCALE: f32 = 2.0;
+const RESOURCE_BYTES: usize = TABLE_SIZE * size_of::<MTLResourceID>();
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 enum AssetKey {
     Pixels { source: u64, revision: u64 },
     External(ExternalTextureHandle),
-    Glyph { font: u64, glyph: u16, size: u32 },
+    Stream { window: u64, position: usize },
+}
+
+enum ImageAsset {
+    Prepared(PreparedImage),
+    External(Texture),
+    Video(PlanarImage),
+}
+
+impl ImageAsset {
+    fn textures(&self) -> &[Texture] {
+        match self {
+            Self::Prepared(prepared) => std::slice::from_ref(&prepared.texture),
+            Self::External(texture) => std::slice::from_ref(texture),
+            Self::Video(video) => &video.textures,
+        }
+    }
 }
 
 struct Asset {
-    texture: Texture,
-    metadata: TextureSlot,
+    image: ImageAsset,
+    slot: TextureSlot,
+    chroma: Option<u32>,
     lease: Weak<TextureSlot>,
+    frame: Option<ExternalTextureHandle>,
 }
 
 /// Pins a resource table entry through window updates and command completion.
 #[derive(Clone, Copy)]
 pub(crate) struct TextureSlot {
     pub(crate) index: u32,
-    pub(crate) premultiplied: bool,
-    pub(crate) glyph: Option<GlyphMetrics>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct GlyphMetrics {
-    pub(crate) offset: [f32; 2],
-    pub(crate) extent: [f32; 2],
-    pub(crate) monochrome: bool,
 }
 
 pub(crate) struct Assets {
     table: Buffer,
-    _outline_buffer: Buffer,
-    _glyph_atlas: Texture,
     residency: Residency,
     cache: HashMap<AssetKey, Asset>,
+    texture_pins: HashMap<usize, usize>,
     free: Vec<u32>,
-    scaler: ScaleContext,
+    images: ImageResources,
+    video: MetalTextureCache,
 }
 
-// A single context mutex guards texture writes, scaler state, and residency
-// edits. Published Metal resource IDs only reference completed uploads, and a
-// slot is kept resident by its lease until all GPU readers retire.
+// SAFETY: A single context mutex protects slot changes, GPU submissions and
+// the retained immutable native video frames. GPU readers hold slot leases.
 unsafe impl Send for Assets {}
 
 impl Assets {
-    pub(crate) fn new(device: &Device, queue: Retained<Queue>) -> Result<Self, MetalError> {
-        let table = target::shared_buffer(device, TABLE_SIZE * size_of::<MTLResourceID>())?;
-        let curves = target::shared_buffer(device, 16)?;
-        let atlas = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::R8Unorm, 2048, 2048, false)
-        };
-        atlas.setTextureType(MTLTextureType::Type2DArray);
-        unsafe { atlas.setArrayLength(1) };
-        atlas.setStorageMode(MTLStorageMode::Private);
-        atlas.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget);
-        let glyph_atlas = device.newTextureWithDescriptor(&atlas).ok_or("Could not allocate the Metal glyph atlas")?;
-        let mut residency = Residency::new(device, Some(queue), "Octara shared asset residency")?;
+    pub(crate) fn new(device: &Device, queue: Retained<Queue>, library: &Library) -> Result<Self, MetalError> {
+        let table = target::shared_buffer(device, RESOURCE_BYTES + TABLE_SIZE * size_of::<MediaSampling>())?;
+        let mut residency = Residency::new(device, Some(queue.clone()), "Octara shared asset residency")?;
         residency.add(ProtocolObject::from_ref(&*table));
-        residency.add(ProtocolObject::from_ref(&*curves));
-        residency.add(ProtocolObject::from_ref(&*glyph_atlas));
         residency.commit();
         Ok(Self {
             table,
-            _outline_buffer: curves,
-            _glyph_atlas: glyph_atlas,
             residency,
             cache: HashMap::new(),
+            texture_pins: HashMap::new(),
             free: (0..TABLE_SIZE as u32).rev().collect(),
-            scaler: ScaleContext::new(),
+            images: ImageResources::new(device, queue, library)?,
+            video: MetalTextureCache::new(device)?,
         })
     }
 
@@ -99,15 +93,39 @@ impl Assets {
         &self.table
     }
 
+    pub(crate) fn allocated_bytes(&self) -> u64 {
+        self.residency.allocated_bytes()
+    }
+
+    pub(crate) fn texture_slots(&self) -> u32 {
+        (TABLE_SIZE - self.free.len()) as u32
+    }
+
     pub(crate) fn reap(&mut self) {
         self.cache.retain(|_, asset| {
-            if asset.lease.strong_count() != 0 {
+            if asset.lease.strong_count() != 0 || matches!(&asset.image, ImageAsset::Prepared(prepared) if !prepared.ready()) {
                 return true;
             }
-            self.free.push(asset.metadata.index);
-            self.residency.remove(ProtocolObject::from_ref(&*asset.texture));
+            self.free.push(asset.slot.index);
+            self.free.extend(asset.chroma);
+            for texture in asset.image.textures() {
+                unpin(&mut self.residency, &mut self.texture_pins, texture);
+            }
+            if let ImageAsset::Prepared(prepared) = &asset.image
+                && prepared.texture.heap().is_some()
+            {
+                // SAFETY: This allocation belongs to our shared heap. Both the producer
+                // preparation and every GPU reader have retired.
+                unsafe { prepared.texture.makeAliasable() };
+            }
             false
         });
+    }
+
+    pub(crate) fn trim(&mut self) {
+        self.reap();
+        self.images.trim_empty_heaps();
+        self.residency.commit();
     }
 
     pub(crate) fn resident(&mut self, allocation: &ProtocolObject<dyn MTLAllocation>) {
@@ -118,64 +136,71 @@ impl Assets {
         self.residency.commit();
     }
 
-    pub(crate) fn image(&mut self, device: &Device, source: &SceneTexture) -> Result<Arc<TextureSlot>, MetalError> {
+    pub(crate) fn image(
+        &mut self,
+        device: &Device,
+        source: &SceneTexture,
+        window: u64,
+        position: usize,
+    ) -> Result<Arc<TextureSlot>, MetalError> {
+        if let SceneTexture::Stream(frame) = source {
+            return self.stream(device, AssetKey::Stream { window, position }, frame);
+        }
         let key = match source {
             SceneTexture::Pixels(sample) => AssetKey::Pixels { source: sample.source().id(), revision: sample.frame().version },
             SceneTexture::External(handle) => AssetKey::External(handle.clone()),
+            SceneTexture::Stream(_) => unreachable!("handled as a stable stream"),
         };
         if let Some(slot) = self.lookup(&key) {
             return Ok(slot);
         }
-        let (texture, premultiplied) = match source {
+        let image = match source {
             SceneTexture::Pixels(sample) => {
                 let frame = sample.frame();
                 let (width, height, pixels): (_, _, &[u8]) =
                     if frame.width == 0 || frame.height == 0 { (1, 1, &[0; 4]) } else { (frame.width, frame.height, &frame.rgba) };
-                let texture = upload(device, MTLPixelFormat::RGBA8Unorm_sRGB, width, height, 4, pixels)?;
-                (texture, false)
+                ImageAsset::Prepared(self.images.prepare(device, width as usize, height as usize, pixels)?)
             }
-            SceneTexture::External(handle) => {
-                let image = handle.downcast_ref::<MetalImage>().ok_or("This external texture belongs to another GPU backend")?;
-                if !ptr::eq(&*image.texture.device(), device) {
-                    return Err("A Metal scene may only reference external textures from its device".into());
-                }
-                (image.texture.clone(), true)
-            }
+            SceneTexture::External(handle) => self.external(device, handle)?,
+            SceneTexture::Stream(_) => unreachable!("handled as a stable stream"),
         };
-        self.insert(key, texture, premultiplied, None)
+        self.insert(key, image, false, None)
     }
 
-    pub(crate) fn glyph(
-        &mut self,
-        device: &Device,
-        font: &FontFace,
-        glyph: u32,
-        size: f32,
-    ) -> Result<Option<Arc<TextureSlot>>, MetalError> {
-        let glyph_id = u16::try_from(glyph).map_err(|_| "Glyph identifier is outside the font glyph range")?;
-        let key = AssetKey::Glyph { font: font.id.0, glyph: glyph_id, size: size.to_bits() };
-        if let Some(slot) = self.lookup(&key) {
-            return Ok(Some(slot));
+    fn external(&self, device: &Device, handle: &ExternalTextureHandle) -> Result<ImageAsset, MetalError> {
+        if let Some(frame) = handle.downcast_ref::<CoreVideoFrame>() {
+            // SAFETY: The owned payload pins an immutable live CVPixelBuffer.
+            let pixels = unsafe { frame.as_ptr().cast::<CVPixelBuffer>().as_ref() };
+            Ok(ImageAsset::Video(self.video.planes(pixels)?))
+        } else {
+            let image = handle.downcast_ref::<MetalImage>().ok_or("This external texture belongs to another GPU backend")?;
+            if !ptr::eq(&*image.texture.device(), device) {
+                return Err("A Metal scene may only reference external textures from its device".into());
+            }
+            Ok(ImageAsset::External(image.texture.clone()))
         }
-        let font = FontRef::from_index(&font.data, font.index as usize).ok_or("Could not open the font referenced by the scene")?;
-        let mut scaler = self.scaler.builder(font).size(size * GLYPH_RASTER_SCALE).hint(false).build();
-        let Some(glyph) = Render::new(&[Source::ColorOutline(0), Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
-            .format(Format::Alpha)
-            .render(&mut scaler, glyph_id)
-            .filter(|image| image.placement.width > 0 && image.placement.height > 0)
-        else {
-            return Ok(None);
+    }
+
+    fn stream(&mut self, device: &Device, key: AssetKey, frame: &Option<ExternalTextureHandle>) -> Result<Arc<TextureSlot>, MetalError> {
+        if self.cache.get(&key).is_some_and(|asset| &asset.frame == frame) {
+            return Ok(self.lookup(&key).expect("cached stream"));
+        }
+        let image = match frame {
+            Some(handle) => self.external(device, handle)?,
+            None => ImageAsset::Prepared(self.images.prepare(device, 1, 1, &[0; 4])?),
         };
-        let placement = glyph.placement;
-        let monochrome = glyph.content == swash::scale::image::Content::Mask;
-        let (format, channels) = if monochrome { (MTLPixelFormat::R8Unorm, 1) } else { (MTLPixelFormat::RGBA8Unorm_sRGB, 4) };
-        let texture = upload(device, format, placement.width, placement.height, channels, &glyph.data)?;
-        let metrics = GlyphMetrics {
-            offset: [placement.left as f32 / GLYPH_RASTER_SCALE, -placement.top as f32 / GLYPH_RASTER_SCALE],
-            extent: [placement.width as f32 / GLYPH_RASTER_SCALE, placement.height as f32 / GLYPH_RASTER_SCALE],
-            monochrome,
-        };
-        self.insert(key, texture, false, Some(metrics)).map(Some)
+        if let Some(mut asset) = self.cache.remove(&key) {
+            // update_scene admits mutations only after this unique window's readers retire.
+            for texture in asset.image.textures() {
+                unpin(&mut self.residency, &mut self.texture_pins, texture);
+            }
+            self.publish(&image, asset.slot.index, asset.chroma);
+            asset.image = image;
+            asset.frame.clone_from(frame);
+            self.cache.insert(key.clone(), asset);
+            return Ok(self.lookup(&key).expect("updated stream"));
+        }
+        self.insert(key, image, true, frame.clone())
     }
 
     fn lookup(&mut self, key: &AssetKey) -> Option<Arc<TextureSlot>> {
@@ -183,7 +208,7 @@ impl Assets {
         if let Some(slot) = cached.lease.upgrade() {
             return Some(slot);
         }
-        let slot = Arc::new(cached.metadata);
+        let slot = Arc::new(cached.slot);
         cached.lease = Arc::downgrade(&slot);
         Some(slot)
     }
@@ -191,29 +216,88 @@ impl Assets {
     fn insert(
         &mut self,
         key: AssetKey,
-        texture: Texture,
-        premultiplied: bool,
-        glyph: Option<GlyphMetrics>,
+        image: ImageAsset,
+        stream: bool,
+        frame: Option<ExternalTextureHandle>,
     ) -> Result<Arc<TextureSlot>, MetalError> {
-        let index = self.free.pop().ok_or("The Metal bindless texture table is full")?;
-        let slot = Arc::new(TextureSlot { index, premultiplied, glyph });
-        // Each element is one Metal resource ID. Free slots have no GPU readers.
-        unsafe { self.table.contents().cast::<MTLResourceID>().as_ptr().add(index as usize).write(texture.gpuResourceID()) };
-        self.residency.add(ProtocolObject::from_ref(&*texture));
-        self.cache.insert(key, Asset { texture, metadata: *slot, lease: Arc::downgrade(&slot) });
+        let needs_chroma = stream || image.textures().len() == 2;
+        if self.free.len() < 1 + usize::from(needs_chroma) {
+            return Err("The Metal bindless texture table is full".into());
+        }
+        let index = self.free.pop().expect("available primary slot");
+        let chroma = needs_chroma.then(|| self.free.pop().expect("available chroma slot"));
+        self.publish(&image, index, chroma);
+        let slot = Arc::new(TextureSlot { index });
+        self.cache.insert(key, Asset { image, slot: *slot, chroma, frame, lease: Arc::downgrade(&slot) });
         Ok(slot)
+    }
+
+    fn publish(&mut self, image: &ImageAsset, index: u32, chroma: Option<u32>) {
+        for (texture, slot) in image.textures().iter().zip([Some(index), chroma].into_iter().flatten()) {
+            // SAFETY: The binding belongs to this window or has just been allocated.
+            unsafe { self.table.contents().cast::<MTLResourceID>().as_ptr().add(slot as usize).write(texture.gpuResourceID()) };
+            let pins = self.texture_pins.entry(ptr::from_ref(&**texture).addr()).or_default();
+            if *pins == 0 {
+                self.residency.add(ProtocolObject::from_ref(&**texture));
+            }
+            *pins += 1;
+        }
+        let sampling = match image {
+            ImageAsset::Video(video) => MediaSampling::planar(chroma.expect("two plane slots"), video.color, video.ten_bit),
+            _ => MediaSampling::RGBA,
+        };
+        // SAFETY: The appended metadata table mirrors MSL's resource-ID array.
+        unsafe {
+            self.table.contents().cast::<u8>().as_ptr().add(RESOURCE_BYTES).cast::<MediaSampling>().add(index as usize).write(sampling)
+        };
     }
 }
 
-fn upload(device: &Device, format: MTLPixelFormat, width: u32, height: u32, channels: usize, pixels: &[u8]) -> Result<Texture, MetalError> {
-    let width = width as usize;
-    let height = height as usize;
-    let row = width.checked_mul(channels).ok_or("Metal texture row size overflowed")?;
-    if row.checked_mul(height) != Some(pixels.len()) {
-        return Err("Metal texture data has an invalid byte count".into());
+fn unpin(residency: &mut Residency, pins: &mut HashMap<usize, usize>, texture: &Texture) {
+    let address = ptr::from_ref(&**texture).addr();
+    let count = pins.get_mut(&address).expect("published texture residency");
+    *count -= 1;
+    if *count == 0 {
+        pins.remove(&address);
+        residency.remove(ProtocolObject::from_ref(&**texture));
     }
-    let texture = target::texture(device, format, width, height, MTLStorageMode::Shared, MTLTextureUsage::ShaderRead)?;
-    let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height, depth: 1 } };
-    unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, ptr::NonNull::from_ref(&pixels[0]).cast(), row) };
-    Ok(texture)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use octara_model::image::Image;
+
+    #[test]
+    fn small_images_share_a_heap_and_trim_only_after_their_readers_retire() {
+        let context = match crate::GpuContext::system_default() {
+            Ok(context) => context,
+            Err(error) if error.diagnostic().is_some() && std::env::var_os("OCTARA_REQUIRE_GPU").is_none() => return,
+            Err(error) => panic!("{error}"),
+        };
+        let pixels = [255u8; 128 * 128 * 4];
+        let first = SceneTexture::Pixels(Image::rgba(128, 128, pixels.as_slice()).sample());
+        let second = SceneTexture::Pixels(Image::rgba(128, 128, pixels.as_slice()).sample());
+        let mut assets = context.assets.lock().unwrap();
+        let a = assets.image(context.device(), &first, 1, 0).unwrap();
+        let b = assets.image(context.device(), &second, 1, 1).unwrap();
+        assert_ne!(a.index, b.index);
+        let textures: Vec<_> = assets.cache.values().map(|entry| &entry.image.textures()[0]).collect();
+        assert_eq!(textures.len(), 2);
+        let first_heap = textures[0].heap().unwrap();
+        let second_heap = textures[1].heap().unwrap();
+        assert!(ptr::eq(&*first_heap, &*second_heap));
+        assert_eq!(textures[0].mipmapLevelCount(), 8);
+        assert_eq!(textures[1].mipmapLevelCount(), 8);
+        assets.trim();
+        assert_eq!(assets.cache.len(), 2);
+        let command = context.queue().commandBuffer().unwrap();
+        command.commit();
+        command.waitUntilCompleted();
+        drop(a);
+        drop(b);
+        assets.trim();
+        assert!(assets.cache.is_empty());
+        assert_eq!(first_heap.usedSize(), 0);
+    }
 }

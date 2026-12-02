@@ -46,14 +46,17 @@ uvec4 elements(uint mask, bool exists) {
 
 uint classify(SceneRoot root, uint reference, PrimHeader header, PrimPayload payload) {
     uint kind = header.kind_and_flags & 15u;
+    if (kind==PRIM_BackdropEffect) { return 0u; }
+    if (kind == PRIM_CustomMaterialOrMesh) { return 0u; }
     WorldSpatial world = world_at(root, header.spatial_id);
     if ((world.flags & WORLD_VISIBLE) == 0u) { return 0u; }
     vec4 clip = intersect_rect(v4(world.world_clip), viewport(root));
     vec4 bounds = primitive_rect(payload);
+    uint outline = 0u;
     if (kind == PRIM_GlyphPrim) {
-        GlyphRecord glyph = Glyphs(root.glyph_table_ptr).item[reference];
-        if (glyph.image == NO_TEXTURE) { return 0u; }
-        bounds = glyph_rect(root, reference, bounds);
+        outline = glyph_id(glyph_frame(root),reference);
+        if (outline==0u) { return 0u; }
+        bounds = glyph_rect(glyph_frame(root),outline,reference,payload);
     } else if (kind == PRIM_AnalyticShadow) {
         float spread = max(0.0, 3.0 * uintBitsToFloat(payload.words[6]) + uintBitsToFloat(payload.words[7]));
         bounds += vec4(-spread,-spread,spread,spread);
@@ -63,6 +66,10 @@ uint classify(SceneRoot root, uint reference, PrimHeader header, PrimPayload pay
     bool color_visible = (payload.words[4] >> 24u) != 0u;
     bool gradient = (header.kind_and_flags & PRIM_LINEAR_GRADIENT) != 0u;
     if (!color_visible && !(gradient && (payload.words[5] >> 24u) != 0u)) { return 0u; }
+    if (outline!=0u && color_glyph_image(glyph_frame(root),reference)==NO_TEXTURE
+        && atlas_size(root,world,glyph_size(glyph_frame(root),reference))) {
+        request_glyph(root,glyph_frame(root),outline);
+    }
     bool opaque = (payload.words[4] >> 24u) == 255u && world.world_opacity >= 1.0;
     bool square_clip = all(equal(v4(world.clip_radii),vec4(0)));
     if (kind == PRIM_SolidOpaque && opaque && square_clip) {
@@ -161,7 +168,12 @@ bool covers_pointer(SceneRoot root, uint reference, PrimHeader header, PrimPaylo
     vec2 local = (point - v2(world.world_origin)) / scale;
     uint kind = header.kind_and_flags & 15u;
     vec4 bounds = primitive_rect(payload);
-    if (kind == PRIM_GlyphPrim) { bounds = glyph_rect(root,reference,bounds); }
+    if (kind == PRIM_GlyphPrim) {
+        GlyphFrameData frame=glyph_frame(root);
+        uint outline=glyph_id(frame,reference);
+        if (outline==0u) { return false; }
+        bounds=glyph_rect(frame,outline,reference,payload);
+    }
     if (kind == PRIM_NativeCutout) {
         vec4 radii = uintBitsToFloat(uvec4(payload.words[4],payload.words[5],payload.words[6],payload.words[7]));
         return round_sdf(local,bounds,radii) < 0.0;

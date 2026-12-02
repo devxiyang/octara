@@ -103,6 +103,11 @@ pub struct NativeViewEmitter {
 }
 
 impl NativeViewEmitter {
+    /// Publish the latest immutable frame for this mounted media node.
+    pub fn publish_media_frame(&self, frame: Option<octara_model::image::ExternalTextureHandle>) -> Result<(), ModuleError> {
+        self.dispatcher.publish_media_frame(self.window, self.id, frame, self.mount.clone())
+    }
+
     pub fn emit<E: Send + 'static>(&self, name: &'static str, payload: E, inspect: Option<Value>) -> Result<(), ModuleError> {
         self.dispatcher.emit_mounted_event(self.window, self.id, TypedNativeEvent::new(name, payload, inspect), self.mount.clone())
     }
@@ -133,6 +138,15 @@ pub trait NativeViewInstance: 'static {
     fn measure(&mut self, _viewport: WindowViewport) -> Option<Size> {
         None
     }
+
+    /// Whether this producer needs sampling on the native display clock.
+    fn wants_display_tick(&self) -> bool {
+        false
+    }
+
+    fn display_tick(&mut self) {}
+
+    fn set_display_overlay(&mut self, _enabled: bool) {}
 
     fn busy_reason(&self) -> Option<String> {
         None
@@ -243,6 +257,24 @@ impl NativeViewMounts {
         let Some(view) = self.views.get_mut(&command.id) else { return false };
         view.instance.call(command.ticket, command.payload, dispatcher.clone());
         true
+    }
+
+    pub fn set_display_overlay(&mut self, promoted: Option<NativeId>) {
+        for (&id, view) in &mut self.views {
+            view.instance.set_display_overlay(promoted == Some(id));
+        }
+    }
+
+    pub fn wants_display_tick(&self) -> bool {
+        self.views.values().any(|view| view.instance.wants_display_tick())
+    }
+
+    pub fn display_tick(&mut self) {
+        for view in self.views.values_mut() {
+            if view.instance.wants_display_tick() {
+                view.instance.display_tick();
+            }
+        }
     }
 
     pub fn busy_reason(&self) -> Option<String> {

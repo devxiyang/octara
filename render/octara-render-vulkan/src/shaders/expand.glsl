@@ -210,10 +210,12 @@ uint paragraph_selection(SceneRoot root, SelectionRange selection) {
             PrimHeader header = header_at(page,reference);
             PrimPayload payload = payload_at(page,header);
             vec4 content = primitive_rect(payload);
-            vec4 ink = glyph_rect(root,reference,content);
+            GlyphFrameData glyphs = glyph_frame(root);
+            uint outline = glyph_id(glyphs,reference);
+            float right = outline == 0u ? content.z : glyph_rect(glyphs,outline,reference,payload).z;
             float line = content.y - glyph_offset(header,payload,v2(word.origin)).y;
             vec4 bounds = vec4(content.x,line - paragraph.line_height_px * 0.8,
-                caret ? content.x + 1.0 : max(content.x + 1.0,ink.z),line + paragraph.line_height_px * 0.2);
+                caret ? content.x + 1.0 : max(content.x + 1.0,right),line + paragraph.line_height_px * 0.2);
             if (has_line && (abs(line - baseline) > 1.e-3 || spatial != header.spatial_id)) {
                 paint_selection(root,selection,lines++,spatial,merged);
                 has_line = false;

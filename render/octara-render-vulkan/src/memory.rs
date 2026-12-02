@@ -86,6 +86,8 @@ pub(crate) struct Image {
     pub(crate) raw: vk::Image,
     pub(crate) view: vk::ImageView,
     pub(crate) memory: vk::DeviceMemory,
+    pub(crate) levels: u32,
+    shared: Option<crate::image_heap::Lease>,
     pub(crate) device: Arc<Device>,
 }
 
@@ -97,27 +99,58 @@ impl Image {
         usage: vk::ImageUsageFlags,
         aspect: vk::ImageAspectFlags,
     ) -> Result<Self, VulkanError> {
+        Self::with_levels(device, extent, format, usage, aspect, 1, None)
+    }
+
+    pub(crate) fn unbound(device: &Arc<Device>, raw: vk::Image, levels: u32) -> Self {
+        Self { raw, view: vk::ImageView::null(), memory: vk::DeviceMemory::null(), levels, shared: None, device: device.clone() }
+    }
+
+    pub(crate) fn with_levels(
+        device: &Arc<Device>,
+        extent: vk::Extent2D,
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+        aspect: vk::ImageAspectFlags,
+        levels: u32,
+        heap: Option<&mut crate::image_heap::ImageHeap>,
+    ) -> Result<Self, VulkanError> {
         let create = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
             .format(format)
             .extent(vk::Extent3D { width: extent.width, height: extent.height, depth: 1 })
-            .mip_levels(1)
+            .mip_levels(levels)
             .array_layers(1)
             .samples(vk::SampleCountFlags::TYPE_1)
             .tiling(vk::ImageTiling::OPTIMAL)
             .usage(usage);
         // SAFETY: The device is live. The guard handles errors during subsequent initialization.
         let raw = unsafe { device.raw.create_image(&create, None) }?;
-        let mut result = Self { raw, view: vk::ImageView::null(), memory: vk::DeviceMemory::null(), device: device.clone() };
-        // SAFETY: The image belongs to the device.
-        let requirements = unsafe { device.raw.get_image_memory_requirements(raw) };
-        let allocate = vk::MemoryAllocateInfo::default()
-            .allocation_size(requirements.size)
-            .memory_type_index(device.memory_type(requirements.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?);
-        // SAFETY: The allocation type is permitted for this image.
-        result.memory = unsafe { device.raw.allocate_memory(&allocate, None) }?;
-        unsafe { device.raw.bind_image_memory(raw, result.memory, 0) }?;
-        result.view = image_view(device, raw, format, aspect)?;
+        let mut result = Self::unbound(device, raw, levels);
+        let mut dedicated = vk::MemoryDedicatedRequirements::default();
+        let mut requirements = vk::MemoryRequirements2::default().push_next(&mut dedicated);
+        let query = vk::ImageMemoryRequirementsInfo2::default().image(raw);
+        // SAFETY: The image belongs to the device and the chained outputs are writable.
+        unsafe { device.raw.get_image_memory_requirements2(&query, &mut requirements) };
+        let requirements = requirements.memory_requirements;
+        let (memory, offset) = if let Some(heap) = heap.filter(|_| dedicated.requires_dedicated_allocation == 0) {
+            let lease = heap.reserve(device, requirements)?;
+            let binding = lease.binding();
+            result.shared = Some(lease);
+            binding
+        } else {
+            let mut info = vk::MemoryDedicatedAllocateInfo::default().image(raw);
+            let allocate = vk::MemoryAllocateInfo::default()
+                .allocation_size(requirements.size)
+                .memory_type_index(device.memory_type(requirements.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?)
+                .push_next(&mut info);
+            // SAFETY: The allocation type is permitted for this image.
+            result.memory = unsafe { device.raw.allocate_memory(&allocate, None) }?;
+            (result.memory, 0)
+        };
+        // SAFETY: The range satisfies the exact queried requirements for the image.
+        unsafe { device.raw.bind_image_memory(raw, memory, offset) }?;
+        result.view = image_view_levels(device, raw, format, aspect, levels)?;
         Ok(result)
     }
 }
@@ -139,11 +172,21 @@ pub(crate) fn image_view(
     format: vk::Format,
     aspect: vk::ImageAspectFlags,
 ) -> Result<vk::ImageView, VulkanError> {
+    image_view_levels(device, image, format, aspect, 1)
+}
+
+pub(crate) fn image_view_levels(
+    device: &Device,
+    image: vk::Image,
+    format: vk::Format,
+    aspect: vk::ImageAspectFlags,
+    levels: u32,
+) -> Result<vk::ImageView, VulkanError> {
     let create = vk::ImageViewCreateInfo::default()
         .image(image)
         .view_type(vk::ImageViewType::TYPE_2D)
         .format(format)
-        .subresource_range(range(aspect));
+        .subresource_range(range(aspect).level_count(levels));
     // SAFETY: The supplied image belongs to the device and has the declared format/aspect.
     Ok(unsafe { device.raw.create_image_view(&create, None) }?)
 }
@@ -173,4 +216,48 @@ pub(crate) fn image_barrier(
         .new_layout(target.0)
         .dst_stage_mask(target.1)
         .dst_access_mask(target.2)
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn small_mipmapped_images_share_a_device_allocation() {
+        let context = match crate::GpuContext::headless() {
+            Ok(context) => context,
+            Err(error) if std::env::var_os("OCTARA_REQUIRE_GPU").is_none() => {
+                eprintln!("{error}");
+                return;
+            }
+            Err(error) => panic!("{error}"),
+        };
+        let mut heap = crate::image_heap::ImageHeap::default();
+        let extent = vk::Extent2D { width: 128, height: 128 };
+        let mut image = || {
+            Image::with_levels(
+                &context.device,
+                extent,
+                vk::Format::R16G16B16A16_SFLOAT,
+                vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::STORAGE,
+                vk::ImageAspectFlags::COLOR,
+                8,
+                Some(&mut heap),
+            )
+            .unwrap()
+        };
+        let first = image();
+        let second = image();
+        let (first_mem, first_offset) = first.shared.as_ref().unwrap().binding();
+        let (second_mem, second_offset) = second.shared.as_ref().unwrap().binding();
+        assert_eq!(first_mem, second_mem);
+        assert_ne!(first_offset, second_offset);
+        drop(first);
+        let replacement = image();
+        assert_eq!(replacement.shared.as_ref().unwrap().binding(), (first_mem, first_offset));
+        heap.trim();
+        drop(replacement);
+        drop(second);
+        heap.trim();
+    }
 }

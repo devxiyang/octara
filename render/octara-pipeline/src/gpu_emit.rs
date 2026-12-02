@@ -1,7 +1,10 @@
 //! Transactional writes of typed primitive pages and spatial descriptors.
 
+mod assets;
 mod bands;
+mod effects;
 mod geometry;
+mod media;
 mod node;
 mod spatial;
 
@@ -9,7 +12,8 @@ pub use geometry::NativeCutoutGeometry;
 pub(crate) use geometry::{source_point, world_rect};
 pub(crate) use node::radius;
 
-use node::{BuildNode, NodePage, PendingAssets};
+use assets::PendingAssets;
+use node::{BuildNode, NodePage};
 use octara_model::geometry::WindowViewport;
 use octara_model::identity::{EntityMap, ExitTicket};
 use octara_model::input::HostReply;
@@ -40,6 +44,8 @@ pub struct GpuProjection {
     pub(crate) sampled_at: f64,
     cutout_nodes: SmallVec<[NodeId; 4]>,
     free_chunks: Vec<u32>,
+    free_effects: effects::FreeEffectSlots,
+    free_streams: Vec<u32>,
     text_bands: EntityMap<crate::text::TextBand>,
     background: Option<Color>,
 }
@@ -47,6 +53,8 @@ pub struct GpuProjection {
 #[derive(Default)]
 struct SceneNode {
     pages: SmallVec<[PageId; 2]>,
+    effects: effects::EffectSlots,
+    stream: Option<u32>,
     scrollbars: [Option<usize>; 2],
     scrollbar_page: Option<PageId>,
     motion: [Option<usize>; 2],
@@ -311,6 +319,8 @@ impl GpuEmitter {
                 draft.selection = None;
                 draft.bar_lanes = [None; 2];
                 draft.cutout = false;
+                draft.effects = effects::DraftEffects::default();
+                draft.media = None;
                 node::build(
                     &mut draft,
                     &visible.scene,
@@ -395,6 +405,8 @@ impl GpuEmitter {
                     projection.retire_page(page, epoch);
                 }
                 spatial::retire(projection, node, &record);
+                projection.free_effects.release(record.effects);
+                media::release(projection, record.stream);
                 projection.cutout_nodes.retain(|source| *source != node);
                 order_dirty = true;
                 changed = true;
@@ -408,12 +420,14 @@ impl GpuEmitter {
             }
             let mut record = projection.nodes.remove(node).unwrap_or_default();
             if draft.has_geometry {
+                changed |= effects::commit(projection, &mut draft, &mut record);
+                changed |= media::commit(projection, &mut draft, &mut record);
                 bands::commit(projection, node, draft.text_band.take());
                 let old_count = record.pages.len();
                 for (index, page) in draft.pages.iter().take(draft.active_pages).enumerate() {
                     let existing = record.pages.get(index).copied();
                     if let Some(id) = existing
-                        && page_matches(&projection.scene, id, page)
+                        && node::page_matches(&projection.scene, id, page)
                     {
                         continue;
                     }
@@ -574,18 +588,4 @@ fn stage_exit(emitter: &mut GpuEmitter, visible: &GpuProjection, tree: &Tree, ti
         .insert(ticket.node, BuildNode { exit: Some((ticket, deadline)), tracks: [None, Some(track)], spatial, ..BuildNode::default() });
     emitter.dirty.insert(ticket.node);
     Some(deadline)
-}
-
-fn page_matches(scene: &GpuScene, id: PageId, page: &NodePage) -> bool {
-    let desc = scene.page_descs()[id.index() as usize];
-    if desc.primitive_count() != page.primitives.len() || desc.local_bounds != page.bounds || desc.spatial_id != page.spatial_id {
-        return false;
-    }
-    let segment = scene.segment(desc.segment_index()).expect("active page segment");
-    let base = desc.page_in_segment as usize * PRIMS_PER_PAGE;
-    page.primitives.iter().enumerate().all(|(lane, (header, payload))| {
-        let old = segment.headers()[base + lane];
-        old == PrimHeader { payload_slot: lane as u32, ..*header }
-            && segment.payloads()[desc.payload_page_slot as usize * PRIMS_PER_PAGE + lane] == *payload
-    })
 }

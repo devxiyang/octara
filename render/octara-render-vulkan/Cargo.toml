@@ -18,4 +18,3 @@ bytemuck.workspace = true
 octara-model.workspace = true
 octara-render.workspace = true
 raw-window-handle = "0.6.2"
-swash.workspace = true

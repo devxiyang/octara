@@ -8,7 +8,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLCommandBuffer, MTLCommandBufferError, MTLCommandBufferErrorDomain, MTLCommandBufferStatus, MTLDrawable};
 use objc2_quartz_core::{CACurrentMediaTime, CAMetalDrawable};
 use octara_render::OutputColor;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::{
@@ -24,6 +24,7 @@ pub struct MetalDrawableTarget {
     pub(super) drawable: Retained<Drawable>,
     pub(super) color: OutputColor,
     pub(super) window: Rc<RefCell<Option<Window>>>,
+    pub(super) policy: Rc<Cell<(bool, bool)>>,
     transactional: bool,
     awaiting_scanout: Arc<AtomicBool>,
     encoded: Option<Encoded>,
@@ -42,9 +43,10 @@ impl MetalDrawableTarget {
         color: OutputColor,
         transactional: bool,
         window: Rc<RefCell<Option<Window>>>,
+        policy: Rc<Cell<(bool, bool)>>,
         awaiting_scanout: Arc<AtomicBool>,
     ) -> Self {
-        Self { drawable, color, window, transactional, awaiting_scanout, encoded: None, stages: None }
+        Self { drawable, color, window, policy, transactional, awaiting_scanout, encoded: None, stages: None }
     }
 
     pub(super) fn encode(&mut self, command: Retained<Command>, progress: FrameProgress, generation: Arc<DeviceGeneration>) {

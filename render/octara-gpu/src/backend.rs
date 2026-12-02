@@ -6,6 +6,7 @@ use octara_model::memory::MemoryPressure;
 use octara_render::{
     GpuScene, OutputColor,
     abi::{GpuFrameFeedback, WorldSpatial},
+    curves::{GlyphBatch, GlyphBatchRequest},
 };
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::sync::Arc;
@@ -33,6 +34,9 @@ pub trait GpuDevice: Sized {
 
     fn generation(&self) -> &Arc<DeviceGeneration>;
     fn set_memory_pressure(&self, _pressure: MemoryPressure) {}
+    fn install_glyph_batch(&self, _batch: GlyphBatch) -> Result<(), GpuError> {
+        Err(GpuError::Encode("the backend did not register an outline batch installer".into()))
+    }
     fn frame_capabilities(&self) -> octara_model::telemetry::FrameCapabilities;
     fn draw(&self, target: Self::Drawable, scene: &GpuScene, parameters: FrameParameters) -> Result<DeviceDrawnFrame<Self>, GpuError>;
     fn capture(&self, scene: &GpuScene, width: u32, height: u32, scale: f32, time_s: f64) -> Result<Picture, GpuError>;
@@ -47,8 +51,15 @@ pub type SpatialReader = Box<dyn Fn(&mut dyn FnMut(u64, &[WorldSpatial]))>;
 pub trait SurfaceSession {
     type Device: GpuDevice;
 
+    fn missing_glyphs(&self, _device: &Self::Device, _scene: &GpuScene) -> Result<Option<GlyphBatchRequest>, GpuError> {
+        Ok(None)
+    }
+
     /// Configure the current physical extent. `None` means the native surface is still resizing.
     fn configure(&self, device: &Self::Device, size: [u32; 2], transparent: bool) -> Result<Option<OutputColor>, String>;
+
+    fn set_window_active(&self, _active: bool) {}
+    fn set_surface_memory_pressure(&self, _pressure: MemoryPressure) {}
 
     fn spatial_reader(&self) -> SpatialReader;
 

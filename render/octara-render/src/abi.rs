@@ -1,5 +1,9 @@
 //! Memory layout shared by native GPU engines.
 
+mod primitives;
+
+pub use primitives::*;
+
 use bytemuck::{Pod, Zeroable};
 
 pub const PRIMS_PER_PAGE: usize = 64;
@@ -25,6 +29,9 @@ pub const SCENE_PICKING: u32 = 1;
 pub const SCENE_EDR: u32 = 2;
 pub const SCENE_HAS_NATIVE_CUTOUT: u32 = 4;
 pub const SCENE_PROFILER_ACTIVE: u32 = 8;
+
+pub const EXTENSION_MESH: u32 = 1;
+pub const EXTENSION_TILE: u32 = 2;
 
 pub const SPATIAL_HAS_CLIP: u16 = 1;
 pub const SPATIAL_ROUNDED_CLIP: u16 = 2;
@@ -141,6 +148,8 @@ pub struct SceneRoot {
     pub prefix_lists_ptr: u64,
     pub prefix_list_count: u32,
     pub _pad: u32,
+    pub backdrop_parameters_ptr: u64,
+    pub extension_parameters_ptr: u64,
 }
 
 /// Double-buffered in StorageModeShared (UMA) / Host-Visible Coherent memory.
@@ -413,137 +422,6 @@ impl PrimPageDesc {
         ((self.segment_and_count >> 8) & 0xff) as usize
     }
 }
-
-/// One fixed-size primitive payload in a GPU segment.
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
-pub struct PrimPayload {
-    pub words: [u32; 8],
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct SolidPayload {
-    pub rect: [f32; 4],
-    pub color: u32,
-    pub texture: u32,
-    pub _pad: [u32; 2],
-}
-
-impl Default for SolidPayload {
-    fn default() -> Self {
-        Self { rect: [0.0; 4], color: 0, texture: NO_TEXTURE, _pad: [0; 2] }
-    }
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct QuadPayload {
-    pub rect: [f32; 4],
-    pub color: u32,
-    pub texture: u32,
-    pub radius: f32,
-    pub border: f32,
-}
-
-impl Default for QuadPayload {
-    fn default() -> Self {
-        Self { rect: [0.0; 4], color: 0, texture: NO_TEXTURE, radius: 0.0, border: 0.0 }
-    }
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct ShadowPayload {
-    pub rect: [f32; 4],
-    pub color: u32,
-    pub radius: f32,
-    pub sigma: f32,
-    pub spread: f32,
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct GlyphPayload {
-    pub rect: [f32; 4],
-    pub color: u32,
-    pub glyph_id: u32,
-    pub font_id: u32,
-    pub font_size: f32,
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct CutoutPayload {
-    pub rect: [f32; 4],
-    pub radii: [f32; 4],
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct CurvePayload {
-    pub rect: [f32; 4],
-    pub color: u32,
-    pub first_band: u32,
-    pub band_count: u32,
-    pub flags: u32,
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct BackdropPayload {
-    pub rect: [f32; 4],
-    pub color: u32,
-    pub radius: f32,
-    pub operation: u32,
-    pub flags: u32,
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct ProceduralPayload {
-    pub rect: [f32; 4],
-    pub procedure: u32,
-    pub parameters: u32,
-    pub _pad: [u32; 2],
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct ExtensionPayload {
-    pub rect: [f32; 4],
-    pub pipeline_id: u32,
-    pub flags: u32,
-    pub parameters_ptr: u64,
-}
-
-macro_rules! primitive_payloads {
-    ($($ty:ty),* $(,)?) => {$(
-        impl From<$ty> for PrimPayload {
-            fn from(payload: $ty) -> Self {
-                bytemuck::cast(payload)
-            }
-        }
-
-        impl From<PrimPayload> for $ty {
-            fn from(payload: PrimPayload) -> Self {
-                bytemuck::cast(payload)
-            }
-        }
-    )*};
-}
-
-primitive_payloads!(
-    SolidPayload,
-    QuadPayload,
-    ShadowPayload,
-    GlyphPayload,
-    CutoutPayload,
-    CurvePayload,
-    BackdropPayload,
-    ProceduralPayload,
-    ExtensionPayload,
-);
 
 include!(concat!(env!("OUT_DIR"), "/gpu_scene_abi_layout.rs"));
 

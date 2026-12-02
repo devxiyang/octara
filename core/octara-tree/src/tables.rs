@@ -7,7 +7,7 @@ use crate::{NodeId, RowKey};
 use octara_model::geometry::{Placed, Placement, Vec2};
 use octara_model::geometry::{SlotOrigin, VirtualExtent};
 use octara_model::identity::EntityMap;
-use octara_model::image::{ImageSource, ImageState, MediaAsset};
+use octara_model::image::{ExternalTextureHandle, ImageSource, ImageState, MediaAsset};
 use octara_model::input::{CursorStyle, DragPayload, DropAxis};
 use octara_model::motion::{Curve, TextReveal};
 use octara_model::native::{NativeSlot as NativeLayer, TypedNativeProps};
@@ -180,6 +180,7 @@ pub struct NativeSlot {
     pub props: Option<TypedNativeProps>,
     pub props_rev: u64,
     pub live: bool,
+    pub frame: Option<ExternalTextureHandle>,
 }
 
 #[derive(Debug)]

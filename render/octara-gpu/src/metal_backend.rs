@@ -20,7 +20,7 @@ use octara_render::{
     abi::{GpuFrameFeedback, WorldSpatial},
 };
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{
     Arc,
@@ -59,12 +59,19 @@ pub struct MetalSurfaceSession {
     layer: Retained<CAMetalLayer>,
     color_space: WindowColorSpace,
     window: Rc<RefCell<Option<device::Window>>>,
+    policy: Rc<Cell<(bool, bool)>>,
     awaiting_scanout: Arc<AtomicBool>,
 }
 
 impl MetalSurfaceSession {
     pub fn new(layer: Retained<CAMetalLayer>) -> Self {
-        Self { layer, color_space: WindowColorSpace::default(), window: Rc::default(), awaiting_scanout: Arc::default() }
+        Self {
+            layer,
+            color_space: WindowColorSpace::default(),
+            window: Rc::default(),
+            policy: Rc::new(Cell::new((true, false))),
+            awaiting_scanout: Arc::default(),
+        }
     }
 
     pub fn with_color_space(mut self, color_space: WindowColorSpace) -> Self {
@@ -97,6 +104,7 @@ impl MetalSurfaceSession {
             color,
             transactional,
             self.window.clone(),
+            self.policy.clone(),
             self.awaiting_scanout.clone(),
         ))
     }
@@ -145,6 +153,36 @@ impl SurfaceSession for MetalSurfaceSession {
         } else {
             OutputColor::SrgbOpaque
         }))
+    }
+
+    fn set_window_active(&self, active: bool) {
+        let (_, pressure) = self.policy.get();
+        self.policy.set((active, pressure));
+        if let Ok(mut window) = self.window.try_borrow_mut()
+            && let Some(window) = window.as_mut()
+        {
+            window.state.set_glyph_window_active(active);
+            window.state.set_effect_visible(active);
+        }
+    }
+
+    fn set_surface_memory_pressure(&self, pressure: octara_model::memory::MemoryPressure) {
+        let (active, _) = self.policy.get();
+        let pressure = pressure != octara_model::memory::MemoryPressure::Normal;
+        self.policy.set((active, pressure));
+        if let Ok(mut window) = self.window.try_borrow_mut()
+            && let Some(window) = window.as_mut()
+        {
+            window.state.set_effect_memory_pressure(pressure);
+        }
+    }
+
+    fn poll_completion(&self) {
+        if let Ok(mut window) = self.window.try_borrow_mut()
+            && let Some(window) = window.as_mut()
+        {
+            window.state.ready_for_frame();
+        }
     }
 
     fn spatial_reader(&self) -> crate::SpatialReader {

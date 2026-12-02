@@ -47,6 +47,7 @@ impl HostWindow {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             color_space: _color_space,
             draw: None,
+            outlines: Default::default(),
             pointer_px: [-1.0, -1.0],
             presented_gpu_frame: None,
             pacing: Default::default(),
@@ -55,6 +56,8 @@ impl HostWindow {
             cursor: CursorStyle::Arrow,
             redraw_at: None,
             suspended: false,
+            application_active: true,
+            native_visible: true,
         })
     }
 
@@ -64,6 +67,7 @@ impl HostWindow {
         let surface = surface.with_color_space(self.color_space);
         super::hit_routing::install(&mut *self.os, &surface, &self.publication);
         self.surface = surface;
+        self.update_surface_activity();
         self.presented_gpu_frame = None;
         Ok(())
     }

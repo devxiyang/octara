@@ -73,6 +73,8 @@ impl PartialEq for TypedNativeProps {
 pub enum NativeSlot {
     Overlay,
     Underlay,
+    /// A native producer drawn as a GPU image at the node’s paint position.
+    Media,
 }
 
 /// Where a native view goes in logical window coordinates.

@@ -227,6 +227,10 @@ Each phase is a **vertical, self-contained cut** that leaves the entire workspac
    - `imageblock<T>` Tile Shader for small-radius (`<= 12px`) backdrop blur; single `MTLHeap` (`makeAliasable()`) + half/quarter-res `half4` Dual Kawase for large-radius blur.
 6. **Public GPU Extension Contracts End-to-End**:
    - Wire `GPU_SCENE_ABI_VERSION` validation + `GpuComputeExtension`, `GpuMaterialExtension`, `GpuMeshExtension`, and `GpuProfilerHook` (`MTLCounterSampleBuffer` / `vkCmdWriteTimestamp` + `SlabStats`/`ResidencyStats`) cleanly in both Metal 3.2 and Vulkan 1.3.
+7. **Shared small-texture allocation and reclaimable caches**:
+   - Suballocate small icons and avatars up to `128×128` in a shared Metal heap or `2048×2048` texture array. Use shared Vulkan allocations to reduce pressure on `maxMemoryAllocationCount`.
+   - Allocate each window's Dual Kawase transient heap on its first large-radius blur.
+   - Transition rebuildable Metal glyph atlases, transient heaps, and thumbnail caches to `MTLPurgeableState::Volatile` when inactive or under memory pressure, after their GPU readers retire. Restore purged resources on the GPU in under `0.3 ms`.
 
 #### 3C. Phase 3 New Tests & Verification Gates
 - **Write new tests**:
@@ -259,15 +263,44 @@ Each phase is a **vertical, self-contained cut** that leaves the entire workspac
    - Dedicated E-core worker pool (`QOS_CLASS_UTILITY` on Apple, low-priority worker pool on Linux) owns font outline extraction, offscreen initial Parley shaping, image container decoding, and AccessKit tree projection.
 4. **End-to-End Frame Arena Zero-Alloc**:
    - Persistent resettable arenas across `octara-runtime` (`TxBuilder`, `TreeDelta`) and `octara-pipeline` so steady-state scroll, hover, typing, and streaming token updates perform **0 `malloc` / 0 `free`** from OS event ingress through GPU command submission.
+5. **GPU VRAM & Cache-Line Footprint Polish (P0/P1)**:
+   - Switch `GpuScene` page segments to exact **`1:2` hardware-page-aligned tiered sizing** (single combined buffer sub-sliced at 16 KB boundaries: **Segment 0 = `48 KB` (`16 KB` headers + `32 KB` payloads, 1,024 prims)**, Segment 1 = `192 KB`, Segment 2 = `768 KB`, Segments 3..15 = `3 MB` each — eliminating 50% dead header space) and write directly into UMA `StorageModeShared` buffers on Apple Silicon (deleting duplicate CPU `PageSegment` shadow copies).
+   - Enforce power-of-two hot ABI strides (`16B` / `32B` / `64B` — zero 48B cache-line straddling), split `SpatialNode` into 64B hot + sparse `SpatialExtra` cold tables, and pack visual parameters (`radius`, `border`, `sigma`, `spread`, `opacity`) as `f16` inside the 32B `PrimPayload` while keeping all positions/dimensions `f32`.
 
 #### 4C. Phase 4 New Tests & Verification Gates
 - **Write new tests**:
   - `core/octara-tree/tests/hot_cold_soa.rs`: Dense topology traversal, spatial containment queries, generation reuse, and zero hot-path allocations.
   - `render/octara-pipeline/tests/containment_and_zero_alloc.rs`: Streaming Markdown token append dirties only the active block (never ancestor list); live resize & warm scroll achieve CPU P99 `< 1 ms` and `0` heap allocations end-to-end.
+  - `render/octara-render/tests/vram_budget.rs`: Static assertions verifying power-of-two hot ABI strides (`16B`/`32B`/`64B`), zero internal padding holes, `< 1.5 MB` resident memory for an idle/small window, small-texture `MTLHeap` suballocation, and `MTLPurgeableState::Volatile` recovery.
 - **Mandatory Zero-Legacy `git grep` Audit Gate**:
   ```sh
   ! git grep -nE '\bFlatTree\b' -- core render hosts tooling examples apps
   ```
+
+---
+
+### Phase 5 — Metal 4 Primary Submission Shell (with Metal 3.2 Baseline Compatibility)
+
+**Goal**: Unlock Metal 4 (`MTL4CommandQueue`, `MTL4CommandAllocator`, `MTL4ArgumentTable`, unified `MTL4ComputeCommandEncoder`, `MTL4RenderCommandEncoder`) automatically on macOS 26+ / iOS 26+ while keeping macOS 15.4+ / iOS 18.4+ working via the Metal 3.2 baseline shell — sharing **100% of `octara-render` ABI, `.metallib` shaders, `MTLResidencySet`, Bindless tables, and GPU-encoded ICBs** with zero engine fork.
+
+#### 5A. Scope Boundary (No Fork, Thin Shell Only)
+- Confined strictly to `render/octara-render-metal/src/submit/` (each file `<= 600` lines; ~250 LOC per shell).
+- Zero changes to `octara-render` ABI, `.metal` shaders, `octara-pipeline`, `octara-render-vulkan`, or `octara-host-web`.
+
+#### 5B. Implement Clean Submission Shells
+1. **`SubmitBackend` selection once at `GpuContext::new`**:
+   - Detect Metal 4 queue creation once at startup (`SubmitBackend::Metal4` on macOS 26+ / iOS 26+, `SubmitBackend::Metal3` on macOS 15.4–25 / iOS 18.4–25), plus an explicit test constructor to exercise both shells on macOS 26+ hosts.
+2. **`render/octara-render-metal/src/submit/metal4.rs`**:
+   - `MTL4CommandQueue` + per-window double-buffered `MTL4CommandAllocator` (`reset()` once epoch fence completes — zero driver allocs, zero `retainedReferences` overhead, zero manual `pin_scene`).
+   - `MTL4ArgumentTable` binding `SceneRootPush` and global resource tables once per encoder.
+   - Unified `MTL4ComputeCommandEncoder` executing Stage 1, Stage 1.5, Stage 2, feedback clears, texture copies, and mipmaps in one encoder with explicit `barrier`s.
+   - `MTL4RenderCommandEncoder` executing the identical Stage 2 GPU-encoded ICB with `MTLSharedEvent` synchronization.
+3. **`render/octara-render-metal/src/submit/metal3.rs`**:
+   - Clean Metal 3.2 baseline shell executing the exact same `.metallib`, `MTLResidencySet`, and ICB.
+
+#### 5C. Phase 5 New Tests & Verification Gates
+- **Write new tests**:
+  - `render/octara-render-metal/tests/metal4_parity.rs`: Runs the full GPU-driven offscreen scene suite (Bindless 100-texture single draw, `Memoryless Depth16` Early-Z, Compute Stage 1/1.5/2 + ICB, GPU self-rasterized glyphs, Slug curves, Tile Shaders, `NativeCutout`) on **both** `SubmitBackend::Metal4` and `SubmitBackend::Metal3` on macOS 26+ hosts and asserts **bit-identical** RGBA readback (`max_channel_diff == 0`), plus zero allocator growth across 256 warm frames on `MTL4CommandAllocator`.
 
 ---
 

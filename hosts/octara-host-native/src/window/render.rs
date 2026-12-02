@@ -50,6 +50,26 @@ impl HostWindow {
             return Ok(None);
         };
         let moving = self.gpu_tracks_active();
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let eligible = !moving && runtime.window_geometry().fullscreen && self.presentation.presented_revision(frame.number);
+            let promoted = if eligible {
+                self.surface
+                    .with_completed_spatial(|index, world, _| {
+                        if self.presented_gpu_frame != Some(index) {
+                            return None;
+                        }
+                        self.publication.with_gpu_scene(|projection, _| super::media_overlay::candidate(projection, world)).flatten()
+                    })
+                    .flatten()
+            } else {
+                None
+            };
+            self.native_mounts.set_display_overlay(promoted);
+        }
+        if display_target.is_some() || !externally_paced {
+            self.native_mounts.display_tick();
+        }
         let scale = runtime.options().viewport.scale;
         let pointer_px = self.pointer.map_or([-1.0; 2], |point| [point.x * scale, point.y * scale]);
         let retry_scanout = display_target.is_some() && self.presented.as_ref().is_some_and(FrameProgress::scanout_cancelled);
@@ -61,8 +81,27 @@ impl HostWindow {
         {
             return Ok(None);
         }
+        let outlines = &mut self.outlines;
+        let assets_ready = self
+            .publication
+            .with_gpu_scene(|projection, _| outlines.prepare(device, &self.surface, &projection.scene))
+            .transpose()
+            .map_err(|error| error.to_string())?
+            .unwrap_or(false);
+        if !assets_ready {
+            if externally_paced {
+                self.os.request_redraw();
+            } else {
+                self.redraw_at = Some(now + interval);
+            }
+            return Ok(None);
+        }
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
         self.publication.with_gpu_scene(|projection, _| {
+            #[cfg(target_os = "linux")]
+            if let Some(presentation) = self.os.presentation() {
+                self.surface.with_completed_spatial(|_, world, _| presentation.update_native_input(projection, world));
+            }
             if projection.scene.flags & octara_render::abi::SCENE_HAS_NATIVE_CUTOUT == 0 {
                 return;
             }

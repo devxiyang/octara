@@ -3,6 +3,8 @@
 use crate::{
     GpuContext, MetalError,
     context::PassPipelines,
+    effects::{CheckpointConfig, Effects},
+    extensions::{ProfileStage, WindowExtensions},
     residency::Residency,
     target::{self, Buffer, Command, Device, Library},
 };
@@ -45,6 +47,7 @@ pub(crate) struct CullState {
     dispatch: Buffer,
     pages: usize,
     prim_capacity: usize,
+    material_generation: u64,
 }
 
 impl CullCompute {
@@ -76,6 +79,7 @@ impl CullCompute {
         state: &CullState,
         format: MTLPixelFormat,
         pages: u32,
+        (effects, extensions): (&Effects, &WindowExtensions),
     ) -> Result<(), MetalError> {
         let args = state
             .arguments
@@ -83,9 +87,12 @@ impl CullCompute {
             .find(|(key, _)| *key == format)
             .map(|(_, buffer)| buffer)
             .ok_or_else(|| format!("Unsupported Metal display pixel format {format:?}"))?;
-        let encoder = command.computeCommandEncoder().ok_or("Could not begin Metal page culling")?;
+        let encoder = extensions.compute_encoder(command, ProfileStage::Cull).ok_or("Could not begin Metal page culling")?;
         encoder.waitForFence(&state.read_spatial);
         let push = SceneRootPush { scene_root_ptr: root.gpuAddress() };
+        let config = effects.configuration();
+        let checkpoints = effects.checkpoint_buffer().unwrap_or(&state.counters);
+        let config_data = NonNull::from_ref(&config).cast();
         // Each argument index matches the fixed signature of its kernel.
         unsafe {
             encoder.setBytes_length_atIndex(NonNull::from_ref(&push).cast(), size_of::<SceneRootPush>(), 0);
@@ -95,6 +102,9 @@ impl CullCompute {
             encoder.setComputePipelineState(&self.classify);
             unsafe {
                 encoder.setBuffer_offset_atIndex(Some(&state.ranks), 0, 2);
+                encoder.setBuffer_offset_atIndex(Some(checkpoints), 0, 3);
+                encoder.setBytes_length_atIndex(config_data, size_of::<CheckpointConfig>(), 4);
+                encoder.setBuffer_offset_atIndex(Some(args), 0, 5);
             }
             encoder.dispatchThreadgroups_threadsPerThreadgroup(size(pages as usize), size(PRIMS_PER_PAGE));
             encoder.memoryBarrierWithScope(MTLBarrierScope::Buffers);
@@ -105,6 +115,7 @@ impl CullCompute {
             encoder.setBuffer_offset_atIndex(Some(&state.ranges), 0, 3);
             encoder.setBuffer_offset_atIndex(Some(&state.counters), 0, 4);
             encoder.setBuffer_offset_atIndex(Some(&state.dispatch), 0, 5);
+            encoder.setBytes_length_atIndex(config_data, size_of::<CheckpointConfig>(), 6);
         }
         encoder.dispatchThreadgroups_threadsPerThreadgroup(size(1), size(SCAN_THREADS));
         if pages != 0 {
@@ -115,6 +126,8 @@ impl CullCompute {
                 encoder.setBuffer_offset_atIndex(Some(&state.counters), 0, 3);
                 encoder.setBuffer_offset_atIndex(Some(&state.counters), size_of::<u32>(), 4);
                 encoder.setBuffer_offset_atIndex(Some(&state.runs), 0, 5);
+                encoder.setBuffer_offset_atIndex(Some(checkpoints), 0, 6);
+                encoder.setBytes_length_atIndex(config_data, size_of::<CheckpointConfig>(), 7);
             }
             encoder.dispatchThreadgroups_threadsPerThreadgroup(size(pages as usize), size(PRIMS_PER_PAGE));
         }
@@ -125,6 +138,7 @@ impl CullCompute {
             encoder.setBuffer_offset_atIndex(Some(args), 0, 2);
             encoder.setBuffer_offset_atIndex(Some(&state.ranges), 0, 3);
             encoder.setBuffer_offset_atIndex(Some(&state.runs), 0, 4);
+            encoder.setBytes_length_atIndex(config_data, size_of::<CheckpointConfig>(), 5);
             encoder.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                 &state.dispatch,
                 0,
@@ -136,10 +150,16 @@ impl CullCompute {
         Ok(())
     }
 
-    fn arguments(&self, device: &Device, commands: &Icb, pipelines: &PassPipelines) -> Result<Buffer, MetalError> {
+    fn arguments(
+        &self,
+        context: &GpuContext,
+        format: MTLPixelFormat,
+        commands: &Icb,
+        pipelines: &PassPipelines,
+    ) -> Result<Buffer, MetalError> {
         // The scan shader's indirect command/pipeline argument buffer is at binding 2.
         let encoder = unsafe { self.arguments.newArgumentEncoderWithBufferIndex(2) };
-        let buffer = target::shared_buffer(device, encoder.encodedLength())?;
+        let buffer = target::shared_buffer(context.device(), encoder.encodedLength())?;
         unsafe {
             encoder.setArgumentBuffer_offset(Some(&buffer), 0);
             encoder.setIndirectCommandBuffer_atIndex(Some(commands), 0);
@@ -149,6 +169,14 @@ impl CullCompute {
             encoder.setRenderPipelineState_atIndex(Some(&pipelines.shadow), 4);
             encoder.setRenderPipelineState_atIndex(Some(&pipelines.glyph), 5);
             encoder.setRenderPipelineState_atIndex(Some(&pipelines.curve), 6);
+            encoder.setRenderPipelineState_atIndex(Some(&pipelines.effects.backdrop), 7);
+            encoder.setRenderPipelineState_atIndex(Some(&pipelines.effects.ordered_cutout), 72);
+            let mut mask = 0u64;
+            for (slot, material) in context.extensions.material_slots(format) {
+                encoder.setRenderPipelineState_atIndex(Some(&material), 8 + slot);
+                mask |= 1u64 << slot;
+            }
+            encoder.constantDataAtIndex(73).cast::<u64>().as_ptr().write(mask);
         }
         Ok(buffer)
     }
@@ -187,6 +215,7 @@ impl CullState {
             dispatch,
             pages: 1,
             prim_capacity: 1,
+            material_generation: context.extensions.material_generation(),
         })
     }
 
@@ -196,8 +225,10 @@ impl CullState {
         residency: &mut Residency,
         pages: usize,
         primitives: usize,
+        checkpoints: usize,
     ) -> Result<(), MetalError> {
         let device = context.device();
+        let material_generation = context.extensions.material_generation();
         let page_growth = if pages > self.pages {
             let pages = pages.next_power_of_two();
             let page_counts = target::gpu_buffer(device, pages * PAGE_COUNTS_BYTES)?;
@@ -214,7 +245,18 @@ impl CullState {
         } else {
             None
         };
-        let changed = page_growth.is_some() || commands_growth.is_some();
+        let required_ranges = if checkpoints == 0 { 2 } else { checkpoints + 3 };
+        let range_growth = if self.ranges.length() < required_ranges * RANGE_BYTES {
+            Some(target::gpu_buffer(device, required_ranges.next_power_of_two() * RANGE_BYTES)?)
+        } else {
+            None
+        };
+        let material_arguments = if commands_growth.is_none() && material_generation != self.material_generation {
+            Some(command_arguments(context, &self.commands)?)
+        } else {
+            None
+        };
+        let changed = page_growth.is_some() || commands_growth.is_some() || range_growth.is_some() || material_arguments.is_some();
         if let Some((pages, page_counts, ranks)) = page_growth {
             for (old, new) in [(&self.page_counts, &page_counts), (&self.ranks, &ranks)] {
                 residency.remove(ProtocolObject::from_ref(&**old));
@@ -238,19 +280,43 @@ impl CullState {
             self.runs = runs;
             self.prim_capacity = capacity;
         }
+        if let Some(ranges) = range_growth {
+            residency.remove(ProtocolObject::from_ref(&*self.ranges));
+            residency.add(ProtocolObject::from_ref(&*ranges));
+            self.ranges = ranges;
+        }
+        if let Some(arguments) = material_arguments {
+            for ((_, old), (_, new)) in self.arguments.iter().zip(&arguments) {
+                residency.remove(ProtocolObject::from_ref(&**old));
+                residency.add(ProtocolObject::from_ref(&**new));
+            }
+            self.arguments = arguments;
+        }
+        self.material_generation = material_generation;
         if changed {
             residency.commit();
         }
         Ok(())
     }
 
-    pub(crate) fn execute(&self, pass: &ProtocolObject<dyn MTLRenderCommandEncoder>, context: &GpuContext) {
-        pass.waitForFence_beforeStages(&self.read_commands, MTLRenderStages::Vertex | MTLRenderStages::Fragment);
+    pub(crate) fn wait_for_commands(&self, pass: &ProtocolObject<dyn MTLRenderCommandEncoder>, tile: bool) {
+        let mut stages = MTLRenderStages::Vertex | MTLRenderStages::Fragment;
+        if tile {
+            stages |= MTLRenderStages::Tile;
+        }
+        pass.waitForFence_beforeStages(&self.read_commands, stages);
+    }
+
+    pub(crate) fn execute_opaque(&self, pass: &ProtocolObject<dyn MTLRenderCommandEncoder>, context: &GpuContext) {
         pass.setDepthStencilState(Some(&context.opaque_depth));
         // Each range is a GPU-produced pair (first command, command count).
         unsafe { pass.executeCommandsInBuffer_indirectBuffer_indirectBufferOffset(&self.commands, &self.ranges, 0) };
+    }
+
+    pub(crate) fn execute_alpha(&self, pass: &ProtocolObject<dyn MTLRenderCommandEncoder>, context: &GpuContext, slice: Option<usize>) {
         pass.setDepthStencilState(Some(&context.alpha_depth));
-        unsafe { pass.executeCommandsInBuffer_indirectBuffer_indirectBufferOffset(&self.commands, &self.ranges, RANGE_BYTES) };
+        let offset = slice.map_or(1, |index| index + 2) * RANGE_BYTES;
+        unsafe { pass.executeCommandsInBuffer_indirectBuffer_indirectBufferOffset(&self.commands, &self.ranges, offset) };
     }
 }
 
@@ -271,12 +337,16 @@ fn command_storage(context: &GpuContext, prim_capacity: usize) -> Result<(Icb, B
         )
     }
     .ok_or("Could not allocate Metal indirect commands")?;
-    let arguments = context
+    let arguments = command_arguments(context, &commands)?;
+    Ok((commands, arguments))
+}
+
+fn command_arguments(context: &GpuContext, commands: &Icb) -> Result<BoundArguments, MetalError> {
+    context
         .pipelines
         .iter()
-        .map(|(format, pipelines)| Ok((*format, context.cull_compute.arguments(device, &commands, pipelines)?)))
-        .collect::<Result<_, MetalError>>()?;
-    Ok((commands, arguments))
+        .map(|(format, pipelines)| Ok((*format, context.cull_compute.arguments(context, *format, commands, pipelines)?)))
+        .collect()
 }
 
 fn size(width: usize) -> MTLSize {

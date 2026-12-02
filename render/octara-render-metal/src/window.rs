@@ -3,14 +3,21 @@
 use crate::{
     GpuContext, MetalError,
     cull::CullState,
+    effects::{EffectFrame, Effects},
+    extensions::{ProfileStage, WindowExtensions},
     external,
+    glyphs::{GlyphRead, GlyphWindow, GlyphWork},
     residency::Residency,
     scene::{PrefixLists, SceneBuffers, SceneUpload, TextureLeases, write},
     target::{self, Buffer, Command, Texture},
 };
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::*;
-use octara_render::{abi::*, pages::GpuScene};
+use octara_render::{
+    abi::*,
+    extensions::{ComputePhase, GpuBufferHandle, GpuComputeExtension, GpuProfilerHook},
+    pages::GpuScene,
+};
 use std::{
     ptr::{self, NonNull},
     sync::{Arc, Mutex},
@@ -58,7 +65,10 @@ pub struct WindowGpuState {
     pending_expansion: Option<ExpansionKey>,
     pending: Option<Retained<Command>>,
     depth: Option<Texture>,
-    _heap: Retained<ProtocolObject<dyn MTLHeap>>,
+    glyph_window: GlyphWindow,
+    glyph_work: Option<GlyphWork>,
+    effects: Effects,
+    extensions: WindowExtensions,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,12 +100,8 @@ impl WindowGpuState {
             Ok(SpatialSlot { world, feedback, spatial_count: 0 })
         };
         let readback = [spatial_slot()?, spatial_slot()?];
-        let heap_desc = MTLHeapDescriptor::new();
-        heap_desc.setStorageMode(MTLStorageMode::Private);
-        heap_desc.setSize(SEGMENT_BYTES);
-        let heap = device.newHeapWithDescriptor(&heap_desc).ok_or("Could not create the window's Metal transient heap")?;
-        residency.add(ProtocolObject::from_ref(&*heap));
         residency.commit();
+        let glyph_window = context.glyphs.window();
         Ok(Self {
             context,
             residency,
@@ -112,7 +118,10 @@ impl WindowGpuState {
             pending_expansion: None,
             pending: None,
             depth: None,
-            _heap: heap,
+            glyph_window,
+            glyph_work: None,
+            effects: Effects::default(),
+            extensions: WindowExtensions::default(),
         })
     }
 
@@ -124,14 +133,92 @@ impl WindowGpuState {
         self.scene.revision
     }
 
+    /// Resolves a scene texture for use by an extension while the scene owns its residency.
+    pub fn bindless_texture(&self, index: usize) -> Option<octara_render::extensions::BindlessTextureHandle> {
+        self.scene.leases.bindless_texture(index)
+    }
+
+    /// Runs an extension at its selected phase on this window's command stream.
+    pub fn add_compute_extension(&mut self, extension: Box<dyn GpuComputeExtension>) {
+        self.extensions.add_compute(extension);
+    }
+
+    /// Attaches a profiler that receives completed hardware counter samples.
+    pub fn set_gpu_profiler(&mut self, hook: Option<Box<dyn GpuProfilerHook>>) -> Result<(), MetalError> {
+        if !self.ready_for_frame() {
+            return Err("The Metal window has a pending frame".into());
+        }
+        self.extensions.set_profiler(&self.context, hook)
+    }
+
+    /// Allocates a shared, resident argument buffer for extension dispatches.
+    pub fn create_gpu_buffer(&mut self, bytes: &[u8]) -> Result<GpuBufferHandle, MetalError> {
+        if !self.ready_for_frame() {
+            return Err("The Metal window has a pending frame".into());
+        }
+        self.extensions.create_buffer(&self.context, &mut self.residency, bytes)
+    }
+
+    /// Borrows the extension buffer after the last GPU command has retired.
+    pub fn completed_gpu_buffer(&mut self, handle: GpuBufferHandle) -> Option<&[u8]> {
+        if !self.ready_for_frame() {
+            return None;
+        }
+        self.extensions.buffer_bytes(handle).ok()
+    }
+
+    /// Releases a buffer after the last GPU command has retired.
+    pub fn release_gpu_buffer(&mut self, handle: GpuBufferHandle) -> Result<(), MetalError> {
+        if !self.ready_for_frame() {
+            return Err("The Metal window has a pending frame".into());
+        }
+        self.extensions.remove_buffer(&mut self.residency, handle)
+    }
+
     /// Updates scene pages while preserving GPU allocations with sufficient capacity.
     pub fn update_scene(&mut self, scene: &GpuScene) -> Result<(), MetalError> {
         if !self.ready_for_frame() {
             return Err("The Metal window has a pending frame".into());
         }
         let prim_count = scene.page_order().iter().map(|id| scene.page_descs()[id.index() as usize].primitive_count()).sum();
-        self.cull.reserve(&self.context, &mut self.residency, scene.page_order().len(), prim_count)?;
-        self.scene.update(&self.context, &mut self.residency, scene)
+        self.effects.update(&self.context, &mut self.residency, scene)?;
+        self.extensions.update_scene(&self.context, &mut self.residency, scene)?;
+        self.cull.reserve(&self.context, &mut self.residency, scene.page_order().len(), prim_count, self.effects.checkpoint_count())?;
+        self.scene.update(&self.context, &mut self.residency, scene)?;
+        if let Some(glyphs) = &self.scene.glyphs {
+            if self.glyph_work.is_none() {
+                self.glyph_work = Some(GlyphWork::new(self.context.device(), &mut self.residency)?);
+            }
+            self.glyph_work.as_mut().expect("Metal glyph work").outlines = glyphs.count();
+        }
+        Ok(())
+    }
+
+    /// Updates the shared glyph atlas lifetime for this window's visibility.
+    pub fn set_glyph_window_active(&mut self, active: bool) {
+        self.glyph_window.set_active(active);
+    }
+
+    /// Make unused transient effect allocations purgeable while the window is hidden.
+    pub fn set_effect_visible(&mut self, visible: bool) {
+        self.effects.set_visible(visible);
+        self.ready_for_frame();
+    }
+
+    /// Make completed transient effect allocations purgeable under memory pressure.
+    pub fn set_effect_memory_pressure(&mut self, pressure: bool) {
+        self.effects.set_pressure(pressure);
+        self.ready_for_frame();
+    }
+
+    /// Bytes reserved for the window's optional large-backdrop heap.
+    pub fn effect_heap_bytes(&self) -> usize {
+        self.effects.heap_bytes()
+    }
+
+    /// The current Metal purge state of the large-backdrop heap, if allocated.
+    pub fn effect_heap_state(&self) -> Option<MTLPurgeableState> {
+        self.effects.heap_state()
     }
 
     /// Returns immediately, even when the previous command is still executing.
@@ -142,6 +229,7 @@ impl WindowGpuState {
                     self.completed = Some(self.frame_index);
                     self.completed_expansion = self.pending_expansion.take();
                     self.completed_prefix = self.pending_prefix.take();
+                    self.extensions.complete_profile(self.frame_index, &self.residency, &self.context);
                 }
                 MTLCommandBufferStatus::Error => {
                     self.pending_expansion = None;
@@ -151,6 +239,7 @@ impl WindowGpuState {
             }
             self.pending = None;
         }
+        self.effects.trim_retired(&mut self.residency);
         true
     }
 
@@ -225,26 +314,62 @@ impl WindowGpuState {
             work.prefix_lists = 0;
         }
         self.prepare_root(frame_index, [width as f32, height as f32], parameters, work)?;
+        self.effects.prepare(self.context.device(), &mut self.residency, target, parameters.scale_factor)?;
         self.residency.attach(command);
         let external = external::Frame::begin(command, &self.scene.external)?;
-        self.context.spatial_compute.encode(command, &self.root, &self.cull.read_spatial, work)?;
-        self.context.cull_compute.encode(command, &self.root, &self.cull, target.pixelFormat(), self.scene.page_count)?;
-        let pass = target::begin_pass(command, target, self.depth.as_deref().expect("depth attachment"), parameters.clear_color)?;
-        let push = SceneRootPush { scene_root_ptr: self.root.gpuAddress() };
-        unsafe {
-            pass.setVertexBytes_length_atIndex(NonNull::from_ref(&push).cast(), size_of::<SceneRootPush>(), 0);
+        if let Some(profiler) = &mut self.extensions.profiler {
+            profiler.start(self.context.device());
         }
-        unsafe { pass.setFragmentBuffer_offset_atIndex(Some(&self.scene.texture_table), 0, 1) };
-        self.cull.execute(&pass, &self.context);
-        pass.endEncoding();
+        self.context.spatial_compute.encode(command, &self.root, &self.cull.read_spatial, work, Some((&self.context, &self.extensions)))?;
+        self.context.cull_compute.encode(
+            command,
+            &self.root,
+            &self.cull,
+            target.pixelFormat(),
+            self.scene.page_count,
+            (&self.effects, &self.extensions),
+        )?;
+        let glyphs = self
+            .glyph_work
+            .as_ref()
+            .zip(self.scene.glyphs.as_ref())
+            .map(|(work, outlines)| {
+                self.context.glyphs.encode(command, &self.root, work, &self.cull.read_commands, self.extensions.profiler.as_ref(), outlines)
+            })
+            .transpose()?;
+        self.pre_render_extensions(command)?;
+        let render_executions = self.effects.render(EffectFrame {
+            command,
+            target,
+            depth: self.depth.as_deref().expect("depth attachment"),
+            context: &self.context,
+            root: &self.root,
+            texture_table: &self.scene.texture_table,
+            glyphs: glyphs.as_ref(),
+            cull: &self.cull,
+            extensions: &self.extensions,
+            parameters,
+        })?;
         external.finish(command);
 
-        self.pins.keep(command, &self.context, &self.scene, &self.root, &self.readback[(frame_index & 1) as usize]);
+        self.pins.keep(command, &self.context, &self.scene, &self.root, &self.readback[(frame_index & 1) as usize], glyphs);
         self.pending = Some(unsafe { Retained::retain(ptr::from_ref(command).cast_mut()) }.expect("live Metal command buffer"));
         self.frame_index = frame_index;
         self.pending_expansion = Some(expansion);
         self.pending_prefix = self.scene.prefix_lists.clone();
-        Ok(FrameStats { frame_index, render_executions: 2, encode: start.elapsed() })
+        Ok(FrameStats { frame_index, render_executions, encode: start.elapsed() })
+    }
+
+    fn pre_render_extensions(&self, command: &Command) -> Result<(), MetalError> {
+        if !self.extensions.has_compute(ComputePhase::PreRender) {
+            return Ok(());
+        }
+        let encoder = self.extensions.compute_encoder(command, ProfileStage::Prepare).ok_or("Could not begin Metal PreRender")?;
+        encoder.waitForFence(&self.cull.read_commands);
+        let result = self.extensions.run_compute(&self.context, &encoder, &self.root, ComputePhase::PreRender);
+        encoder.updateFence(&self.cull.read_commands);
+        encoder.endEncoding();
+        result
     }
 
     fn prepare_root(
@@ -287,6 +412,8 @@ impl WindowGpuState {
             visible_alpha_ptr: buffers.visible_alpha.gpuAddress(),
             bindless_textures_ptr: self.scene.texture_table.gpuAddress(),
             curve_bands_ptr: buffers.curve_table.gpuAddress(),
+            glyph_table_ptr: self.scene.glyphs.as_ref().map_or(0, |glyphs| glyphs.table.gpuAddress()),
+            backdrop_parameters_ptr: self.effects.parameters_address(),
             frame_time_s: parameters.frame_time_s,
             frame_index: index,
             viewport_px: viewport,
@@ -295,7 +422,8 @@ impl WindowGpuState {
             scale_factor: parameters.scale_factor,
             spatial_node_count: slot.spatial_count as u32,
             page_order_count: self.scene.page_count,
-            flags: self.scene.flags,
+            flags: self.scene.flags | if self.extensions.profiler.is_some() { SCENE_PROFILER_ACTIVE } else { 0 },
+            extension_parameters_ptr: self.extensions.parameters_address(),
             active_track_count: self.scene.compute_counts.tracks,
             anchor_count: self.scene.compute_counts.anchors,
             scrollbar_count: self.scene.compute_counts.scrollbars,
@@ -339,6 +467,7 @@ struct FrameOwners {
     _context: Arc<GpuContext>,
     _scene: SceneBuffers,
     _textures: Arc<TextureLeases>,
+    _glyph_read: Option<GlyphRead>,
     _prefix: Option<Arc<PrefixLists>>,
     _root: Buffer,
     _world: Buffer,
@@ -369,12 +498,21 @@ impl FramePins {
         }
     }
 
-    fn keep(&self, command: &Command, context: &Arc<GpuContext>, scene: &SceneUpload, root: &Buffer, slot: &SpatialSlot) {
+    fn keep(
+        &self,
+        command: &Command,
+        context: &Arc<GpuContext>,
+        scene: &SceneUpload,
+        root: &Buffer,
+        slot: &SpatialSlot,
+        glyph_read: Option<GlyphRead>,
+    ) {
         *self.pending.lock().expect("Metal frame pins") = Some(FrameOwners {
             command: ptr::from_ref(command).addr(),
             _context: context.clone(),
             _scene: scene.buffers.clone(),
             _textures: scene.leases.clone(),
+            _glyph_read: glyph_read,
             _prefix: scene.prefix_lists.clone(),
             _root: root.clone(),
             _world: slot.world.clone(),

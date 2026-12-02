@@ -11,13 +11,14 @@ use objc2_av_foundation::{
     AVAuthorizationStatus, AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureOutput, AVCaptureSession,
     AVCaptureSessionPreset640x480, AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate, AVMediaTypeVideo,
 };
+use objc2_core_foundation::CFRetained;
 use objc2_core_media::CMSampleBuffer;
 use objc2_core_video::{
-    CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetDataSize, CVPixelBufferGetHeight,
-    CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
-    CVPixelBufferUnlockBaseAddress, kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA,
+    CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetWidth, kCVPixelBufferIOSurfacePropertiesKey,
+    kCVPixelBufferMetalCompatibilityKey, kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
+use std::ptr::NonNull;
 
 use super::*;
 
@@ -128,8 +129,15 @@ fn capture(request: StartPreview, feed: &Feed, id: PreviewId, stopped: mpsc::Rec
         }
         // Core Video's documented CFString key is toll-free bridged to NSString.
         let format_key: &NSString = &*(std::ptr::from_ref(kCVPixelBufferPixelFormatTypeKey).cast());
-        let format = NSNumber::numberWithUnsignedInt(kCVPixelFormatType_32BGRA);
-        let settings = NSDictionary::<NSString, AnyObject>::from_slices(&[format_key], &[&format]);
+        let surface_key: &NSString = &*(std::ptr::from_ref(kCVPixelBufferIOSurfacePropertiesKey).cast());
+        let metal_key: &NSString = &*(std::ptr::from_ref(kCVPixelBufferMetalCompatibilityKey).cast());
+        let format = NSNumber::numberWithUnsignedInt(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+        let metal = NSNumber::numberWithBool(true);
+        let surface = NSDictionary::<NSString, AnyObject>::new();
+        let settings = NSDictionary::<NSString, AnyObject>::from_slices(
+            &[format_key, surface_key, metal_key],
+            &[format.as_ref(), surface.as_ref(), metal.as_ref()],
+        );
         output.setVideoSettings(Some(&settings));
         output.setAlwaysDiscardsLateVideoFrames(true);
         output.setSampleBufferDelegate_queue(Some(ProtocolObject::from_ref(&*delegate)), Some(&queue));
@@ -175,10 +183,8 @@ define_class!(
                 return;
             }
             // SAFETY: The capture callback owns a live sample with a video image buffer.
-            if let Some(buffer) = unsafe { sample.image_buffer() }
-                && let Some((width, height, pixels)) = rgba_frame(&buffer)
-            {
-                let _ = feed.rgba(*id, width, height, pixels);
+            if let Some(buffer) = unsafe { sample.image_buffer() } {
+                let _ = feed.frame(*id, ImageSource::External(native_frame(buffer)));
             }
         }
     }
@@ -192,39 +198,14 @@ impl Delegate {
     }
 }
 
-fn rgba_frame(buffer: &CVPixelBuffer) -> Option<(u32, u32, Vec<u8>)> {
-    if CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA {
-        return None;
+fn native_frame(buffer: CFRetained<CVPixelBuffer>) -> octara::ExternalTextureHandle {
+    let dimensions = (CVPixelBufferGetWidth(&buffer) as u32, CVPixelBufferGetHeight(&buffer) as u32);
+    let raw = CFRetained::into_raw(buffer);
+    unsafe fn release(raw: NonNull<std::ffi::c_void>) {
+        // SAFETY: This callback owns exactly the reference transferred by native_frame.
+        drop(unsafe { CFRetained::<CVPixelBuffer>::from_raw(raw.cast()) });
     }
-    let (width, height) = (CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer));
-    let stride = CVPixelBufferGetBytesPerRow(buffer);
-    let row_bytes = width.checked_mul(4)?;
-    let byte_count = stride.checked_mul(height)?;
-    if width == 0 || height == 0 || row_bytes > stride || byte_count > CVPixelBufferGetDataSize(buffer) || byte_count > isize::MAX as usize
-    {
-        return None;
-    }
-    let flags = CVPixelBufferLockFlags::ReadOnly;
-    // SAFETY: The live packed pixel buffer is read only and the successful lock
-    // covers the full copy. It is unlocked with the same flags below.
-    if unsafe { CVPixelBufferLockBaseAddress(buffer, flags) } != 0 {
-        return None;
-    }
-    let base = CVPixelBufferGetBaseAddress(buffer).cast::<u8>();
-    let rgba = if base.is_null() {
-        None
-    } else {
-        // SAFETY: Core Video owns byte_count readable bytes until the paired unlock.
-        let bytes = unsafe { std::slice::from_raw_parts(base, byte_count) };
-        let mut rgba = Vec::with_capacity(row_bytes * height);
-        for row in bytes.chunks_exact(stride) {
-            for pixel in row[..row_bytes].as_chunks::<4>().0 {
-                rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
-            }
-        }
-        Some(rgba)
-    };
-    // SAFETY: This call balances the successful read-only lock above.
-    unsafe { CVPixelBufferUnlockBaseAddress(buffer, flags) };
-    Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?, rgba?))
+    // SAFETY: The AVFoundation callback transfers the retained immutable capture frame.
+    let owner = unsafe { octara::CoreVideoFrame::from_retained(raw.cast(), release) };
+    octara::ExternalTextureHandle::new(octara::ExternalTextureKind::CoreVideo, dimensions, owner)
 }

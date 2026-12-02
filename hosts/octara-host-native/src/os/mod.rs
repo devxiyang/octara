@@ -328,6 +328,8 @@ pub trait WindowPresentation {
         viewport
     }
     fn set_transactional_presentation(&mut self, _native_rev: u64, _transactional: bool, _resizing: bool) {}
+    #[cfg(target_os = "linux")]
+    fn update_native_input(&mut self, _projection: &octara_pipeline::GpuProjection, _world: &[octara_render::abi::WorldSpatial]) {}
     fn abandon_native_view_frame(&mut self) {}
     fn end_frame_tick(&mut self) {}
     fn try_acquire_drawable(

@@ -2319,9 +2319,11 @@ dependencies = [
  "block2 0.6.2",
  "dispatch2",
  "objc2 0.6.5",
+ "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
 ]
 
 [[package]]
@@ -2755,6 +2757,7 @@ dependencies = [
  "js-sys",
  "objc2 0.6.5",
  "objc2-av-foundation",
+ "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
@@ -3223,7 +3226,9 @@ version = "0.1.12"
 dependencies = [
  "bytemuck",
  "kurbo",
+ "octara-fonts",
  "octara-model",
+ "png",
  "skrifa 0.44.0",
 ]
 
@@ -3240,9 +3245,10 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-io-surface",
  "objc2-metal 0.3.2",
+ "octara-fonts",
  "octara-model",
  "octara-render",
- "swash",
+ "skrifa 0.44.0",
 ]
 
 [[package]]
@@ -3254,7 +3260,6 @@ dependencies = [
  "octara-model",
  "octara-render",
  "raw-window-handle",
- "swash",
 ]
 
 [[package]]
@@ -3375,11 +3380,11 @@ name = "octara-video"
 version = "0.1.12"
 dependencies = [
  "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-graphics",
+ "objc2-av-foundation",
+ "objc2-core-foundation",
+ "objc2-core-video",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
- "objc2-ui-kit",
  "octara",
  "wasm-bindgen",
  "wasm-bindgen-futures",

@@ -40,6 +40,10 @@ impl Residency {
     pub(crate) fn commit(&mut self) {
         self.set.commit();
     }
+
+    pub(crate) fn allocated_bytes(&self) -> u64 {
+        self.set.allocatedSize()
+    }
 }
 
 impl Drop for Residency {

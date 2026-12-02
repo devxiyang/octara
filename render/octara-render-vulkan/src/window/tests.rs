@@ -52,3 +52,6 @@ fn code_cells_and_selection_expand_from_device_addresses() {
     assert_eq!(at(4, 12), [0, 0, 255, 255]);
     assert_eq!(at(12, 12), [255, 0, 0, 255]);
 }
+
+#[path = "tests/extensions.rs"]
+mod extensions;

@@ -69,6 +69,10 @@ impl Tree {
         self.has_table(node, TableMask::NATIVES).then_some(())?;
         self.tables.natives.get(node)
     }
+    pub fn native_frame(&self, node: NodeId) -> Option<&octara_model::image::ExternalTextureHandle> {
+        self.native(node)?.frame.as_ref()
+    }
+
     pub fn paint(&self, node: NodeId) -> Option<&PaintSlot> {
         self.has_table(node, TableMask::PAINTS).then_some(())?;
         self.tables.paints.get(node)

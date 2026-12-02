@@ -1,6 +1,6 @@
 //! Wayland child surfaces that sit beneath the Vulkan canvas.
 
-use super::Shared;
+use super::{Shared, input_region::InputRegion};
 use octara::module::{ModuleError, WaylandUnderlay, WaylandUnderlayFactory};
 use octara_model::identity::FrameStamp;
 use std::cell::{Cell, RefCell};
@@ -15,11 +15,12 @@ pub(super) struct Factory {
     parent: wl_surface::WlSurface,
     mounted: RefCell<Vec<Weak<Layer>>>,
     synchronized: Cell<Option<FrameStamp>>,
+    input: RefCell<InputRegion>,
 }
 
 impl Factory {
     pub(super) fn new(shared: Rc<Shared>, parent: wl_surface::WlSurface) -> Self {
-        Self { shared, parent, mounted: RefCell::default(), synchronized: Cell::default() }
+        Self { shared, parent, mounted: RefCell::default(), synchronized: Cell::default(), input: RefCell::default() }
     }
 
     pub(super) fn synchronize(&self, stamp: FrameStamp, changed: bool) {
@@ -37,6 +38,15 @@ impl Factory {
         if self.synchronized.get() == Some(stamp) {
             self.synchronized.set(None);
             self.for_each(|layer| layer.placement.set_desync());
+        }
+    }
+
+    pub(super) fn update_input(&self, projection: &octara_pipeline::GpuProjection, world: &[octara_render::abi::WorldSpatial]) {
+        let mut input = self.input.borrow_mut();
+        if self.mounted.borrow().iter().any(|layer| layer.strong_count() != 0) {
+            input.update(&self.shared.compositor, &self.parent, projection, world);
+        } else {
+            input.clear(&self.parent);
         }
     }
 

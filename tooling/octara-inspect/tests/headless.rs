@@ -133,6 +133,7 @@ fn authored_external_texture_updates_the_retained_image_without_loading_pixels()
                     let texture = match projection.scene.textures.get(texture_slot)? {
                         SceneTexture::External(texture) => texture.clone(),
                         SceneTexture::Pixels(_) => panic!("external image became a CPU image"),
+                        SceneTexture::Stream(_) => panic!("standalone external image changed to a video stream"),
                     };
                     let [x0, y0, x1, y1] = rect;
                     Some((texture, Rect::new(x0, y0, x1 - x0, y1 - y0)))

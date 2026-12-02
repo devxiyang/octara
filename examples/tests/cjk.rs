@@ -16,7 +16,7 @@ fn glyphs<T>(app: &App, publication: &NativePublication, id: &str, mut inspect: 
                 .filter(|(source, header, _)| *source == Some(node) && header.kind() == Some(PrimKind::GlyphPrim))
                 .map(|(_, _, payload)| {
                     let glyph = GlyphPayload::from(*payload);
-                    inspect(glyph, projection.scene.fonts[glyph.font_id as usize].data.as_ref())
+                    inspect(glyph, projection.scene.fonts[glyph.font_id as usize].face.data.as_ref())
                 })
                 .collect()
         })

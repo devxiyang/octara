@@ -3,6 +3,7 @@
 mod data;
 mod ime;
 mod input;
+mod input_region;
 mod keyboard;
 mod presentation;
 mod underlay;

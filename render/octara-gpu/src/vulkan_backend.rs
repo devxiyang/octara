@@ -11,6 +11,7 @@ use octara_model::{
 use octara_render::{
     GpuScene, OutputColor,
     abi::{GpuFrameFeedback, WorldSpatial},
+    curves::{GlyphBatch, GlyphBatchRequest},
 };
 use octara_render_vulkan::{
     AcquiredImage, FrameParameters as VulkanFrameParameters, GpuContext, Submission, Surface, VulkanError, WindowGpuState,
@@ -53,6 +54,7 @@ struct Window {
     scene_revision: Option<u64>,
     progress: ProgressPool,
     flight: Option<Flight>,
+    trim_pending: bool,
 }
 
 struct Flight {
@@ -62,10 +64,29 @@ struct Flight {
 }
 
 impl Window {
+    fn for_device<'a>(slot: &'a mut Option<Self>, device: &VulkanGpuDevice) -> Result<&'a mut Self, GpuError> {
+        if slot.as_ref().is_none_or(|window| window.device_generation != device.generation.number()) {
+            let state = WindowGpuState::new(device.context.clone()).map_err(encode_error)?;
+            *slot = Some(Self {
+                device_generation: device.generation.number(),
+                state,
+                scene_revision: None,
+                progress: ProgressPool::default(),
+                flight: None,
+                trim_pending: false,
+            });
+        }
+        Ok(slot.as_mut().expect("Vulkan window state was installed"))
+    }
+
     fn poll(&mut self) {
         if self.flight.as_ref().is_some_and(|flight| flight.completion.is_complete()) {
             let flight = self.flight.take().expect("completed Vulkan submission");
             flight.progress.complete(None);
+        }
+        if self.flight.is_none() && self.trim_pending {
+            self.state.release_glyph_cache();
+            self.trim_pending = false;
         }
     }
 }
@@ -89,6 +110,11 @@ impl GpuBackend for VulkanBackend {
 impl SurfaceSession for VulkanSurfaceSession {
     type Device = VulkanGpuDevice;
 
+    fn missing_glyphs(&self, device: &Self::Device, scene: &GpuScene) -> Result<Option<GlyphBatchRequest>, GpuError> {
+        let mut slot = self.window.borrow_mut();
+        Ok(Window::for_device(&mut slot, device)?.state.missing_glyphs(scene))
+    }
+
     fn configure(&self, device: &Self::Device, size: [u32; 2], transparent: bool) -> Result<Option<OutputColor>, String> {
         match self.surface.configure(&device.context, size, transparent) {
             Ok(color) => {
@@ -97,6 +123,15 @@ impl SurfaceSession for VulkanSurfaceSession {
             }
             Err(VulkanError::OutOfDate) => Ok(None),
             Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn set_surface_memory_pressure(&self, pressure: octara_model::memory::MemoryPressure) {
+        if let Ok(mut slot) = self.window.try_borrow_mut()
+            && let Some(window) = slot.as_mut()
+        {
+            window.trim_pending = pressure != octara_model::memory::MemoryPressure::Normal;
+            window.poll();
         }
     }
 
@@ -154,6 +189,17 @@ impl GpuDevice for VulkanGpuDevice {
         &self.generation
     }
 
+    fn install_glyph_batch(&self, batch: GlyphBatch) -> Result<(), GpuError> {
+        self.context.install_glyph_batch(batch).map_err(encode_error)
+    }
+
+    fn set_memory_pressure(&self, pressure: octara_model::memory::MemoryPressure) {
+        self.context.set_glyph_memory_pressure(pressure);
+        if pressure != octara_model::memory::MemoryPressure::Normal {
+            self.context.trim_unused_images();
+        }
+    }
+
     fn frame_capabilities(&self) -> FrameCapabilities {
         let mut caps = FrameCapabilities::for_backend(FrameBackend::NativeVulkan);
         caps.present = cfg!(target_os = "linux");
@@ -171,17 +217,7 @@ impl GpuDevice for VulkanGpuDevice {
         }
         let (profile, progress) = {
             let mut slot = target.window.borrow_mut();
-            if slot.as_ref().is_none_or(|window| window.device_generation != self.generation.number()) {
-                let state = WindowGpuState::new(self.context.clone()).map_err(encode_error)?;
-                *slot = Some(Window {
-                    device_generation: self.generation.number(),
-                    state,
-                    scene_revision: None,
-                    progress: ProgressPool::default(),
-                    flight: None,
-                });
-            }
-            let window = slot.as_mut().expect("Vulkan window state was installed");
+            let window = Window::for_device(&mut slot, self)?;
             window.poll();
             if !window.state.ready_for_frame() {
                 return Err(GpuError::Busy);

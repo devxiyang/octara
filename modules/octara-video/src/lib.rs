@@ -64,13 +64,20 @@ impl OctaraModule for VideoModule {
         };
         if supported {
             cx.native_views().register(Factory(host))?;
-            cx.build().provide(VideoAdapter { kind: ID.0, props: |source| TypedNativeProps::new(source, None) });
+            cx.build().provide(VideoAdapter { slot: slot(host), kind: ID.0, props: |source| TypedNativeProps::new(source, None) });
         }
         Ok(())
     }
 
     fn call(&mut self, _: CallTicket, _: Box<dyn Any>, cx: &mut ModuleCallCx<'_>) {
         let _ = cx.reply_erased(Err(ModuleError::Unavailable));
+    }
+}
+
+fn slot(host: HostSurfaceKind) -> NativeSlot {
+    match host {
+        HostSurfaceKind::MacOs | HostSurfaceKind::Ios => NativeSlot::Media,
+        _ => NativeSlot::Overlay,
     }
 }
 
@@ -81,8 +88,8 @@ impl NativeViewFactory for Factory {
         ID.0
     }
 
-    fn supports_slot(&self, surface: HostSurfaceKind, slot: NativeSlot) -> bool {
-        self.0 == surface && slot == NativeSlot::Overlay
+    fn supports_slot(&self, surface: HostSurfaceKind, placement: NativeSlot) -> bool {
+        self.0 == surface && placement == slot(surface)
     }
 
     fn create(
@@ -91,13 +98,15 @@ impl NativeViewFactory for Factory {
         _: NativeId,
         _: NativeSlot,
         props: Box<dyn Any>,
-        _: NativeViewEmitter,
+        emitter: NativeViewEmitter,
     ) -> Result<Box<dyn NativeViewInstance>, ModuleError> {
+        #[cfg(not(all(feature = "platform", any(target_os = "macos", target_os = "ios"))))]
+        let _ = emitter;
         let source = *props.downcast::<VideoSource>().map_err(|_| ModuleError::InvalidArgs("expected VideoSource".into()))?;
         match surface.kind() {
             HostSurfaceKind::Headless => Ok(Box::new(mock::Video::new(source))),
             #[cfg(all(feature = "platform", any(target_os = "macos", target_os = "ios")))]
-            HostSurfaceKind::MacOs | HostSurfaceKind::Ios => Ok(Box::new(apple::Video::new(surface, source)?)),
+            HostSurfaceKind::MacOs | HostSurfaceKind::Ios => Ok(Box::new(apple::Video::new(surface, source, emitter)?)),
             #[cfg(all(feature = "platform", target_arch = "wasm32", target_os = "unknown"))]
             HostSurfaceKind::Web => Ok(Box::new(web::Video::new(surface, source)?)),
             _ => Err(ModuleError::Unavailable),

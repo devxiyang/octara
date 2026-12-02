@@ -59,8 +59,12 @@ fn hash(mut state: u64, input: &str) -> u64 {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=src/abi.rs");
-    let source = fs::read_to_string("src/abi.rs").unwrap();
+    let mut source = String::new();
+    for file in ["src/abi.rs", "src/abi/primitives.rs"] {
+        println!("cargo:rerun-if-changed={file}");
+        source.push_str(&fs::read_to_string(file).unwrap());
+        source.push('\n');
+    }
     let mut lines = source.lines().map(str::trim);
     let mut layout = String::new();
     let mut metal = String::from("#ifndef OCTARA_GPU_SCENE_ABI\n#define OCTARA_GPU_SCENE_ABI\n");

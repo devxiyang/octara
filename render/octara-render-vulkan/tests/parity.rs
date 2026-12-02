@@ -253,9 +253,9 @@ fn gpu_word_wrap_updates_two_hundred_paragraph_heights() {
     let Some(context) = device() else { return };
     let mut scene = GpuScene::new();
     let font = &include_bytes!("../../../ui/octara-fonts/fonts/NotoSansSC-Regular-subset.ttf")[..];
-    let glyph_id = swash::FontRef::from_index(font, 0).unwrap().charmap().map('\u{4e2d}');
-    assert_ne!(glyph_id, 0);
-    scene.fonts.push(octara_model::paint::FontFace { id: octara_model::paint::FontId(1), data: font.into(), index: 0 });
+    // The bundled font's cmap maps U+4E2D to glyph 351.
+    let glyph_id = 351;
+    scene.fonts.push(octara_model::paint::FontFace { id: octara_model::paint::FontId(1), data: font.into(), index: 0 }.into());
     let mut expected = Vec::new();
     for i in 0..200 {
         let available = if i % 2 == 0 { 14.0 } else { 26.0 };
@@ -264,13 +264,7 @@ fn gpu_word_wrap_updates_two_hundred_paragraph_heights() {
         let primitives = [1.0_f32, 12.0, 23.0].map(|x| {
             primitive(
                 PrimKind::GlyphPrim,
-                GlyphPayload {
-                    rect: [x, baseline, x, baseline],
-                    color: u32::MAX,
-                    glyph_id: u32::from(glyph_id),
-                    font_id: 0,
-                    font_size: 9.0,
-                },
+                GlyphPayload { rect: [x, baseline, x, baseline], color: u32::MAX, glyph_id, font_id: 0, font_size: 9.0 },
             )
         });
         let page = scene.alloc_page(NO_SPATIAL_NODE, 0, [0., baseline - 8., 40., baseline + 4.], &primitives).unwrap();
@@ -297,4 +291,191 @@ fn gpu_word_wrap_updates_two_hundred_paragraph_heights() {
     let readback = capture(context, &scene, 40, 40, 1.0).unwrap();
     assert_eq!(readback.paragraph_heights, expected);
     assert!(readback.rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0));
+}
+
+#[test]
+fn ten_thousand_cjk_glyphs_reuse_the_device_atlas_between_windows() {
+    let Some(context) = device() else { return };
+    let mut scene = GpuScene::new();
+    let font = &include_bytes!("../../../ui/octara-fonts/fonts/NotoSansSC-Regular-subset.ttf")[..];
+    scene.fonts.push(octara_model::paint::FontFace { id: octara_model::paint::FontId(0x434a4b), data: font.into(), index: 0 }.into());
+    let bounds = [0.0, 0.0, 1200.0, 1200.0];
+    let primitives: Vec<_> = (0..10_000)
+        .map(|index| {
+            let x = ((index % 100) * 12) as f32;
+            let y = ((index / 100) * 12 + 10) as f32;
+            primitive(
+                PrimKind::GlyphPrim,
+                GlyphPayload { rect: [x, y, x, y], color: u32::MAX, glyph_id: 351 + index % 8, font_id: 0, font_size: 10.0 },
+            )
+        })
+        .collect();
+    for page in primitives.chunks(PRIMS_PER_PAGE) {
+        scene.alloc_page(NO_SPATIAL_NODE, 0, bounds, page).unwrap();
+    }
+    let cold = capture(context.clone(), &scene, 1200, 1200, 1.0).unwrap();
+    assert_eq!(cold.feedback.visible_alpha_count, 10_000);
+    assert_eq!(cold.feedback.glyph_miss_count, 8);
+    assert!(cold.rgba.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 32).count() > 100_000);
+    let warm = capture(context.clone(), &scene, 1200, 1200, 1.0).unwrap();
+    assert_eq!(warm.feedback.glyph_miss_count, 0);
+    assert!(warm.rgba == cold.rgba, "warm glyph coverage differs from the cold atlas");
+
+    let mut zoom = GpuScene::new();
+    zoom.fonts.clone_from(&scene.fonts);
+    let glyph = primitive(
+        PrimKind::GlyphPrim,
+        GlyphPayload { rect: [4.0, 68.0, 4.0, 68.0], color: u32::MAX, glyph_id: 351, font_id: 0, font_size: 72.0 },
+    );
+    zoom.alloc_page(NO_SPATIAL_NODE, 0, [0.0, 0.0, 84.0, 84.0], &[glyph]).unwrap();
+    let analytical = capture(context.clone(), &zoom, 84, 84, 1.0).unwrap();
+    assert_eq!(analytical.feedback.glyph_miss_count, 0);
+    let alpha = analytical.rgba.as_chunks::<4>().0;
+    assert!(alpha.iter().filter(|pixel| pixel[3] > 200).count() > 300);
+    assert!(alpha.iter().any(|pixel| pixel[3] > 0 && pixel[3] < 255));
+
+    use octara_model::memory::MemoryPressure;
+    struct RestorePressure(Arc<GpuContext>);
+    impl Drop for RestorePressure {
+        fn drop(&mut self) {
+            self.0.set_glyph_memory_pressure(MemoryPressure::Normal);
+        }
+    }
+    let _restore = RestorePressure(context.clone());
+    context.set_glyph_memory_pressure(MemoryPressure::Critical);
+    let rebuilt = capture(context.clone(), &scene, 1200, 1200, 1.0).unwrap();
+    assert_eq!(rebuilt.feedback.glyph_miss_count, 8);
+    assert!(rebuilt.rgba == cold.rgba, "rebuilt glyph coverage differs from the cold atlas");
+    assert_eq!(context.glyph_atlas_bytes(), 2048 * 2048);
+
+    const GLYPHS_PER_FACE: u32 = 200;
+    let mut pressure = GpuScene::new();
+    let mut primitives = Vec::new();
+    for face in 0..8_u32 {
+        pressure.fonts.push(
+            octara_model::paint::FontFace { id: octara_model::paint::FontId(0x4c525500 + u64::from(face)), data: font.into(), index: 0 }
+                .into(),
+        );
+        for ordinal in 0..GLYPHS_PER_FACE {
+            let index = face * GLYPHS_PER_FACE + ordinal;
+            let x = ((index % 40) * 12) as f32;
+            let y = ((index / 40) * 12 + 10) as f32;
+            primitives.push(primitive(
+                PrimKind::GlyphPrim,
+                GlyphPayload { rect: [x, y, x, y], color: u32::MAX, glyph_id: 351 + ordinal, font_id: face, font_size: 10.0 },
+            ));
+        }
+    }
+    push(&mut pressure, &primitives, [0.0, 0.0, 480.0, 480.0]);
+    let pressure_frame = capture(context.clone(), &pressure, 480, 480, 1.0).unwrap();
+    assert_eq!(pressure_frame.feedback.glyph_miss_count, 1600);
+    assert_eq!(context.glyph_atlas_bytes(), 2048 * 2048);
+    let evicted = capture(context, &scene, 1200, 1200, 1.0).unwrap();
+    assert_eq!(evicted.feedback.glyph_miss_count, 8);
+    assert!(evicted.rgba == cold.rgba, "evicted glyph coverage differs from the cold atlas");
+}
+
+#[test]
+fn vulkan_backdrops_filter_only_the_painter_prefix_inside_their_bounds() {
+    let Some(context) = device() else { return };
+    let mut scene = GpuScene::new();
+    let bounds = [0.0, 0.0, 40.0, 20.0];
+    scene.backdrop_parameters.push(BackdropParameters::default());
+    let primitives = [
+        primitive(
+            PrimKind::SolidOpaque,
+            SolidPayload { rect: [0., 0., 20., 20.], color: u32::from_le_bytes([0, 0, 255, 255]), ..Default::default() },
+        ),
+        primitive(
+            PrimKind::SolidOpaque,
+            SolidPayload { rect: [20., 0., 40., 20.], color: u32::from_le_bytes([0, 255, 0, 255]), ..Default::default() },
+        ),
+        primitive(
+            PrimKind::BackdropEffect,
+            BackdropPayload {
+                rect: [0., 0., 30., 20.],
+                color: u32::from_le_bytes([255, 0, 0, 255]),
+                operation: 1,
+                flags: 1,
+                ..Default::default()
+            },
+        ),
+        primitive(PrimKind::SolidOpaque, SolidPayload { rect: [2., 2., 8., 8.], color: u32::MAX, ..Default::default() }),
+    ];
+    scene.alloc_page(NO_SPATIAL_NODE, 0, bounds, &primitives).unwrap();
+    let frame = capture(context.clone(), &scene, 40, 20, 1.0).unwrap();
+    assert_eq!(pixel(&frame, 4, 4), [255, 255, 255, 255]);
+    assert_eq!(pixel(&frame, 16, 10), [0, 0, 0, 255]);
+    assert_eq!(pixel(&frame, 24, 10), [0, 0, 0, 255]);
+    assert_eq!(pixel(&frame, 36, 10), [0, 255, 0, 255]);
+
+    let mut blur = GpuScene::new();
+    let primitives = [
+        primitive(
+            PrimKind::SolidOpaque,
+            SolidPayload { rect: [0., 0., 20., 20.], color: u32::from_le_bytes([0, 0, 0, 255]), ..Default::default() },
+        ),
+        primitive(PrimKind::SolidOpaque, SolidPayload { rect: [20., 0., 40., 20.], color: u32::MAX, ..Default::default() }),
+        primitive(PrimKind::BackdropEffect, BackdropPayload { rect: [8., 0., 32., 20.], radius: 8.0, ..Default::default() }),
+    ];
+    blur.alloc_page(NO_SPATIAL_NODE, 0, bounds, &primitives).unwrap();
+    let frame = capture(context, &blur, 40, 20, 1.0).unwrap();
+    assert_eq!(pixel(&frame, 4, 10), [0, 0, 0, 255]);
+    assert_eq!(pixel(&frame, 36, 10), [255, 255, 255, 255]);
+    assert!((30..230).contains(&pixel(&frame, 19, 10)[0]));
+}
+
+#[test]
+fn embedded_color_glyphs_stay_colored_after_gpu_image_preparation() {
+    let Some(context) = device() else { return };
+    let mut scene = GpuScene::new();
+    scene
+        .fonts
+        .push(octara_model::paint::FontFace { id: octara_model::paint::FontId(0x53424958), data: bitmap_font().into(), index: 0 }.into());
+    let glyph = primitive(
+        PrimKind::GlyphPrim,
+        GlyphPayload { rect: [3.0, 7.0, 3.0, 7.0], color: u32::from_le_bytes([0, 255, 0, 255]), glyph_id: 1, font_id: 0, font_size: 16.0 },
+    );
+    push(&mut scene, &[glyph], [0.0, 0.0, 12.0, 12.0]);
+    let frame = capture(context, &scene, 12, 12, 1.0).unwrap();
+    assert_eq!(frame.feedback.glyph_miss_count, 0);
+    assert_eq!(frame.feedback.visible_alpha_count, 1);
+    channels(pixel(&frame, 3, 5), [230, 75, 30, 255], 1);
+}
+
+fn bitmap_font() -> Arc<[u8]> {
+    const PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0, 114, 182, 13, 36, 0, 0, 0, 17,
+        73, 68, 65, 84, 120, 156, 99, 120, 230, 45, 247, 31, 132, 25, 96, 12, 0, 82, 206, 9, 57, 74, 233, 55, 130, 0, 0, 0, 0, 73, 69, 78,
+        68, 174, 66, 96, 130,
+    ];
+    let mut head = [0_u8; 54];
+    head[..4].copy_from_slice(&0x10000_u32.to_be_bytes());
+    head[12..16].copy_from_slice(&0x5f0f3cf5_u32.to_be_bytes());
+    head[18..20].copy_from_slice(&1000_u16.to_be_bytes());
+    let maxp = [0, 0, 0x50, 0, 0, 2];
+    let mut sbix = Vec::new();
+    sbix.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 12]);
+    sbix.extend_from_slice(&[0, 16, 0, 72]);
+    sbix.extend_from_slice(&16_u32.to_be_bytes());
+    sbix.extend_from_slice(&16_u32.to_be_bytes());
+    sbix.extend_from_slice(&(24 + PNG.len() as u32).to_be_bytes());
+    sbix.extend_from_slice(&[0; 4]);
+    sbix.extend_from_slice(b"png ");
+    sbix.extend_from_slice(PNG);
+
+    let tables = [(b"head", head.as_slice()), (b"maxp", &maxp), (b"sbix", &sbix)];
+    let mut bytes = vec![0_u8; 12 + 16 * tables.len()];
+    bytes[..4].copy_from_slice(&0x10000_u32.to_be_bytes());
+    bytes[4..6].copy_from_slice(&(tables.len() as u16).to_be_bytes());
+    for (index, (tag, data)) in tables.into_iter().enumerate() {
+        let offset = bytes.len() as u32;
+        let entry = 12 + index * 16;
+        bytes[entry..entry + 4].copy_from_slice(tag);
+        bytes[entry + 8..entry + 12].copy_from_slice(&offset.to_be_bytes());
+        bytes[entry + 12..entry + 16].copy_from_slice(&(data.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(data);
+        bytes.resize(bytes.len().next_multiple_of(4), 0);
+    }
+    bytes.into()
 }

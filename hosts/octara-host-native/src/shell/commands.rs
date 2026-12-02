@@ -193,7 +193,9 @@ impl Shell {
             && let Some(host) = self.windows.get_mut(&window)
         {
             let dispatcher = runtime.module_dispatcher();
-            host.native_mounts.command(command, &dispatcher);
+            if host.native_mounts.command(command, &dispatcher) && host.native_mounts.wants_display_tick() {
+                host.request_frame();
+            }
         }
     }
 

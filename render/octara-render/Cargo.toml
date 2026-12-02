@@ -18,3 +18,7 @@ bytemuck.workspace = true
 kurbo.workspace = true
 skrifa = "0.44.0"
 octara-model.workspace = true
+png.workspace = true
+
+[dev-dependencies]
+octara-fonts = { workspace = true, features = ["cjk"] }

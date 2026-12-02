@@ -20,7 +20,7 @@ This specification inverts the engine paradigm:
 
 | Target | Mandatory Hardware / API Floor | Representative Devices | Eliminated Legacy Complexity |
 | :--- | :--- | :--- | :--- |
-| **Apple (macOS / iOS / iPadOS)** | **Apple Silicon only (`MTLGPUFamilyApple7+`: M1+ / A14+)** and **macOS 15.4+ / iOS 18.4+ (Metal 3.2+)** | All Apple Silicon Macs and iPhone 12+ | No Intel Macs, no `StorageModeManaged`, no `CVDisplayLink` / `CADisplayLink`, no `respondsToSelector` probes, no non-UMA or non-TBDR code paths |
+| **Apple (macOS / iOS / iPadOS)** | **Apple Silicon only (`MTLGPUFamilyApple7+`: M1+ / A14+)** — **Metal 4 primary** on **macOS 26+ / iOS 26+** with **Metal 3.2 baseline** on **macOS 15.4+ / iOS 18.4+** (100% shared ABI & `.metallib`, thin submission shell only) | All Apple Silicon Macs and iPhone 12+ | No Intel Macs, no `StorageModeManaged`, no `CVDisplayLink` / `CADisplayLink`, no non-UMA or non-TBDR code paths, no dual shaders or planners |
 | **Linux / Windows / Android** | **Vulkan 1.3** + **Bindless (`descriptorIndexing`, `runtimeDescriptorArray`, `partiallyBound`)** + **64-bit BDA (`bufferDeviceAddress`)** + **Subgroup Arithmetic & Ballot** + **Native FP16 (`shaderFloat16`)** + **Dynamic Rendering** + **`drawIndirectCount`** + **Timeline Semaphores** | Mainstream GPUs since 2019–2020 (RTX 20+, RDNA2+, Intel Xe+, Snapdragon 8 Gen 1+, Immortalis) | No OpenGL, no Vulkan 1.0–1.2, no legacy `VkRenderPass`, no per-draw descriptor rebinding, no `octara-render::plan`, no production CPU raster fallback |
 | **Web** | `octara-host-web` evolves independently on DOM (+ opt-in WebGPU Compute/Indirect subset) | Modern browsers | Native Metal 3.2 / Vulkan 1.3 architecture is never constrained by WebGPU feature gaps |
 
@@ -159,12 +159,14 @@ pub struct SceneRoot {
     pub prefix_lists_ptr: u64,       // *const PrefixListDesc (optional variable-size list layouts)
     pub prefix_list_count: u32,
     pub _pad: u32,
+    pub backdrop_parameters_ptr: u64, // *const BackdropParameters
+    pub extension_parameters_ptr: u64, // *const [f32; 4]
 }
 ```
 
-The first 256 bytes contain the fixed scene fields above the optional list
-table. The list descriptor extends the root to 272 bytes and uses the same
-8-byte root push payload.
+The first 256 bytes contain the fixed scene fields. The optional list fields
+extend the root to 272 bytes. The optical and extension tables extend it to
+288 bytes. The push payload remains 8 bytes.
 
 ### 3.2 Double-Buffered UMA Readback (Zero GPU Stall)
 
@@ -451,7 +453,7 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
    - `NativeCutout` writes `half4(0, 0, 0, 0)` + `Depth16`; cursor-tracking edge highlights evaluate `SceneRoot.pointer_px` directly in fragment shaders with zero CPU repaints.
 3. **On-Chip Tile SRAM Effects**:
    - `mix-blend-mode` and tint overlays use **`[[color(0)]]` Programmable Blending** (0 offscreen textures, 0 pass switches).
-   - Small-radius backdrop blur (`radius <= 12px`) uses **Tile Shaders + `imageblock<T>`** within 32x32 on-chip tiles.
+   - Small-radius backdrop blur (`radius <= 12px`) uses **Tile Shaders + `imageblock<T>`** within 32x32 on-chip tiles. Samples at a physical tile boundary clamp to that tile's edge.
    - Large-radius blur uses a single `MTLHeap` (`makeAliasable()`) + half/quarter-res `half4` Dual Kawase.
 4. **Render Extension Hooks**:
    - `GpuMaterialExtension` dispatches natively inside the Stage 2 ICB and shares `Depth16` and Tile SRAM within the same TBDR pass.
@@ -489,15 +491,51 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
 - **Process-Wide Shared `GpuContext` (1 per GPU Device)**: Owns `MTLDevice`/`VkDevice` + primary queue, offline PSOs + `MTLBinaryArchive`, global read-only `CurveBuf`, global `GlyphAtlas` (2D texture array), global `BindlessTextureTable`, global `MTLResidencySet`, and the shared E-core worker pool. Opening additional windows duplicates zero fonts, textures, or pipelines.
 - **Per-Window `WindowGpuState`**: Owns its `CAMetalLayer`/`VkSwapchain` and independent `CAMetalDisplayLink` (supporting mixed 120 Hz internal + 60 Hz external displays), independent logical-pixel paged `GpuScene` (**dragging a window across different DPI/EDR displays updates only `SceneRoot.scale_factor` with zero scene rebuild and zero Taffy relayout**), double-buffered `WorldSpatial[2]` & `GpuFrameFeedback[2]`, window ICB, window-scoped `MTLResidencySet`, and transient `MTLHeap`. Closing a window drops all window memory atomically.
 
-### 6.2 Lock-Free, Zero-Fragmentation, Zero-Stall GPU Memory Model
+### 6.2 Lock-Free, Zero-Fragmentation, Low-VRAM GPU Memory Model
 1. **Uniform 64-Prim Page Pool**: Every `PrimPage` holds exactly 64 primitives (`1 KB` headers + `2 KB` payloads), guaranteeing mathematically zero external fragmentation and `O(1)` allocation/free. Growing a streaming message beyond 64 primitives simply allocates a new page and appends its ID to `PageOrder[]` with zero copying of existing primitives.
-2. **4 MB Segmented Super-Blocks**: Each window starts with one 4 MB segment (~250k primitives) and grows on demand up to 16 independent 4 MB segments (64 MB / ~4M primitives) registered in `MTLResidencySet` and indexed via `SegmentTable` — **zero buffer copy, zero GPU stall, zero handle invalidation**. Idle trailing segments return to the OS after their GPU fence retires.
-3. **Epoch-Delayed Lock-Free Reclamation**: Freed pages enter `retire_queue` tagged with `submitted_epoch` (`MTLSharedEvent` / Vulkan Timeline Semaphore). Once per tick, one atomic load of `completed_epoch` recycles all retired pages back into `free_list` with zero locks and zero UAF hazards.
-4. **Global `GlyphAtlas` LRU Eviction**: Backed by a `2048x2048 R8Unorm` 2D texture array (1 slice = 4 MB initial, up to 4 slices = 16 MB). Stage 2 stamps `last_used_frame`; above 90% occupancy, oldest slots recycle safely past `completed_epoch`.
+2. **Tiered `1:2` Hardware-Page-Aligned Segments & UMA Zero Shadow Copy**: Because every 64-prim page consumes `1 KB` headers + `2 KB` payloads (an exact **`1:2` byte ratio**), equal-sized header/payload segments waste 50% of every header buffer. Instead, segments allocate a single combined buffer sub-sliced at exact `16 KB` ARM64 page boundaries in a `1:2` ratio:
+   - **Segment 0**: **`48 KB`** (`16 KB` headers + `32 KB` payloads = `1 + 2` ARM64 pages, **0 bytes OS page waste**, **16 pages / `1,024` prims** — ideal for tooltips, menus, dialogs, and small windows);
+   - **Segment 1**: **`192 KB`** (`64 KB` + `128 KB` = 64 pages / `4,096` prims; cumulative `240 KB` covers ~90% of full desktop windows);
+   - **Segment 2**: **`768 KB`** (`256 KB` + `512 KB` = 256 pages / `16,384` prims; cumulative `~1 MB`);
+   - **Segments 3..15**: **`3 MB` each** (`1 MB` + `2 MB` = 1,024 pages / `65,536` prims per segment, zero buffer copy, zero GPU stall, zero handle invalidation).
+   On UMA Apple Silicon, dirty pages write directly into `StorageModeShared` `MTLBuffer`s without a duplicate CPU `Box<[_]>` shadow copy; trailing idle segments return to the OS after their GPU fence retires.
+3. **Cache-Line Power-of-Two Alignment & `f16` Packing**:
+   - Every hot GPU array stride MUST be a power of two (**`16B`, `32B`, or `64B`**) — never `48B` (which straddles 64B/128B cache lines on every third element) and never unaligned sizes (`20B`/`28B`); fields inside every `#[repr(C)]` struct are ordered strictly by descending alignment (`u64/f64 → [f32; 4] → u32/f32 → u16/f16 → u8`) to eliminate hidden padding holes.
+   - Positions and dimensions (`rect`, `world_origin`, `world_clip`) ALWAYS remain `f32` (never `f16`, avoiding precision loss above 2048 px on 4K/5K displays and long scroll views). Visual parameters (`radius`, `border`, `sigma`, `spread`, `opacity`, `elevation_z`, gradient angles) pack as **`f16` (`half`)** inside the fixed 32-byte `PrimPayload`, enabling 4 independent corner radii or border colors without expanding payload size; sRGB colors stay `u32` (4B) and HDR/EDR colors use `[f16; 4]` (8B) or `RGB10A2` (4B).
+   - `SpatialNode` splits into a **64-byte hot table** (parent, depth/flags, track, origin, scroll, clip, `f16` opacity/elevation, `extra_id`) and a sparse **cold `SpatialExtra` table** (allocated only when rounded clip radii, sticky limits, or 2D transforms are present), doubling Stage 1 L1 cache density.
+4. **Eliminating 16 KB Physical Page Waste & Lazy Transient Heaps**:
+   - On ARM64 Apple Silicon (16 KB OS page size), standalone small `MTLTexture` allocations waste 16–64 KB each. Small icons and avatars (`<= 128x128`) suballocate inside a shared `MTLHeap` or `2048x2048` 2D Texture Array (10–30x lower physical VRAM).
+   - Each window's transient `MTLHeap` (for large-radius Dual Kawase blur via `makeAliasable()`) is **lazily allocated** only when a window actually uses an offscreen effect, reducing idle small-window resident VRAM from ~20 MB to **`< 1.5 MB`**.
+   - Large static images/wallpapers optionally support hardware-decoded **ASTC** (`ASTC_4x4_sRGB` / `ASTC_6x6_sRGB`, 4–9x lower VRAM at zero ALU decode cost).
+5. **Epoch-Delayed Lock-Free Reclamation & Purgeable Background Caches**:
+   - Freed pages enter `retire_queue` tagged with `submitted_epoch` (`MTLSharedEvent` / Vulkan Timeline Semaphore) and recycle lock-free once `completed_epoch` advances.
+   - Global `GlyphAtlas` (`2048x2048 R8Unorm` 2D texture array, 1 slice = 4 MB initial, up to 4 slices = 16 MB) stamps `last_used_frame` in Stage 2 and recycles oldest slots past `completed_epoch` above 90% occupancy.
+   - On window minimization, backgrounding, or OS `MemoryPressure`, rebuildable GPU caches (`GlyphAtlas`, transient `MTLHeap`, thumbnails) transition to **`MTLPurgeableState::Volatile`** so macOS/iOS can reclaim physical pages zero-copy without Jetsam kills, rebuilding on GPU in `< 0.3 ms` if purged.
+
+#### Universal vs Platform-Specific Memory Abstraction
+To capture maximum VRAM efficiency across all targets without leaking platform concepts into `octara-render`:
+
+- **Shared native layer (`octara-render` across Apple, Linux, Windows, and Android)**:
+  - Power-of-two hot ABI strides (`16B`/`32B`/`64B`), descending field alignment, `f16` visual packing (keeping `f32` positions), and `SpatialNode` hot/cold splitting improve 64B/128B cache-line density and 128-bit vector loads on every modern GPU.
+  - Tiered `1:2` hardware-page-aligned 64-prim segments (`48 KB → 192 KB → 768 KB → 3 MB`, starting at `16 KB` headers + `32 KB` payloads = `1,024` prims) and epoch reclamation minimize the memory needed by small windows.
+  - Packing glyphs and small icons or avatars into shared allocations reduces per-texture OS page waste and Vulkan allocation counts.
+- **Platform-Specific Layer (confined inside each backend's thin memory strategy)**:
+  - **Apple (Metal — UMA + TBDR)**: Direct UMA writes (zero CPU shadow copy), `MTLStorageMode::Memoryless` depth/tile attachments, lazy `MTLHeap` + `makeAliasable()`, `MTLPurgeableState::Volatile`, and hardware ASTC.
+  - **Android (Vulkan 1.3 — UMA + TBDR)**: `VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT` + `TRANSIENT_ATTACHMENT` (0-RAM depth), direct UMA `HOST_VISIBLE | DEVICE_LOCAL` writes, `VkDeviceMemory` aliasing, hardware ASTC, and `onTrimMemory` transient eviction.
+  - **Linux / Windows Desktop (Vulkan 1.3 — Discrete VRAM / ReBAR)**: Direct dirty-page writes when Resizable BAR (`DEVICE_LOCAL | HOST_VISIBLE`) is exposed, otherwise a tiny persistent dirty-page staging ring (3 KB per dirty page, never full-scene upload); large-block `VkDeviceMemory` suballocation (avoiding WDDM/driver allocation count caps) + `VkDeviceMemory` aliasing; hardware BC7/BC4 for large static images.
+  - **Web (WebGPU — Sandboxed IPC)**: The browser host can apply the same budgeting principles to its independent renderer. Small initial buffers, discarded `depth16unorm` storage, packed small assets, and releasing transient textures on `visibilitychange: hidden` reduce browser memory usage.
 
 ### 6.3 Pull-Based Display Engine
 - **Apple**: `CAMetalDisplayLink` (`preferredFrameLatency = 1.0`) is the sole frame clock. Pending scanout frames stay strictly `<= 1` (target Motion-to-Photon `<= 1 VSync`). When `feedback.any_track_active == 0` and no dirty commits arrive, the clock pauses immediately for **0 Hz zero-wakeup idle**.
 - **Linux**: Wayland `wp_presentation` + `wl_surface.frame` pull loop.
+
+### 6.4 Metal 4 Primary Submission Shell with Metal 3.2 Baseline (Zero Engine Fork)
+Because Octara's Metal 3.2 architecture (`SceneRootPush` 8-byte root pointer, 64-bit `MTLBuffer.gpuAddress`, `MTLResidencySet`, `HazardTrackingModeUntracked`, `Memoryless Depth16`, GPU-encoded ICB, and `CAMetalDisplayLink`) is a strict subset of Metal 4, supporting Metal 4 requires **zero shader duplication and zero architectural divergence**:
+- **100% Shared**: `octara-render` ABI, Uniform 64-Prim Page Pool, offline `.metallib` shaders, `BindlessTextureTable`, `GlyphAtlas`, `CurveBuf`, `MTLResidencySet`, `IOSurface` import, and `CAMetalDisplayLink`.
+- **Thin Submission Shell (`SubmitBackend::{Metal4, Metal3}`, ~250 LOC in `octara-render-metal`)**, selected once at `GpuContext::new`:
+  - **`SubmitBackend::Metal4` (preferred on macOS 26+ / iOS 26+)**: Uses `MTL4CommandQueue`, per-frame persistent `MTL4CommandAllocator` (`reset()` on fence completion for zero driver heap allocations and zero Objective-C retain/release), `MTL4ArgumentTable`, unified `MTL4ComputeCommandEncoder` (combining Stage 1/1.5/2 Compute, feedback clears, texture copies, and mipmaps in one encoder with explicit `barrier`s), `MTL4RenderCommandEncoder` executing the identical GPU-encoded ICB, and explicit `MTLSharedEvent` synchronization.
+  - **`SubmitBackend::Metal3` (baseline on macOS 15.4+ / iOS 18.4+)**: Uses `MTLCommandQueue`, `MTLCommandBuffer`, and standard Compute/Blit/Render encoders driving the exact same `.metallib` and ICB.
+- On macOS 26+ hosts, automated tests execute the same offscreen GPU parity suite against **both** `SubmitBackend::Metal4` and `SubmitBackend::Metal3` to guarantee bit-identical output.
 
 ---
 
@@ -522,3 +560,4 @@ All extension contracts are general-purpose, zero-copy public APIs designed for 
 | **Phase 2: Autonomous Compute, Order-Preserving Compaction, ICB & Vulkan 1.3 Parity** | `octara-pipeline` writes dirty 64-prim pages directly; ship Metal 3.2 Stage 1 (double-buffered `WorldSpatial`, anchors, scrollbars, idle check), Stage 1.5 (parallel resize word-wrap, selections), and Stage 2 (64-thread page culling, compaction, GPU-encoded ICB); ship isomorphic Vulkan 1.3 backend + `lavapipe` CI | `octara_model::paint::{Item, PaintChunk, FrameScene}`, `PaintNode`/`PaintScene`, `scrollbars.rs`, legacy `octara-render-vulkan`, CPU per-frame streaming & occlusion splitting | CPU encode `< 0.1 ms` (`O(1)` across 1k vs 20k prims); 200-paragraph live resize wrap `< 0.1 ms`; Metal & Vulkan `lavapipe` parity green |
 | **Phase 3: GPU Self-Rasterized Text/Vectors & Tile Shader Optical Effects** | Ship Stage 3 GPU self-rasterized `R8Unorm` Glyph Atlas (+ LRU eviction), Slug quadratic Bezier curves for large text/SVG/paths, GPU mipmaps/P3 transforms; ship `[[color(0)]]` & `imageblock` Tile Shaders, `IOSurface`/`DMABUF` zero-copy import, and end-to-end tests for all 4 public GPU extension contracts | Render-path CPU `swash`/`zeno` rasterization, offscreen passes for tint/small-radius blur | Cold 10k-char CJK glyph generation `< 0.5 ms`; zero glyph upload hitches during resize/zoom; public extension examples verified |
 | **Phase 4: Layer 1 CPU Control-Plane Reduction** | In-place Hot/Cold SoA `octara-tree` absorbing `FlatTree`; strict Layout Containment + parallel independent subtree layout; move outline extraction, offscreen shaping, decoding, and AccessKit to E-core workers; full Frame Arena zero-alloc | `octara-pipeline/src/flat_tree/*`, hot-path `HashMap` lookups | Streaming Markdown token append & live resize CPU P99 `< 1 ms`; steady-state `0 malloc` end-to-end |
+| **Phase 5: Metal 4 Primary Submission Shell (Metal 3.2 Baseline)** | Extract thin `SubmitBackend::{Metal4, Metal3}` (~250 LOC) inside `octara-render-metal`: `MTL4CommandQueue`, persistent `MTL4CommandAllocator`, `MTL4ArgumentTable`, unified `MTL4ComputeCommandEncoder` (Compute + Blit/Mipmap), `MTL4RenderCommandEncoder`, explicit `MTLSharedEvent` barriers — 100% shared `.metallib` and ABI | Manual `pin_scene` retention overhead & split Compute/Blit encoder churn on macOS 26+ / iOS 26+ | Bit-identical offscreen GPU parity across both `Metal4` and `Metal3` shells on macOS 26+; 0 driver heap allocs in `MTL4CommandAllocator` steady state |

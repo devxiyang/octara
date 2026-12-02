@@ -1,4 +1,4 @@
-#include "scene_read.h"
+#include "glyph_data.h"
 
 struct CommandArguments {
     command_buffer commands [[id(0)]];
@@ -8,6 +8,15 @@ struct CommandArguments {
     render_pipeline_state shadow [[id(4)]];
     render_pipeline_state glyph [[id(5)]];
     render_pipeline_state curve [[id(6)]];
+    render_pipeline_state backdrop [[id(7)]];
+    array<render_pipeline_state, 64> materials [[id(8)]];
+    render_pipeline_state ordered_cutout [[id(72)]];
+    ulong material_mask [[id(73)]];
+};
+
+struct CheckpointConfiguration {
+    uint count;
+    uint painter_order;
 };
 
 struct PageCounts {
@@ -31,6 +40,28 @@ constant uint class_mask = 31u;
 constant uint head_flag = 1u << 23;
 constant uint run_shift = 24u;
 constant uint rounded_key = 1u << 4;
+constant uint checkpoint_shift = 11u;
+
+static uint checkpoint_region(device const uint2 *checkpoints, uint count, uint position)
+{
+    uint begin = 0u;
+    uint end = count;
+    while (begin < end) {
+        uint mid = begin + (end - begin) / 2u;
+        if (checkpoints[mid].x < position) {
+            begin = mid + 1u;
+        } else {
+            end = mid;
+        }
+    }
+    return begin << checkpoint_shift;
+}
+
+static bool needs_checkpoint(Primitive prim, uint kind)
+{
+    return (kind == PRIM_BackdropEffect && as_type<float>(prim.payload.words[5]) > 0.0f && isfinite(as_type<float>(prim.payload.words[5]))) ||
+           (kind == PRIM_CustomMaterialOrMesh && (prim.payload.words[5] & (EXTENSION_MESH | EXTENSION_TILE)));
+}
 
 static uint4 prefix(uint4 count)
 {
@@ -55,8 +86,12 @@ static uint alpha_key(device const SceneRoot &root, Primitive prim)
 {
     uint kind = prim.header.kind_and_flags & 15u;
     uint variant = kind == PRIM_SolidOpaque ? PRIM_RoundedQuad : kind;
+    if (kind == PRIM_GlyphPrim && !uses_glyph_atlas(root, prim) && !(prim.header.kind_and_flags & embedded_color_glyph)) {
+        variant = PRIM_AnalyticCurve;
+    }
     bool rounded = any(float4(spatial(root, prim).clip_radii) > 0.0f);
-    return variant | (rounded ? rounded_key : 0u);
+    uint material_slot = kind == PRIM_CustomMaterialOrMesh ? prim.payload.words[4] : 0u;
+    return variant | (rounded ? rounded_key : 0u) | (material_slot << 5u);
 }
 
 static float rounded_distance(float2 point, float4 rect, float4 radii)
@@ -107,7 +142,7 @@ static bool page_visible(device const SceneRoot &root, device const PrimPageDesc
         intersects(world_rect(chunk_node, float4(chunk.local_bounds)), intersection(float4(chunk_node.world_clip), view));
 }
 
-static uint classify(device const SceneRoot &root, Primitive prim, float4 view)
+static uint classify(device const SceneRoot &root, Primitive prim, float4 view, bool painter_order, ulong material_mask)
 {
     device const WorldSpatial &world = spatial(root, prim);
     if (!(world.flags & WORLD_VISIBLE)) {
@@ -129,16 +164,20 @@ static uint classify(device const SceneRoot &root, Primitive prim, float4 view)
         ((prim.header.kind_and_flags & PRIM_TEXT_REVEAL) && ((prim.header.kind_and_flags >> PRIM_TEXT_REVEAL_SHIFT) & 255u) == 0u))) {
         return 0;
     }
-    if (kind == PRIM_BackdropEffect || kind == PRIM_CodeGridOrProcedural || kind == PRIM_CustomMaterialOrMesh) {
+    if (kind == PRIM_CodeGridOrProcedural || needs_checkpoint(prim, kind)) {
+        return 0;
+    }
+    if (kind == PRIM_CustomMaterialOrMesh &&
+        (prim.payload.words[4] >= 64u || !(material_mask & (1ul << prim.payload.words[4])))) {
         return 0;
     }
     uint classes = alpha_class;
-    if (kind == PRIM_SolidOpaque && opaque && (prim.payload.words[4] >> 24) == 255u &&
+    if (!painter_order && kind == PRIM_SolidOpaque && opaque && (prim.payload.words[4] >> 24) == 255u &&
         (prim.payload.words[5] == NO_TEXTURE || prim.payload.words[4] == 0xffffffffu)) {
         classes = solid_class;
-    } else if (kind == PRIM_NativeCutout) {
+    } else if (!painter_order && kind == PRIM_NativeCutout) {
         classes = cutout_class;
-    } else if (kind == PRIM_RoundedQuad && opaque && (prim.payload.words[4] >> 24) == 255u &&
+    } else if (!painter_order && kind == PRIM_RoundedQuad && opaque && (prim.payload.words[4] >> 24) == 255u &&
                prim.payload.words[5] == NO_TEXTURE && prim.payload.words[7] == 0u) {
         float4 core = opaque_core(root, prim, rect);
         if (all((core.zw - core.xy) * root.scale_factor >= 64.0f)) {
@@ -165,6 +204,9 @@ static uint classify(device const SceneRoot &root, Primitive prim, float4 view)
 kernel void octara_cull_pages(constant SceneRootPush &push [[buffer(0)]],
                               device PageCounts *page_counts [[buffer(1)]],
                               device uint *ranks [[buffer(2)]],
+                              device const uint2 *checkpoints [[buffer(3)]],
+                              constant CheckpointConfiguration &configuration [[buffer(4)]],
+                              device const CommandArguments &args [[buffer(5)]],
                               uint order [[threadgroup_position_in_grid]],
                               uint slot [[thread_index_in_threadgroup]],
                               uint lane [[thread_index_in_simdgroup]],
@@ -182,9 +224,9 @@ kernel void octara_cull_pages(constant SceneRootPush &push [[buffer(0)]],
     uint key = 0;
     if (slot < prim_count && page_visible(root, page, view)) {
         Primitive prim = get_primitive(root, page_id * primitives_per_page + slot);
-        classes = classify(root, prim, view);
+        classes = classify(root, prim, view, configuration.painter_order != 0u, args.material_mask);
         if (classes & alpha_class) {
-            key = alpha_key(root, prim);
+            key = alpha_key(root, prim) | checkpoint_region(checkpoints, configuration.count, order * primitives_per_page + slot);
         }
     }
     uint4 counts = uint4((classes & solid_class) != 0, (classes & cutout_class) != 0, (classes & alpha_class) != 0, slot < prim_count);
@@ -236,6 +278,7 @@ kernel void octara_scan_pages(constant SceneRootPush &push [[buffer(0)]],
                               device uint2 *ranges [[buffer(3)]],
                               device uint2 &counters [[buffer(4)]],
                               device uint *dispatch [[buffer(5)]],
+                              constant CheckpointConfiguration &configuration [[buffer(6)]],
                               uint index [[thread_index_in_threadgroup]],
                               uint lane [[thread_index_in_simdgroup]],
                               uint simd_group [[simdgroup_index_in_threadgroup]],
@@ -305,7 +348,8 @@ kernel void octara_scan_pages(constant SceneRootPush &push [[buffer(0)]],
         if (finish.y != 0u) {
             record_draw(args, uint(finish.x != 0u), args.cutout, 54, finish.y, finish.x);
         }
-        dispatch[0] = max(1u, (alpha_draws + 63u) / 64u);
+        uint jobs = max(alpha_draws, configuration.count + 1u);
+        dispatch[0] = max(1u, (jobs + 63u) / 64u);
         dispatch[1] = 1u;
         dispatch[2] = 1u;
         counters = uint2(finish.x, 0);
@@ -318,6 +362,8 @@ kernel void octara_scatter_pages(constant SceneRootPush &push [[buffer(0)]],
                                  device const atomic_uint &solid_count [[buffer(3)]],
                                  device atomic_uint &picked [[buffer(4)]],
                                  device uint2 *runs [[buffer(5)]],
+                                 device const uint2 *checkpoints [[buffer(6)]],
+                                 constant CheckpointConfiguration &configuration [[buffer(7)]],
                                  uint order [[threadgroup_position_in_grid]],
                                  uint slot [[thread_index_in_threadgroup]])
 {
@@ -351,7 +397,8 @@ kernel void octara_scatter_pages(constant SceneRootPush &push [[buffer(0)]],
             uint2 run_offsets = page_counts[order].run_offsets;
             uint local_run = (rank >> run_shift) & rank_mask;
             if (local_run != 0u || run_offsets.y == 0u) {
-                uint key = alpha_key(root, get_primitive(root, reference));
+                uint key = alpha_key(root, get_primitive(root, reference)) |
+                           checkpoint_region(checkpoints, configuration.count, order * primitives_per_page + slot);
                 runs[run_offsets.x + local_run - run_offsets.y] = uint2(output, key);
             }
         }
@@ -374,11 +421,27 @@ static void finish_picking(device const SceneRoot &root, device const atomic_uin
     feedback.picked_node_packed = (min(primitive.order, 4095u) << 20) | primitive.header.z_or_hit_id;
 }
 
+static uint first_run(device const uint2 *runs, uint count, uint region)
+{
+    uint begin = 0u;
+    uint end = count;
+    while (begin < end) {
+        uint mid = begin + (end - begin) / 2u;
+        if ((runs[mid].y >> checkpoint_shift) < region) {
+            begin = mid + 1u;
+        } else {
+            end = mid;
+        }
+    }
+    return begin;
+}
+
 kernel void octara_encode_alpha(constant SceneRootPush &push [[buffer(0)]],
                                  device const atomic_uint &picked [[buffer(1)]],
                                  device const CommandArguments &args [[buffer(2)]],
-                                 device const uint2 *ranges [[buffer(3)]],
+                                 device uint2 *ranges [[buffer(3)]],
                                  device const uint2 *runs [[buffer(4)]],
+                                 constant CheckpointConfiguration &configuration [[buffer(5)]],
                                  uint index [[thread_position_in_grid]],
                                  uint lane [[thread_index_in_simdgroup]])
 {
@@ -387,6 +450,11 @@ kernel void octara_encode_alpha(constant SceneRootPush &push [[buffer(0)]],
         finish_picking(root, picked);
     }
     uint count = ranges[1].y;
+    if (configuration.count != 0u && index <= configuration.count) {
+        uint first = first_run(runs, count, index);
+        uint end = first_run(runs, count, index + 1u);
+        ranges[index + 2u] = uint2(ranges[1].x + first, end - first);
+    }
     uint2 run = index < count ? runs[index] : uint2(0);
     uint next_start = simd_shuffle_down(run.x, 1);
     if (index >= count) {
@@ -401,7 +469,10 @@ kernel void octara_encode_alpha(constant SceneRootPush &push [[buffer(0)]],
     uint kind = run.y & 15u;
     render_pipeline_state pipeline = kind == PRIM_AnalyticShadow ? args.shadow :
                                      kind == PRIM_GlyphPrim ? args.glyph :
-                                     kind == PRIM_AnalyticCurve ? args.curve : args.quad;
-    uint vertices = (run.y & rounded_key) ? 54u : 6u;
+                                     kind == PRIM_AnalyticCurve ? args.curve :
+                                     kind == PRIM_BackdropEffect ? args.backdrop :
+                                     kind == PRIM_NativeCutout ? args.ordered_cutout :
+                                     kind == PRIM_CustomMaterialOrMesh ? args.materials[(run.y >> 5u) & 63u] : args.quad;
+    uint vertices = (run.y & rounded_key) || kind == PRIM_NativeCutout ? 54u : 6u;
     record_draw(args, index + ranges[1].x, pipeline, vertices, next_start - run.x, run.x);
 }

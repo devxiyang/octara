@@ -44,7 +44,7 @@ impl Tree {
             NodeContent::Native { kind, slot } => {
                 self.nodes[node].flags.insert(NodeFlags::HAS_NATIVE);
                 self.nodes[node].present.insert(TableMask::NATIVES);
-                self.tables.natives.insert(node, NativeSlot { kind, slot, props: None, props_rev: 0, live: false });
+                self.tables.natives.insert(node, NativeSlot { kind, slot, props: None, props_rev: 0, live: false, frame: None });
                 self.native_index.insert(node);
             }
         }

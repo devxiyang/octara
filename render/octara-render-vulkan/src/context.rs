@@ -1,7 +1,5 @@
-use crate::{Adapter, Probe, VulkanError, assets::Assets, pipelines::Pipelines, surface::Surface};
-#[cfg(target_os = "linux")]
-use ash::ext;
-use ash::{khr, vk};
+use crate::{Adapter, Probe, VulkanError, assets::Assets, glyphs::GlyphAssets, pipelines::Pipelines, surface::Surface};
+use ash::{ext, khr, vk};
 use octara_render::capabilities::UnsupportedGpuHardware;
 use std::sync::{
     Arc, Mutex, OnceLock, Weak,
@@ -13,6 +11,8 @@ pub(crate) struct Device {
     pub(crate) probe: Arc<Probe>,
     pub(crate) adapter: Adapter,
     pub(crate) limits: vk::PhysicalDeviceLimits,
+    pub(crate) mesh_shader: Option<ext::mesh_shader::Device>,
+    pub(crate) task_shader: bool,
     memory: vk::PhysicalDeviceMemoryProperties,
     #[cfg(target_os = "linux")]
     pub(crate) dma_buf: bool,
@@ -38,7 +38,11 @@ impl Drop for Device {
 pub struct GpuContext {
     pub(crate) device: Arc<Device>,
     pub(crate) pipelines: Pipelines,
+    pub(crate) extensions: crate::extensions::Registry,
     pub(crate) assets: Mutex<Assets>,
+    pub(crate) glyph_assets: Mutex<GlyphAssets>,
+    pub(crate) glyph_generation: AtomicU64,
+    pub(crate) backdrop: crate::window::backdrop::BackdropPipelines,
     pub(crate) queue: vk::Queue,
     pub(crate) queue_lock: Mutex<()>,
     timeline: vk::Semaphore,
@@ -84,7 +88,13 @@ impl GpuContext {
         if needs_swapchain && !swapchain {
             return Err(UnsupportedGpuHardware::new("the Vulkan device has no native swapchain support").0.into());
         }
-        let extensions = if swapchain { vec![khr::swapchain::NAME.as_ptr()] } else { Vec::new() };
+        let mut extensions = if swapchain { vec![khr::swapchain::NAME.as_ptr()] } else { Vec::new() };
+        let mut mesh = crate::extensions::mesh_features(instance, adapter.physical_device, &available);
+        let mesh_enabled = mesh.mesh_shader != 0;
+        let task_shader = mesh_enabled && mesh.task_shader != 0;
+        if mesh_enabled {
+            extensions.push(ext::mesh_shader::NAME.as_ptr());
+        }
         #[cfg(target_os = "linux")]
         let (extensions, dma_buf, drm_modifiers) = {
             let mut extensions = extensions;
@@ -112,18 +122,24 @@ impl GpuContext {
             .draw_indirect_count(true)
             .timeline_semaphore(true);
         let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true).maintenance4(true);
-        let create = vk::DeviceCreateInfo::default()
+        let mut create = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
             .enabled_extension_names(&extensions)
             .push_next(&mut v12)
             .push_next(&mut v13);
+        if mesh_enabled {
+            create = create.push_next(&mut mesh);
+        }
         // SAFETY: The adapter probe verified every requested core feature and queue.
         let raw = unsafe { instance.create_device(adapter.physical_device, &create, None) }?;
         let memory = unsafe { instance.get_physical_device_memory_properties(adapter.physical_device) };
         let limits = unsafe { instance.get_physical_device_properties(adapter.physical_device) }.limits;
         let queue = unsafe { raw.get_device_queue(adapter.queue_family, 0) };
+        let mesh_shader = mesh_enabled.then(|| ext::mesh_shader::Device::new(instance, &raw));
         let device = Arc::new(Device {
             raw,
+            mesh_shader,
+            task_shader,
             probe,
             adapter,
             limits,
@@ -134,6 +150,7 @@ impl GpuContext {
             drm_modifiers,
         });
         let pipelines = Pipelines::new(device.clone())?;
+        let backdrop = crate::window::backdrop::BackdropPipelines::new(device.clone())?;
         let mut semaphore_type = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
         let create = vk::SemaphoreCreateInfo::default().push_next(&mut semaphore_type);
         // SAFETY: Timeline semaphores were enabled at device creation.
@@ -141,7 +158,11 @@ impl GpuContext {
         Ok(Self {
             device,
             pipelines,
+            extensions: crate::extensions::Registry::default(),
             assets: Mutex::new(Assets::default()),
+            glyph_assets: Mutex::new(GlyphAssets::default()),
+            glyph_generation: AtomicU64::new(1),
+            backdrop,
             queue,
             queue_lock: Mutex::default(),
             timeline,
@@ -155,8 +176,18 @@ impl GpuContext {
         command: vk::CommandBuffer,
         presentation: Option<(vk::Semaphore, vk::Semaphore)>,
     ) -> Result<Submission, VulkanError> {
+        self.submit_with(command, presentation, |_| Ok(()))
+    }
+
+    pub(crate) fn submit_with(
+        self: &Arc<Self>,
+        command: vk::CommandBuffer,
+        presentation: Option<(vk::Semaphore, vk::Semaphore)>,
+        prepare: impl FnOnce(u64) -> Result<(), VulkanError>,
+    ) -> Result<Submission, VulkanError> {
         let _queue = self.queue_lock.lock().unwrap();
         let value = self.submitted.load(Ordering::Relaxed) + 1;
+        prepare(value)?;
         let mut signals = [
             vk::SemaphoreSubmitInfo::default().semaphore(self.timeline).value(value).stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
             vk::SemaphoreSubmitInfo::default(),
@@ -182,6 +213,11 @@ impl GpuContext {
         Ok(Submission { context: self.clone(), value })
     }
 
+    /// Releases empty shared image allocations after their descriptor leases retire.
+    pub fn trim_unused_images(&self) {
+        self.assets.lock().expect("Vulkan image assets").trim_unused_images();
+    }
+
     pub fn wait_idle(&self) -> Result<(), VulkanError> {
         let _queue = self.queue_lock.lock().unwrap();
         // SAFETY: The sole queue is locked for the duration of the wait.
@@ -197,6 +233,7 @@ impl GpuContext {
 impl Drop for GpuContext {
     fn drop(&mut self) {
         let _ = self.wait_idle();
+        self.extensions.retire_graphics(&self.device);
         // SAFETY: Queue work has retired before destruction of the context's resources.
         unsafe { self.device.raw.destroy_semaphore(self.timeline, None) };
     }

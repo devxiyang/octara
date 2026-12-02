@@ -42,6 +42,13 @@ impl GpuDevice for MetalGpuDevice {
         &self.generation
     }
 
+    fn set_memory_pressure(&self, pressure: octara_model::memory::MemoryPressure) {
+        self.context.set_glyph_memory_pressure(pressure);
+        if pressure != octara_model::memory::MemoryPressure::Normal {
+            self.context.trim_unused_images();
+        }
+    }
+
     fn frame_capabilities(&self) -> FrameCapabilities {
         FrameCapabilities::for_backend(FrameBackend::NativeMetal)
     }
@@ -61,7 +68,11 @@ impl GpuDevice for MetalGpuDevice {
         let (profile, progress) = {
             let mut slot = target.window.borrow_mut();
             if slot.as_ref().is_none_or(|window| window.generation != self.generation.number()) {
-                let state = WindowGpuState::new(self.context.clone()).map_err(|error| GpuError::Encode(error.to_string()))?;
+                let mut state = WindowGpuState::new(self.context.clone()).map_err(|error| GpuError::Encode(error.to_string()))?;
+                let (active, pressure) = target.policy.get();
+                state.set_glyph_window_active(active);
+                state.set_effect_visible(active);
+                state.set_effect_memory_pressure(pressure);
                 *slot = Some(Window {
                     generation: self.generation.number(),
                     state,

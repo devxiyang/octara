@@ -76,6 +76,23 @@ impl EpochReclaimer {
 pub enum SceneTexture {
     Pixels(Sample),
     External(ExternalTextureHandle),
+    /// Reusable slot for a producer whose frame handle can change every presentation.
+    Stream(Option<ExternalTextureHandle>),
+}
+
+/// A shaped face instance whose outline must match the shaper's normalized coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneFontInstance {
+    pub face: FontFace,
+    pub coords: Vec<i16>,
+    pub embolden: bool,
+    pub skew: f32,
+}
+
+impl From<FontFace> for SceneFontInstance {
+    fn from(face: FontFace) -> Self {
+        Self { face, coords: Vec::new(), embolden: false, skew: 0.0 }
+    }
 }
 
 /// Independently allocated 4 MiB header and payload blocks.
@@ -181,9 +198,11 @@ pub struct GpuScene {
     pub word_spans: Vec<WordSpan>,
     pub code_grids: Vec<CodeGridDesc>,
     pub selections: Vec<SelectionRange>,
+    pub backdrop_parameters: Vec<crate::abi::BackdropParameters>,
+    pub extension_parameters: Vec<[f32; 4]>,
     pub prefix_lists: Vec<PrefixList>,
     pub textures: Vec<SceneTexture>,
-    pub fonts: Vec<FontFace>,
+    pub fonts: Vec<SceneFontInstance>,
     pub curves: CurveBuf,
     pub flags: u32,
 }

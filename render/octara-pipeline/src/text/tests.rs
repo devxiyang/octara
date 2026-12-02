@@ -442,7 +442,7 @@ fn inline_image_drawings_refresh_the_sample_and_keep_logical_accessibility_text(
                     let texture = QuadPayload::from(*payload).texture;
                     match projection.scene.textures.get(texture as usize)? {
                         SceneTexture::Pixels(sample) => Some(sample.clone()),
-                        SceneTexture::External(_) => None,
+                        SceneTexture::External(_) | SceneTexture::Stream(_) => None,
                     }
                 })
                 .flatten()

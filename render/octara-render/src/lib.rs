@@ -1,6 +1,7 @@
 //! Cross-backend GPU scene memory, primitive pages, and extension contracts.
 
 pub mod abi;
+pub mod bitmap;
 pub mod capabilities;
 pub mod curves;
 pub mod extensions;
@@ -10,3 +11,5 @@ pub mod pixels;
 pub use abi::GPU_SCENE_ABI_VERSION;
 pub use pages::GpuScene;
 pub use pixels::OutputColor;
+
+pub mod video;

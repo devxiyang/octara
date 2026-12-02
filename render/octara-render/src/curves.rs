@@ -1,16 +1,20 @@
 //! Offline outline conversion and per-axis curve bands.
 
-use kurbo::{Affine, BezPath, PathSeg, Point, QuadBez};
-use octara_model::paint::{FillRule, FontFace, LineCap, LineJoin, Path, PathCmd, PathStyle, Transform};
+use kurbo::{Affine, BezPath, PathSeg, Point, QuadBez, Shape};
+use octara_model::paint::{FillRule, LineCap, LineJoin, Path, PathCmd, PathStyle, Transform};
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
-    instance::{LocationRef, Size},
+    instance::{LocationRef, NormalizedCoord, Size},
     outline::{DrawSettings, OutlinePen},
+    raw::TableProvider,
 };
 
-use crate::abi::{CurveBand, QuadraticBezier};
+use crate::abi::{CurveBand, GlyphOutline, QuadraticBezier};
+use crate::bitmap::{ColorStrikes, EmbeddedColorGlyph};
+use crate::pages::SceneFontInstance;
 
 const CURVE_TOLERANCE: f64 = 0.015625;
+const OUTLINE_TOLERANCE_EM: f64 = 1.0 / 2048.0;
 pub const CURVE_FILL_EVEN_ODD: u32 = 1;
 
 /// A curve's local bounding rect and two equally sized, contiguous band tables.
@@ -23,6 +27,61 @@ pub struct CurveRange {
     pub flags: u32,
 }
 
+impl From<CurveRange> for GlyphOutline {
+    fn from(range: CurveRange) -> Self {
+        Self { bounds: range.bounds, first_band: range.first_band, band_count: range.band_count, flags: range.flags, _pad: 0 }
+    }
+}
+
+/// A parsed font face and its normalized instance coordinates.
+pub struct OutlineFont<'a> {
+    font: FontRef<'a>,
+    coords: Vec<NormalizedCoord>,
+    normalization: Affine,
+    embolden: bool,
+}
+
+impl<'a> OutlineFont<'a> {
+    pub fn new(instance: &'a SceneFontInstance) -> Option<Self> {
+        let font = FontRef::from_index(instance.face.data.as_ref(), instance.face.index).ok()?;
+        let units_per_em = font.head().ok()?.units_per_em();
+        if units_per_em == 0 || !instance.skew.is_finite() {
+            return None;
+        }
+        let size = f64::from(units_per_em).recip();
+        let shear = f64::from(instance.skew).to_radians().tan();
+        Some(Self {
+            font,
+            coords: instance.coords.iter().copied().map(NormalizedCoord::from_bits).collect(),
+            normalization: Affine::new([size, 0.0, -shear * size, size, 0.0, 0.0]),
+            embolden: instance.embolden,
+        })
+    }
+
+    fn outline(&self, glyph_id: u32) -> Option<BezPath> {
+        let outlines = self.font.outline_glyphs();
+        let glyph = outlines.get(GlyphId::new(glyph_id))?;
+        let mut pen = FontOutline::default();
+        glyph.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::new(&self.coords)), &mut pen).ok()?;
+        let mut outline = pen.0;
+        outline.apply_affine(self.normalization);
+        if self.embolden && outline.is_finite() {
+            let stroke = kurbo::Stroke::new(1.0 / 24.0).with_join(kurbo::Join::Round);
+            let expanded = kurbo::stroke(outline.iter(), &stroke, &kurbo::StrokeOpts::default(), OUTLINE_TOLERANCE_EM);
+            // Keep the expanded stroke's interior winding consistent with the font.
+            let expanded = if outline.area().is_sign_negative() != expanded.area().is_sign_negative() {
+                expanded.reverse_subpaths()
+            } else {
+                expanded
+            };
+            for element in expanded {
+                outline.push(element);
+            }
+        }
+        Some(outline)
+    }
+}
+
 /// Reusable outline data awaiting GPU upload.
 #[derive(Default, Debug)]
 pub struct CurveBuf {
@@ -31,7 +90,69 @@ pub struct CurveBuf {
     pub indices: Vec<u32>,
 }
 
+/// The font instances and glyph IDs requested by a set of dirty pages.
+pub struct GlyphBatchRequest {
+    pub fonts: Vec<SceneFontInstance>,
+    pub keys: Vec<(u32, u32)>,
+}
+
+/// A prepared batch with local curve indices, ready to append to a GPU asset table.
+pub struct GlyphBatch {
+    pub fonts: Vec<SceneFontInstance>,
+    pub curves: CurveBuf,
+    pub entries: Vec<(u32, u32, Option<GlyphOutline>)>,
+    pub color_glyphs: Vec<(u32, u32, EmbeddedColorGlyph)>,
+}
+
+impl GlyphBatchRequest {
+    /// Performs offline outline extraction on the caller's utility lane.
+    pub fn prepare(mut self) -> GlyphBatch {
+        self.keys.sort_unstable();
+        self.keys.dedup();
+        let mut curves = CurveBuf::default();
+        let mut entries = Vec::with_capacity(self.keys.len());
+        let mut color_glyphs = Vec::new();
+        for group in self.keys.chunk_by(|a, b| a.0 == b.0) {
+            let instance = self.fonts.get(group[0].0 as usize);
+            let font = instance.and_then(OutlineFont::new);
+            let strikes = font.as_ref().and_then(|font| ColorStrikes::new(&font.font));
+            for &(font_id, glyph_id) in group {
+                if let Some(bitmap) = strikes.as_ref().and_then(|strikes| strikes.read(glyph_id)) {
+                    color_glyphs.push((font_id, glyph_id, bitmap));
+                    entries.push((font_id, glyph_id, None));
+                    continue;
+                }
+                let outline = font.as_ref().and_then(|font| curves.add_glyph(font, glyph_id)).map(GlyphOutline::from);
+                entries.push((font_id, glyph_id, outline));
+            }
+        }
+        GlyphBatch { fonts: self.fonts, curves, entries, color_glyphs }
+    }
+}
+
 impl CurveBuf {
+    /// Appends normalized curves from a prepared job and returns the first band index.
+    pub fn append_batch(&mut self, source: CurveBuf) -> Option<u32> {
+        let first_curve = u32::try_from(self.curves.len()).ok()?;
+        let first_index = u32::try_from(self.indices.len()).ok()?;
+        let first_band = u32::try_from(self.bands.len()).ok()?;
+        u32::try_from(self.curves.len().checked_add(source.curves.len())?).ok()?;
+        u32::try_from(self.indices.len().checked_add(source.indices.len())?).ok()?;
+        u32::try_from(self.bands.len().checked_add(source.bands.len())?).ok()?;
+        if source.indices.iter().any(|&index| index as usize >= source.curves.len())
+            || source.bands.iter().any(|band| u64::from(band.first_index) + u64::from(band.index_count) > source.indices.len() as u64)
+        {
+            return None;
+        }
+        self.curves.extend(source.curves);
+        self.indices.extend(source.indices.into_iter().map(|index| index + first_curve));
+        self.bands.extend(source.bands.into_iter().map(|mut band| {
+            band.first_index += first_index;
+            band
+        }));
+        Some(first_band)
+    }
+
     pub fn add_path(&mut self, path: &Path, style: &PathStyle, transform: Transform) -> Option<CurveRange> {
         let mut bez = BezPath::new();
         for cmd in path.commands() {
@@ -78,30 +199,24 @@ impl CurveBuf {
 
         let affine = Affine::new([transform.xx, transform.xy, transform.yx, transform.yy, transform.x, transform.y].map(f64::from));
         bez.apply_affine(affine);
-        self.append_outline(bez, flags)
+        self.append_outline(bez, flags, CURVE_TOLERANCE)
     }
 
-    /// Loads a glyph once in em units, with y increasing toward the baseline.
-    pub fn add_glyph(&mut self, face: &FontFace, glyph_id: u32, location: LocationRef<'_>) -> Option<CurveRange> {
-        let font = FontRef::from_index(face.data.as_ref(), face.index).ok()?;
-        let glyphs = font.outline_glyphs();
-        let glyph = glyphs.get(GlyphId::new(glyph_id))?;
-        let mut pen = FontOutline::default();
-        let size = Size::unscaled();
-        let units_per_em = font.metrics(size, location).units_per_em;
-        if units_per_em == 0 {
-            return None;
-        }
-        glyph.draw(DrawSettings::unhinted(size, location), &mut pen).ok()?;
-        pen.0.apply_affine(Affine::scale(f64::from(units_per_em).recip()));
-        self.append_outline(pen.0, 0)
+    /// Converts a glyph to em-space quadratics and horizontal and vertical bands.
+    pub fn add_glyph_instance(&mut self, instance: &SceneFontInstance, glyph_id: u32) -> Option<CurveRange> {
+        self.add_glyph(&OutlineFont::new(instance)?, glyph_id)
     }
 
-    fn append_outline(&mut self, outline: BezPath, flags: u32) -> Option<CurveRange> {
+    /// Adds a glyph from an already opened face when processing a batch.
+    pub fn add_glyph(&mut self, font: &OutlineFont<'_>, glyph_id: u32) -> Option<CurveRange> {
+        self.append_outline(font.outline(glyph_id)?, 0, OUTLINE_TOLERANCE_EM)
+    }
+
+    fn append_outline(&mut self, outline: BezPath, flags: u32, tolerance: f64) -> Option<CurveRange> {
         if !outline.is_finite() {
             return None;
         }
-        let curves = quadratics(close_contours(outline));
+        let curves = quadratics(close_contours(outline), tolerance);
         self.append_curves(&curves, flags)
     }
 
@@ -190,7 +305,7 @@ fn close_contours(outline: BezPath) -> BezPath {
     closed
 }
 
-fn quadratics(path: BezPath) -> Vec<QuadraticBezier> {
+fn quadratics(path: BezPath, tolerance: f64) -> Vec<QuadraticBezier> {
     let mut curves = Vec::new();
     let mut push = |quad: QuadBez| {
         let coordinates = |p: Point| [p.x as f32, p.y as f32];
@@ -206,7 +321,7 @@ fn quadratics(path: BezPath) -> Vec<QuadraticBezier> {
             PathSeg::Line(line) => push(QuadBez::new(line.p0, line.p0.midpoint(line.p1), line.p1)),
             PathSeg::Quad(quad) => push(quad),
             PathSeg::Cubic(cubic) => {
-                for (_, _, quad) in cubic.to_quads(CURVE_TOLERANCE) {
+                for (_, _, quad) in cubic.to_quads(tolerance) {
                     push(quad);
                 }
             }

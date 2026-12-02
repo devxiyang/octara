@@ -14,13 +14,12 @@ publish = true
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 bytemuck.workspace = true
-swash.workspace = true
 octara-model.workspace = true
 octara-render.workspace = true
 block2.workspace = true
 dispatch2 = { version = "0.3.1", features = ["block2"] }
 objc2.workspace = true
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = [
     "std", "objc2", "objc2-metal", "CVBase", "CVBuffer", "CVImageBuffer", "CVMetalTexture",
     "CVMetalTextureCache", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2-io-surface",
@@ -30,11 +29,13 @@ objc2-io-surface = { version = "0.3.2", default-features = false, features = [
     "std", "objc2", "objc2-core-foundation", "IOSurfaceRef",
 ] }
 objc2-metal = { workspace = true, features = [
-    "std", "block2", "dispatch2", "MTLAllocation", "MTLArgumentEncoder", "MTLBinaryArchive", "MTLBlitCommandEncoder", "MTLBuffer",
-    "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePipeline", "MTLDepthStencil", "MTLDevice", "objc2-core-foundation",
-    "MTLDrawable", "MTLEvent", "MTLFence", "MTLHeap", "MTLIndirectCommandBuffer", "MTLLibrary", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder",
+    "std", "block2", "dispatch2", "MTLAllocation", "MTLArgument", "MTLArgumentEncoder", "MTLBinaryArchive", "MTLBlitCommandEncoder", "MTLBuffer",
+    "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePass", "MTLComputePipeline", "MTLCounters", "MTLDepthStencil", "MTLDevice", "objc2-core-foundation",
+    "MTLDrawable", "MTLEvent", "MTLFence", "MTLFunctionConstantValues", "MTLHeap", "MTLIndirectCommandBuffer", "MTLLibrary", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder",
     "MTLRenderPass", "MTLRenderPipeline", "MTLResidencySet", "MTLResource", "MTLSampler", "MTLTexture", "MTLTypes", "objc2-io-surface",
 ] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDictionary", "CFNumber"] }
+octara-fonts.workspace = true
+skrifa = "0.44.0"

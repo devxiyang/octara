@@ -408,6 +408,13 @@ impl AppRuntime {
                 }
                 Message::Lifecycle(event) => self.deliver_lifecycle(&event),
                 Message::System { preferred, event } => self.queue_module_system_event(preferred, event, None),
+                Message::MediaFrame { window, id, frame, mount } => {
+                    if mount.strong_count() != 0
+                        && let Some(runtime) = self.windows.get_mut(&window)
+                    {
+                        runtime.apply(octara_tree::RuntimeOp::SetNativeFrame { node: id.node(), frame });
+                    }
+                }
                 Message::NativeEvent { window, id, event, mount } => {
                     if mount.is_none_or(|mount| mount.strong_count() != 0) {
                         self.route_typed_native_event(window, id, event);

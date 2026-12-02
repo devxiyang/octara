@@ -1,4 +1,6 @@
-#include "scene_read.h"
+#include "media_render.h"
+#include "glyph_data.h"
+#include "curves.h"
 
 struct Geometry {
     Primitive prim;
@@ -29,7 +31,8 @@ static Geometry geometry(device const SceneRoot &root, uint reference, uint vert
         bounds = opaque_core(root, out.prim, bounds);
     } else if (kind == PRIM_AnalyticShadow) {
         bounds += float4(-1.0f, -1.0f, 1.0f, 1.0f) * shadow_outset(out.prim);
-    } else if (kind == PRIM_RoundedQuad || kind == PRIM_AnalyticCurve) {
+    } else if (kind == PRIM_RoundedQuad || kind == PRIM_AnalyticCurve || kind == PRIM_BackdropEffect ||
+               (kind == PRIM_GlyphPrim && !(out.prim.header.kind_and_flags & embedded_color_glyph) && !uses_glyph_atlas(root, out.prim))) {
         bounds += float4(-1.0f, -1.0f, 1.0f, 1.0f) * (0.5f / root.scale_factor);
     }
 
@@ -83,7 +86,7 @@ static half3 srgb_to_linear(half3 rgb)
 static half4 color(uint rgba)
 {
     half4 result = half4(rgba & 255u, (rgba >> 8) & 255u, (rgba >> 16) & 255u, rgba >> 24) / 255.0h;
-    return half4(srgb_to_linear(result.rgb) * result.a, result.a);
+    return half4(saturate(srgb_to_linear(result.rgb)) * result.a, result.a);
 }
 
 static half2 uv(Geometry geom)
@@ -91,15 +94,14 @@ static half2 uv(Geometry geom)
     return half2((geom.point - geom.rect.xy) / max(geom.rect.zw - geom.rect.xy, 1e-6f));
 }
 
-static half4 sample_tint(device const TextureTable &table, uint texture_id, half2 coords, half4 ink, uint flags)
+static half4 sample_tint(device const TextureTable &table, uint texture_id, half2 coords, half4 ink)
 {
-    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
+    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
     half4 sample = table.textures[texture_id].sample(linear, float2(coords));
-    if (flags & glyph_mask) {
-        return ink * sample.r;
-    }
-    if (!(flags & premultiplied)) {
-        sample.rgb *= sample.a;
+    const MediaSampling media = table.media[texture_id];
+    if (media.chroma != NO_TEXTURE) {
+        const float2 chroma = float2(table.textures[media.chroma].sample(linear, float2(coords)).rg);
+        sample = half4(video_rgb(float(sample.r), chroma, media.flags), 1.0h);
     }
     return ink * sample;
 }
@@ -145,9 +147,9 @@ vertex SolidOut octara_solid_vertex(constant SceneRootPush &push [[buffer(0)]], 
 fragment half4 octara_solid_fragment(SolidOut in [[stage_in]], device const TextureTable &table [[buffer(1)]])
 {
     if (in.blue_or_texture & 0x80000000u) {
-        return half4(in.rg_or_uv, as_type<half>(ushort(in.blue_or_texture)), 1.0h);
+        return display_color(half4(in.rg_or_uv, as_type<half>(ushort(in.blue_or_texture)), 1.0h));
     }
-    return sample_tint(table, in.blue_or_texture, in.rg_or_uv, 1.0h, premultiplied);
+    return display_color(sample_tint(table, in.blue_or_texture, in.rg_or_uv, 1.0h));
 }
 
 struct CutoutOut {
@@ -182,25 +184,62 @@ struct GlyphOut {
     half2 tex_uv;
     half2 corner;
     half4 ink [[flat]];
-    uint texture_and_flags [[flat]];
+    uint slot [[flat]];
 };
 
 static_assert(2 * sizeof(half2) + sizeof(half4) + sizeof(uint) + sizeof(float4) <= 36, "glyph varying budget");
 
-vertex GlyphOut octara_glyph_vertex(constant SceneRootPush &push [[buffer(0)]], uint vertex_id [[vertex_id]], uint iid [[instance_id]])
+static half glyph_reveal(Primitive glyph)
+{
+    uint flags = glyph.header.kind_and_flags;
+    return (flags & PRIM_TEXT_REVEAL) ? half((flags >> PRIM_TEXT_REVEAL_SHIFT) & 255u) / 255.0h : 1.0h;
+}
+
+vertex GlyphOut octara_glyph_vertex(constant SceneRootPush &push [[buffer(0)]],
+                                    device const GlyphAtlasEntry *map [[buffer(2)]], constant uint &generation [[buffer(3)]],
+                                    uint vertex_id [[vertex_id]], uint iid [[instance_id]])
 {
     device const SceneRoot &root = scene(push);
     Geometry geom = geometry(root, stream_reference(root, iid, false), vertex_id);
-    uint flags = geom.prim.header.kind_and_flags;
-    uint texture_and_flags = geom.prim.payload.words[5] | (flags & (glyph_mask | premultiplied));
-    half reveal = (flags & PRIM_TEXT_REVEAL) ? half((flags >> PRIM_TEXT_REVEAL_SHIFT) & 255u) / 255.0h : 1.0h;
-    return { geom.position, uv(geom), geom.corner, color(geom.prim.payload.words[4]) * (half(geom.opacity) * reveal), texture_and_flags };
+    half opacity = half(geom.opacity) * glyph_reveal(geom.prim);
+    uint material = geom.prim.payload.words[5];
+    if (geom.prim.header.kind_and_flags & embedded_color_glyph) {
+        half ink = opacity * half(geom.prim.payload.words[4] >> 24u) / 255.0h;
+        return { geom.position, uv(geom), geom.corner, half4(ink), embedded_color_glyph | material };
+    }
+    device const GlyphAtlasEntry &entry = map[material];
+    uint slot = entry.generation == generation ? entry.slot : (analytic_glyph | material);
+    return { geom.position, uv(geom), geom.corner, color(geom.prim.payload.words[4]) * opacity, slot };
 }
 
-fragment half4 octara_glyph_fragment(GlyphOut in [[stage_in]], device const TextureTable &table [[buffer(1)]])
+struct GlyphAtlasArguments {
+    texture2d_array<half> atlas;
+};
+
+fragment half4 octara_glyph_fragment(GlyphOut in [[stage_in]], device const TextureTable &table [[buffer(1)]],
+                                     device const GlyphAtlasArguments &args [[buffer(4)]],
+                                     device const GlyphOutline *outlines [[buffer(5)]], device const CurveTable &curves [[buffer(6)]])
 {
-    return sample_tint(table, in.texture_and_flags & ~(glyph_mask | premultiplied), in.tex_uv, in.ink, in.texture_and_flags)
-        * edge_coverage(corner_distance(in.corner));
+    half clip = edge_coverage(corner_distance(in.corner));
+    if (in.slot & embedded_color_glyph) {
+        return display_color(sample_tint(table, in.slot & ~embedded_color_glyph, in.tex_uv, in.ink) * clip);
+    }
+    if (in.slot & analytic_glyph) {
+        GlyphOutline outline = outlines[in.slot & ~analytic_glyph];
+        float4 bounds = float4(outline.bounds);
+        float2 point = mix(bounds.xy, bounds.zw, float2(in.tex_uv));
+        CurvePayload shape = { outline.bounds, 0u, outline.first_band, outline.band_count, outline.flags };
+        return display_color(in.ink * curve_coverage(curves, shape, point) * clip);
+    }
+    uint slot = in.slot & 65535u;
+    if (slot >= atlas_capacity) {
+        return 0.0h;
+    }
+    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
+    float dimension = float(in.slot >> 16u);
+    float2 cell = float2(glyph_cell(slot)) + 1.0f + float2(in.tex_uv) * (dimension - 2.0f);
+    half mask = args.atlas.sample(linear, cell / float(atlas_side), slot / atlas_slots_per_slice).r;
+    return display_color(in.ink * mask * clip);
 }
 
 struct QuadOut {
@@ -249,7 +288,7 @@ fragment half4 octara_quad_fragment(QuadOut in [[stage_in]], device const Textur
     } else {
         if (in.material != NO_TEXTURE) {
             half2 tex_uv = half2(p / max(extent * 2.0f, 1e-6f) + 0.5f);
-            ink = sample_tint(table, in.material, tex_uv, ink, in.flags);
+            ink = sample_tint(table, in.material, tex_uv, ink);
         }
         float border = float(in.parameters.w);
         if (border > 0.0f) {
@@ -260,7 +299,7 @@ fragment half4 octara_quad_fragment(QuadOut in [[stage_in]], device const Textur
         float curve = 0.5f * extent.y * sin((p.x + extent.x) * 3.0f);
         alpha *= edge_coverage(abs(p.y - curve) - 0.5f);
     }
-    return ink * alpha;
+    return display_color(ink * alpha);
 }
 
 struct ShadowOut {
@@ -298,10 +337,9 @@ fragment half4 octara_shadow_fragment(ShadowOut in [[stage_in]])
 {
     float distance = rounded_local(float2(in.local), float2(in.extent), float(in.radius)) - float(in.spread);
     half falloff = in.sigma > 0.0h ? (1.0h - erf_approx(half(distance / (sqrt(2.0f) * float(in.sigma))))) * 0.5h : edge_coverage(distance);
-    return in.ink * (falloff * edge_coverage(corner_distance(in.corner)));
+    return display_color(in.ink * (falloff * edge_coverage(corner_distance(in.corner))));
 }
 
-#include "curves.h"
 
 struct CurveOut {
     float4 position [[position]];
@@ -322,6 +360,18 @@ vertex CurveOut octara_curve_vertex(constant SceneRootPush &push [[buffer(0)]], 
     device const WorldSpatial &world = spatial(root, geom.prim);
     float2 local = (geom.point - float2(world.world_origin)) / float2(world.world_scale);
     PrimPayload data = geom.prim.payload;
+    if ((geom.prim.header.kind_and_flags & 15u) == PRIM_GlyphPrim) {
+        device const OutlineTable &table = glyph_outlines(root);
+        GlyphOutline outline = glyph_outline(table, data.words[5]);
+        float4 bounds = float4(outline.bounds);
+        float4 rect = rect_for(geom.prim);
+        float2 ratio = (local - rect.xy) / max(rect.zw - rect.xy, 1e-5f);
+        half opacity = half(geom.opacity) * glyph_reveal(geom.prim);
+        return {
+            geom.position, mix(bounds.xy, bounds.zw, ratio), geom.corner, color(data.words[4]) * opacity,
+            bounds, outline.first_band, outline.band_count, outline.flags, as_type<uint2>(table.curves),
+        };
+    }
     return {
         geom.position, local, geom.corner, color(data.words[4]) * half(geom.opacity),
         rect_for(geom.prim), data.words[5], data.words[6], data.words[7], as_type<uint2>(root.curve_bands_ptr),
@@ -332,5 +382,23 @@ fragment half4 octara_curve_fragment(CurveOut in [[stage_in]])
 {
     CurvePayload curve = { packed_float4(in.bounds), 0, in.first, in.count, in.flags };
     device const CurveTable &table = *reinterpret_cast<device const CurveTable *>(as_type<ulong>(in.table_address));
-    return in.ink * curve_coverage(table, curve, in.local) * edge_coverage(corner_distance(in.corner));
+    return display_color(in.ink * curve_coverage(table, curve, in.local) * edge_coverage(corner_distance(in.corner)));
+}
+
+#include "backdrop_render.h"
+
+#include "extension_material.metal.h"
+
+vertex OctaraMaterialInput octara_extension_vertex(constant SceneRootPush &push [[buffer(0)]],
+                                                    uint vertex_id [[vertex_id]],
+                                                    uint instance [[instance_id]])
+{
+    device const SceneRoot &root = scene(push);
+    Geometry geom = geometry(root, stream_reference(root, instance, false), vertex_id);
+    ulong slot = ulong(geom.prim.payload.words[6]) | (ulong(geom.prim.payload.words[7]) << 32);
+    float4 parameters = 0.0f;
+    if (slot != 0 && root.extension_parameters_ptr != 0) {
+        parameters = reinterpret_cast<device const float4 *>(root.extension_parameters_ptr)[slot - 1];
+    }
+    return {geom.position, uv(geom), geom.corner, parameters, half(geom.opacity)};
 }

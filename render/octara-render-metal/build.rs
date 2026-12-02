@@ -18,7 +18,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
     let minimum = env::var(deployment_var).ok().filter(|version| parts(version) >= parts(required)).unwrap_or_else(|| required.into());
     let library = out_dir.join("OctaraCore.metallib");
-    let sources = ["render", "stage1_motion_spatial", "stage15_expand", "stage2_cull_icb"];
+    let sources = ["render", "stage1_motion_spatial", "stage15_expand", "stage2_cull_icb", "glyph_atlas", "media", "effects"];
     let objects = sources.map(|source| {
         let object = out_dir.join(format!("{source}.air"));
         run(Command::new("xcrun")

@@ -78,7 +78,7 @@ impl Fixture {
         let command = self.context.queue().commandBuffer().unwrap();
         self.residency.attach(&command);
         let fence = self.context.device().newFence().unwrap();
-        self.context.spatial_compute.encode(&command, &root, &fence, counts).unwrap();
+        self.context.spatial_compute.encode(&command, &root, &fence, counts, None).unwrap();
         command.commit();
         command.waitUntilCompleted();
         assert_eq!(command.status(), MTLCommandBufferStatus::Completed, "{:?}", command.error());

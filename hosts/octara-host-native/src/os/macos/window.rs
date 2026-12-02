@@ -307,7 +307,9 @@ define_class!(
             if let Some(clock) = state.clock.upgrade() {
                 clock.update_driver();
             }
-            if state.view.window().is_some_and(|window| window.occlusionState().contains(NSWindowOcclusionState::Visible)) {
+            let visible = state.view.window().is_some_and(|window| window.occlusionState().contains(NSWindowOcclusionState::Visible));
+            state.sender.send_event(PlatformEvent::WindowVisibility { window: state.window, visible });
+            if visible {
                 state.redraw();
             }
         }

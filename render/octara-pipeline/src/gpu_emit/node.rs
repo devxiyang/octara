@@ -1,14 +1,14 @@
-use super::BuildOptions;
+use super::{BuildOptions, assets::PendingAssets};
 use crate::layout::LayoutKernel;
 use crate::text::{TextBand, TextEngine, TextSink};
 use octara_model::geometry::{Point, Rect, Size, Vec2};
-use octara_model::image::MediaAsset;
-use octara_model::paint::{CanvasOp, FontFace, GlyphRun, Path, PathStyle, Transform};
+use octara_model::image::{ExternalTextureKind, MediaAsset, ObjectFit};
+use octara_model::native::NativeSlot;
+use octara_model::paint::{CanvasOp, GlyphRun, Path, PathStyle, Transform};
 use octara_model::style::Visual;
 use octara_model::theme::{Color, ColorToken, Fill, Gradient};
 use octara_render::abi::*;
-use octara_render::curves::CurveBuf;
-use octara_render::pages::{GpuScene, SceneTexture};
+use octara_render::pages::{GpuScene, PageId, SceneTexture};
 use octara_tree::{NodeId, Tree};
 use smallvec::SmallVec;
 use std::ops::Range;
@@ -31,6 +31,8 @@ pub(super) struct BuildNode {
     pub words: Vec<DraftWord>,
     pub selection: Option<DraftSelection>,
     pub text_band: Option<TextBand>,
+    pub effects: super::effects::DraftEffects,
+    pub media: Option<super::media::DraftStream>,
 }
 
 pub(super) struct DraftSelection {
@@ -51,62 +53,6 @@ pub(super) struct NodePage {
     pub spatial_id: u32,
     pub bounds: [f32; 4],
     pub primitives: SmallVec<[(PrimHeader, PrimPayload); 4]>,
-}
-
-#[derive(Default)]
-pub(super) struct PendingAssets {
-    textures: Vec<SceneTexture>,
-    fonts: Vec<FontFace>,
-    curves: CurveBuf,
-}
-
-impl PendingAssets {
-    pub fn clear(&mut self) {
-        self.textures.clear();
-        self.fonts.clear();
-        self.curves.curves.clear();
-        self.curves.bands.clear();
-        self.curves.indices.clear();
-    }
-
-    pub fn commit(&mut self, scene: &mut GpuScene) -> bool {
-        let changed = !self.textures.is_empty() || !self.fonts.is_empty() || !self.curves.bands.is_empty();
-        scene.textures.append(&mut self.textures);
-        scene.fonts.append(&mut self.fonts);
-        let curve_offset = scene.curves.curves.len() as u32;
-        let index_offset = scene.curves.indices.len() as u32;
-        scene.curves.bands.extend(self.curves.bands.drain(..).map(|mut band| {
-            band.first_index += index_offset;
-            band
-        }));
-        scene.curves.indices.extend(self.curves.indices.drain(..).map(|index| index + curve_offset));
-        scene.curves.curves.append(&mut self.curves.curves);
-        changed
-    }
-
-    fn texture(&mut self, scene: &GpuScene, texture: SceneTexture) -> u32 {
-        let index = scene.textures.iter().chain(&self.textures).position(|current| current == &texture);
-        index.map_or_else(
-            || {
-                let index = scene.textures.len() + self.textures.len();
-                self.textures.push(texture);
-                index as u32
-            },
-            |index| index as u32,
-        )
-    }
-
-    fn font(&mut self, scene: &GpuScene, font: FontFace) -> u32 {
-        let index = scene.fonts.iter().chain(&self.fonts).position(|current| current.id == font.id);
-        index.map_or_else(
-            || {
-                let index = scene.fonts.len() + self.fonts.len();
-                self.fonts.push(font);
-                index as u32
-            },
-            |index| index as u32,
-        )
-    }
 }
 
 pub(super) struct NodeContext<'a> {
@@ -155,39 +101,14 @@ pub(super) fn build(draft: &mut BuildNode, scene: &GpuScene, assets: &mut Pendin
         let radius = maximum(radii);
         writer.stroke(outer, if radius > 0.0 { radius + extent } else { 0.0 }, ring.width, ring.color);
     }
-    if let Some(gradient) = visual.gradient {
-        writer.gradient(rect, maximum(radii), gradient);
-    } else if let Some(color) = visual.background {
-        writer.fill(rect, maximum(radii), color);
+    if !super::effects::emit(&mut writer, tree, node, visual, rect, radii) {
+        if let Some(gradient) = visual.gradient {
+            writer.gradient(rect, maximum(radii), gradient);
+        } else if let Some(color) = visual.background {
+            writer.fill(rect, maximum(radii), color);
+        }
     }
     writer.stroke(rect, maximum(radii), maximum(border), visual.border);
-
-    let builtin = tree
-        .paint(node)
-        .and_then(|slot| slot.custom.as_ref())
-        .and_then(|custom| {
-            use octara_model::custom::BackdropEffect;
-            match custom.program.downcast_ref::<BackdropEffect>()? {
-                BackdropEffect::Builtin(filter) => Some(*filter),
-                BackdropEffect::Shader(_) => None,
-            }
-        })
-        .or_else(|| (!tree.reduced_transparency()).then(|| visual.material?.resolve(tree.theme_at(node), false, false).backdrop).flatten());
-    if let Some(filter) = builtin {
-        writer.emit(
-            PrimKind::BackdropEffect,
-            0,
-            BackdropPayload {
-                rect: edges(rect),
-                color: packed(filter.tint),
-                radius: filter.radius,
-                operation: filter.blend_mode as u32,
-                flags: 0,
-            }
-            .into(),
-            rect,
-        );
-    }
 
     if let Some(slot) = tree.image(node) {
         let sample = slot.image.sample();
@@ -196,15 +117,23 @@ pub(super) fn build(draft: &mut BuildNode, scene: &GpuScene, assets: &mut Pendin
     } else if let Some(slot) = tree.media_source(node)
         && let Some(asset) = &slot.asset
     {
-        let texture = match asset {
-            MediaAsset::Pixels(image) => Some(SceneTexture::Pixels(image.sample())),
-            MediaAsset::External(handle) => Some(SceneTexture::External(handle.clone())),
-            MediaAsset::BrowserUri(_) => None,
-        };
-        if let Some(texture) = texture
-            && let Some((width, height)) = slot.natural_size()
+        if let MediaAsset::External(handle) = asset
+            && handle.kind() == ExternalTextureKind::CoreVideo
         {
-            writer.texture(texture, slot.fit.place(Size::new(width as f32, height as f32), client), maximum(radii));
+            // A preview producer replaces the resource in one stable scene slot.
+            // Retired Core Video buffers stay leased only by their submitted frames.
+            super::media::emit(&mut writer, handle, client, slot.fit, maximum(radii));
+        } else {
+            let texture = match asset {
+                MediaAsset::Pixels(image) => Some(SceneTexture::Pixels(image.sample())),
+                MediaAsset::External(handle) => Some(SceneTexture::External(handle.clone())),
+                MediaAsset::BrowserUri(_) => None,
+            };
+            if let Some(texture) = texture
+                && let Some((width, height)) = slot.natural_size()
+            {
+                writer.texture(texture, slot.fit.place(Size::new(width as f32, height as f32), client), maximum(radii));
+            }
         }
     }
 
@@ -212,7 +141,11 @@ pub(super) fn build(draft: &mut BuildNode, scene: &GpuScene, assets: &mut Pendin
         crate::icon::each_shape(icon, content, |path, style, transform| writer.path(path, style, transform, visual.text));
     }
     if let Some(view) = tree.native(node).filter(|view| view.props.is_some()) {
-        if view.live {
+        if view.slot == NativeSlot::Media {
+            if let Some(frame) = tree.native_frame(node) {
+                super::media::emit(&mut writer, frame, client, ObjectFit::Contain, maximum(radii));
+            }
+        } else if view.live {
             writer.emit(PrimKind::NativeCutout, 0, CutoutPayload { rect: edges(rect), radii }.into(), rect);
             writer.draft.cutout = true;
         } else {
@@ -488,7 +421,7 @@ impl TextSink for Writer<'_> {
     }
 
     fn glyphs(&mut self, run: GlyphRun) {
-        let font_id = self.assets.font(self.scene, run.font.clone());
+        let font_id = self.assets.font(self.scene, &run);
         for (glyph, color) in run.placed_colored() {
             let x = glyph.x + self.offset.x;
             let y = glyph.y + self.offset.y;
@@ -566,4 +499,18 @@ fn inset(rect: Rect, [top, right, bottom, left]: [f32; 4]) -> Rect {
 
 fn outset(rect: Rect, margin: f32) -> Rect {
     Rect::new(rect.x - margin, rect.y - margin, rect.w + 2.0 * margin, rect.h + 2.0 * margin)
+}
+
+pub(super) fn page_matches(scene: &GpuScene, id: PageId, page: &NodePage) -> bool {
+    let desc = scene.page_descs()[id.index() as usize];
+    if desc.primitive_count() != page.primitives.len() || desc.local_bounds != page.bounds || desc.spatial_id != page.spatial_id {
+        return false;
+    }
+    let segment = scene.segment(desc.segment_index()).expect("active page segment");
+    let base = desc.page_in_segment as usize * PRIMS_PER_PAGE;
+    page.primitives.iter().enumerate().all(|(lane, (header, payload))| {
+        let old = segment.headers()[base + lane];
+        old == PrimHeader { payload_slot: lane as u32, ..*header }
+            && segment.payloads()[desc.payload_page_slot as usize * PRIMS_PER_PAGE + lane] == *payload
+    })
 }

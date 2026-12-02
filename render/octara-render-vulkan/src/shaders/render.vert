@@ -16,8 +16,9 @@ const vec2 corners[6] = vec2[](vec2(0,0),vec2(1,0),vec2(0,1),vec2(0,1),vec2(1,0)
 
 void main() {
     SceneRoot root = Root(push.scene_root_ptr).scene;
-    uint item = uint(gl_InstanceIndex);
-    uint reference = draw_mode == 2u ? Words(root.visible_alpha_ptr).item[item]
+    uint vertex = uint(gl_VertexIndex) % 54u;
+    uint item = uint(gl_InstanceIndex) + uint(gl_VertexIndex) / 54u;
+    uint reference = draw_mode == 3u ? item : draw_mode == 2u ? Words(root.visible_alpha_ptr).item[item]
         : Words(root.visible_opaque_ptr).item[item + (draw_mode == 1u ? root.page_order_count * 64u : 0u)];
     bool opaque_core = (reference & inner_core) != 0u;
     reference &= ~inner_core;
@@ -28,11 +29,11 @@ void main() {
     WorldSpatial world = world_at(root,header.spatial_id);
     uint kind = header.kind_and_flags & 15u;
     vec4 local = primitive_rect(payload);
-    GlyphRecord glyph;
+    uint outline_id = 0u;
     if (kind == PRIM_GlyphPrim) {
-        glyph = Glyphs(root.glyph_table_ptr).item[reference];
-        vec2 start = local.xy + glyph.bearing;
-        local = vec4(start,start + glyph.extent);
+        GlyphFrameData frame = glyph_frame(root);
+        outline_id = glyph_id(frame,reference);
+        local = glyph_rect(frame,outline_id,reference,payload);
     }
     vec4 rect = world_rect(world,local);
     vec4 bounds = rect;
@@ -41,11 +42,11 @@ void main() {
     } else if (kind == PRIM_AnalyticShadow) {
         float blur = 3.0 * max(0.0,uintBitsToFloat(payload.words[6])) + max(0.0,uintBitsToFloat(payload.words[7]));
         bounds += vec4(-blur,-blur,blur,blur);
-    } else if (kind == PRIM_RoundedQuad || kind == PRIM_AnalyticCurve) {
+    } else if (kind == PRIM_RoundedQuad || kind == PRIM_AnalyticCurve || kind == PRIM_GlyphPrim) {
         bounds += vec4(-1,-1,1,1) * (0.5 / root.scale_factor);
     }
 
-    uint cell = uint(gl_VertexIndex) / 6u;
+    uint cell = vertex / 6u;
     vec4 clip = v4(world.world_clip);
     vec4 radii = clamp(v4(world.clip_radii), 0.0, max(0.0,0.5 * min(clip.z-clip.x,clip.w-clip.y)));
     vec2 corner_center = vec2(0), corner_sign = vec2(0);
@@ -69,7 +70,7 @@ void main() {
     bounds = intersect_rect(bounds,clip);
     if (!nonempty_rect(bounds)) { return; }
 
-    vec2 p = mix(bounds.xy,bounds.zw,corners[uint(gl_VertexIndex) % 6u]);
+    vec2 p = mix(bounds.xy,bounds.zw,corners[vertex % 6u]);
     vec2 half_size = (rect.zw - rect.xy) * 0.5;
     point = p - (rect.xy + rect.zw) * 0.5;
     coordinate = (p - rect.xy) / max(rect.zw - rect.xy,vec2(1.e-6));
@@ -90,9 +91,26 @@ void main() {
         material.z = NO_TEXTURE;
     }
     if (kind == PRIM_GlyphPrim) {
-        coordinate = mix(glyph.uv.xy,glyph.uv.zw,coordinate);
-        material.z = glyph.image;
-        material.w = glyph.monochrome;
+        GlyphFrameData frame = glyph_frame(root);
+        GlyphOutline outline = Outlines(frame.outlines).item[outline_id];
+        vec4 ink = v4(outline.bounds);
+        uint color_image = color_glyph_image(frame,reference);
+        uint slot = atlas_size(root,world,glyph_size(glyph_frame(root),reference)) ? atlas_slot(frame,outline_id) : NO_TEXTURE;
+        if (color_image != NO_TEXTURE) {
+            material.z = color_image;
+            material.w = 1u;
+        } else if (slot == NO_TEXTURE) {
+            coordinate = mix(ink.xy,ink.zw,coordinate);
+            parameters = ink;
+            material.x = (material.x & ~15u) | PRIM_AnalyticCurve;
+            material.z = outline.first_band;
+            material.w = (outline.band_count << 1u) | (outline.flags & 1u);
+            curve_address = frame.curves;
+        } else {
+            vec2 extent = (ink.zw - ink.xy) * atlas_scale(ink);
+            coordinate = 1.0 + clamp(extent*coordinate,vec2(-0.5),ceil(extent)+0.5);
+            material.z = slot;
+        }
         if ((header.kind_and_flags & PRIM_TEXT_REVEAL) != 0u) {
             opacity *= float((header.kind_and_flags >> PRIM_TEXT_REVEAL_SHIFT) & 255u) / 255.0;
         }
@@ -106,6 +124,10 @@ void main() {
         parameters = local;
         material.w = (payload.words[6] << 1u) | (payload.words[7] & 1u);
         curve_address = root.curve_bands_ptr;
+    }
+    if (kind == PRIM_CustomMaterialOrMesh) {
+        uint slot = payload.words[6];
+        parameters = slot == 0u ? vec4(0.0) : Quads(root.extension_parameters_ptr).item[slot - 1u];
     }
     uint total = Feedback(root.frame_feedback_ptr).state.scene_primitive_count;
     uint z = desc.z_base + (reference & 63u);

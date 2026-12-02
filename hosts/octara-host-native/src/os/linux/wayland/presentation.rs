@@ -159,6 +159,10 @@ impl WindowPresentation for WaylandWindow {
         self.transactional = transactional;
     }
 
+    fn update_native_input(&mut self, projection: &octara_pipeline::GpuProjection, world: &[octara_render::abi::WorldSpatial]) {
+        self.native.underlays.update_input(projection, world);
+    }
+
     fn abandon_native_view_frame(&mut self) {
         self.native.clock.discard_pending();
     }

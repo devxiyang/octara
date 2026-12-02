@@ -41,23 +41,29 @@ pub(crate) fn texture(
     device.newTextureWithDescriptor(&descriptor).ok_or_else(|| "Could not allocate a Metal texture".into())
 }
 
-pub(crate) fn begin_pass(
-    command: &Command,
+pub(crate) fn pass_descriptor(
     target: &ProtocolObject<dyn MTLTexture>,
-    depth: &ProtocolObject<dyn MTLTexture>,
+    depth: Option<&ProtocolObject<dyn MTLTexture>>,
+    load: MTLLoadAction,
     clear: [f64; 4],
-) -> Result<Encoder, MetalError> {
+) -> Retained<MTLRenderPassDescriptor> {
     let pass = MTLRenderPassDescriptor::renderPassDescriptor();
     let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
     color.setTexture(Some(target));
-    color.setLoadAction(MTLLoadAction::Clear);
+    color.setLoadAction(load);
     color.setStoreAction(MTLStoreAction::Store);
     let [red, green, blue, alpha] = clear;
     color.setClearColor(MTLClearColor { red, green, blue, alpha });
-    let depth_attachment = pass.depthAttachment();
-    depth_attachment.setTexture(Some(depth));
-    depth_attachment.setLoadAction(MTLLoadAction::Clear);
-    depth_attachment.setClearDepth(1.0);
-    depth_attachment.setStoreAction(MTLStoreAction::DontCare);
-    command.renderCommandEncoderWithDescriptor(&pass).ok_or_else(|| "Could not begin the Metal display pass".into())
+    if let Some(depth) = depth {
+        let attachment = pass.depthAttachment();
+        attachment.setTexture(Some(depth));
+        attachment.setLoadAction(MTLLoadAction::Clear);
+        attachment.setClearDepth(1.0);
+        attachment.setStoreAction(MTLStoreAction::DontCare);
+    }
+    pass
+}
+
+pub(crate) fn begin_configured_pass(command: &Command, pass: &MTLRenderPassDescriptor) -> Result<Encoder, MetalError> {
+    command.renderCommandEncoderWithDescriptor(pass).ok_or_else(|| "Could not begin the Metal display pass".into())
 }

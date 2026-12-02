@@ -1,6 +1,10 @@
 //! Per-window negotiation of surfaces, frame admission and native publication.
 
+mod gpu_pressure;
 mod hit_routing;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod media_overlay;
+mod outlines;
 mod pacing;
 mod render;
 #[path = "os/surface_session.rs"]
@@ -109,6 +113,7 @@ pub(crate) struct HostWindow {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     color_space: octara_model::window::WindowColorSpace,
     draw: Option<PendingDraw>,
+    outlines: outlines::OutlinePreparation,
     pointer_px: [f32; 2],
     presented_gpu_frame: Option<u64>,
     pacing: pacing::Pacing,
@@ -117,6 +122,8 @@ pub(crate) struct HostWindow {
     cursor: CursorStyle,
     redraw_at: Option<Instant>,
     suspended: bool,
+    application_active: bool,
+    native_visible: bool,
 }
 
 impl HostWindow {
@@ -225,6 +232,7 @@ impl HostWindow {
             && !self.live_resize
             && !self.configure_needed()
             && !self.gpu_tracks_active()
+            && !self.native_mounts.wants_display_tick()
             && self.publication.latest().is_none_or(|frame| self.presentation.presented_revision(frame.number))
         {
             self.set_frame_clock_activity(FrameClockActivity::Idle);
@@ -336,6 +344,7 @@ impl HostWindow {
 
     pub fn set_suspended(&mut self, suspended: bool) {
         self.suspended = suspended;
+        self.update_surface_activity();
         if suspended {
             self.invalidate_surface(true);
             self.set_frame_clock_activity(FrameClockActivity::Paused);

@@ -8,6 +8,10 @@ mod capabilities;
 mod context;
 #[cfg(target_os = "linux")]
 mod dma_buf;
+mod extensions;
+mod glyphs;
+mod image_heap;
+mod media;
 mod memory;
 mod pipelines;
 mod prefix;
@@ -18,7 +22,7 @@ mod window;
 pub use capabilities::{Adapter, Probe};
 pub use context::{GpuContext, Submission};
 #[cfg(target_os = "linux")]
-pub use dma_buf::{DmaBufFrame, DmaBufOrder, import_dma_buf};
+pub use dma_buf::{DmaBufFrame, DmaBufOrder, DmaBufPlane, DmaBufVideoFormat, DmaBufVideoFrame, import_dma_buf, import_video_dma_buf};
 pub use surface::{AcquiredImage, Surface};
 pub use window::{FrameParameters, Readback, SubmittedFrame, WindowGpuState, capture, capture_frame};
 
@@ -32,6 +36,7 @@ pub enum VulkanError {
     OutOfDate,
     Busy,
     Invalid(&'static str),
+    Extension(String),
 }
 
 impl std::fmt::Display for VulkanError {
@@ -42,6 +47,7 @@ impl std::fmt::Display for VulkanError {
             Self::OutOfDate => f.write_str("the Vulkan swapchain must be reconfigured"),
             Self::Busy => f.write_str("the window already has a Vulkan submission pending"),
             Self::Invalid(reason) => f.write_str(reason),
+            Self::Extension(message) => f.write_str(message),
         }
     }
 }

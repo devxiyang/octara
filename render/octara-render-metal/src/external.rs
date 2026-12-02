@@ -3,7 +3,7 @@
 use crate::target::{Command, Device, Texture};
 use block2::RcBlock;
 use objc2::{rc::Retained, runtime::ProtocolObject};
-use objc2_core_foundation::CFRetained;
+use objc2_core_foundation::{CFRetained, CFString};
 use objc2_core_video::{
     CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetIOSurface,
     CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVReturn, kCVPixelFormatType_32BGRA as PIXEL_FORMAT_BGRA8,
@@ -11,7 +11,7 @@ use objc2_core_video::{
 };
 use objc2_io_surface::IOSurfaceRef;
 use objc2_metal::*;
-use octara_model::image::{ExternalTextureHandle, ExternalTextureKind};
+use octara_model::image::{ExternalTextureHandle, ExternalTextureKind, VideoColor, VideoPrimaries, VideoTransfer, YcbcrMatrix};
 use std::{
     num::NonZeroU64,
     ptr::{self, NonNull},
@@ -147,6 +147,62 @@ impl MetalTextureCache {
         self.import(pixel_buffer, format, Some(ready))
     }
 
+    pub(crate) fn planes(&self, pixels: &CVPixelBuffer) -> Result<PlanarImage, String> {
+        use objc2_core_video::*;
+        #[allow(non_upper_case_globals)]
+        let (ten_bit, full_range) = match CVPixelBufferGetPixelFormatType(pixels) {
+            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange => (false, false),
+            kCVPixelFormatType_420YpCbCr8BiPlanarFullRange => (false, true),
+            kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange => (true, false),
+            kCVPixelFormatType_420YpCbCr10BiPlanarFullRange => (true, true),
+            format => return Err(format!("Unsupported Core Video plane format {format:#010x}")),
+        };
+        if CVPixelBufferGetPlaneCount(pixels) != 2 || CVPixelBufferGetIOSurface(Some(pixels)).is_none() {
+            return Err("Bi-planar Core Video frames require two IOSurface-backed planes".into());
+        }
+        let map = |index, format| {
+            let mut raw = ptr::null_mut();
+            let width = CVPixelBufferGetWidthOfPlane(pixels, index);
+            let height = CVPixelBufferGetHeightOfPlane(pixels, index);
+            if width == 0 || height == 0 {
+                return Err("The Core Video frame has an empty plane".into());
+            }
+            // SAFETY: This live bi-planar pixel buffer has the validated format and extent.
+            let status = unsafe {
+                CVMetalTextureCache::create_texture_from_image(
+                    None,
+                    &self.0,
+                    pixels,
+                    None,
+                    format,
+                    width,
+                    height,
+                    index,
+                    NonNull::from(&mut raw),
+                )
+            };
+            let mapped = created(status, raw, "video plane")?;
+            let texture = CVMetalTextureGetTexture(&mapped).ok_or("Core Video could not expose a Metal plane")?;
+            Ok::<_, String>((mapped, texture))
+        };
+        let (luma, chroma) = if ten_bit {
+            (MTLPixelFormat::R16Unorm, MTLPixelFormat::RG16Unorm)
+        } else {
+            (MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm)
+        };
+        let (y, luminance) = map(0, luma)?;
+        let (uv, chrominance) = map(1, chroma)?;
+        // SAFETY: The caller is borrowing a live CVPixelBuffer. Retain it until the plane views retire.
+        let backing = unsafe { CFRetained::retain(NonNull::from(pixels)) };
+        Ok(PlanarImage {
+            textures: [luminance, chrominance],
+            color: video_color(pixels, full_range),
+            ten_bit,
+            _mapped: [y, uv],
+            _pixels: backing,
+        })
+    }
+
     fn import(
         &self,
         pixel_buffer: &CVPixelBuffer,
@@ -196,6 +252,47 @@ fn created<T: objc2_core_foundation::Type>(status: CVReturn, value: *mut T, name
     let value = NonNull::new(value).ok_or_else(|| format!("Core Video did not return an Octara Metal {name}"))?;
     // Both creation APIs transfer a +1 reference on success.
     Ok(unsafe { CFRetained::from_raw(value) })
+}
+
+fn video_color(pixels: &CVPixelBuffer, full_range: bool) -> VideoColor {
+    use objc2_core_video::*;
+
+    let attachment = |key: &CFString| {
+        // SAFETY: The buffer is live, and null requests no attachment mode output.
+        unsafe { pixels.attachment(key, ptr::null_mut()) }.and_then(|value| value.downcast::<CFString>().ok())
+    };
+    // SAFETY: Core Video exports these immutable CFString names for the process lifetime.
+    unsafe {
+        let matrix = attachment(kCVImageBufferYCbCrMatrixKey);
+        let matrix = match matrix.as_deref() {
+            Some(matrix) if matrix == kCVImageBufferYCbCrMatrix_ITU_R_601_4 => YcbcrMatrix::Bt601,
+            Some(matrix) if matrix == kCVImageBufferYCbCrMatrix_ITU_R_2020 => YcbcrMatrix::Bt2020,
+            _ => YcbcrMatrix::Bt709,
+        };
+        let transfer = attachment(kCVImageBufferTransferFunctionKey);
+        let transfer = match transfer.as_deref() {
+            Some(transfer) if transfer == kCVImageBufferTransferFunction_sRGB => VideoTransfer::Srgb,
+            Some(transfer) if transfer == kCVImageBufferTransferFunction_Linear => VideoTransfer::Linear,
+            Some(transfer) if transfer == kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ => VideoTransfer::Pq,
+            Some(transfer) if transfer == kCVImageBufferTransferFunction_ITU_R_2100_HLG => VideoTransfer::Hlg,
+            _ => VideoTransfer::Bt709,
+        };
+        let primaries = attachment(kCVImageBufferColorPrimariesKey);
+        let primaries = match primaries.as_deref() {
+            Some(primaries) if primaries == kCVImageBufferColorPrimaries_P3_D65 => VideoPrimaries::DisplayP3,
+            Some(primaries) if primaries == kCVImageBufferColorPrimaries_ITU_R_2020 => VideoPrimaries::Bt2020,
+            _ => VideoPrimaries::Srgb,
+        };
+        VideoColor { matrix, transfer, primaries, full_range }
+    }
+}
+
+pub(crate) struct PlanarImage {
+    pub(crate) textures: [Texture; 2],
+    pub(crate) color: VideoColor,
+    pub(crate) ten_bit: bool,
+    _mapped: [CFRetained<CVMetalTexture>; 2],
+    _pixels: CFRetained<CVPixelBuffer>,
 }
 
 struct SurfaceBacking(Retained<IOSurfaceRef>);

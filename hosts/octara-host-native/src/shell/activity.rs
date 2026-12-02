@@ -171,10 +171,13 @@ impl Shell {
             _ => None,
         };
         let result = self.dispatch_runtime_system(window, event).map(|receipt| receipt.handled).map_err(|error| error.to_string());
-        if let Some(pressure) = pressure
-            && let Some(device) = &self.device
-        {
-            device.set_memory_pressure(pressure);
+        if let Some(pressure) = pressure {
+            for host in self.windows.values() {
+                host.set_gpu_memory_pressure(pressure);
+            }
+            if let Some(device) = &self.device {
+                device.set_memory_pressure(pressure);
+            }
         }
         result
     }
@@ -208,6 +211,11 @@ impl Shell {
             && self.foreground.replace(active) == Some(active)
         {
             return Ok(());
+        }
+        if let Some(active) = active {
+            for host in self.windows.values_mut() {
+                host.set_application_active(active);
+            }
         }
         if self.definition.is_some() {
             self.pending_lifecycle.push(event);
@@ -295,6 +303,12 @@ impl Shell {
                     self.run_ready_after_clock(os, None)?;
                 }
                 self.draw(window, DrawTrigger::Redraw(Instant::now()))?;
+            }
+            #[cfg(target_os = "macos")]
+            PlatformEvent::WindowVisibility { window, visible } => {
+                if let Some(host) = self.windows.get_mut(&window) {
+                    host.set_native_visible(visible);
+                }
             }
             PlatformEvent::WindowFocused { window, active } => {
                 self.focus_changed |= os.follows_window_focus();

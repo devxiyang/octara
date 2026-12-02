@@ -1,14 +1,23 @@
 use crate::{
     AcquiredImage, GpuContext, Submission, VulkanError,
     context::Commands,
+    extensions::{DrawCheckpoints, Stage, WindowExtensions},
+    glyphs::record_atlas,
     memory::{self, Buffer, Image},
-    pipelines::DEPTH_FORMAT,
+    pipelines::{DEPTH_FORMAT, pipeline_stages},
     scene::{SceneBuffers, indirect_words},
 };
+pub(crate) mod backdrop;
+mod capture;
+mod glyph_pressure;
+pub use capture::{capture, capture_frame};
+
 use ash::vk;
 use octara_render::{
     GpuScene,
-    abi::{GpuFrameFeedback, SCENE_PICKING, SceneRootPush, WorldSpatial},
+    abi::{GpuFrameFeedback, SCENE_PICKING, SCENE_PROFILER_ACTIVE, SEGMENT_BYTES, SceneRootPush, WorldSpatial},
+    curves::GlyphBatchRequest,
+    extensions::{ComputePhase, GpuBufferHandle, GpuComputeExtension, GpuProfilerHook, ResidencyStats},
 };
 use std::{
     sync::Arc,
@@ -16,7 +25,6 @@ use std::{
 };
 
 const WORKGROUP_SIZE: u32 = 64;
-const CAPTURE_FORMAT: vk::Format = vk::Format::R8G8B8A8_SRGB;
 
 #[derive(Clone, Copy)]
 pub struct FrameParameters {
@@ -55,10 +63,12 @@ pub struct WindowGpuState {
     scene: SceneBuffers,
     commands: Commands,
     depth: Option<(vk::Extent2D, Image)>,
+    backdrop: Option<backdrop::BackdropFrame>,
     last_submission: Option<Submission>,
     frame: u64,
     viewport: Option<([u32; 2], f32)>,
     dirty_layout: bool,
+    extensions: WindowExtensions,
 }
 
 struct Target<'a> {
@@ -74,20 +84,83 @@ impl WindowGpuState {
     pub fn new(context: Arc<GpuContext>) -> Result<Self, VulkanError> {
         let scene = SceneBuffers::new(&context)?;
         let commands = Commands::new(&context.device)?;
-        Ok(Self { context, scene, commands, depth: None, last_submission: None, frame: 0, viewport: None, dirty_layout: false })
+        Ok(Self {
+            context,
+            scene,
+            commands,
+            depth: None,
+            backdrop: None,
+            last_submission: None,
+            frame: 0,
+            viewport: None,
+            dirty_layout: false,
+            extensions: WindowExtensions::default(),
+        })
     }
 
     pub fn ready_for_frame(&self) -> bool {
-        self.last_submission.as_ref().is_none_or(Submission::is_complete)
+        let ready = self.last_submission.as_ref().is_none_or(Submission::is_complete);
+        if ready && let Some(profiler) = &self.extensions.profiler {
+            profiler.complete();
+        }
+        ready
+    }
+
+    /// Resolves a resident bindless image in the current window descriptor set.
+    pub fn bindless_texture(&self, index: usize) -> Option<octara_render::extensions::BindlessTextureHandle> {
+        (index < self.scene.descriptors.texture_slots() as usize).then_some(octara_render::extensions::BindlessTextureHandle(index as u32))
+    }
+
+    /// Runs an extension on this window at its declared compute phase.
+    pub fn add_compute_extension(&mut self, extension: Box<dyn GpuComputeExtension>) {
+        self.extensions.add_compute(extension);
+    }
+
+    /// Attaches a profiler that observes retired hardware timestamp queries.
+    pub fn set_gpu_profiler(&mut self, hook: Option<Box<dyn GpuProfilerHook>>) -> Result<(), VulkanError> {
+        if !self.ready_for_frame() {
+            return Err(VulkanError::Busy);
+        }
+        self.extensions.set_profiler(&self.context.device, hook)
+    }
+
+    /// Allocates a persistently mapped storage buffer for extension dispatches.
+    pub fn create_gpu_buffer(&mut self, bytes: &[u8]) -> Result<GpuBufferHandle, VulkanError> {
+        if !self.ready_for_frame() {
+            return Err(VulkanError::Busy);
+        }
+        self.extensions.create_buffer(&self.context.device, bytes)
+    }
+
+    /// Borrows the buffer only after the last GPU submission has retired.
+    pub fn completed_gpu_buffer(&self, handle: GpuBufferHandle) -> Option<&[u8]> {
+        if !self.ready_for_frame() {
+            return None;
+        }
+        self.extensions.buffer_bytes(handle)
+    }
+
+    /// Releases a buffer after the last GPU submission has retired.
+    pub fn release_gpu_buffer(&mut self, handle: GpuBufferHandle) -> Result<(), VulkanError> {
+        if !self.ready_for_frame() {
+            return Err(VulkanError::Busy);
+        }
+        self.extensions.release_buffer(handle)
     }
 
     pub fn update_scene(&mut self, scene: &GpuScene) -> Result<(), VulkanError> {
         if !self.ready_for_frame() {
             return Err(VulkanError::Busy);
         }
+        self.extensions.update(&self.context, scene)?;
         self.scene.update(&self.context, scene)?;
         self.dirty_layout = true;
         Ok(())
+    }
+
+    /// Returns a pure outline preparation job for unresolved glyphs in changed pages.
+    pub fn missing_glyphs(&self, scene: &GpuScene) -> Option<GlyphBatchRequest> {
+        self.scene.glyphs.missing_glyphs(&self.context, scene)
     }
 
     pub fn submit(&mut self, image: &mut AcquiredImage, parameters: FrameParameters) -> Result<SubmittedFrame, VulkanError> {
@@ -102,6 +175,9 @@ impl WindowGpuState {
     }
 
     pub fn completed_spatial(&self) -> Option<(u64, &[WorldSpatial], GpuFrameFeedback)> {
+        if self.extensions.profiler.is_some() {
+            self.ready_for_frame();
+        }
         let retired = self.context.completed().ok()?;
         let slot = self.scene.slots.iter().filter(|slot| slot.frame != 0 && retired >= slot.epoch).max_by_key(|slot| slot.frame)?;
         // SAFETY: The timeline has released this slot, and &self prevents submission from reusing it.
@@ -123,10 +199,29 @@ impl WindowGpuState {
         if self.scene.committed_scene.is_none() {
             return Err(VulkanError::Invalid("the Vulkan window has no resident scene"));
         }
+        self.scene.glyphs.refresh_after_pressure(&self.context)?;
         let raw = &self.context.device.raw;
-        let pipelines = self.context.pipelines.draws(target.format)?;
+
         let extent = target.extent;
-        if self.depth.as_ref().is_none_or(|(old, _)| *old != extent) {
+        let draw_records = &self.extensions.draws.records;
+        let has_backdrop = draw_records.iter().any(|record| record.kind == octara_render::abi::PrimKind::BackdropEffect as u32);
+        let resolve = if has_backdrop {
+            let refs = || draw_records.iter().map(|record| record.reference);
+            if self.backdrop.as_ref().is_none_or(|frame| !frame.matches(extent, draw_records)) {
+                let references = refs().collect::<Vec<_>>();
+                self.backdrop = Some(backdrop::BackdropFrame::new(&self.context, extent, &references)?);
+            }
+            Some(self.context.backdrop.resolve(target.format)?)
+        } else {
+            self.backdrop = None;
+            None
+        };
+        let working_format = if has_backdrop { backdrop::LINEAR_COLOR } else { target.format };
+        let pipelines = self.context.pipelines.draws(working_format)?;
+        self.extensions.draws.prepare_pipelines(&self.context, working_format)?;
+        self.extensions.reset_dispatches()?;
+        let profiled = self.extensions.profiler.is_some();
+        if !has_backdrop && self.depth.as_ref().is_none_or(|(old, _)| *old != extent) {
             self.depth = Some((
                 extent,
                 Image::new(
@@ -138,7 +233,6 @@ impl WindowGpuState {
                 )?,
             ));
         }
-        let depth = &self.depth.as_ref().unwrap().1;
         let frame_index = self.frame + 1;
         let slot_index = (frame_index & 1) as usize;
         let slot = &mut self.scene.slots[slot_index];
@@ -153,6 +247,10 @@ impl WindowGpuState {
         root.frame_time_s = parameters.frame_time_s;
         root.scale_factor = parameters.scale_factor;
         root.pointer_px = parameters.pointer_px;
+        root.extension_parameters_ptr = self.extensions.parameter_address();
+        if profiled {
+            root.flags |= SCENE_PROFILER_ACTIVE;
+        }
         root.viewport_px = [extent.width as f32, extent.height as f32];
         root.inv_viewport_px = root.viewport_px.map(f32::recip);
         let wrap_count = if reshape { root.dirty_paragraph_count } else { 0 };
@@ -163,7 +261,11 @@ impl WindowGpuState {
         let command = self.commands.begin()?;
         let layout = self.context.pipelines.layout;
         let address = SceneRootPush { scene_root_ptr: self.scene.root.address };
-        let push_stages = vk::ShaderStageFlags::COMPUTE | vk::ShaderStageFlags::ALL_GRAPHICS;
+        let push_stages = pipeline_stages(&self.context.device);
+        if let Some(profiler) = &self.extensions.profiler {
+            profiler.begin_frame(command);
+            profiler.sample(command, Stage::Motion, false);
+        }
         // SAFETY: The encoder owns the command buffer. Scene storage remains live through the submitted epoch.
         unsafe {
             raw.cmd_push_constants(command, layout, push_stages, 0, bytemuck::bytes_of(&address));
@@ -192,6 +294,10 @@ impl WindowGpuState {
                 }
             }
             dispatch(root.scrollbar_count.div_ceil(WORKGROUP_SIZE), 0, 4);
+            if let Some(profiler) = &self.extensions.profiler {
+                profiler.sample(command, Stage::Motion, true);
+                profiler.sample(command, Stage::Expand, false);
+            }
             dispatch(wrap_count.div_ceil(WORKGROUP_SIZE), 0, 5);
             if root.active_track_count != 0 {
                 dispatch(root.dirty_paragraph_count.div_ceil(WORKGROUP_SIZE), 0, 8);
@@ -210,12 +316,53 @@ impl WindowGpuState {
                     }
                 }
             }
+            if self.scene.glyphs.has_glyphs {
+                raw.cmd_fill_buffer(command, self.scene.glyphs.request_count_buffer(), 0, 4, 0);
+                barrier(
+                    raw,
+                    command,
+                    (vk::PipelineStageFlags2::CLEAR, vk::AccessFlags2::TRANSFER_WRITE),
+                    (
+                        vk::PipelineStageFlags2::COMPUTE_SHADER,
+                        vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                    ),
+                );
+            }
+            if self.extensions.has_compute(ComputePhase::PreCull) {
+                self.extensions.run_compute(&self.context, command, &root, address.scene_root_ptr, ComputePhase::PreCull)?;
+                raw.cmd_push_constants(command, layout, push_stages, 0, bytemuck::bytes_of(&address));
+            }
+            if let Some(profiler) = &self.extensions.profiler {
+                profiler.sample(command, Stage::Expand, true);
+                profiler.sample(command, Stage::Cull, false);
+            }
             raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::COMPUTE, self.context.pipelines.cull);
             dispatch(root.page_order_count, 0, 0);
             dispatch(1, 0, 1);
             dispatch(root.page_order_count, 0, 2);
             if root.flags & SCENE_PICKING != 0 {
                 dispatch(1, 0, 3);
+            }
+            self.extensions.draws.prepare_gpu(&self.context, command, &address);
+            if let Some(profiler) = &self.extensions.profiler {
+                profiler.sample(command, Stage::Cull, true);
+                profiler.sample(command, Stage::Prepare, false);
+            }
+            if self.scene.glyphs.has_glyphs {
+                if !self.extensions.draws.records.is_empty() {
+                    raw.cmd_push_constants(command, layout, push_stages, 0, bytemuck::bytes_of(&address));
+                }
+                record_atlas(&self.context, &self.scene.glyphs, command);
+            }
+            if self.extensions.has_compute(ComputePhase::PreRender) {
+                self.extensions.run_compute(&self.context, command, &root, address.scene_root_ptr, ComputePhase::PreRender)?;
+            }
+            if self.extensions.has_compute(ComputePhase::PreRender) || !self.extensions.draws.records.is_empty() {
+                raw.cmd_push_constants(command, layout, push_stages, 0, bytemuck::bytes_of(&address));
+            }
+            if let Some(profiler) = &self.extensions.profiler {
+                profiler.sample(command, Stage::Prepare, true);
+                profiler.sample(command, Stage::Render, false);
             }
             barrier(
                 raw,
@@ -226,21 +373,58 @@ impl WindowGpuState {
                     vk::AccessFlags2::INDIRECT_COMMAND_READ | vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::HOST_READ,
                 ),
             );
-            draw(
-                raw,
-                command,
-                &target,
-                depth,
-                pipelines,
-                layout,
-                self.scene.descriptors.set,
-                self.scene.opaque.raw,
-                root.page_order_count,
-                parameters.clear_color,
-            );
+
+            if let Some((effects, resolve)) = self.backdrop.as_ref().zip(resolve) {
+                effects.record(
+                    &self.context,
+                    command,
+                    &target,
+                    address.scene_root_ptr,
+                    pipelines,
+                    resolve,
+                    &[self.scene.descriptors.set, self.scene.glyphs.set],
+                    &self.extensions.draws,
+                    parameters.clear_color,
+                );
+            } else {
+                draw(
+                    &self.context,
+                    command,
+                    &target,
+                    &self.depth.as_ref().unwrap().1,
+                    pipelines,
+                    layout,
+                    self.scene.descriptors.set,
+                    self.scene.glyphs.set,
+                    self.scene.opaque.raw,
+                    root.page_order_count,
+                    parameters.clear_color,
+                    &self.extensions.draws,
+                );
+            }
+            finish_target(raw, command, &target);
+            if let Some(profiler) = &self.extensions.profiler {
+                profiler.sample(command, Stage::Render, true);
+            }
         }
         self.commands.end()?;
-        let completion = self.context.submit(command, target.acquire)?;
+        let completion = self.context.submit_with(command, target.acquire, |epoch| {
+            let retired = if self.scene.glyphs.has_glyphs { self.context.completed()? } else { 0 };
+            self.scene.glyphs.submit_epochs(epoch, retired);
+            Ok(())
+        })?;
+        if let Some(profiler) = &self.extensions.profiler {
+            let slab = self.extensions.slab();
+            profiler.submitted(
+                frame_index,
+                slab,
+                ResidencyStats {
+                    window_bytes: u64::from(slab.segments) * 2 * SEGMENT_BYTES as u64 + self.scene.root.size + self.scene.opaque.size,
+                    context_bytes: self.context.assets.lock().expect("Vulkan assets").allocated_bytes(),
+                    texture_slots: self.scene.descriptors.texture_slots(),
+                },
+            );
+        }
         self.frame = frame_index;
         self.last_submission = Some(completion.clone());
         self.scene.prefixes.submitted(completion.epoch());
@@ -290,17 +474,20 @@ unsafe fn compute_barrier(device: &ash::Device, command: vk::CommandBuffer) {
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw(
-    device: &ash::Device,
+    context: &GpuContext,
     command: vk::CommandBuffer,
     target: &Target<'_>,
     depth: &Image,
     pipelines: [vk::Pipeline; 3],
     layout: vk::PipelineLayout,
     bindless: vk::DescriptorSet,
+    glyph_atlas: vk::DescriptorSet,
     indirect: vk::Buffer,
     pages: u32,
     clear_color: [f32; 4],
+    extensions: &DrawCheckpoints,
 ) {
+    let device = &context.device.raw;
     let color_aspect = vk::ImageAspectFlags::COLOR;
     let color = (
         vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
@@ -343,14 +530,36 @@ unsafe fn draw(
         device.cmd_begin_rendering(command, &render_area);
         device.cmd_set_viewport(command, 0, &[viewport]);
         device.cmd_set_scissor(command, 0, &[region]);
-        device.cmd_bind_descriptor_sets(command, vk::PipelineBindPoint::GRAPHICS, layout, 0, &[bindless], &[]);
+        device.cmd_bind_descriptor_sets(command, vk::PipelineBindPoint::GRAPHICS, layout, 0, &[bindless, glyph_atlas], &[]);
         let offset = indirect_words(pages) as u64 * 4;
         for (mode, pipeline) in pipelines.into_iter().enumerate() {
-            let at = offset + mode as u64 * 20;
-            device.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, pipeline);
-            device.cmd_draw_indirect_count(command, indirect, at, indirect, at + 16, 1, 16);
+            if mode == 2 && !extensions.records.is_empty() {
+                for (index, record) in extensions.records.iter().enumerate() {
+                    extensions.draw_alpha(device, command, pipeline, index);
+                    if record.kind != octara_render::abi::PrimKind::BackdropEffect as u32 {
+                        extensions.draw_extension(context, command, index);
+                    }
+                }
+                extensions.draw_alpha(device, command, pipeline, extensions.records.len());
+            } else {
+                let at = offset + mode as u64 * 20;
+                device.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                device.cmd_draw_indirect_count(command, indirect, at, indirect, at + 16, 1, 16);
+            }
         }
         device.cmd_end_rendering(command);
+    }
+}
+
+unsafe fn finish_target(device: &ash::Device, command: vk::CommandBuffer, target: &Target<'_>) {
+    let color_aspect = vk::ImageAspectFlags::COLOR;
+    let color = (
+        vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+        vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+    );
+    // SAFETY: The destination is still in attachment layout and owned by the recording command.
+    unsafe {
         if let Some(copy) = target.copy {
             let transfer = (vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::PipelineStageFlags2::COPY, vk::AccessFlags2::TRANSFER_READ);
             let transitions = [memory::image_barrier(target.image, color_aspect, color, transfer)];
@@ -375,63 +584,6 @@ unsafe fn draw(
             device.cmd_pipeline_barrier2(command, &vk::DependencyInfo::default().image_memory_barriers(&transitions));
         }
     }
-}
-
-pub fn capture(context: Arc<GpuContext>, scene: &GpuScene, width: u32, height: u32, scale: f32) -> Result<Readback, VulkanError> {
-    capture_frame(context, scene, width, height, FrameParameters { scale_factor: scale, ..FrameParameters::default() })
-}
-
-pub fn capture_frame(
-    context: Arc<GpuContext>,
-    scene: &GpuScene,
-    width: u32,
-    height: u32,
-    parameters: FrameParameters,
-) -> Result<Readback, VulkanError> {
-    let max = context.device.limits.max_image_dimension2_d;
-    if width == 0 || height == 0 || width > max || height > max {
-        return Err(VulkanError::Invalid("the Vulkan capture extent is outside the device limit"));
-    }
-    let bytes = octara_render::pixels::count(width, height)
-        .and_then(|n| n.checked_mul(4))
-        .ok_or(VulkanError::Invalid("the Vulkan capture byte size overflows"))?;
-    let extent = vk::Extent2D { width, height };
-    let image = Image::new(
-        &context.device,
-        extent,
-        CAPTURE_FORMAT,
-        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
-        vk::ImageAspectFlags::COLOR,
-    )?;
-    let buffer = Buffer::new(&context.device, bytes as u64, vk::BufferUsageFlags::TRANSFER_DST, true)?;
-    let mut window = WindowGpuState::new(context)?;
-    window.update_scene(scene)?;
-    let result = window.encode(
-        Target { image: image.raw, view: image.view, extent, format: CAPTURE_FORMAT, acquire: None, copy: Some(&buffer) },
-        parameters,
-    )?;
-    result.completion.wait()?;
-    // SAFETY: The timeline confirms completion of the image-to-buffer copy.
-    let mut rgba = unsafe { buffer.read::<u8>(bytes) }.to_vec();
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        let alpha = pixel[3];
-        if alpha == 0 {
-            pixel[..3].fill(0);
-        } else if alpha != 255 {
-            for component in &mut pixel[..3] {
-                let value = f32::from(*component) / 255.0;
-                let linear = if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) };
-                let straight = (linear * 255.0 / f32::from(alpha)).min(1.0);
-                let srgb = if straight <= 0.0031308 { straight * 12.92 } else { 1.055 * straight.powf(1.0 / 2.4) - 0.055 };
-                *component = (srgb * 255.0).round() as u8;
-            }
-        }
-    }
-    let (_, spatial, feedback) = window.completed_spatial().ok_or(VulkanError::Invalid("the Vulkan capture has no completed feedback"))?;
-    let prefix_offsets = (0..scene.prefix_lists.len()).filter_map(|i| window.completed_prefix_offsets(i).map(<[f32]>::to_vec)).collect();
-    // SAFETY: Completion above covers the paragraph writes as well as the pixel copy.
-    let paragraph_heights = unsafe { window.scene.paragraph_heights() };
-    Ok(Readback { width, height, rgba, feedback, world_spatial: spatial.to_vec(), prefix_offsets, paragraph_heights })
 }
 
 #[cfg(test)]
