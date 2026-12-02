@@ -28,6 +28,8 @@ impl HostWindow {
             scene_has_tracks: false,
             synchronized: None,
             presented: None,
+            recent_presented: std::array::from_fn(|_| None),
+            recent_cursor: 0,
             pointer: None,
             pointer_modifiers: Modifiers::empty(),
             file_drop: None,

@@ -307,7 +307,7 @@ impl HostWindow {
             telemetry.accept_render(ticket);
         }
         let first = self.presentation.did_present(frame.stamp);
-        self.presented = Some(frame.progress);
+        self.record_presented(frame.progress);
         if first {
             if !self.externally_paced() {
                 self.os.show();
@@ -343,6 +343,34 @@ impl HostWindow {
             }
         }
         Ok(true)
+    }
+
+    pub(crate) fn record_presented(&mut self, progress: FrameProgress) {
+        self.presented = Some(progress.clone());
+        self.recent_presented[self.recent_cursor] = Some(progress);
+        self.recent_cursor = (self.recent_cursor + 1) % self.recent_presented.len();
+    }
+
+    pub(crate) fn record_scanout(&self, stamp: FrameStamp, timestamp_ns: Option<u64>) {
+        for progress in self.recent_presented.iter().flatten() {
+            if progress.stamp() == stamp {
+                progress.record_scanout(timestamp_ns);
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn last_scanout(&self) -> Option<octara_model::capture::FrameReceipt> {
+        let len = self.recent_presented.len();
+        for offset in 1..=len {
+            let slot = (self.recent_cursor + len - offset) % len;
+            if let Some(progress) = &self.recent_presented[slot]
+                && progress.scanout_settled()
+            {
+                return Some(progress.receipt(None));
+            }
+        }
+        None
     }
 
     fn can_present_coalesced_resize(&self, resizing: bool) -> bool {

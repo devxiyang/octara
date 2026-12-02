@@ -355,11 +355,7 @@ impl Shell {
             PlatformEvent::WindowScanout { window, stamp, timestamp_ns } => {
                 if let Some(host) = self.windows.get_mut(&window) {
                     host.poll_gpu_completion();
-                    if let Some(progress) = &host.presented
-                        && progress.stamp() == stamp
-                    {
-                        progress.record_scanout(timestamp_ns);
-                    }
+                    host.record_scanout(stamp, timestamp_ns);
                     host.idle_frame_clock_if_clean();
                 }
             }

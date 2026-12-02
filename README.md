@@ -1,8 +1,8 @@
-# Octara 0.1.13
+# Octara 0.1.14
 
 Build native and Web interfaces in Rust. Explicit capability contexts let you compose views and update state. Direct AppKit, UIKit, Wayland, and X11 hosts render on the GPU. The Web host projects views into the DOM and executes optional WebGPU islands directly via `web-sys`. Use the same target and editor session protocol to test interactions, track frame progress, and replay failures.
 
-Octara 0.1.13 ships the full 2-layer GPU-driven architecture: a shared `#[repr(C)]` paged `GpuScene` ABI (`48 KB` tiered `1:2` UMA segments, 64-primitive pages, Bindless textures, `NativeCutout` punch-through, `Memoryless Depth16` Early-Z/HSR), autonomous GPU motion/spatial/culling/indirect execution, GPU self-rasterized `R8Unorm` Glyph Atlas & Slug Bezier curves, Apple Silicon Tile Shader optical effects, Metal 4 automatic primary submission with Metal 3.2 baseline parity, Vulkan 1.3 Modern Profile (+ Vulkan 1.4 local read & `VK_EXT_device_generated_commands`), direct `web-sys` WebGPU (removing `wgpu`, `swash`, `zeno`, and `octara-gpu`), `Taffy 0.16.1` with first-class `Length::Calc` on Native and Web, and streamlined hot/cold SoA control-plane fast paths (`0.343 ms` GPU scroll P50, `0.011 ms` 20k-primitive CPU encode P50, zero steady-state allocations on warm scroll). [Release roadmap](docs/ROADMAP.md)
+Octara 0.1.14 refines the 2-layer GPU-driven architecture from `0.1.13` with clock-domain-aligned presentation timestamps (`GPUEndTime()` / Apple `CLOCK_UPTIME_RAW` completion fallback upgraded seamlessly by hardware `MTLDrawable::presentedTime()` / Wayland `wp_presentation` scanout), decoupled `scanout_settled()` / `scanout_cancelled()` state, and a zero-allocation 4-frame presentation history ring exposing `ShellFrames::last_scanout(window)` for authentic 120 Hz display-cadence telemetry. [Release roadmap](docs/ROADMAP.md)
 
 - Start with the [Getting Started guide](docs/start-here.md).
 - Use themed controls from `octara-kit`, or compose behavior from `octara_kit::headless` with styles from `octara_kit::theme::parts`.
@@ -41,7 +41,7 @@ On a Mac with the iOS Simulator SDK and the matching Rust target, check the nati
 IPHONEOS_DEPLOYMENT_TARGET=18.4 cargo check --target aarch64-apple-ios-sim -p octara-host-native
 ```
 
-Preflight all 38 publishable Octara 0.1.13 crates together. Cargo resolves internal dependencies in the release batch and builds from the unpacked archives.
+Preflight all 38 publishable Octara 0.1.14 crates together. Cargo resolves internal dependencies in the release batch and builds from the unpacked archives.
 
 ```sh
 cargo publish --workspace --dry-run --locked

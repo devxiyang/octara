@@ -210,7 +210,8 @@ impl ShellHook for TestWindows {
                     self.observed_first[index] = true;
                 }
                 let scale_matches = self.expected_scale.is_none_or(|scale| window.options().viewport.scale == scale);
-                ready += usize::from(receipt.gpu_complete && receipt.presented_at_ns.is_some() && scale_matches);
+                let scanout_settled = frames.last_scanout(id).is_some_and(|scanout| scanout.presented_at_ns.is_some());
+                ready += usize::from(receipt.gpu_complete && receipt.presented_at_ns.is_some() && scanout_settled && scale_matches);
             }
             finished.push(id);
         }

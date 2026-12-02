@@ -128,7 +128,8 @@ impl MetalDrawableTarget {
             move |feedback: SubmitResult| {
                 let (start, end) = feedback.as_ref().map_or((0.0, 0.0), |timing| (timing.gpu_start_s, timing.gpu_end_s));
                 let gpu = if start > 0.0 { Duration::try_from_secs_f64(end - start).ok() } else { None };
-                progress.complete(gpu);
+                let fallback_ns = (end.is_finite() && end > 0.0).then(|| (end * 1_000_000_000.0).round() as u64);
+                progress.complete_with_fallback(gpu, fallback_ns);
                 if let Some(stages) = &stages {
                     stages.update(Some((start, end)), feedback.is_err().then_some(0.0));
                 }

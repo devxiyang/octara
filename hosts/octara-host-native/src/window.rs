@@ -99,6 +99,8 @@ pub(crate) struct HostWindow {
     scene_has_tracks: bool,
     pub synchronized: Option<u64>,
     pub presented: Option<FrameProgress>,
+    recent_presented: [Option<FrameProgress>; 4],
+    recent_cursor: usize,
     pub pointer: Option<Point>,
     pub pointer_modifiers: Modifiers,
     pub file_drop: Option<FileDrop>,
@@ -249,8 +251,9 @@ impl HostWindow {
     }
 
     pub fn idle_frame_clock_if_clean(&mut self) {
+        let externally_paced = self.externally_paced();
         if self.draw.is_none()
-            && self.presented.as_ref().is_none_or(|progress| progress.presented_at_ns().is_some())
+            && self.presented.as_ref().is_none_or(|progress| !externally_paced || progress.scanout_settled())
             && !self.suspended
             && !self.continuous_input
             && !self.pending_resize

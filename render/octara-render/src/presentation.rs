@@ -6,14 +6,33 @@ use octara_model::identity::FrameStamp;
 use std::fmt;
 use std::sync::{
     Arc, OnceLock,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicU8, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
 
 /// A scoped borrow of completed GPU geometry on the owning thread.
 pub type SpatialReader = Box<dyn Fn(&mut dyn FnMut(u64, &[WorldSpatial]))>;
 
-const CANCELLED_SCANOUT: u64 = u64::MAX;
+const SCANOUT_PRESENTED: u8 = 1;
+const SCANOUT_CANCELLED: u8 = 2;
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn monotonic_now_ns() -> u64 {
+    // Matches `CACurrentMediaTime()` / `MTLDrawable::presentedTime()` (`CLOCK_UPTIME_RAW`).
+    const CLOCK_UPTIME_RAW: i32 = 8;
+    unsafe extern "C" {
+        fn clock_gettime_nsec_np(clock_id: i32) -> u64;
+    }
+    // SAFETY: `clock_gettime_nsec_np` is a thread-safe Darwin libc monotonic clock query.
+    unsafe { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }.max(1)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+fn monotonic_now_ns() -> u64 {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    let origin = *ORIGIN.get_or_init(Instant::now);
+    Instant::now().saturating_duration_since(origin).as_nanos().clamp(1, u64::MAX as u128) as u64
+}
 
 #[derive(Debug)]
 pub enum GpuError {
@@ -64,6 +83,7 @@ struct Progress {
     stamp: Option<FrameStamp>,
     completion: OnceLock<FrameCompletion>,
     presented_at_ns: AtomicU64,
+    scanout_state: AtomicU8,
 }
 
 #[derive(Clone)]
@@ -81,8 +101,8 @@ pub struct ProgressPool(Vec<Arc<Progress>>);
 
 impl Default for ProgressPool {
     fn default() -> Self {
-        // A previous receipt can be observed while its successor is being encoded.
-        Self((0..3).map(|_| Arc::default()).collect())
+        // Keep room for the 4-frame presentation history ring plus in-flight pacing and encoding.
+        Self((0..6).map(|_| Arc::default()).collect())
     }
 }
 
@@ -103,13 +123,28 @@ impl ProgressPool {
 
 impl FrameProgress {
     pub fn complete(&self, gpu: Option<Duration>) {
+        self.complete_with_fallback(gpu, None);
+    }
+
+    /// Record GPU completion and populate a monotonic fallback presentation timestamp
+    /// if hardware scanout has not already reported one.
+    pub fn complete_with_fallback(&self, gpu: Option<Duration>, fallback_ns: Option<u64>) {
         let _ = self.state.completion.set(FrameCompletion { at: Instant::now(), gpu });
+        let fallback = fallback_ns.filter(|&value| value > 0).unwrap_or_else(monotonic_now_ns).max(1);
+        let _ = self.state.presented_at_ns.compare_exchange(0, fallback, Ordering::AcqRel, Ordering::Acquire);
     }
 
     /// Record the platform's observed scanout time in its monotonic clock.
     pub fn record_scanout(&self, timestamp_ns: Option<u64>) {
-        let timestamp = timestamp_ns.map_or(CANCELLED_SCANOUT, |value| value.clamp(1, CANCELLED_SCANOUT - 1));
-        self.state.presented_at_ns.store(timestamp, Ordering::Release);
+        match timestamp_ns.filter(|&value| value > 0) {
+            Some(timestamp) => {
+                self.state.presented_at_ns.store(timestamp, Ordering::Release);
+                self.state.scanout_state.store(SCANOUT_PRESENTED, Ordering::Release);
+            }
+            None => {
+                self.state.scanout_state.store(SCANOUT_CANCELLED, Ordering::Release);
+            }
+        }
     }
 
     pub fn stamp(&self) -> FrameStamp {
@@ -118,11 +153,15 @@ impl FrameProgress {
 
     pub fn presented_at_ns(&self) -> Option<u64> {
         let value = self.state.presented_at_ns.load(Ordering::Acquire);
-        (value != 0 && value != CANCELLED_SCANOUT).then_some(value)
+        (value != 0).then_some(value)
+    }
+
+    pub fn scanout_settled(&self) -> bool {
+        self.state.scanout_state.load(Ordering::Acquire) == SCANOUT_PRESENTED
     }
 
     pub fn scanout_cancelled(&self) -> bool {
-        self.state.presented_at_ns.load(Ordering::Acquire) == CANCELLED_SCANOUT
+        self.state.scanout_state.load(Ordering::Acquire) == SCANOUT_CANCELLED
     }
 
     pub fn completion(&self) -> Option<FrameCompletion> {
@@ -191,9 +230,52 @@ mod tests {
                 assert!(previous.gpu_complete());
             }
             progress.complete(None);
+            assert!(progress.presented_at_ns().is_some());
+            assert!(!progress.scanout_settled());
             progress.record_scanout(Some(frame));
+            assert!(progress.scanout_settled());
             previous = Some(progress);
         }
-        assert_eq!(pool.0.len(), 3);
+        assert_eq!(pool.0.len(), 6);
+    }
+
+    #[test]
+    fn completion_fallback_preserves_cancelled_scanout_and_yields_to_hardware_scanout() {
+        let mut pool = ProgressPool::default();
+        let stamp = FrameStamp {
+            tree: TreeId::new([3, 4], 5),
+            frame: 1,
+            surface_generation: 1,
+            device_generation: 1,
+            native_rev: 1,
+            epoch: FencingEpoch(1),
+            sample: PaintSample { revision: 1, sampled_at: Duration::ZERO },
+        };
+
+        // 1. Hardware scanout arriving after completion upgrades the fallback timestamp.
+        let p1 = pool.acquire(stamp);
+        p1.complete_with_fallback(Some(Duration::from_millis(2)), Some(100));
+        assert_eq!(p1.presented_at_ns(), Some(100));
+        assert!(!p1.scanout_settled());
+        assert!(!p1.scanout_cancelled());
+        p1.record_scanout(Some(250));
+        assert_eq!(p1.presented_at_ns(), Some(250));
+        assert!(p1.scanout_settled());
+        assert!(!p1.scanout_cancelled());
+
+        // 2. Hardware scanout arriving before completion is never overwritten by fallback.
+        let p2 = pool.acquire(stamp);
+        p2.record_scanout(Some(500));
+        p2.complete_with_fallback(Some(Duration::from_millis(1)), Some(400));
+        assert_eq!(p2.presented_at_ns(), Some(500));
+        assert!(p2.scanout_settled());
+
+        // 3. Cancelled scanout retains completion fallback timestamp while flagging cancellation.
+        let p3 = pool.acquire(stamp);
+        p3.complete_with_fallback(Some(Duration::from_millis(1)), Some(700));
+        p3.record_scanout(None);
+        assert_eq!(p3.presented_at_ns(), Some(700));
+        assert!(p3.scanout_cancelled());
+        assert!(!p3.scanout_settled());
     }
 }

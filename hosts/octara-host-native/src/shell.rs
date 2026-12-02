@@ -38,6 +38,11 @@ impl ShellFrames<'_> {
     pub fn presented(&self, window: WindowId) -> Option<FrameReceipt> {
         self.windows.get(&window)?.presented.as_ref().map(|progress| progress.receipt(None))
     }
+
+    /// Return the latest frame for `window` whose hardware display scanout has settled.
+    pub fn last_scanout(&self, window: WindowId) -> Option<FrameReceipt> {
+        self.windows.get(&window)?.last_scanout()
+    }
 }
 
 enum CaptureStage {
