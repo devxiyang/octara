@@ -244,3 +244,38 @@ fn metal4_allocator_capacity_holds_over_256_warm_frames() {
     measure(modern);
     measure(baseline);
 }
+
+#[test]
+fn capture_picture_outputs_straight_alpha_on_translucent_rounded_cards() {
+    objc2::rc::autoreleasepool(|_| {
+        let Some([modern, baseline]) = backends() else { return };
+        for gpu in [modern, baseline] {
+            let mut scene = GpuScene::new();
+            let rect = [8.0, 8.0, 56.0, 56.0];
+            let card = QuadPayload {
+                rect,
+                color: u32::from_le_bytes([255, 255, 255, 251]),
+                radius_and_border: pack_half2([12.0, 0.0]),
+                ..QuadPayload::default()
+            };
+            append(&mut scene, rect, &[primitive(PrimKind::RoundedQuad, card)]);
+            let picture = gpu.capture_picture(&scene, 64, 64, 1.0, 0.0).unwrap();
+            assert_eq!(picture.pixel(0, 0), Some([0, 0, 0, 0]));
+            assert_eq!(picture.pixel(32, 32), Some([255, 255, 255, 251]));
+            let mut partial_corner_pixels = 0usize;
+            for y in 8..20 {
+                for x in 8..20 {
+                    let [r, g, b, a] = picture.pixel(x, y).unwrap();
+                    if a > 0 && a < 251 {
+                        partial_corner_pixels += 1;
+                        assert!(
+                            r >= 248 && g >= 248 && b >= 248,
+                            "expected straight-alpha white on rounded corner ({x},{y}), got [{r},{g},{b},{a}]"
+                        );
+                    }
+                }
+            }
+            assert!(partial_corner_pixels > 0, "expected anti-aliased rounded corner pixels");
+        }
+    });
+}

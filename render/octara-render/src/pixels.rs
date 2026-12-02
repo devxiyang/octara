@@ -1,4 +1,6 @@
-//! Checked dimensions shared by the capture renderers.
+//! Checked dimensions and pixel conversions shared by capture renderers.
+
+use octara_model::capture::Picture;
 
 /// Captures preserve the existing one-pixel minimum, including an empty logical viewport.
 pub fn dimensions(size: (f32, f32), scale: f32) -> Result<(u32, u32), String> {
@@ -18,6 +20,35 @@ pub fn dimensions(size: (f32, f32), scale: f32) -> Result<(u32, u32), String> {
 
 pub fn count(width: u32, height: u32) -> Option<usize> {
     (width as usize).checked_mul(height as usize)
+}
+
+/// Converts premultiplied `RGBA8Unorm_sRGB` pixels from a GPU readback into
+/// straight-alpha sRGB `RGBA8` in place using linear-light unpremultiplication.
+pub fn premultiplied_srgb_to_straight(rgba: &mut [u8]) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        let alpha = pixel[3];
+        if alpha == 0 {
+            pixel[..3].fill(0);
+        } else if alpha != 255 {
+            let scale = 255.0 / f32::from(alpha);
+            for component in &mut pixel[..3] {
+                let value = f32::from(*component) / 255.0;
+                let linear = if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) };
+                let straight = (linear * scale).min(1.0);
+                let srgb = if straight <= 0.0031308 { straight * 12.92 } else { 1.055 * straight.powf(1.0 / 2.4) - 0.055 };
+                *component = (srgb * 255.0).round() as u8;
+            }
+        }
+    }
+}
+
+/// Converts a GPU premultiplied `RGBA8Unorm_sRGB` buffer into a straight-alpha [`Picture`].
+pub fn premultiplied_srgb_to_picture(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<Picture> {
+    if count(width, height)?.checked_mul(4)? != rgba.len() {
+        return None;
+    }
+    premultiplied_srgb_to_straight(&mut rgba);
+    Picture::new(width, height, rgba)
 }
 
 #[cfg(test)]
@@ -48,6 +79,18 @@ mod tests {
             assert!(dimensions(size, 1.0).is_err());
         }
         assert!(dimensions((f32::MAX, 1.0), 2.0).is_err());
+    }
+
+    #[test]
+    fn premultiplied_srgb_converts_translucent_white_and_corners_to_straight_srgb() {
+        // Premultiplied sRGB white at alpha=251 encodes linear 251/255 as sRGB 253.
+        // Premultiplied sRGB white at alpha=23 encodes linear 23/255 as sRGB 84.
+        let raw = vec![0, 0, 0, 0, 255, 255, 255, 255, 253, 253, 253, 251, 84, 84, 84, 23];
+        let picture = premultiplied_srgb_to_picture(4, 1, raw).expect("valid dimensions");
+        assert_eq!(picture.pixel(0, 0), Some([0, 0, 0, 0]));
+        assert_eq!(picture.pixel(1, 0), Some([255, 255, 255, 255]));
+        assert_eq!(picture.pixel(2, 0), Some([255, 255, 255, 251]));
+        assert_eq!(picture.pixel(3, 0), Some([253, 253, 253, 23]));
     }
 }
 

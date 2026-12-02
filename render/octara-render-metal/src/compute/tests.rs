@@ -302,6 +302,43 @@ fn two_hundred_paragraphs_rewrap_without_accumulating_glyph_offsets() {
 }
 
 #[test]
+fn gpu_word_wrap_honors_local_max_width_near_right_edge() {
+    objc2::rc::autoreleasepool(|_| {
+        let Some(mut gpu) = Fixture::new() else { return };
+        let mut root = gpu.root([64.0, 32.0]);
+        let mut headers = vec![PrimHeader::default(); PRIMS_PER_PAGE];
+        let mut payloads = vec![PrimPayload::default(); PRIMS_PER_PAGE];
+        headers[0] = PrimHeader { payload_slot: 0, ..PrimHeader::new(PrimKind::GlyphPrim, 0, 0, 0) };
+        headers[1] = PrimHeader { payload_slot: 1, ..PrimHeader::new(PrimKind::GlyphPrim, 0, 0, 0) };
+        payloads[0] = GlyphPayload { rect: [56.0, 8.0, 57.0, 9.0], font_size: 1.0, ..GlyphPayload::default() }.into();
+        payloads[1] = GlyphPayload { rect: [68.0, 8.0, 69.0, 9.0], font_size: 1.0, ..GlyphPayload::default() }.into();
+        let paragraphs = gpu.table(&[ParagraphDesc {
+            word_offset: 0,
+            word_count: 2,
+            first_page_id: 0,
+            max_width_px: 30.0,
+            line_height_px: 12.0,
+            flags: PARAGRAPH_REFLOW,
+            origin: [56.0, 8.0],
+            ..ParagraphDesc::default()
+        }]);
+        let spans = gpu.table(&[
+            WordSpan { glyph_start: 0, glyph_count: 1, advance_px: 10.0, trailing_ws_px: 2.0, origin: [56.0, 8.0], ..WordSpan::default() },
+            WordSpan { glyph_start: 1, glyph_count: 1, advance_px: 10.0, trailing_ws_px: 0.0, origin: [68.0, 8.0], ..WordSpan::default() },
+        ]);
+        gpu.glyph_outline([1.0, -6.0, 4.0, 1.0], &mut root);
+        let (_, _, output) = gpu.pages(1, 2, &headers, &payloads, &mut root);
+        root.paragraphs_ptr = paragraphs.gpuAddress();
+        root.word_spans_ptr = spans.gpuAddress();
+        root.dirty_paragraph_count = 1;
+        gpu.run(root, ComputeCounts { paragraphs: 1, ..ComputeCounts::default() });
+        // 10 + 2 + 10 = 22 <= max_width_px (30.0): must stay on 1 line even though viewport.x - origin.x = 8.0.
+        assert_eq!(read::<ParagraphDesc>(&paragraphs, 0).out_height_px, 12.0);
+        assert_eq!(read::<DynamicPrimitive>(&output, 1).rect, [69.0, 2.0, 72.0, 9.0]);
+    });
+}
+
+#[test]
 fn code_grid_cells_expand_and_selection_merges_per_row() {
     objc2::rc::autoreleasepool(|_| {
         let Some(mut gpu) = Fixture::new() else { return };

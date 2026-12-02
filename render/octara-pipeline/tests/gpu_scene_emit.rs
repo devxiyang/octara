@@ -3,10 +3,10 @@
 use octara_model::geometry::{Size, Vec2, WindowViewport};
 use octara_model::identity::TreeId;
 use octara_model::scroll::{ActiveScrollTrack, ScrollActivity, ScrollState, ScrollTrack};
-use octara_model::style::{FlexDirection, Overflow, ScrollbarVisibility, StyleProp};
+use octara_model::style::{FlexDirection, Length, Overflow, ScrollbarVisibility, StyleProp};
 use octara_model::theme::{Color, Fill};
 use octara_pipeline::NativeEngine;
-use octara_render::abi::{MOTION_MOMENTUM, PrimKind, SPATIAL_SCROLL, SolidPayload};
+use octara_render::abi::{MOTION_MOMENTUM, PARAGRAPH_REFLOW, PrimKind, SPATIAL_SCROLL, SolidPayload};
 use octara_runtime::HostEngine;
 use octara_tree::tables::AuthoredStyle;
 use octara_tree::{DirtyMask, NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
@@ -329,6 +329,31 @@ fn oversized_paragraph_keeps_only_overscanned_pages_and_moves_at_band_edges() {
             assert!((1..64).contains(&after.len()));
             assert_ne!(after, initial);
             assert!(first_byte(scene) > initial_byte);
+        })
+        .unwrap();
+}
+
+#[test]
+fn taffy_measured_paragraphs_keep_cpu_layout_as_single_source_of_truth() {
+    let mut tree = Tree::new(TreeId::new([9, 18], 5), Default::default());
+    let mut tx = tree.transaction();
+    let bubble = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.change(bubble, style([StyleProp::MaxWidth(Length::Pct(0.7))]));
+    tx.place(tree.node_ref(tree.root()), 0, bubble);
+    let label = tx.create(NodeSpec::new(NodeContent::Text("Give me the final verification checklist before we merge to ui.".into())));
+    tx.place(bubble, 0, label);
+    let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
+    delta.merge(tree.initial_delta());
+    let label = receipt.node(label).unwrap();
+
+    let mut engine = NativeEngine::new(Default::default());
+    engine.project(&tree, &delta, viewport(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport(), std::time::Duration::ZERO);
+    engine
+        .with_gpu_scene(|projection, _| {
+            let paragraph_id = projection.paragraph_id(label).expect("emitted paragraph");
+            let paragraph = projection.scene.paragraphs[paragraph_id as usize];
+            assert_eq!(paragraph.flags & PARAGRAPH_REFLOW, 0, "CPU-measured paragraphs must not be reflowed on GPU");
         })
         .unwrap();
 }

@@ -363,11 +363,11 @@ impl Writer<'_> {
             octara_model::text::TextAlign::Justify => PARAGRAPH_JUSTIFY,
             _ => PARAGRAPH_START,
         };
-        let reflow = self.draft.text_band.is_none()
-            && tree.text(self.node).is_some_and(|text| text.text.is_ascii() && text.runs.is_empty() && text.attachments.is_empty())
-            && style.wrap == octara_model::text::Wrap::Words;
+        // CPU Taffy + Parley is the single source of truth for authored paragraph wrapping and
+        // container height; keep `PARAGRAPH_REFLOW` cleared so Stage 1.5 preserves shaped lines
+        // while still running `octara_reveal_paragraphs` for streaming text reveals.
         self.draft.paragraph = Some(ParagraphDesc {
-            flags: if reflow { PARAGRAPH_REFLOW } else { 0 },
+            flags: 0,
             max_width_px: content.w,
             line_height_px: style.line_height.max(1.0),
             alignment,
@@ -397,12 +397,6 @@ impl Writer<'_> {
                 && !whitespace(prior.source_end, span.source_end)
             {
                 span.flags |= WORD_CONTINUATION;
-            }
-            if let Some(prior) = prior
-                && whitespace(prior.source_end, span.source_end)
-            {
-                span.trailing_ws_px = span.advance_px;
-                span.advance_px = 0.0;
             }
         }
     }

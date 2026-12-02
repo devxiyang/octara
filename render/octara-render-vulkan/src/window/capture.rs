@@ -41,20 +41,7 @@ pub fn capture_frame(
     result.completion.wait()?;
     // SAFETY: The timeline confirms completion of the image-to-buffer copy.
     let mut rgba = unsafe { buffer.read::<u8>(bytes) }.to_vec();
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        let alpha = pixel[3];
-        if alpha == 0 {
-            pixel[..3].fill(0);
-        } else if alpha != 255 {
-            for component in &mut pixel[..3] {
-                let value = f32::from(*component) / 255.0;
-                let linear = if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) };
-                let straight = (linear * 255.0 / f32::from(alpha)).min(1.0);
-                let srgb = if straight <= 0.0031308 { straight * 12.92 } else { 1.055 * straight.powf(1.0 / 2.4) - 0.055 };
-                *component = (srgb * 255.0).round() as u8;
-            }
-        }
-    }
+    octara_render::pixels::premultiplied_srgb_to_straight(&mut rgba);
     let (_, spatial, feedback) = window.completed_spatial().ok_or(VulkanError::Invalid("the Vulkan capture has no completed feedback"))?;
     let prefix_offsets = (0..scene.prefix_lists.len()).filter_map(|i| window.completed_prefix_offsets(i).map(<[f32]>::to_vec)).collect();
     // SAFETY: Completion above covers the paragraph writes as well as the pixel copy.

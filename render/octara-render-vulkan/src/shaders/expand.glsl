@@ -32,7 +32,7 @@ Line measure_line(Spans words, uint start, uint end, float available) {
             ++next;
         } while (next < end && (words.item[next].flags & WORD_CONTINUATION) != 0u);
         float trimmed = candidate - words.item[next - 1u].trailing_ws_px;
-        if (line.end > start && trimmed > available) { break; }
+        if (line.end > start && trimmed > available + 1.0e-3) { break; }
         advance = candidate;
         line.width = trimmed;
         line.end = next;
@@ -54,8 +54,9 @@ void wrap(SceneRoot root, uint index) {
     uint start = paragraph.word_offset;
     uint count = start + paragraph.word_count;
     vec2 origin = v2(paragraph.origin);
-    float remaining = max(root.viewport_px[0] / root.scale_factor - origin.x, 0.0);
-    float width = paragraph.max_width_px > 0.0 ? min(paragraph.max_width_px, remaining) : remaining;
+    float width = paragraph.max_width_px > 0.0
+        ? paragraph.max_width_px
+        : max(root.viewport_px[0] / max(root.scale_factor, 1.0e-6) - origin.x, 0.0);
     uint row = 0u;
     while (start < count) {
         Line line = measure_line(words, start, count, width);

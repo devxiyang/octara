@@ -319,7 +319,7 @@ impl GpuContext {
     ) -> Result<Picture, GpuError> {
         let pixels =
             crate::capture(self.clone(), scene, width, height, scale, time_s).map_err(|error| GpuError::Readback(error.to_string()))?;
-        Picture::new(pixels.width, pixels.height, pixels.rgba)
+        octara_render::pixels::premultiplied_srgb_to_picture(pixels.width, pixels.height, pixels.rgba)
             .ok_or_else(|| GpuError::Readback("Metal returned an invalid RGBA buffer".into()))
     }
 }

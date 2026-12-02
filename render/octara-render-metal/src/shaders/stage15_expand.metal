@@ -43,7 +43,7 @@ static Line measure_line(device const WordSpan *words, uint first, uint count, f
             ++next;
         } while (next < count && (words[next].flags & WORD_CONTINUATION));
         float trimmed = candidate - words[next - 1u].trailing_ws_px;
-        if (end > first && trimmed > available) {
+        if (end > first && trimmed > available + 1.0e-3f) {
             break;
         }
         advance = candidate;
@@ -71,8 +71,9 @@ kernel void octara_wrap_paragraphs(constant SceneRootPush &push [[buffer(0)]], u
     device const WordSpan *words = reinterpret_cast<device const WordSpan *>(root.word_spans_ptr) + paragraph.word_offset;
     uint count = paragraph.word_count;
     float2 origin = float2(paragraph.origin);
-    float remaining = max(root.viewport_px.x / max(root.scale_factor, 1.0e-6f) - origin.x, 0.0f);
-    float width = paragraph.max_width_px > 0.0f ? min(paragraph.max_width_px, remaining) : remaining;
+    float width = paragraph.max_width_px > 0.0f
+        ? paragraph.max_width_px
+        : max(root.viewport_px.x / max(root.scale_factor, 1.0e-6f) - origin.x, 0.0f);
     uint start = 0u;
     uint line_index = 0u;
     while (start < count) {
