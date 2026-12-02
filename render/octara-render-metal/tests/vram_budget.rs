@@ -1,6 +1,5 @@
 #![cfg(any(target_os = "macos", target_os = "ios"))]
 
-use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 use octara_render::{
     abi::{PrimHeader, PrimKind, SolidPayload},
@@ -42,30 +41,27 @@ fn small_window_uses_one_mapped_segment_and_patches_it_after_retirement() {
         descriptor.setUsage(MTLTextureUsage::RenderTarget);
         descriptor.setStorageMode(MTLStorageMode::Shared);
         let target = context.device().newTextureWithDescriptor(&descriptor).unwrap();
-        let finish = |command: &ProtocolObject<dyn MTLCommandBuffer>, expected: [u8; 4]| {
-            command.commit();
-            command.waitUntilCompleted();
-            assert_eq!(command.status(), MTLCommandBufferStatus::Completed, "{:?}", command.error());
+        let finish = |window: &mut WindowGpuState, expected: [u8; 4]| {
+            window.submit().unwrap();
+            window.wait_for_frame().unwrap();
             let mut pixel = [0; 4];
             let region = MTLRegion { origin: MTLOrigin { x: 8, y: 8, z: 0 }, size: MTLSize { width: 1, height: 1, depth: 1 } };
             // This shared color attachment has retired and the destination holds one RGBA texel.
             unsafe { target.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::from(&mut pixel).cast(), 4, region, 0) };
             assert_eq!(pixel, expected);
         };
-        let command = context.queue().commandBuffer().unwrap();
-        window.encode(&command, &target, FrameParameters::default()).unwrap();
+        window.encode(&target, FrameParameters::default()).unwrap();
         assert_eq!(scene.patch_color(page, 0, u32::from_le_bytes(after)), Err(PageError::ReadersActive));
-        finish(&command, before);
+        finish(&mut window, before);
         assert!(window.ready_for_frame());
         let active = window.resident_bytes();
         assert!(active < 1_500_000, "Small window uses {active} Metal resident bytes");
 
         scene.patch_color(page, 0, u32::from_le_bytes(after)).unwrap();
         assert_eq!(scene.segment(0).unwrap().storage().as_ptr().addr(), address);
-        let command = context.queue().commandBuffer().unwrap();
         // No renderer scene update occurs between the direct write and this encode.
-        window.encode(&command, &target, FrameParameters::default()).unwrap();
-        finish(&command, after);
+        window.encode(&target, FrameParameters::default()).unwrap();
+        finish(&mut window, after);
         assert!(window.ready_for_frame());
         assert_eq!(window.resident_bytes(), active);
         assert_eq!(window.effect_heap_bytes(), 0);

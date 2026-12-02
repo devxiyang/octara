@@ -188,12 +188,10 @@ fn windows_share_context_and_change_scale_without_scene_rebuild() {
             };
             descriptor.setUsage(MTLTextureUsage::RenderTarget);
             let target = context.device().newTextureWithDescriptor(&descriptor).unwrap();
-            let command = context.queue().commandBuffer().unwrap();
-            let stats = first.encode(&command, &target, FrameParameters { scale_factor: scale, ..FrameParameters::default() }).unwrap();
+            let stats = first.encode(&target, FrameParameters { scale_factor: scale, ..FrameParameters::default() }).unwrap();
             assert!(!first.ready_for_frame());
-            command.commit();
-            command.waitUntilCompleted();
-            assert_eq!(command.status(), MTLCommandBufferStatus::Completed);
+            first.submit().unwrap();
+            first.wait_for_frame().unwrap();
             let (index, spatial, feedback) = first.completed_spatial().unwrap();
             assert_eq!(stats.frame_index, index);
             assert!(index > previous);

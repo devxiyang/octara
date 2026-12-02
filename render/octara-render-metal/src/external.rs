@@ -1,7 +1,9 @@
 //! Zero-copy Metal views of externally produced images.
 
-use crate::target::{Command, Device, Texture};
-use block2::RcBlock;
+use crate::{
+    submit::FrameEncoder,
+    target::{Command, Device, Texture},
+};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_core_foundation::{CFRetained, CFString};
 use objc2_core_video::{
@@ -433,11 +435,16 @@ fn add_wait(waits: &mut Vec<MetalTextureFence>, fence: MetalTextureFence) {
 
 #[derive(Default)]
 pub(crate) struct Frame {
+    _images: Vec<ExternalTextureHandle>,
     completion: Option<MetalTextureFence>,
 }
 
 impl Frame {
-    pub(crate) fn begin<'a>(command: &Command, external: impl IntoIterator<Item = &'a ExternalTextureHandle>) -> Result<Self, String> {
+    pub(crate) fn begin<'a>(
+        device: &Device,
+        frame: &impl FrameEncoder,
+        external: impl IntoIterator<Item = &'a ExternalTextureHandle>,
+    ) -> Result<Self, String> {
         let images: Vec<_> = external.into_iter().cloned().collect();
         if images.is_empty() {
             return Ok(Self::default());
@@ -446,7 +453,7 @@ impl Frame {
         let completion = if states.is_empty() {
             None
         } else {
-            let event = command.device().newSharedEvent().ok_or("Could not create an Octara Metal consumer event")?;
+            let event = device.newSharedEvent().ok_or("Could not create an Octara Metal consumer event")?;
             Some(MetalTextureFence::new(event, NonZeroU64::MIN))
         };
         let mut waits = Vec::new();
@@ -460,32 +467,20 @@ impl Frame {
                 }
             }
         };
-        let in_flight = Mutex::new(Some(InFlight { _images: images, completion: completion.clone() }));
-        let completed = RcBlock::new(move |_: NonNull<Command>| {
-            drop(in_flight.lock().unwrap_or_else(|e| e.into_inner()).take());
-        });
-        // Metal copies the block and the captured owners can be released on any thread.
-        unsafe { command.addCompletedHandler(RcBlock::as_ptr(&completed)) };
         for wait in &waits {
-            wait.encode_wait(command);
+            frame.wait_event(wait.event(), wait.value().get());
         }
-        Ok(Self { completion })
+        Ok(Self { _images: images, completion })
     }
 
-    pub(crate) fn finish(self, command: &Command) {
-        if let Some(completion) = self.completion {
-            completion.encode_signal(command);
+    pub(crate) fn finish(&self, frame: &impl FrameEncoder) {
+        if let Some(completion) = &self.completion {
+            frame.signal_event(completion.event(), completion.value().get());
         }
     }
 }
 
-struct InFlight {
-    // These owners pin IOSurface and Core Video pool storage throughout GPU sampling.
-    _images: Vec<ExternalTextureHandle>,
-    completion: Option<MetalTextureFence>,
-}
-
-impl Drop for InFlight {
+impl Drop for Frame {
     fn drop(&mut self) {
         // A failed command may skip the GPU signal. A discarded command never
         // executes it. Either way the GPU can no longer read from the textures.

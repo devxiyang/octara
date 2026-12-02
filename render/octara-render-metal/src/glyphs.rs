@@ -6,11 +6,9 @@ mod pressure;
 pub(crate) use outlines::{GlyphBuffers, OutlineCache};
 pub(crate) use pressure::{GlyphRead, GlyphWindow};
 
-use std::{
-    ptr::NonNull,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
+use bytemuck::bytes_of;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::NSString;
 use objc2_metal::*;
@@ -21,7 +19,8 @@ use crate::{
     MetalError,
     extensions::{ProfileStage, Profiler},
     residency::Residency,
-    target::{self, Buffer, Command, Device, Library, Queue},
+    submit::{ComputeEncoder, FrameEncoder, RenderEncoder, RenderProfile},
+    target::{self, Buffer, Device, Library},
 };
 
 use pressure::AtlasLifetime;
@@ -39,7 +38,7 @@ type Render = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
 
 pub(crate) struct GlyphStage {
     pub(crate) outlines: Mutex<OutlineCache>,
-    pub(crate) queue: Retained<Queue>,
+    device: Retained<Device>,
     atlas: Arc<AtlasLifetime>,
     texture_fence: Retained<ProtocolObject<dyn MTLFence>>,
     map: Buffer,
@@ -49,7 +48,7 @@ pub(crate) struct GlyphStage {
     requests: Compute,
     allocate: Compute,
     raster: Render,
-    _residency: Mutex<Residency>,
+    residency: Residency,
 }
 
 // The mutable metadata has GPU-only access after initialization, and its
@@ -76,8 +75,8 @@ impl GlyphWork {
 }
 
 impl GlyphStage {
-    pub(crate) fn new(device: &Device, queue: Retained<Queue>, library: &Library) -> Result<Self, MetalError> {
-        let mut residency = Residency::new(device, Some(queue.clone()), "Octara glyph atlas residency")?;
+    pub(crate) fn new(device: &Device, library: &Library) -> Result<Self, MetalError> {
+        let mut residency = Residency::new(device, "Octara glyph atlas residency")?;
         let texture_fence = device.newFence().ok_or("Could not allocate the glyph atlas fence")?;
         let map = tracked_buffer(device, outlines::OUTLINE_CAPACITY * 16)?;
         let slots = tracked_buffer(device, ATLAS_SLOTS * 8)?;
@@ -102,15 +101,10 @@ impl GlyphStage {
         unsafe { raster_desc.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::R8Unorm);
         let raster = device.newRenderPipelineStateWithDescriptor_error(&raster_desc).map_err(|error| error.to_string())?;
         residency.commit();
-        let initial = queue.commandBuffer().ok_or("Could not initialize the Metal glyph atlas fence")?;
-        let blit = initial.blitCommandEncoder().ok_or("Could not record the Metal glyph atlas fence")?;
-        blit.updateFence(&texture_fence);
-        blit.endEncoding();
-        initial.commit();
 
         Ok(Self {
             outlines: Mutex::new(OutlineCache::default()),
-            queue,
+            device: library.device(),
             atlas: AtlasLifetime::new(),
             texture_fence,
             map,
@@ -120,8 +114,16 @@ impl GlyphStage {
             requests: compute("glyph_requests")?,
             allocate: compute("glyph_allocate")?,
             raster,
-            _residency: Mutex::new(residency),
+            residency,
         })
+    }
+
+    /// Initialize the atlas fence on the queue that submits its render passes.
+    pub(crate) fn initialize(&self, frame: &impl FrameEncoder) -> Result<(), MetalError> {
+        let compute = frame.compute(None, ProfileStage::Prepare)?;
+        compute.update_fence(&self.texture_fence);
+        compute.finish();
+        Ok(())
     }
 
     pub(crate) fn window(&self) -> GlyphWindow {
@@ -138,7 +140,7 @@ impl GlyphStage {
 
     pub(crate) fn encode(
         &self,
-        command: &Command,
+        frame: &impl FrameEncoder,
         root: &Buffer,
         work: &GlyphWork,
         culling: &ProtocolObject<dyn MTLFence>,
@@ -146,82 +148,64 @@ impl GlyphStage {
         outlines: &Arc<GlyphBuffers>,
     ) -> Result<GlyphRead, MetalError> {
         let slices = work.outlines.saturating_mul(10).div_ceil(ATLAS_SLOTS_PER_SLICE * 9).clamp(1, ATLAS_SLICES);
-        let lease = self.atlas.acquire(&self.queue.device(), &self.queue, slices, outlines)?;
+        let lease = self.atlas.acquire(&self.device, slices, outlines)?;
+        frame.use_residency(self.residency.set());
+        frame.use_residency(lease.residency());
         let push = SceneRootPush { scene_root_ptr: root.gpuAddress() };
-        let compute = if let Some(profiler) = profiler {
-            let desc = MTLComputePassDescriptor::computePassDescriptor();
-            profiler.compute(&desc, ProfileStage::Prepare);
-            command.computeCommandEncoderWithDescriptor(&desc)
-        } else {
-            command.computeCommandEncoder()
-        }
-        .ok_or("Could not begin Metal glyph maintenance")?;
-        compute.waitForFence(culling);
-        compute.setComputePipelineState(&self.begin);
-        unsafe {
-            compute.setBytes_length_atIndex(NonNull::from_ref(&push).cast(), size_of::<SceneRootPush>(), 0);
-            compute.setBuffer_offset_atIndex(Some(&work.commands), 0, 1);
-            compute.setBuffer_offset_atIndex(Some(&self.state), 0, 2);
-            let configuration = [lease.generation, lease.slot_count()];
-            compute.setBytes_length_atIndex(NonNull::from_ref(&configuration).cast(), size_of::<[u32; 2]>(), 3);
-        }
-        compute.dispatchThreadgroups_threadsPerThreadgroup(size(1), size(1));
+        let compute = frame.compute(profiler, ProfileStage::Prepare)?;
+        compute.wait_fence(culling);
+        compute.set_pipeline(&self.begin);
+        compute.set_bytes(0, bytes_of(&push));
+        compute.set_buffer(1, &work.commands, 0);
+        compute.set_buffer(2, &self.state, 0);
+        compute.set_bytes(3, bytes_of(&[lease.generation, lease.slot_count()]));
+        compute.dispatch_groups(size(1), size(1));
 
-        compute.memoryBarrierWithScope(MTLBarrierScope::Buffers);
-        compute.setComputePipelineState(&self.requests);
-        unsafe {
-            compute.setBuffer_offset_atIndex(Some(&self.map), 0, 2);
-            compute.setBuffer_offset_atIndex(Some(&self.slots), 0, 3);
-            compute.setBuffer_offset_atIndex(Some(&work.jobs), 0, 4);
-            compute.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                &work.commands,
-                0,
-                size(GLYPH_THREADS),
-            );
-        }
-        compute.memoryBarrierWithScope(MTLBarrierScope::Buffers);
-        compute.setComputePipelineState(&self.allocate);
-        unsafe { compute.setBuffer_offset_atIndex(Some(&self.state), 0, 5) };
-        compute.dispatchThreadgroups_threadsPerThreadgroup(size(1), size(GLYPH_THREADS));
-        compute.endEncoding();
+        compute.barrier(MTLBarrierScope::Buffers);
+        compute.set_pipeline(&self.requests);
+        compute.set_buffer(2, &self.map, 0);
+        compute.set_buffer(3, &self.slots, 0);
+        compute.set_buffer(4, &work.jobs, 0);
+        compute.dispatch_indirect(&work.commands, 0, size(GLYPH_THREADS));
+        compute.barrier(MTLBarrierScope::Buffers);
+        compute.set_pipeline(&self.allocate);
+        compute.set_buffer(5, &self.state, 0);
+        compute.dispatch_groups(size(1), size(GLYPH_THREADS));
+        compute.update_fence(culling);
+        compute.finish();
 
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-        if let Some(profiler) = profiler {
-            profiler.prepare_raster(&pass);
-        }
         pass.setRenderTargetArrayLength(lease.allocation.slices);
         let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
         color.setTexture(Some(&lease.allocation.texture));
         color.setLoadAction(MTLLoadAction::Load);
         color.setStoreAction(MTLStoreAction::Store);
-        let raster = command.renderCommandEncoderWithDescriptor(&pass).ok_or("Could not begin the Metal glyph atlas pass")?;
-        raster.waitForFence_beforeStages(&self.texture_fence, MTLRenderStages::Fragment);
-        raster.setRenderPipelineState(&self.raster);
-        unsafe {
-            raster.setVertexBytes_length_atIndex(NonNull::from_ref(&push).cast(), size_of::<SceneRootPush>(), 0);
-            raster.setVertexBuffer_offset_atIndex(Some(&work.jobs), 0, 1);
-            raster.drawPrimitives_indirectBuffer_indirectBufferOffset(MTLPrimitiveType::Triangle, &work.commands, DRAW_OFFSET);
-        }
-        raster.updateFence_afterStages(&self.texture_fence, MTLRenderStages::Fragment);
-        raster.endEncoding();
+        let raster = frame.render(&pass, profiler, RenderProfile::Glyphs)?;
+        raster.wait_fence(culling, MTLRenderStages::Vertex | MTLRenderStages::Fragment);
+        raster.wait_fence(&self.texture_fence, MTLRenderStages::Fragment);
+        raster.set_pipeline(&self.raster);
+        raster.set_vertex_bytes(0, bytes_of(&push));
+        raster.set_vertex_buffer(1, &work.jobs, 0);
+        raster.draw_indirect(&work.commands, DRAW_OFFSET);
+        raster.update_fence(&self.texture_fence, MTLRenderStages::Fragment);
+        raster.update_fence(culling, MTLRenderStages::Fragment);
+        raster.finish();
         Ok(lease)
     }
 
-    pub(crate) fn bind(&self, pass: &ProtocolObject<dyn MTLRenderCommandEncoder>, lease: &GlyphRead) {
+    pub(crate) fn bind(&self, pass: &impl RenderEncoder, lease: &GlyphRead) {
         // The atlas lives in an argument buffer inherited by indirect commands. The fence orders its
         // accesses across consecutive encoders on the shared queue.
-        pass.waitForFence_beforeStages(&self.texture_fence, MTLRenderStages::Fragment);
-        unsafe {
-            pass.setVertexBuffer_offset_atIndex(Some(&self.map), 0, 2);
-            pass.setVertexBytes_length_atIndex(NonNull::from_ref(&lease.generation).cast(), size_of::<u32>(), 3);
-            pass.setFragmentBuffer_offset_atIndex(Some(&lease.allocation.arguments), 0, 4);
-            pass.setFragmentBuffer_offset_atIndex(Some(lease.outlines.records()), 0, 5);
-            pass.setFragmentBuffer_offset_atIndex(Some(&lease.outlines.curve_table), 0, 6);
-        }
+        pass.wait_fence(&self.texture_fence, MTLRenderStages::Fragment);
+        pass.set_vertex_buffer(2, &self.map, 0);
+        pass.set_vertex_bytes(3, bytes_of(&lease.generation));
+        pass.set_fragment_buffer(4, &lease.allocation.arguments, 0);
+        pass.set_fragment_buffer(5, lease.outlines.records(), 0);
+        pass.set_fragment_buffer(6, &lease.outlines.curve_table, 0);
     }
 
-    pub(crate) fn finish(&self, pass: &ProtocolObject<dyn MTLRenderCommandEncoder>) {
-        pass.updateFence_afterStages(&self.texture_fence, MTLRenderStages::Fragment);
+    pub(crate) fn finish(&self, pass: &impl RenderEncoder) {
+        pass.update_fence(&self.texture_fence, MTLRenderStages::Fragment);
     }
 }
 

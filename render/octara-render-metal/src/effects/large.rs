@@ -2,13 +2,15 @@
 
 use crate::{
     MetalError,
+    extensions::ProfileStage,
     residency::Residency,
-    target::{Command, Device, Encoder, Library, Texture},
+    submit::{ComputeEncoder, FrameEncoder, RenderEncoder},
+    target::{Device, Library, Texture},
 };
+use bytemuck::bytes_of;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::NSString;
 use objc2_metal::*;
-use std::ptr::NonNull;
 
 type Heap = ProtocolObject<dyn MTLHeap>;
 type Fence = ProtocolObject<dyn MTLFence>;
@@ -33,6 +35,7 @@ impl Kawase {
 pub(super) struct LargeBlur {
     memory: Option<BlurMemory>,
     resident: bool,
+    transient_views: Vec<Texture>,
 }
 
 struct BlurMemory {
@@ -76,8 +79,9 @@ impl LargeBlur {
         Ok(())
     }
 
-    pub(super) fn make_volatile(&mut self, residency: &mut Residency) {
-        if self.resident {
+    pub(super) fn retire(&mut self, residency: &mut Residency, purge: bool) {
+        self.transient_views.clear();
+        if purge && self.resident {
             let memory = self.memory.as_ref().expect("resident backdrop heap");
             residency.remove(ProtocolObject::from_ref(&*memory.heap));
             residency.commit();
@@ -102,18 +106,19 @@ impl LargeBlur {
         &self.memory.as_ref().expect("large backdrop fence").fence
     }
 
-    pub(super) fn end_prefix(&self, pass: &Encoder, sampled: Option<Texture>, tile: bool) {
+    pub(super) fn end_prefix(&mut self, pass: impl RenderEncoder, sampled: Option<Texture>, tile: bool) {
         let stages = if tile { MTLRenderStages::Fragment | MTLRenderStages::Tile } else { MTLRenderStages::Fragment };
-        pass.updateFence_afterStages(self.fence(), stages);
-        pass.endEncoding();
+        pass.update_fence(self.fence(), stages);
+        pass.finish();
         if let Some(sampled) = sampled {
             // No later draw uses this allocation. The next encoder waits for the
             // fence before overwriting any of its aliased bytes.
             unsafe { sampled.makeAliasable() };
+            self.transient_views.push(sampled);
         }
     }
 
-    pub(super) fn filter(&self, command: &Command, pipelines: &Kawase, radius: f32) -> Result<Texture, MetalError> {
+    pub(super) fn filter(&mut self, command: &impl FrameEncoder, pipelines: &Kawase, radius: f32) -> Result<Texture, MetalError> {
         let memory = self.memory.as_ref().expect("resident large backdrop heap");
         let texture = |descriptor| memory.heap.newTextureWithDescriptor(descriptor).ok_or("Could not allocate a Metal blur level");
         let half = texture(&memory.half)?;
@@ -123,10 +128,14 @@ impl LargeBlur {
         dispatch(command, &pipelines.down, &memory.fence, &half, &quarter, tap)?;
         // The half-resolution destination can reuse the initial half level.
         unsafe { half.makeAliasable() };
+        // The heap owns the aliased storage. The window owns the texture views
+        // until completion because Metal 4 only records their resource IDs.
+        self.transient_views.push(half);
         let restored = texture(&memory.half)?;
         dispatch(command, &pipelines.up, &memory.fence, &quarter, &restored, tap)?;
         // The quarter level has no consumers after the upsample dispatch.
         unsafe { quarter.makeAliasable() };
+        self.transient_views.push(quarter);
         Ok(restored)
     }
 }
@@ -169,25 +178,23 @@ fn descriptor(format: MTLPixelFormat, width: usize, height: usize, usage: MTLTex
 }
 
 fn dispatch(
-    command: &Command,
+    command: &impl FrameEncoder,
     pipeline: &ComputePipeline,
     fence: &Fence,
     source: &Texture,
     destination: &Texture,
     tap: f32,
 ) -> Result<(), MetalError> {
-    let encoder = command.computeCommandEncoder().ok_or("Could not encode a Metal blur level")?;
-    encoder.waitForFence(fence);
-    encoder.setComputePipelineState(pipeline);
-    unsafe {
-        encoder.setTexture_atIndex(Some(source), 0);
-        encoder.setTexture_atIndex(Some(destination), 1);
-        encoder.setBytes_length_atIndex(NonNull::from_ref(&tap).cast(), size_of::<f32>(), 0);
-    }
+    let encoder = command.compute(None, ProfileStage::Prepare)?;
+    encoder.wait_fence(fence);
+    encoder.set_pipeline(pipeline);
+    encoder.set_texture(0, source);
+    encoder.set_texture(1, destination);
+    encoder.set_bytes(0, bytes_of(&tap));
     let threads = MTLSize { width: destination.width(), height: destination.height(), depth: 1 };
-    encoder.dispatchThreads_threadsPerThreadgroup(threads, MTLSize { width: 8, height: 8, depth: 1 });
-    encoder.updateFence(fence);
-    encoder.endEncoding();
+    encoder.dispatch_threads(threads, MTLSize { width: 8, height: 8, depth: 1 });
+    encoder.update_fence(fence);
+    encoder.finish();
     Ok(())
 }
 

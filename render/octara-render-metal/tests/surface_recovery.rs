@@ -24,7 +24,8 @@ fn renewed_queue_reads_scene_pages_mapped_by_the_previous_context() {
         scene.alloc_page(0, 0, rect, &[(header, payload.into())]).unwrap();
 
         let fresh = old.renew_default().unwrap();
-        assert!(!std::ptr::eq(fresh.queue(), old.queue()));
+        assert_eq!(fresh.submit_backend(), old.submit_backend());
+        assert_ne!(fresh.submit_queue_id(), old.submit_queue_id());
         assert!(std::ptr::eq(fresh.device(), old.device()));
         assert!(Arc::ptr_eq(&fresh, &GpuContext::system_default().unwrap()));
         drop(old);

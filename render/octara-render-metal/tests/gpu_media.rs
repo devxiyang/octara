@@ -8,7 +8,7 @@ use octara_render::{
     abi::{PrimHeader, PrimKind, QuadPayload, SolidPayload},
     pages::{GpuScene, SceneTexture},
 };
-use octara_render_metal::{FrameParameters, GpuContext, WindowGpuState, capture};
+use octara_render_metal::{FrameParameters, GpuContext, SubmitBackend, WindowGpuState, capture};
 use std::{
     ffi::c_void,
     ptr::{self, NonNull},
@@ -35,13 +35,32 @@ fn texture_scene(texture: SceneTexture, pixels: f32) -> GpuScene {
 #[test]
 fn gpu_mipmaps_do_not_filter_rgb_from_transparent_texels() {
     let Some(context) = context() else { return };
-    let texels: Vec<_> = (0..16)
-        .flat_map(|row| (0..16).flat_map(move |column| if (row + column) % 2 == 0 { [255, 0, 0, 255] } else { [0, 255, 0, 0] }))
-        .collect();
-    let scene = texture_scene(SceneTexture::Pixels(Image::rgba(16, 16, texels).sample()), 4.0);
-    let result = capture(context, &scene, 4, 4, 1.0, 0.0).unwrap();
-    let [r, g, b, a]: [u8; 4] = result.rgba[20..24].try_into().unwrap();
+    let mut scene = GpuScene::new();
+    let make_checker = |color, transparent| {
+        let texels: Vec<_> =
+            (0..16).flat_map(|row| (0..16).flat_map(move |column| if (row + column) % 2 == 0 { color } else { transparent })).collect();
+        SceneTexture::Pixels(Image::rgba(16, 16, texels).sample())
+    };
+    scene.textures.push(make_checker([255, 0, 0, 255], [0, 255, 0, 0]));
+    scene.textures.push(make_checker([0, 0, 255, 255], [255, 0, 0, 0]));
+    let quad = |rect, texture| {
+        let payload = QuadPayload { rect, texture, color: u32::MAX, ..Default::default() };
+        (PrimHeader::new(PrimKind::RoundedQuad, 0, 0, 0), payload.into())
+    };
+    scene.alloc_page(0, 0, [0.0, 0.0, 8.0, 4.0], &[quad([0.0, 0.0, 4.0, 4.0], 0), quad([4.0, 0.0, 8.0, 4.0], 1)]).unwrap();
+
+    let backend = context.submit_backend();
+    let result = capture(context, &scene, 8, 4, 1.0, 0.0).unwrap();
+    let [r, g, b, a]: [u8; 4] = result.rgba[36..40].try_into().unwrap();
     assert!(r > 175 && r < 200 && g < 4 && b < 4 && a.abs_diff(128) < 4, "{:?}", result.rgba);
+    let [r, g, b, a]: [u8; 4] = result.rgba[52..56].try_into().unwrap();
+    assert!(b > 175 && b < 200 && g < 4 && r < 4 && a.abs_diff(128) < 4, "{:?}", result.rgba);
+
+    if backend == SubmitBackend::Metal4 {
+        let baseline = GpuContext::system_default_with_backend(SubmitBackend::Metal3).unwrap();
+        let pixels = capture(baseline, &scene, 8, 4, 1.0, 0.0).unwrap();
+        assert_eq!(pixels.rgba, result.rgba);
+    }
 }
 
 #[test]
@@ -50,7 +69,7 @@ fn iosurface_nv12_and_p010_preserve_a_stream_slot_through_frame_replacement() {
     let scene = &mut texture_scene(SceneTexture::Stream(Some(pixels(false, [63, 102, 240]))), 4.0);
     let mut window = WindowGpuState::new(context.clone()).unwrap();
     let texture = shared_render_target(&context, MTLPixelFormat::RGBA8Unorm_sRGB, 4);
-    draw(&context, &mut window, scene, &texture);
+    draw(&mut window, scene, &texture);
     let mut rgba = [0u8; 64];
     // SAFETY: This shared 4 x 4 target has retired and the readback covers all four rows.
     unsafe {
@@ -59,7 +78,7 @@ fn iosurface_nv12_and_p010_preserve_a_stream_slot_through_frame_replacement() {
     assert!(rgba[0] > 235 && rgba[1] < 35 && rgba[2] < 35 && rgba[3] == 255, "{:?}", &rgba[..4]);
 
     scene.textures[0] = SceneTexture::Stream(Some(pixels(true, [32, 240, 118])));
-    draw(&context, &mut window, scene, &texture);
+    draw(&mut window, scene, &texture);
     // SAFETY: The second submission has retired before reading the same shared destination.
     unsafe {
         texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::from(&mut rgba).cast(), 16, region(4), 0);
@@ -76,7 +95,7 @@ fn float_target_receives_linear_display_p3() {
     scene.alloc_page(0, 0, rect, &[(PrimHeader::new(PrimKind::SolidOpaque, 0, 0, 0), payload.into())]).unwrap();
     let mut window = WindowGpuState::new(context.clone()).unwrap();
     let texture = shared_render_target(&context, MTLPixelFormat::RGBA16Float, 1);
-    draw(&context, &mut window, &scene, &texture);
+    draw(&mut window, &scene, &texture);
     let mut rgba = [0u16; 4];
     // SAFETY: The shared one-pixel target has retired and RGBA16Float writes eight bytes.
     unsafe { texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::from(&mut rgba).cast(), 8, region(1), 0) };
@@ -107,13 +126,11 @@ fn shared_render_target(
     context.device().newTextureWithDescriptor(&descriptor).unwrap()
 }
 
-fn draw(context: &GpuContext, window: &mut WindowGpuState, scene: &GpuScene, texture: &objc2::runtime::ProtocolObject<dyn MTLTexture>) {
+fn draw(window: &mut WindowGpuState, scene: &GpuScene, texture: &objc2::runtime::ProtocolObject<dyn MTLTexture>) {
     window.update_scene(scene).unwrap();
-    let command = context.queue().commandBuffer().unwrap();
-    window.encode(&command, texture, FrameParameters::default()).unwrap();
-    command.commit();
-    command.waitUntilCompleted();
-    assert_eq!(command.status(), MTLCommandBufferStatus::Completed, "{:?}", command.error());
+    window.encode(texture, FrameParameters::default()).unwrap();
+    window.submit().unwrap();
+    window.wait_for_frame().unwrap();
 }
 
 fn pixels(ten_bit: bool, [luma, cb, cr]: [u8; 3]) -> ExternalTextureHandle {

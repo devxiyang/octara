@@ -1,4 +1,4 @@
-//! Apple7 and Metal 3.2 implementation of Octara's persistent GPU scene.
+//! Apple7 scene rendering through the Metal 4 and Metal 3.2 submission APIs.
 
 #![cfg(any(target_os = "macos", target_os = "ios"))]
 
@@ -14,6 +14,7 @@ mod media;
 mod readback;
 mod residency;
 mod scene;
+mod submit;
 mod surface;
 mod target;
 mod window;
@@ -24,6 +25,7 @@ pub use external::{
     external_texture_from_metal, external_texture_from_metal_with_fence, publish_metal_texture_frame,
 };
 pub use readback::{Readback, capture};
+pub use submit::{SubmitBackend, SubmitTiming};
 pub use surface::{MetalDrawableTarget, MetalFrameReport, MetalFrameTimestamps, MetalSurface, capture_picture};
 pub use window::{FrameParameters, FrameStats, WindowGpuState};
 

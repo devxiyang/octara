@@ -61,13 +61,13 @@ pub struct DrawnFrame<T> {
 
 #[derive(Default)]
 struct Progress {
+    stamp: Option<FrameStamp>,
     completion: OnceLock<FrameCompletion>,
     presented_at_ns: AtomicU64,
 }
 
 #[derive(Clone)]
 pub struct FrameProgress {
-    stamp: FrameStamp,
     state: Arc<Progress>,
 }
 
@@ -88,15 +88,16 @@ impl Default for ProgressPool {
 
 impl ProgressPool {
     pub fn acquire(&mut self, stamp: FrameStamp) -> FrameProgress {
+        let progress = Progress { stamp: Some(stamp), ..Progress::default() };
         for state in &mut self.0 {
             if let Some(previous) = Arc::get_mut(state) {
-                *previous = Progress::default();
-                return FrameProgress { stamp, state: state.clone() };
+                *previous = progress;
+                return FrameProgress { state: state.clone() };
             }
         }
-        let state = Arc::new(Progress::default());
+        let state = Arc::new(progress);
         self.0.push(state.clone());
-        FrameProgress { stamp, state }
+        FrameProgress { state }
     }
 }
 
@@ -112,7 +113,7 @@ impl FrameProgress {
     }
 
     pub fn stamp(&self) -> FrameStamp {
-        self.stamp
+        self.state.stamp.expect("frame progress was acquired from its pool")
     }
 
     pub fn presented_at_ns(&self) -> Option<u64> {
@@ -134,7 +135,7 @@ impl FrameProgress {
 
     pub fn receipt(&self, presented_at_ns: Option<u64>) -> FrameReceipt {
         FrameReceipt {
-            stamp: self.stamp,
+            stamp: self.stamp(),
             gpu_complete: self.gpu_complete(),
             presented_at_ns: presented_at_ns.or_else(|| self.presented_at_ns()),
         }

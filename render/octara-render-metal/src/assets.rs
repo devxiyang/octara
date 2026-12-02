@@ -3,11 +3,12 @@
 use crate::{
     MetalError,
     external::{MetalImage, MetalTextureCache, PlanarImage},
-    media::{ImageResources, PreparedImage},
+    media::{ImageReadiness, ImageResources, PreparedImage},
     residency::Residency,
-    target::{self, Buffer, Device, Library, Queue, Texture},
+    submit::Queue,
+    target::{self, Buffer, Device, Library, Texture},
 };
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2::runtime::ProtocolObject;
 use objc2_core_video::CVPixelBuffer;
 use objc2_metal::*;
 use octara_model::image::{CoreVideoFrame, ExternalTextureHandle};
@@ -73,9 +74,9 @@ pub(crate) struct Assets {
 unsafe impl Send for Assets {}
 
 impl Assets {
-    pub(crate) fn new(device: &Device, queue: Retained<Queue>, library: &Library) -> Result<Self, MetalError> {
+    pub(crate) fn new(device: &Device, queue: Queue, library: &Library) -> Result<Self, MetalError> {
         let table = target::shared_buffer(device, RESOURCE_BYTES + TABLE_SIZE * size_of::<MediaSampling>())?;
-        let mut residency = Residency::new(device, Some(queue.clone()), "Octara shared asset residency")?;
+        let mut residency = Residency::new(device, "Octara shared asset residency")?;
         residency.add(ProtocolObject::from_ref(&*table));
         residency.commit();
         Ok(Self {
@@ -102,8 +103,14 @@ impl Assets {
     }
 
     pub(crate) fn reap(&mut self) {
+        self.images.reap();
         self.cache.retain(|_, asset| {
-            if asset.lease.strong_count() != 0 || matches!(&asset.image, ImageAsset::Prepared(prepared) if !prepared.ready()) {
+            if asset.lease.strong_count() != 0 {
+                return true;
+            }
+            if let ImageAsset::Prepared(prepared) = &asset.image
+                && !self.images.release_unused(prepared)
+            {
                 return true;
             }
             self.free.push(asset.slot.index);
@@ -128,12 +135,28 @@ impl Assets {
         self.residency.commit();
     }
 
+    pub(crate) fn image_readiness(&self) -> Option<Arc<ImageReadiness>> {
+        self.images.readiness()
+    }
+
+    pub(crate) fn residency_set(&self) -> &ProtocolObject<dyn MTLResidencySet> {
+        self.residency.set()
+    }
+
     pub(crate) fn resident(&mut self, allocation: &ProtocolObject<dyn MTLAllocation>) {
         self.residency.add(allocation);
     }
 
-    pub(crate) fn commit(&mut self) {
+    pub(crate) fn commit(&mut self) -> Result<(), MetalError> {
         self.residency.commit();
+        self.images.flush()
+    }
+
+    pub(crate) fn load<R>(&mut self, load: impl FnOnce(&mut Self) -> Result<R, MetalError>) -> Result<R, MetalError> {
+        let staged = load(self);
+        // Earlier uploads still need to retire if a later asset failed to load.
+        self.commit()?;
+        staged
     }
 
     pub(crate) fn image(
@@ -195,6 +218,9 @@ impl Assets {
                 unpin(&mut self.residency, &mut self.texture_pins, texture);
             }
             self.publish(&image, asset.slot.index, asset.chroma);
+            if let ImageAsset::Prepared(prepared) = &asset.image {
+                self.images.discard_unsubmitted(prepared);
+            }
             asset.image = image;
             asset.frame.clone_from(frame);
             self.cache.insert(key.clone(), asset);
@@ -222,6 +248,9 @@ impl Assets {
     ) -> Result<Arc<TextureSlot>, MetalError> {
         let needs_chroma = stream || image.textures().len() == 2;
         if self.free.len() < 1 + usize::from(needs_chroma) {
+            if let ImageAsset::Prepared(prepared) = &image {
+                self.images.discard_unsubmitted(prepared);
+            }
             return Err("The Metal bindless texture table is full".into());
         }
         let index = self.free.pop().expect("available primary slot");
@@ -279,8 +308,9 @@ mod tests {
         let first = SceneTexture::Pixels(Image::rgba(128, 128, pixels.as_slice()).sample());
         let second = SceneTexture::Pixels(Image::rgba(128, 128, pixels.as_slice()).sample());
         let mut assets = context.assets.lock().unwrap();
-        let a = assets.image(context.device(), &first, 1, 0).unwrap();
-        let b = assets.image(context.device(), &second, 1, 1).unwrap();
+        let (a, b) = assets
+            .load(|assets| Ok((assets.image(context.device(), &first, 1, 0)?, assets.image(context.device(), &second, 1, 1)?)))
+            .unwrap();
         assert_ne!(a.index, b.index);
         let textures: Vec<_> = assets.cache.values().map(|entry| &entry.image.textures()[0]).collect();
         assert_eq!(textures.len(), 2);
@@ -291,13 +321,35 @@ mod tests {
         assert_eq!(textures[1].mipmapLevelCount(), 8);
         assets.trim();
         assert_eq!(assets.cache.len(), 2);
-        let command = context.queue().commandBuffer().unwrap();
-        command.commit();
-        command.waitUntilCompleted();
+        context.drain_queue().unwrap();
         drop(a);
         drop(b);
         assets.trim();
         assert!(assets.cache.is_empty());
         assert_eq!(first_heap.usedSize(), 0);
+
+        let aborted: Result<(), MetalError> = assets.load(|assets| {
+            assets.image(context.device(), &first, 1, 0)?;
+            Err("Rejected texture batch".into())
+        });
+        assert!(aborted.is_err());
+        context.drain_queue().unwrap();
+        assets.trim();
+        assert!(assets.cache.is_empty());
+
+        let unsubmitted = assets.image(context.device(), &first, 1, 0).unwrap();
+        assets.trim();
+        assert_eq!(assets.cache.len(), 1);
+        drop(unsubmitted);
+        assets.trim();
+        assert!(assets.cache.is_empty());
+
+        let retry = assets.image(context.device(), &first, 1, 0).unwrap();
+        assets.trim();
+        assets.commit().unwrap();
+        context.drain_queue().unwrap();
+        drop(retry);
+        assets.trim();
+        assert!(assets.cache.is_empty());
     }
 }

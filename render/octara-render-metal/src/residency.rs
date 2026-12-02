@@ -1,13 +1,26 @@
-use crate::{
-    MetalError,
-    target::{Command, Device, Queue},
-};
+use crate::{MetalError, target::Device};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::*;
 
 pub(crate) struct Residency {
-    queue: Option<Retained<Queue>>,
     set: Retained<ProtocolObject<dyn MTLResidencySet>>,
+}
+
+pub(crate) struct SharedResidency(Retained<ProtocolObject<dyn MTLResidencySet>>);
+
+// The context serializes allocation edits. Multiple queues may use a committed set.
+unsafe impl Send for SharedResidency {}
+unsafe impl Sync for SharedResidency {}
+
+impl SharedResidency {
+    pub(crate) fn new(set: &ProtocolObject<dyn MTLResidencySet>) -> Self {
+        // SAFETY: The borrowed object remains live through the retain.
+        Self(unsafe { Retained::retain(std::ptr::from_ref(set).cast_mut()) }.expect("live Metal residency set"))
+    }
+
+    pub(crate) fn set(&self) -> &ProtocolObject<dyn MTLResidencySet> {
+        &self.0
+    }
 }
 
 // Metal queue residency objects may be retained across threads. The renderer
@@ -15,18 +28,15 @@ pub(crate) struct Residency {
 unsafe impl Send for Residency {}
 
 impl Residency {
-    pub(crate) fn new(device: &Device, queue: Option<Retained<Queue>>, name: &str) -> Result<Self, MetalError> {
+    pub(crate) fn new(device: &Device, name: &str) -> Result<Self, MetalError> {
         let descriptor = MTLResidencySetDescriptor::new();
         descriptor.setLabel(Some(&objc2_foundation::NSString::from_str(name)));
         let set = device.newResidencySetWithDescriptor_error(&descriptor).map_err(|error| error.to_string())?;
-        if let Some(queue) = &queue {
-            queue.addResidencySet(&set);
-        }
-        Ok(Self { queue, set })
+        Ok(Self { set })
     }
 
-    pub(crate) fn attach(&self, command: &Command) {
-        command.useResidencySet(&self.set);
+    pub(crate) fn set(&self) -> &ProtocolObject<dyn MTLResidencySet> {
+        &self.set
     }
 
     pub(crate) fn add(&mut self, allocation: &ProtocolObject<dyn MTLAllocation>) {
@@ -43,13 +53,5 @@ impl Residency {
 
     pub(crate) fn allocated_bytes(&self) -> u64 {
         self.set.allocatedSize()
-    }
-}
-
-impl Drop for Residency {
-    fn drop(&mut self) {
-        if let Some(queue) = &self.queue {
-            queue.removeResidencySet(&self.set);
-        }
     }
 }

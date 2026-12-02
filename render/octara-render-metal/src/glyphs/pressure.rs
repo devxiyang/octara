@@ -2,14 +2,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 use octara_model::memory::MemoryPressure;
 
 use crate::{
     MetalError,
     residency::Residency,
-    target::{self, Buffer, Device, Queue, Texture},
+    target::{self, Buffer, Device, Texture},
 };
 
 use super::{ATLAS_SIDE, ATLAS_SLOTS_PER_SLICE, GlyphBuffers};
@@ -31,7 +31,7 @@ pub(super) struct AtlasAllocation {
     pub(super) texture: Texture,
     pub(super) arguments: Buffer,
     pub(super) slices: usize,
-    _residency: Residency,
+    residency: Residency,
 }
 
 // The coverage texture is updated by the GPU. The owning lifetime serializes
@@ -40,7 +40,7 @@ unsafe impl Send for AtlasAllocation {}
 unsafe impl Sync for AtlasAllocation {}
 
 impl AtlasAllocation {
-    fn new(device: &Device, queue: Retained<Queue>, slices: usize) -> Result<Self, MetalError> {
+    fn new(device: &Device, slices: usize) -> Result<Self, MetalError> {
         let descriptor = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
                 MTLPixelFormat::R8Unorm,
@@ -57,11 +57,11 @@ impl AtlasAllocation {
         let arguments = target::shared_buffer(device, size_of::<MTLResourceID>())?;
         // This is a single Tier 2 texture handle at the start of the argument buffer.
         unsafe { arguments.contents().cast::<MTLResourceID>().as_ptr().write(texture.gpuResourceID()) };
-        let mut residency = Residency::new(device, Some(queue), "Octara glyph coverage residency")?;
+        let mut residency = Residency::new(device, "Octara glyph coverage residency")?;
         residency.add(ProtocolObject::from_ref(&*texture));
         residency.add(ProtocolObject::from_ref(&*arguments));
         residency.commit();
-        Ok(Self { texture, arguments, slices, _residency: residency })
+        Ok(Self { texture, arguments, slices, residency })
     }
 }
 
@@ -85,14 +85,13 @@ impl AtlasLifetime {
     pub(super) fn acquire(
         self: &Arc<Self>,
         device: &Device,
-        queue: &Retained<Queue>,
         desired_slices: usize,
         outlines: &Arc<GlyphBuffers>,
     ) -> Result<GlyphRead, MetalError> {
         let mut state = self.state.lock().expect("Metal atlas liveness");
         let slices = state.allocation.as_ref().map_or(0, |atlas| atlas.slices);
         if desired_slices > slices && state.readers == 0 {
-            state.allocation = Some(Arc::new(AtlasAllocation::new(device, queue.clone(), desired_slices)?));
+            state.allocation = Some(Arc::new(AtlasAllocation::new(device, desired_slices)?));
             if slices != 0 {
                 state.generation = state.generation.checked_add(1).expect("Metal atlas generation exhausted");
             }
@@ -163,6 +162,10 @@ pub(crate) struct GlyphRead {
 }
 
 impl GlyphRead {
+    pub(super) fn residency(&self) -> &ProtocolObject<dyn MTLResidencySet> {
+        self.allocation.residency.set()
+    }
+
     pub(super) fn slot_count(&self) -> u32 {
         (self.allocation.slices * ATLAS_SLOTS_PER_SLICE) as u32
     }

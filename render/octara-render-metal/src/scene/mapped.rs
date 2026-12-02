@@ -5,7 +5,7 @@ use crate::{
     target::{self, Buffer, Device},
 };
 use objc2::rc::Retained;
-use objc2_metal::{MTLBuffer, MTLCommandQueue, MTLResource};
+use objc2_metal::{MTLBuffer, MTLResource};
 use octara_render::{
     abi::{PRIMS_PER_PAGE, PrimPageDesc},
     pages::{PageError, PageSegment, SegmentAllocator, SegmentLayout, SegmentStorage},
@@ -48,7 +48,7 @@ impl SegmentAllocator for MetalPages {
 impl GpuContext {
     /// Allocates the scene's primitive storage directly in this device's Shared memory.
     pub fn page_allocator(&self) -> Arc<dyn SegmentAllocator> {
-        Arc::new(MetalPages(self.queue().device()))
+        Arc::new(MetalPages(self.owned_device()))
     }
 }
 

@@ -2,7 +2,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 use octara_render::{abi::*, pages::GpuScene};
 use octara_render_metal::{FrameParameters, GpuContext, Readback, WindowGpuState, capture};
-use std::sync::Arc;
+use std::{ptr::NonNull, sync::Arc};
 
 fn context() -> Option<Arc<GpuContext>> {
     match GpuContext::system_default() {
@@ -114,10 +114,10 @@ fn large_blur_uses_a_lazy_heap_and_draws_again_after_purgeability_changes() {
         let desc = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::RGBA8Unorm_sRGB, 96, 64, false)
         };
-        desc.setStorageMode(MTLStorageMode::Private);
+        desc.setStorageMode(MTLStorageMode::Shared);
         desc.setUsage(MTLTextureUsage::RenderTarget);
         let target = context.device().newTextureWithDescriptor(&desc).unwrap();
-        assert!(draw(&context, &mut window, &target).as_chunks::<4>().0.iter().all(|&pixel| pixel == [0, 0, 0, 255]));
+        assert!(draw(&mut window, &target).as_chunks::<4>().0.iter().all(|&pixel| pixel == [0, 0, 0, 255]));
         assert_eq!(window.effect_heap_bytes(), 0);
         let backdrop = effect([7.0, 3.0, 91.0, 61.0], 30.0, [0; 4], 0, 0);
         scene
@@ -130,7 +130,7 @@ fn large_blur_uses_a_lazy_heap_and_draws_again_after_purgeability_changes() {
             .unwrap();
         window.update_scene(&scene).unwrap();
         assert_eq!(window.effect_heap_bytes(), 0);
-        let original = draw(&context, &mut window, &target);
+        let original = draw(&mut window, &target);
         assert!(window.effect_heap_bytes() > 0);
         let sample = |pixels: &[u8], x: usize, y: usize| pixels[(96 * y + x) * 4];
         assert!(sample(&original, 35, 30) > 10);
@@ -140,53 +140,34 @@ fn large_blur_uses_a_lazy_heap_and_draws_again_after_purgeability_changes() {
         window.set_effect_visible(false);
         assert_eq!(window.effect_heap_state(), Some(MTLPurgeableState::Volatile));
         window.set_effect_visible(true);
-        assert_eq!(draw(&context, &mut window, &target), original);
+        assert_eq!(draw(&mut window, &target), original);
         assert_eq!(window.effect_heap_state(), Some(MTLPurgeableState::NonVolatile));
 
         window.set_effect_memory_pressure(true);
         assert_eq!(window.effect_heap_state(), Some(MTLPurgeableState::Volatile));
         window.set_effect_memory_pressure(false);
-        assert_eq!(draw(&context, &mut window, &target), original);
+        assert_eq!(draw(&mut window, &target), original);
 
-        let pending = context.queue().commandBuffer().unwrap();
-        window.encode(&pending, &target, FrameParameters::default()).unwrap();
+        window.encode(&target, FrameParameters::default()).unwrap();
         window.set_effect_visible(false);
         assert_eq!(window.effect_heap_state(), Some(MTLPurgeableState::NonVolatile));
-        pending.commit();
-        pending.waitUntilCompleted();
-        assert_eq!(pending.status(), MTLCommandBufferStatus::Completed, "{:?}", pending.error());
+        window.submit().unwrap();
+        window.wait_for_frame().unwrap();
         assert!(window.ready_for_frame());
         assert_eq!(window.effect_heap_state(), Some(MTLPurgeableState::Volatile));
     });
 }
 
-fn draw(context: &GpuContext, window: &mut WindowGpuState, texture: &ProtocolObject<dyn MTLTexture>) -> Vec<u8> {
-    let command = context.queue().commandBuffer().unwrap();
-    let width = texture.width();
-    let height = texture.height();
-    let stride = (width * 4).next_multiple_of(256);
-    let bytes = stride * height;
-    let buffer = context.device().newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared).unwrap();
-    window.encode(&command, texture, FrameParameters::default()).unwrap();
-    let blit = command.blitCommandEncoder().unwrap();
-    unsafe {
-        blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
-            texture,
-            0,
-            0,
-            MTLOrigin { x: 0, y: 0, z: 0 },
-            MTLSize { width, height, depth: 1 },
-            &buffer,
-            0,
-            stride,
-            bytes,
-        );
-    }
-    blit.endEncoding();
-    command.commit();
-    command.waitUntilCompleted();
-    assert_eq!(command.status(), MTLCommandBufferStatus::Completed, "{:?}", command.error());
+fn draw(window: &mut WindowGpuState, texture: &ProtocolObject<dyn MTLTexture>) -> Vec<u8> {
+    window.encode(texture, FrameParameters::default()).unwrap();
+    window.submit().unwrap();
+    window.wait_for_frame().unwrap();
     assert!(window.ready_for_frame());
-    let rows = unsafe { std::slice::from_raw_parts(buffer.contents().cast::<u8>().as_ptr(), bytes) };
-    rows.chunks_exact(stride).flat_map(|row| row[..width * 4].iter().copied()).collect()
+    let row_bytes = texture.width() * 4;
+    let mut pixels = vec![0; row_bytes * texture.height()];
+    let region =
+        MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: texture.width(), height: texture.height(), depth: 1 } };
+    // The shared render target has retired and the destination holds its entire RGBA8 image.
+    unsafe { texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::from(pixels.as_mut_slice()).cast(), row_bytes, region, 0) };
+    pixels
 }

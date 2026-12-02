@@ -3,13 +3,13 @@
 mod drawable;
 pub use drawable::{MetalDrawableTarget, MetalFrameReport, MetalFrameTimestamps};
 
-use crate::{GpuContext, WindowGpuState};
+use crate::{GpuContext, SubmitBackend, WindowGpuState};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, msg_send};
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceExtendedLinearDisplayP3, kCGColorSpaceSRGB};
-use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLPixelFormat, MTLTexture};
+use objc2_metal::{MTLPixelFormat, MTLResidencySet, MTLTexture};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 use octara_model::{capture::Picture, memory::MemoryPressure, window::WindowColorSpace};
 use octara_render::{
@@ -189,7 +189,6 @@ impl MetalSurface {
         if !Rc::ptr_eq(&self.window, &target.window) {
             return Err(GpuError::Encode("the drawable belongs to another Metal surface".into()));
         }
-        let command = context.queue().commandBuffer().ok_or_else(|| GpuError::Encode("Metal could not create a command buffer".into()))?;
         let stamp = parameters.stamp;
         let (profile, progress) = {
             let mut slot = self.window.borrow_mut();
@@ -199,7 +198,14 @@ impl MetalSurface {
                 state.set_glyph_window_active(active);
                 state.set_effect_visible(active);
                 state.set_effect_memory_pressure(pressure);
-                *slot = Some(Window { generation: generation.number(), state, scene_revision: None, progress: ProgressPool::default() });
+                let drawable_residency = (context.submit_backend() == SubmitBackend::Metal4).then(|| self.layer.residencySet());
+                *slot = Some(Window {
+                    generation: generation.number(),
+                    state,
+                    scene_revision: None,
+                    progress: ProgressPool::default(),
+                    drawable_residency,
+                });
             }
             let window = slot.as_mut().expect("Metal window state was installed");
             if !window.state.ready_for_frame() {
@@ -213,8 +219,7 @@ impl MetalSurface {
             let color = if target.color == OutputColor::SrgbOpaque { [0.0, 0.0, 0.0, 1.0] } else { [0.0; 4] };
             let stats = window
                 .state
-                .encode(
-                    &command,
+                .record(
                     &target.drawable.texture(),
                     crate::FrameParameters {
                         scale_factor: parameters.scale,
@@ -222,6 +227,8 @@ impl MetalSurface {
                         pointer_px: parameters.pointer_px,
                         clear_color: color,
                     },
+                    window.drawable_residency.as_deref(),
+                    None,
                 )
                 .map_err(|error| GpuError::Encode(error.to_string()))?;
             (
@@ -229,7 +236,7 @@ impl MetalSurface {
                 window.progress.acquire(stamp),
             )
         };
-        target.encode(command, progress.clone(), generation.clone());
+        target.recorded(progress.clone(), generation.clone());
         Ok(DrawnFrame { target, stamp, profile, progress })
     }
 
@@ -285,6 +292,7 @@ pub(super) struct Window {
     state: WindowGpuState,
     scene_revision: Option<u64>,
     progress: ProgressPool,
+    drawable_residency: Option<Retained<ProtocolObject<dyn MTLResidencySet>>>,
 }
 
 impl GpuContext {
@@ -296,11 +304,8 @@ impl GpuContext {
     }
 
     pub fn drain(&self, generation: &DeviceGeneration) {
-        if generation.pending_submissions() != 0
-            && let Some(barrier) = self.queue().commandBuffer()
-        {
-            barrier.commit();
-            barrier.waitUntilCompleted();
+        if generation.pending_submissions() != 0 {
+            let _ = self.drain_queue();
         }
     }
 

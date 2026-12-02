@@ -119,10 +119,12 @@ impl SceneUpload {
             let mut next = TextureLeases::default();
             let mut assets = context.assets.lock().expect("Metal assets");
             assets.reap();
-            for (position, texture) in scene.textures.iter().enumerate() {
-                next.textures.push(assets.image(device, texture, self.texture_owner, position)?);
-            }
-            assets.commit();
+            assets.load(|assets| {
+                for (position, texture) in scene.textures.iter().enumerate() {
+                    next.textures.push(assets.image(device, texture, self.texture_owner, position)?);
+                }
+                Ok(())
+            })?;
             self.texture_ids.clear();
             self.texture_ids.extend(next.textures.iter().map(|slot| slot.index));
             leases = Some(next);

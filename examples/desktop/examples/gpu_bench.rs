@@ -22,10 +22,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use objc2_metal::{
-        MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandQueue, MTLDevice, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor,
-        MTLTextureUsage,
-    };
+    use objc2_metal::{MTLDevice, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage};
     use octara::model::input::WheelStage;
     use octara::prelude::*;
     use octara::{Input, InteractionEvent, WheelPhase};
@@ -140,19 +137,14 @@ mod macos {
                 .ok_or("missing benchmark scene")??;
             let projection_allocations = FRAME_ALLOCATIONS.get().expect("active benchmark allocation counter");
             let projected_at = start.elapsed();
-            let command = context.queue().commandBuffer().ok_or("cannot create the benchmark command")?;
             let frame = gpu_window.encode(
-                &command,
                 &target,
                 FrameParameters { scale_factor: SCALE as f32, frame_time_s: sample.as_secs_f64(), ..Default::default() },
             )?;
-            command.commit();
+            gpu_window.submit()?;
             let allocations = FRAME_ALLOCATIONS.replace(None).expect("active benchmark frame allocation count");
-            command.waitUntilCompleted();
-            if command.status() != MTLCommandBufferStatus::Completed {
-                return Err(format!("the benchmark command failed: {:?}", command.error()).into());
-            }
-            let elapsed = command.GPUEndTime() - command.GPUStartTime();
+            let timing = gpu_window.wait_for_frame()?;
+            let elapsed = timing.gpu_end_s - timing.gpu_start_s;
             if !elapsed.is_finite() || elapsed <= 0.0 {
                 return Err("Metal did not report valid GPU timestamps".into());
             }

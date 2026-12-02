@@ -32,12 +32,10 @@ fn changed_list_offsets_publish_after_the_gpu_completes() {
             scene.prefix_lists.clear();
             scene.prefix_lists.extend(input);
             window.update_scene(&scene).unwrap();
-            let command = context.queue().commandBuffer().unwrap();
-            window.encode(&command, &target, FrameParameters::default()).unwrap();
+            window.encode(&target, FrameParameters::default()).unwrap();
             assert_eq!(window.completed_prefix_offsets(0), previous);
-            command.commit();
-            command.waitUntilCompleted();
-            assert_eq!(command.status(), MTLCommandBufferStatus::Completed, "{:?}", command.error());
+            window.submit().unwrap();
+            window.wait_for_frame().unwrap();
             assert_eq!(window.completed_prefix_offsets(0), expected);
             assert!(window.completed_prefix_offsets(1).is_none());
             previous = expected;

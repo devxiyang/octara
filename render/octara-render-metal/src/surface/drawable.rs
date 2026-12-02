@@ -1,10 +1,11 @@
 //! Submission and scanout for a drawable delivered to the window thread.
 
 use super::Window;
+use crate::submit::SubmitResult;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLCommandBuffer, MTLCommandBufferError, MTLCommandBufferErrorDomain, MTLCommandBufferStatus, MTLDrawable};
+use objc2_metal::MTLDrawable;
 use objc2_quartz_core::{CACurrentMediaTime, CAMetalDrawable};
 use octara_render::OutputColor;
 use octara_render::{
@@ -20,8 +21,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-type Command = ProtocolObject<dyn MTLCommandBuffer>;
 type Drawable = ProtocolObject<dyn CAMetalDrawable>;
+
+// Objective-C copies these captures into ordinary heap-aligned block storage.
+const _: () = assert!(align_of::<FrameProgress>() <= align_of::<usize>());
 
 /// CPU and hardware timestamps for a frame. Hardware times use the platform media clock.
 #[derive(Clone, Copy, Debug)]
@@ -61,7 +64,6 @@ pub struct MetalDrawableTarget {
 }
 
 struct Encoded {
-    command: Retained<Command>,
     progress: FrameProgress,
     generation: Arc<DeviceGeneration>,
 }
@@ -77,15 +79,16 @@ impl MetalDrawableTarget {
         Self { drawable, color, window, transactional, awaiting_scanout, encoded: None, stages: None }
     }
 
-    pub(super) fn encode(&mut self, command: Retained<Command>, progress: FrameProgress, generation: Arc<DeviceGeneration>) {
-        self.encoded = Some(Encoded { command, progress, generation });
+    pub(super) fn recorded(&mut self, progress: FrameProgress, generation: Arc<DeviceGeneration>) {
+        self.encoded = Some(Encoded { progress, generation });
     }
 }
 
 impl Drop for MetalDrawableTarget {
     fn drop(&mut self) {
-        if self.encoded.is_some()
+        if let Some(recorded) = &self.encoded
             && let Some(window) = self.window.borrow_mut().as_mut()
+            && window.generation == recorded.generation.number()
         {
             window.state.discard_unsubmitted();
         }
@@ -94,7 +97,12 @@ impl Drop for MetalDrawableTarget {
 
 impl MetalDrawableTarget {
     pub fn present(mut self) -> Result<DrawablePresent, String> {
-        let Encoded { command, progress, generation } = self.encoded.take().ok_or("the Metal drawable has no commands")?;
+        let Encoded { progress, generation } = self.encoded.take().ok_or("the Metal drawable has no commands")?;
+        let mut slot = self.window.borrow_mut();
+        let window = slot
+            .as_mut()
+            .filter(|window| window.generation == generation.number())
+            .ok_or("the drawable's Metal window is no longer available")?;
         self.awaiting_scanout.store(true, Ordering::Release);
         let stages = self.stages.take().map(StageProbe::new).map(Arc::new);
         let scanout = self.awaiting_scanout.clone();
@@ -114,56 +122,40 @@ impl MetalDrawableTarget {
         // SAFETY: Metal copies the block and all captured values are thread-safe.
         unsafe { self.drawable.addPresentedHandler(RcBlock::as_ptr(&present)) };
         let complete = {
-            let generation = generation.clone();
             let awaiting_scanout = self.awaiting_scanout.clone();
-            let submission = Mutex::new(Some(generation.begin_submission()));
-            RcBlock::new(move |value: NonNull<Command>| {
-                // SAFETY: Metal holds the command buffer alive across the callback.
-                let command = unsafe { value.as_ref() };
-                let start = command.GPUStartTime();
-                let end = command.GPUEndTime();
+            let progress = progress.clone();
+            let submission = generation.begin_submission();
+            move |feedback: SubmitResult| {
+                let (start, end) = feedback.as_ref().map_or((0.0, 0.0), |timing| (timing.gpu_start_s, timing.gpu_end_s));
                 let gpu = if start > 0.0 { Duration::try_from_secs_f64(end - start).ok() } else { None };
                 progress.complete(gpu);
                 if let Some(stages) = &stages {
-                    stages.update(Some((start, end)), (command.status() == MTLCommandBufferStatus::Error).then_some(0.0));
+                    stages.update(Some((start, end)), feedback.is_err().then_some(0.0));
                 }
-                if command.status() == MTLCommandBufferStatus::Error {
+                if let Err(failure) = feedback {
                     progress.record_scanout(None);
                     awaiting_scanout.store(false, Ordering::Release);
-                    report_failure(&generation, command);
+                    if failure.device_removed {
+                        generation.mark_lost();
+                    } else {
+                        generation.notify(DeviceNotice::Failed(failure.error));
+                    }
                 }
-                submission.lock().expect("Metal submission is finished once").take();
-            })
-        };
-        // SAFETY: The callback owns only thread-safe state and Metal copies the block.
-        unsafe { command.addCompletedHandler(RcBlock::as_ptr(&complete)) };
-        command.commit();
-        if self.transactional {
-            command.waitUntilScheduled();
-            if command.status() == MTLCommandBufferStatus::Error {
-                return Err(command.error().map_or_else(|| "Metal could not schedule the frame".into(), |error| error.to_string()));
+                drop(submission);
             }
+        };
+        let drawable: &ProtocolObject<dyn MTLDrawable> = ProtocolObject::from_ref(&*self.drawable);
+        if let Err(error) = window.state.submit_drawable(drawable, self.transactional, complete) {
+            window.state.discard_unsubmitted();
+            progress.record_scanout(None);
+            self.awaiting_scanout.store(false, Ordering::Release);
+            return Err(error.to_string());
         }
-        self.drawable.present();
         Ok(DrawablePresent::Presented)
     }
 
     pub fn report_stages(&mut self, tick_at: Option<Instant>, cpu_done_at: Instant, report: MetalFrameReport) {
         self.stages = Some(StageRequest { tick_at, cpu_done_at, report });
-    }
-}
-
-fn report_failure(generation: &DeviceGeneration, command: &Command) {
-    let error = command.error();
-    // SAFETY: Metal exports a constant NSError domain for the lifetime of the process.
-    let removed = error.as_ref().is_some_and(|error| {
-        &*error.domain() == unsafe { MTLCommandBufferErrorDomain } && error.code() == MTLCommandBufferError::DeviceRemoved.0 as isize
-    });
-    if removed {
-        generation.mark_lost();
-    } else {
-        generation
-            .notify(DeviceNotice::Failed(error.map_or_else(|| "Metal failed to execute the frame".into(), |error| error.to_string())));
     }
 }
 

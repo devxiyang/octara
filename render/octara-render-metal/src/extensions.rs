@@ -8,10 +8,13 @@ pub(crate) use registry::Registry;
 
 use crate::{
     GpuContext, MetalError,
+    effects::TILE,
     residency::Residency,
     scene::write,
-    target::{self, Buffer, Command, Encoder},
+    submit::{ComputeEncoder, RenderEncoder},
+    target::{self, Buffer},
 };
+use bytemuck::bytes_of;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 use octara_render::{
@@ -22,7 +25,6 @@ use octara_render::{
     },
     pages::GpuScene,
 };
-use std::{ffi::c_void, ptr::NonNull};
 
 #[derive(Default)]
 pub(crate) struct WindowExtensions {
@@ -123,7 +125,7 @@ impl WindowExtensions {
     pub(crate) fn run_compute(
         &self,
         context: &GpuContext,
-        encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
+        encoder: &impl ComputeEncoder,
         root: &Buffer,
         phase: ComputePhase,
     ) -> Result<(), MetalError> {
@@ -143,7 +145,7 @@ impl WindowExtensions {
     }
 
     pub(crate) fn set_profiler(&mut self, context: &GpuContext, hook: Option<Box<dyn GpuProfilerHook>>) -> Result<(), MetalError> {
-        self.profiler = hook.map(|hook| profile::Profiler::new(context.device(), hook)).transpose()?;
+        self.profiler = hook.map(|hook| profile::Profiler::new(context.device(), context.submit_backend(), hook)).transpose()?;
         Ok(())
     }
 
@@ -161,30 +163,10 @@ impl WindowExtensions {
         }
     }
 
-    pub(crate) fn color_profile_pass(&self, descriptor: &MTLRenderPassDescriptor) {
-        if let Some(profiler) = &self.profiler {
-            profiler.render(descriptor);
-        }
-    }
-
-    pub(crate) fn compute_encoder(
-        &self,
-        command: &Command,
-        stage: ProfileStage,
-    ) -> Option<objc2::rc::Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>> {
-        if let Some(profiler) = &self.profiler {
-            let desc = MTLComputePassDescriptor::computePassDescriptor();
-            profiler.compute(&desc, stage);
-            command.computeCommandEncoderWithDescriptor(&desc)
-        } else {
-            command.computeCommandEncoder()
-        }
-    }
-
     pub(crate) fn render_checkpoint(
         &self,
         context: &GpuContext,
-        pass: &Encoder,
+        pass: &impl RenderEncoder,
         root: &Buffer,
         format: MTLPixelFormat,
         (primitive, pipeline_id, flags): (u32, u32, u32),
@@ -194,45 +176,37 @@ impl WindowExtensions {
             let programs = context.extensions.meshes.lock().expect("Metal mesh registry");
             let mesh = programs.get(&MeshPipelineId(pipeline_id)).ok_or("The GPU scene references an unregistered Metal mesh")?;
             let state = registry::for_format(&mesh.render, format).ok_or("The Metal mesh does not support this window format")?;
-            pass.setRenderPipelineState(state);
-            pass.setDepthStencilState(Some(&context.alpha_depth));
-            unsafe {
-                pass.setMeshBytes_length_atIndex(bytes(&push), size_of::<SceneRootPush>(), 0);
-                pass.setMeshBytes_length_atIndex(bytes(&primitive), size_of::<u32>(), 1);
-                if mesh.has_object {
-                    pass.setObjectBytes_length_atIndex(bytes(&push), size_of::<SceneRootPush>(), 0);
-                    pass.setObjectBytes_length_atIndex(bytes(&primitive), size_of::<u32>(), 1);
-                }
+            pass.set_pipeline(state);
+            pass.set_depth(&context.alpha_depth);
+            pass.set_mesh_bytes(0, bytes_of(&push));
+            pass.set_mesh_bytes(1, bytes_of(&primitive));
+            if mesh.has_object {
+                pass.set_object_bytes(0, bytes_of(&push));
+                pass.set_object_bytes(1, bytes_of(&primitive));
             }
-            pass.drawMeshThreadgroups_threadsPerObjectThreadgroup_threadsPerMeshThreadgroup(
-                size(mesh.dispatch.threadgroups),
-                size(mesh.dispatch.object_threads),
-                size(mesh.dispatch.mesh_threads),
-            );
+            pass.draw_mesh(size(mesh.dispatch.threadgroups), size(mesh.dispatch.object_threads), size(mesh.dispatch.mesh_threads));
         } else if flags & EXTENSION_TILE != 0 {
             let programs = context.extensions.materials.lock().expect("Metal material registry");
             let material = programs.get(&MaterialId(pipeline_id)).ok_or("The GPU scene references an unregistered Metal material")?;
             let state = registry::for_format(&material.tile, format).ok_or("The Metal material did not register a tile function")?;
-            pass.setRenderPipelineState(state);
-            unsafe {
-                pass.setTileBytes_length_atIndex(bytes(&push), size_of::<SceneRootPush>(), 0);
-                pass.setTileBytes_length_atIndex(bytes(&primitive), size_of::<u32>(), 1);
-            }
-            pass.dispatchThreadsPerTile(MTLSize { width: pass.tileWidth(), height: pass.tileHeight(), depth: 1 });
+            pass.set_pipeline(state);
+            pass.set_tile_bytes(0, bytes_of(&push));
+            pass.set_tile_bytes(1, bytes_of(&primitive));
+            pass.dispatch_tile(MTLSize { width: TILE, height: TILE, depth: 1 });
         }
         Ok(())
     }
 }
 
-struct DispatchContext<'a> {
+struct DispatchContext<'a, E> {
     owner: &'a WindowExtensions,
     context: &'a GpuContext,
-    encoder: &'a ProtocolObject<dyn MTLComputeCommandEncoder>,
+    encoder: &'a E,
     root: u64,
     error: Option<MetalError>,
 }
 
-impl ComputeContext for DispatchContext<'_> {
+impl<E: ComputeEncoder> ComputeContext for DispatchContext<'_, E> {
     fn dispatch(&mut self, dispatch: ComputeDispatch<'_>) {
         if self.error.is_none() {
             self.error = self.try_dispatch(dispatch).err();
@@ -240,7 +214,7 @@ impl ComputeContext for DispatchContext<'_> {
     }
 }
 
-impl DispatchContext<'_> {
+impl<E: ComputeEncoder> DispatchContext<'_, E> {
     fn try_dispatch(&self, dispatch: ComputeDispatch<'_>) -> Result<(), MetalError> {
         let programs = self.context.extensions.compute.lock().expect("Metal compute extension registry");
         let state = programs.get(&dispatch.pipeline).ok_or("The Metal compute hook referenced an unregistered pipeline")?;
@@ -251,23 +225,19 @@ impl DispatchContext<'_> {
         if width.is_none_or(|width| width > state.maxTotalThreadsPerThreadgroup()) || dispatch.buffers.len() > 30 {
             return Err("Metal extension dispatch exceeds the pipeline's threadgroup or buffer limits".into());
         }
-        self.encoder.setComputePipelineState(state);
+        self.encoder.set_pipeline(state);
         let push = SceneRootPush { scene_root_ptr: self.root };
-        unsafe { self.encoder.setBytes_length_atIndex(bytes(&push), size_of::<SceneRootPush>(), 0) };
+        self.encoder.set_bytes(0, bytes_of(&push));
         for (index, &handle) in dispatch.buffers.iter().enumerate() {
             let buffer = self.owner.buffer(handle)?;
-            unsafe { self.encoder.setBuffer_offset_atIndex(Some(buffer), 0, index + 1) };
+            self.encoder.set_buffer(index + 1, buffer, 0);
         }
-        self.encoder.dispatchThreadgroups_threadsPerThreadgroup(size(dispatch.workgroups), size(dispatch.threads_per_workgroup));
-        self.encoder.memoryBarrierWithScope(MTLBarrierScope::Buffers | MTLBarrierScope::Textures);
+        self.encoder.dispatch_groups(size(dispatch.workgroups), size(dispatch.threads_per_workgroup));
+        self.encoder.barrier(MTLBarrierScope::Buffers | MTLBarrierScope::Textures);
         Ok(())
     }
 }
 
 fn size([width, height, depth]: [u32; 3]) -> MTLSize {
     MTLSize { width: width as usize, height: height as usize, depth: depth as usize }
-}
-
-fn bytes<T>(value: &T) -> NonNull<c_void> {
-    NonNull::from_ref(value).cast()
 }

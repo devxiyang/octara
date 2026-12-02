@@ -112,17 +112,19 @@ impl OutlineCache {
         } else {
             let mut bitmaps = batch.color_glyphs.into_iter().peekable();
             let mut assets = assets.lock().expect("Metal bitmap glyph assets");
-            for (face, glyph, outline) in batch.entries {
-                if bitmaps.peek().is_some_and(|(id, index, _)| *id == face && *index == glyph) {
-                    let (_, _, bitmap) = bitmaps.next().expect("prepared color glyph");
-                    let record = GlyphOutline { bounds: bitmap.bounds, ..GlyphOutline::default() };
-                    let texture = assets.image(device, &SceneTexture::Pixels(bitmap.image.sample()), 0, 0)?;
-                    decoded.push((record, Some(texture)));
-                } else {
-                    decoded.push((outline.unwrap_or_default(), None));
+            assets.load(|assets| {
+                for (face, glyph, outline) in batch.entries {
+                    if bitmaps.peek().is_some_and(|(id, index, _)| *id == face && *index == glyph) {
+                        let (_, _, bitmap) = bitmaps.next().expect("prepared color glyph");
+                        let record = GlyphOutline { bounds: bitmap.bounds, ..GlyphOutline::default() };
+                        let texture = assets.image(device, &SceneTexture::Pixels(bitmap.image.sample()), 0, 0)?;
+                        decoded.push((record, Some(texture)));
+                    } else {
+                        decoded.push((outline.unwrap_or_default(), None));
+                    }
                 }
-            }
-            assets.commit();
+                Ok(())
+            })?;
         }
         let curves = batch.curves;
         let first_band = self.curves.append_batch(curves).ok_or("Metal glyph curve batch overflowed")?;

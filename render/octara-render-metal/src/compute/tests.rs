@@ -1,15 +1,15 @@
 use super::*;
 use crate::{
-    GpuContext,
+    GpuContext, SubmitBackend,
     residency::Residency,
     scene::{
         primitives::{DynamicPrimitive, PrimitiveTables},
         write,
     },
+    submit::{FrameEncoder, Queue, SubmitResult, metal3::Metal3Frame},
     target,
 };
 use bytemuck::{Pod, Zeroable};
-use objc2_metal::{MTLCommandBufferStatus, MTLCommandQueue};
 use octara_render::abi::*;
 use octara_render::pages::PrefixList;
 use std::{sync::Arc, time::Duration};
@@ -22,12 +22,12 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Option<Self> {
-        let context = match GpuContext::system_default() {
+        let context = match GpuContext::system_default_with_backend(SubmitBackend::Metal3) {
             Ok(context) => context,
             Err(error) if error.diagnostic().is_some() && std::env::var_os("OCTARA_REQUIRE_GPU").is_none() => return None,
             Err(error) => panic!("{error}"),
         };
-        let residency = Residency::new(context.device(), None, "Octara compute test").unwrap();
+        let residency = Residency::new(context.device(), "Octara compute test").unwrap();
         Some(Self { context, residency, buffers: Vec::new() })
     }
 
@@ -100,14 +100,15 @@ impl Fixture {
     fn run(&mut self, scene: SceneRoot, counts: ComputeCounts) -> Duration {
         let root = self.table(&[scene]);
         self.residency.commit();
-        let command = self.context.queue().commandBuffer().unwrap();
-        self.residency.attach(&command);
+        let Queue::Metal3(queue) = &self.context.queue else { unreachable!("explicit Metal 3 context") };
+        let frame = Metal3Frame::new(queue).unwrap();
+        frame.use_residency(self.residency.set());
         let fence = self.context.device().newFence().unwrap();
-        self.context.spatial_compute.encode(&command, &root, &fence, counts, None).unwrap();
-        command.commit();
-        command.waitUntilCompleted();
-        assert_eq!(command.status(), MTLCommandBufferStatus::Completed, "{:?}", command.error());
-        Duration::from_secs_f64(command.GPUEndTime() - command.GPUStartTime())
+        self.context.spatial_compute.encode(&frame, &root, &fence, counts, None).unwrap();
+        let prepared = frame.finish().unwrap();
+        prepared.submit(None, false, None::<fn(SubmitResult)>).unwrap();
+        let timing = prepared.wait().unwrap();
+        Duration::from_secs_f64(timing.gpu_end_s - timing.gpu_start_s)
     }
 }
 

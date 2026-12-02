@@ -1,28 +1,27 @@
 //! Scene residency, presentation encoding, and completed spatial feedback for one window.
 
+mod frame;
+
 use crate::{
-    GpuContext, MetalError,
+    GpuContext, MetalError, SubmitBackend,
     cull::CullState,
-    effects::{EffectFrame, Effects},
-    extensions::{ProfileStage, WindowExtensions},
-    external,
-    glyphs::{GlyphRead, GlyphWindow, GlyphWork},
+    effects::Effects,
+    extensions::WindowExtensions,
+    glyphs::{GlyphWindow, GlyphWork},
     residency::Residency,
-    scene::{PrefixLists, SceneBuffers, SceneUpload, TextureLeases, write},
-    target::{self, Buffer, Command, Texture},
+    scene::{PrefixLists, SceneUpload, write},
+    submit::{SubmitStatus, metal4::Metal4Window},
+    target::{self, Buffer, Texture},
 };
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use frame::PendingFrame;
+use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 use octara_render::{
     abi::*,
-    extensions::{ComputePhase, GpuBufferHandle, GpuComputeExtension, GpuProfilerHook},
-    pages::{GpuScene, SceneReadLease},
+    extensions::{GpuBufferHandle, GpuComputeExtension, GpuProfilerHook},
+    pages::GpuScene,
 };
-use std::{
-    ptr::{self, NonNull},
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 /// Display-time scalar data for the current render target.
 #[derive(Clone, Copy, Debug)]
@@ -54,7 +53,7 @@ pub struct WindowGpuState {
     residency: Residency,
     scene: SceneUpload,
     cull: CullState,
-    pins: FramePins,
+    modern: Option<Metal4Window>,
     root: Buffer,
     readback: [SpatialSlot; 2],
     frame_index: u64,
@@ -63,7 +62,8 @@ pub struct WindowGpuState {
     completed_prefix: Option<Arc<PrefixLists>>,
     pending_prefix: Option<Arc<PrefixLists>>,
     pending_expansion: Option<ExpansionKey>,
-    pending: Option<Retained<Command>>,
+    pending: Option<PendingFrame>,
+    offscreen_target: Option<Texture>,
     depth: Option<Texture>,
     glyph_window: GlyphWindow,
     glyph_work: Option<GlyphWork>,
@@ -87,7 +87,7 @@ struct SpatialSlot {
 impl WindowGpuState {
     pub fn new(context: Arc<GpuContext>) -> Result<Self, MetalError> {
         let device = context.device();
-        let mut residency = Residency::new(device, None, "Octara window scene residency")?;
+        let mut residency = Residency::new(device, "Octara window scene residency")?;
         let scene = SceneUpload::new(&context, &mut residency)?;
         let cull = CullState::new(&context, &mut residency)?;
         let root = target::shared_buffer(device, size_of::<SceneRoot>())?;
@@ -102,12 +102,13 @@ impl WindowGpuState {
         let readback = [spatial_slot()?, spatial_slot()?];
         residency.commit();
         let glyph_window = context.glyphs.window();
+        let modern = (context.submit_backend() == SubmitBackend::Metal4).then(|| Metal4Window::new(device)).transpose()?;
         Ok(Self {
             context,
             residency,
             scene,
             cull,
-            pins: FramePins::new(),
+            modern,
             root,
             readback,
             frame_index: 0,
@@ -117,6 +118,7 @@ impl WindowGpuState {
             pending_prefix: None,
             pending_expansion: None,
             pending: None,
+            offscreen_target: None,
             depth: None,
             glyph_window,
             glyph_work: None,
@@ -230,21 +232,20 @@ impl WindowGpuState {
 
     /// Returns immediately, even when the previous command is still executing.
     pub fn ready_for_frame(&mut self) -> bool {
-        if let Some(command) = &self.pending {
-            match command.status() {
-                MTLCommandBufferStatus::Completed => {
+        if let Some(frame) = &self.pending {
+            match frame.prepared.status() {
+                SubmitStatus::Completed => {
                     self.completed = Some(self.frame_index);
                     self.completed_expansion = self.pending_expansion.take();
                     self.completed_prefix = self.pending_prefix.take();
                     self.extensions.complete_profile(self.frame_index, &self.residency, &self.context);
                 }
-                MTLCommandBufferStatus::Error => {
+                SubmitStatus::Failed => {
                     self.pending_expansion = None;
                     self.pending_prefix = None;
                 }
                 _ => return false,
             }
-            self.pins.release(ptr::from_ref(&**command).addr());
             self.pending = None;
         }
         self.effects.trim_retired(&mut self.residency);
@@ -253,10 +254,8 @@ impl WindowGpuState {
 
     /// Discards a pending encoding whose owner has abandoned it before enqueueing.
     pub fn discard_unsubmitted(&mut self) {
-        if self.pending.as_ref().is_some_and(|command| command.status() == MTLCommandBufferStatus::NotEnqueued)
-            && let Some(command) = self.pending.take()
-        {
-            self.pins.release(ptr::from_ref(&*command).addr());
+        if self.pending.as_ref().is_some_and(|frame| frame.prepared.status() == SubmitStatus::Recorded) {
+            self.pending = None;
             self.pending_expansion = None;
             self.pending_prefix = None;
         }
@@ -278,107 +277,6 @@ impl WindowGpuState {
     pub fn completed_prefix_offsets(&mut self, list: usize) -> Option<&[f32]> {
         self.ready_for_frame();
         self.completed_prefix.as_ref()?.completed_offsets(list)
-    }
-
-    /// Records one display pass into an open command buffer from this context's queue.
-    ///
-    /// The caller is responsible for recording presentation and committing or
-    /// discarding the command before recording the next frame on this window.
-    pub fn encode(
-        &mut self,
-        command: &Command,
-        target: &ProtocolObject<dyn MTLTexture>,
-        parameters: FrameParameters,
-    ) -> Result<FrameStats, MetalError> {
-        let start = Instant::now();
-        if !self.ready_for_frame() {
-            return Err("The Metal window has a pending frame".into());
-        }
-        if !parameters.scale_factor.is_finite() || parameters.scale_factor <= 0.0 || !parameters.frame_time_s.is_finite() {
-            return Err("Metal frame scale and time must be finite, with a positive scale".into());
-        }
-        if command.status() != MTLCommandBufferStatus::NotEnqueued || !command.retainedReferences() {
-            return Err("Metal render encoding requires an open command buffer with retained references".into());
-        }
-        if !ptr::eq(&*command.commandQueue(), self.context.queue()) || !ptr::eq(&*target.device(), self.context.device()) {
-            return Err("Metal frame command and target must belong to the window's device and queue".into());
-        }
-        let [width, height] = [target.width(), target.height()];
-        self.prepare_depth(width, height)?;
-        let mut frame_index = self.frame_index.checked_add(1).ok_or("Metal frame index exhausted")?;
-        if self.completed.is_some_and(|frame| (frame ^ frame_index) & 1 == 0) {
-            // An abandoned or failed submission cannot replace a readable slot.
-            frame_index = frame_index.checked_add(1).ok_or("Metal frame index exhausted")?;
-        }
-        let expansion =
-            ExpansionKey { revision: self.scene.expansion_revision, logical_width: (width as f32 / parameters.scale_factor).to_bits() };
-        let mut work = self.scene.compute_counts;
-        if self.completed_expansion == Some(expansion) {
-            work.paragraphs = 0;
-            work.code_grids = 0;
-            work.selections = 0;
-        }
-        if self.scene.prefix_lists.as_ref().zip(self.completed_prefix.as_ref()).is_some_and(|(next, prior)| Arc::ptr_eq(next, prior)) {
-            work.prefix_lists = 0;
-        }
-        self.prepare_root(frame_index, [width as f32, height as f32], parameters, work)?;
-        self.effects.prepare(self.context.device(), &mut self.residency, target, parameters.scale_factor)?;
-        let page_read = self.scene.readers.as_ref().map(|fence| fence.lease().ok_or("Metal scene pages are being updated")).transpose()?;
-        self.residency.attach(command);
-        let external = external::Frame::begin(command, &self.scene.external)?;
-        if let Some(profiler) = &mut self.extensions.profiler {
-            profiler.start(self.context.device());
-        }
-        self.context.spatial_compute.encode(command, &self.root, &self.cull.read_spatial, work, Some((&self.context, &self.extensions)))?;
-        self.context.cull_compute.encode(
-            command,
-            &self.root,
-            &self.cull,
-            target.pixelFormat(),
-            self.scene.page_count,
-            (&self.effects, &self.extensions),
-        )?;
-        let glyphs = self
-            .glyph_work
-            .as_ref()
-            .zip(self.scene.glyphs.as_ref())
-            .map(|(work, outlines)| {
-                self.context.glyphs.encode(command, &self.root, work, &self.cull.read_commands, self.extensions.profiler.as_ref(), outlines)
-            })
-            .transpose()?;
-        self.pre_render_extensions(command)?;
-        let render_executions = self.effects.render(EffectFrame {
-            command,
-            target,
-            depth: self.depth.as_deref().expect("depth attachment"),
-            context: &self.context,
-            root: &self.root,
-            texture_table: &self.scene.texture_table,
-            glyphs: glyphs.as_ref(),
-            cull: &self.cull,
-            extensions: &self.extensions,
-            parameters,
-        })?;
-        external.finish(command);
-
-        self.pins.keep(command, &self.context, &self.scene, &self.root, &self.readback[(frame_index & 1) as usize], (glyphs, page_read));
-        self.pending = Some(unsafe { Retained::retain(ptr::from_ref(command).cast_mut()) }.expect("live Metal command buffer"));
-        self.frame_index = frame_index;
-        self.pending_expansion = Some(expansion);
-        self.pending_prefix = self.scene.prefix_lists.clone();
-        Ok(FrameStats { frame_index, render_executions, encode: start.elapsed() })
-    }
-
-    fn pre_render_extensions(&self, command: &Command) -> Result<(), MetalError> {
-        if !self.extensions.has_compute(ComputePhase::PreRender) {
-            return Ok(());
-        }
-        let encoder = self.extensions.compute_encoder(command, ProfileStage::Prepare).ok_or("Could not begin Metal PreRender")?;
-        encoder.waitForFence(&self.cull.read_commands);
-        let result = self.extensions.run_compute(&self.context, &encoder, &self.root, ComputePhase::PreRender);
-        encoder.updateFence(&self.cull.read_commands);
-        encoder.endEncoding();
-        result
     }
 
     fn prepare_root(
@@ -464,75 +362,5 @@ impl WindowGpuState {
             )?);
         }
         Ok(())
-    }
-}
-
-type CompletionBlock = block2::RcBlock<dyn Fn(NonNull<Command>)>;
-
-struct FramePins {
-    pending: Arc<Mutex<Option<FrameOwners>>>,
-    completed: CompletionBlock,
-}
-
-struct FrameOwners {
-    command: usize,
-    _context: Arc<GpuContext>,
-    _scene: SceneBuffers,
-    _textures: Arc<TextureLeases>,
-    _glyph_read: Option<GlyphRead>,
-    _page_read: Option<SceneReadLease>,
-    _prefix: Option<Arc<PrefixLists>>,
-    _root: Buffer,
-    _world: Buffer,
-    _feedback: Buffer,
-}
-
-// Completion only releases the retained resources. The window is the sole writer
-// of their contents and checks the current command before sending another one.
-unsafe impl Send for FrameOwners {}
-
-impl FramePins {
-    fn new() -> Self {
-        let pending = Arc::new(Mutex::new(None::<FrameOwners>));
-        let owners = pending.clone();
-        let completed = block2::RcBlock::new(move |command: NonNull<Command>| {
-            let mut pending = owners.lock().expect("Metal frame pins");
-            if pending.as_ref().is_some_and(|owners| owners.command == command.as_ptr().addr()) {
-                pending.take();
-            }
-        });
-        Self { pending, completed }
-    }
-
-    fn release(&self, command: usize) {
-        let mut pending = self.pending.lock().expect("Metal frame pins");
-        if pending.as_ref().is_some_and(|owners| owners.command == command) {
-            pending.take();
-        }
-    }
-
-    fn keep(
-        &self,
-        command: &Command,
-        context: &Arc<GpuContext>,
-        scene: &SceneUpload,
-        root: &Buffer,
-        slot: &SpatialSlot,
-        (glyph_read, page_read): (Option<GlyphRead>, Option<SceneReadLease>),
-    ) {
-        *self.pending.lock().expect("Metal frame pins") = Some(FrameOwners {
-            command: ptr::from_ref(command).addr(),
-            _context: context.clone(),
-            _scene: scene.buffers.clone(),
-            _textures: scene.leases.clone(),
-            _glyph_read: glyph_read,
-            _page_read: page_read,
-            _prefix: scene.prefix_lists.clone(),
-            _root: root.clone(),
-            _world: slot.world.clone(),
-            _feedback: slot.feedback.clone(),
-        });
-        // Metal copies this block and no per-frame Rust callback allocation is needed.
-        unsafe { command.addCompletedHandler(block2::RcBlock::as_ptr(&self.completed)) };
     }
 }

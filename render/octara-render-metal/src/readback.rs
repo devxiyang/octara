@@ -1,6 +1,7 @@
 //! Offscreen Metal rendering and owned pixel readback.
 
-use crate::{FrameParameters, FrameStats, GpuContext, MetalError, WindowGpuState, target};
+use crate::{FrameParameters, FrameStats, GpuContext, MetalError, WindowGpuState, residency::Residency, submit::ReadbackCopy, target};
+use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 use octara_render::{abi::GpuFrameFeedback, pages::GpuScene};
 use std::{sync::Arc, time::Duration};
@@ -39,25 +40,21 @@ pub fn capture(
         MTLTextureUsage::RenderTarget,
     )?;
     let pixels = target::shared_buffer(context.device(), length)?;
-    let command = context.queue().commandBuffer().ok_or("Could not acquire an offscreen command buffer")?;
+    let mut residency = Residency::new(context.device(), "Octara offscreen readback")?;
+    residency.add(ProtocolObject::from_ref(&*texture));
+    residency.add(ProtocolObject::from_ref(&*pixels));
+    residency.commit();
     let mut window = WindowGpuState::new(context)?;
     window.update_scene(scene)?;
-    let frame = window.encode(&command, &texture, FrameParameters { scale_factor: scale, frame_time_s, ..FrameParameters::default() })?;
-    let blit = command.blitCommandEncoder().ok_or("Could not start Metal readback")?;
-    unsafe {
-        blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
-            &texture, 0, 0, MTLOrigin { x: 0, y: 0, z: 0 },
-            MTLSize { width: width_px, height: height_px, depth: 1 }, &pixels, 0, stride, length,
-        );
-    }
-    blit.endEncoding();
-    command.commit();
-    command.waitUntilCompleted();
-    if command.status() != MTLCommandBufferStatus::Completed {
-        let error = command.error().map_or_else(|| format!("{:?}", command.status()), |error| error.to_string());
-        return Err(format!("Metal capture failed: {error}").into());
-    }
-    let gpu_time = Duration::from_secs_f64((command.GPUEndTime() - command.GPUStartTime()).max(0.0));
+    let frame = window.record(
+        &texture,
+        FrameParameters { scale_factor: scale, frame_time_s, ..FrameParameters::default() },
+        Some(residency.set()),
+        Some(ReadbackCopy { pixels: &pixels, size: MTLSize { width: width_px, height: height_px, depth: 1 }, row: stride, bytes: length }),
+    )?;
+    window.submit()?;
+    let timing = window.wait_for_frame()?;
+    let gpu_time = Duration::try_from_secs_f64(timing.gpu_end_s - timing.gpu_start_s).unwrap_or_default();
     let mut rgba = Vec::with_capacity(row * height_px);
     // The readback buffer has retired, with each row aligned to the required pitch.
     let bytes = unsafe { std::slice::from_raw_parts(pixels.contents().cast::<u8>().as_ptr(), length) };

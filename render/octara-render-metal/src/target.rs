@@ -8,7 +8,6 @@ pub(crate) type Queue = ProtocolObject<dyn MTLCommandQueue>;
 pub(crate) type Command = ProtocolObject<dyn MTLCommandBuffer>;
 pub(crate) type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 pub(crate) type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
-pub(crate) type Encoder = Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>;
 
 pub(crate) fn shared_buffer(device: &Device, byte_count: usize) -> Result<Buffer, MetalError> {
     let options = MTLResourceOptions::StorageModeShared | MTLResourceOptions::HazardTrackingModeUntracked;
@@ -62,8 +61,4 @@ pub(crate) fn pass_descriptor(
         attachment.setStoreAction(MTLStoreAction::DontCare);
     }
     pass
-}
-
-pub(crate) fn begin_configured_pass(command: &Command, pass: &MTLRenderPassDescriptor) -> Result<Encoder, MetalError> {
-    command.renderCommandEncoderWithDescriptor(pass).ok_or_else(|| "Could not begin the Metal display pass".into())
 }

@@ -3,16 +3,17 @@
 use crate::{
     GpuContext, MetalError,
     context::PassPipelines,
-    effects::{CheckpointConfig, Effects},
+    effects::Effects,
     extensions::{ProfileStage, WindowExtensions},
     residency::Residency,
-    target::{self, Buffer, Command, Device, Library},
+    submit::{ComputeEncoder, FrameEncoder, RenderEncoder},
+    target::{self, Buffer, Device, Library},
 };
+use bytemuck::bytes_of;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::NSString;
 use objc2_metal::*;
 use octara_render::abi::{PRIMS_PER_PAGE, SceneRootPush};
-use std::ptr::NonNull;
 
 type Pipeline = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
 type ArgumentFunction = Retained<ProtocolObject<dyn MTLFunction>>;
@@ -74,7 +75,7 @@ impl CullCompute {
 
     pub(crate) fn encode(
         &self,
-        command: &Command,
+        frame: &impl FrameEncoder,
         root: &Buffer,
         state: &CullState,
         format: MTLPixelFormat,
@@ -87,66 +88,51 @@ impl CullCompute {
             .find(|(key, _)| *key == format)
             .map(|(_, buffer)| buffer)
             .ok_or_else(|| format!("Unsupported Metal display pixel format {format:?}"))?;
-        let encoder = extensions.compute_encoder(command, ProfileStage::Cull).ok_or("Could not begin Metal page culling")?;
-        encoder.waitForFence(&state.read_spatial);
+        let encoder = frame.compute(extensions.profiler.as_ref(), ProfileStage::Cull)?;
+        encoder.wait_fence(&state.read_spatial);
         let push = SceneRootPush { scene_root_ptr: root.gpuAddress() };
         let config = effects.configuration();
         let checkpoints = effects.checkpoint_buffer().unwrap_or(&state.counters);
-        let config_data = NonNull::from_ref(&config).cast();
-        // Each argument index matches the fixed signature of its kernel.
-        unsafe {
-            encoder.setBytes_length_atIndex(NonNull::from_ref(&push).cast(), size_of::<SceneRootPush>(), 0);
-            encoder.setBuffer_offset_atIndex(Some(&state.page_counts), 0, 1);
-        }
+        let config_data = bytes_of(&config);
+        encoder.set_bytes(0, bytes_of(&push));
+        encoder.set_buffer(1, &state.page_counts, 0);
         if pages != 0 {
-            encoder.setComputePipelineState(&self.classify);
-            unsafe {
-                encoder.setBuffer_offset_atIndex(Some(&state.ranks), 0, 2);
-                encoder.setBuffer_offset_atIndex(Some(checkpoints), 0, 3);
-                encoder.setBytes_length_atIndex(config_data, size_of::<CheckpointConfig>(), 4);
-                encoder.setBuffer_offset_atIndex(Some(args), 0, 5);
-            }
-            encoder.dispatchThreadgroups_threadsPerThreadgroup(size(pages as usize), size(PRIMS_PER_PAGE));
-            encoder.memoryBarrierWithScope(MTLBarrierScope::Buffers);
+            encoder.set_pipeline(&self.classify);
+            encoder.set_buffer(2, &state.ranks, 0);
+            encoder.set_buffer(3, checkpoints, 0);
+            encoder.set_bytes(4, config_data);
+            encoder.set_buffer(5, args, 0);
+            encoder.dispatch_groups(size(pages as usize), size(PRIMS_PER_PAGE));
+            encoder.barrier(MTLBarrierScope::Buffers);
         }
-        encoder.setComputePipelineState(&self.scan);
-        unsafe {
-            encoder.setBuffer_offset_atIndex(Some(args), 0, 2);
-            encoder.setBuffer_offset_atIndex(Some(&state.ranges), 0, 3);
-            encoder.setBuffer_offset_atIndex(Some(&state.counters), 0, 4);
-            encoder.setBuffer_offset_atIndex(Some(&state.dispatch), 0, 5);
-            encoder.setBytes_length_atIndex(config_data, size_of::<CheckpointConfig>(), 6);
-        }
-        encoder.dispatchThreadgroups_threadsPerThreadgroup(size(1), size(SCAN_THREADS));
+        encoder.set_pipeline(&self.scan);
+        encoder.set_buffer(2, args, 0);
+        encoder.set_buffer(3, &state.ranges, 0);
+        encoder.set_buffer(4, &state.counters, 0);
+        encoder.set_buffer(5, &state.dispatch, 0);
+        encoder.set_bytes(6, config_data);
+        encoder.dispatch_groups(size(1), size(SCAN_THREADS));
         if pages != 0 {
-            encoder.memoryBarrierWithScope(MTLBarrierScope::Buffers);
-            encoder.setComputePipelineState(&self.scatter);
-            unsafe {
-                encoder.setBuffer_offset_atIndex(Some(&state.ranks), 0, 2);
-                encoder.setBuffer_offset_atIndex(Some(&state.counters), 0, 3);
-                encoder.setBuffer_offset_atIndex(Some(&state.counters), size_of::<u32>(), 4);
-                encoder.setBuffer_offset_atIndex(Some(&state.runs), 0, 5);
-                encoder.setBuffer_offset_atIndex(Some(checkpoints), 0, 6);
-                encoder.setBytes_length_atIndex(config_data, size_of::<CheckpointConfig>(), 7);
-            }
-            encoder.dispatchThreadgroups_threadsPerThreadgroup(size(pages as usize), size(PRIMS_PER_PAGE));
+            encoder.barrier(MTLBarrierScope::Buffers);
+            encoder.set_pipeline(&self.scatter);
+            encoder.set_buffer(2, &state.ranks, 0);
+            encoder.set_buffer(3, &state.counters, 0);
+            encoder.set_buffer(4, &state.counters, size_of::<u32>());
+            encoder.set_buffer(5, &state.runs, 0);
+            encoder.set_buffer(6, checkpoints, 0);
+            encoder.set_bytes(7, config_data);
+            encoder.dispatch_groups(size(pages as usize), size(PRIMS_PER_PAGE));
         }
-        encoder.memoryBarrierWithScope(MTLBarrierScope::Buffers);
-        encoder.setComputePipelineState(&self.encode_alpha);
-        unsafe {
-            encoder.setBuffer_offset_atIndex(Some(&state.counters), size_of::<u32>(), 1);
-            encoder.setBuffer_offset_atIndex(Some(args), 0, 2);
-            encoder.setBuffer_offset_atIndex(Some(&state.ranges), 0, 3);
-            encoder.setBuffer_offset_atIndex(Some(&state.runs), 0, 4);
-            encoder.setBytes_length_atIndex(config_data, size_of::<CheckpointConfig>(), 5);
-            encoder.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                &state.dispatch,
-                0,
-                size(PRIMS_PER_PAGE),
-            );
-        }
-        encoder.updateFence(&state.read_commands);
-        encoder.endEncoding();
+        encoder.barrier(MTLBarrierScope::Buffers);
+        encoder.set_pipeline(&self.encode_alpha);
+        encoder.set_buffer(1, &state.counters, size_of::<u32>());
+        encoder.set_buffer(2, args, 0);
+        encoder.set_buffer(3, &state.ranges, 0);
+        encoder.set_buffer(4, &state.runs, 0);
+        encoder.set_bytes(5, config_data);
+        encoder.dispatch_indirect(&state.dispatch, 0, size(PRIMS_PER_PAGE));
+        encoder.update_fence(&state.read_commands);
+        encoder.finish();
         Ok(())
     }
 
@@ -299,24 +285,24 @@ impl CullState {
         Ok(())
     }
 
-    pub(crate) fn wait_for_commands(&self, pass: &ProtocolObject<dyn MTLRenderCommandEncoder>, tile: bool) {
+    pub(crate) fn wait_for_commands(&self, pass: &impl RenderEncoder, tile: bool) {
         let mut stages = MTLRenderStages::Vertex | MTLRenderStages::Fragment;
         if tile {
             stages |= MTLRenderStages::Tile;
         }
-        pass.waitForFence_beforeStages(&self.read_commands, stages);
+        pass.wait_fence(&self.read_commands, stages);
     }
 
-    pub(crate) fn execute_opaque(&self, pass: &ProtocolObject<dyn MTLRenderCommandEncoder>, context: &GpuContext) {
-        pass.setDepthStencilState(Some(&context.opaque_depth));
+    pub(crate) fn execute_opaque(&self, pass: &impl RenderEncoder, context: &GpuContext) {
+        pass.set_depth(&context.opaque_depth);
         // Each range is a GPU-produced pair (first command, command count).
-        unsafe { pass.executeCommandsInBuffer_indirectBuffer_indirectBufferOffset(&self.commands, &self.ranges, 0) };
+        pass.execute_icb(&self.commands, &self.ranges, 0);
     }
 
-    pub(crate) fn execute_alpha(&self, pass: &ProtocolObject<dyn MTLRenderCommandEncoder>, context: &GpuContext, slice: Option<usize>) {
-        pass.setDepthStencilState(Some(&context.alpha_depth));
+    pub(crate) fn execute_alpha(&self, pass: &impl RenderEncoder, context: &GpuContext, slice: Option<usize>) {
+        pass.set_depth(&context.alpha_depth);
         let offset = slice.map_or(1, |index| index + 2) * RANGE_BYTES;
-        unsafe { pass.executeCommandsInBuffer_indirectBuffer_indirectBufferOffset(&self.commands, &self.ranges, offset) };
+        pass.execute_icb(&self.commands, &self.ranges, offset);
     }
 }
 

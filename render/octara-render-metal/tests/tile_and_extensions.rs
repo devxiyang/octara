@@ -160,11 +160,9 @@ fn native_extensions_use_gpu_programs_and_report_hardware_profiles() {
         descriptor.setUsage(MTLTextureUsage::RenderTarget);
         descriptor.setStorageMode(MTLStorageMode::Shared);
         let texture = context.device().newTextureWithDescriptor(&descriptor).unwrap();
-        let command = context.queue().commandBuffer().unwrap();
-        let frame = state.encode(&command, &texture, FrameParameters::default()).unwrap();
-        command.commit();
-        command.waitUntilCompleted();
-        assert_eq!(command.status(), MTLCommandBufferStatus::Completed, "{:?}", command.error());
+        let frame = state.encode(&texture, FrameParameters::default()).unwrap();
+        state.submit().unwrap();
+        state.wait_for_frame().unwrap();
         assert!(state.ready_for_frame());
         let buffer = state.completed_gpu_buffer(argument).unwrap();
         assert_eq!(u32::from_ne_bytes(buffer[..4].try_into().unwrap()), 0);

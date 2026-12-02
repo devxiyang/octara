@@ -180,18 +180,16 @@ fn warm_cpu_encoding_has_constant_cost_and_zero_allocations() {
             let frames = if bench { 180 } else { 2 };
             for frame in 0..warmup + frames {
                 objc2::rc::autoreleasepool(|_| {
-                    let command = context.queue().commandBuffer().unwrap();
                     if bench && frame >= warmup {
                         ALLOCATIONS.with(|count| count.set(Some(0)));
                     }
-                    let stats = window.encode(&command, &target, FrameParameters::default()).unwrap();
+                    let stats = window.encode(&target, FrameParameters::default()).unwrap();
                     assert_eq!(ALLOCATIONS.with(|count| count.replace(None)).unwrap_or(0), 0);
-                    command.commit();
-                    command.waitUntilCompleted();
-                    assert_eq!(command.status(), MTLCommandBufferStatus::Completed);
+                    window.submit().unwrap();
+                    let timing = window.wait_for_frame().unwrap();
                     if frame >= warmup {
                         timings.push(stats.encode);
-                        gpu_times.push(Duration::from_secs_f64((command.GPUEndTime() - command.GPUStartTime()).max(0.0)));
+                        gpu_times.push(Duration::from_secs_f64((timing.gpu_end_s - timing.gpu_start_s).max(0.0)));
                     }
                 });
             }

@@ -148,7 +148,7 @@ impl GpuContext {
         for (_, pipeline) in material.render.iter().chain(&material.tile) {
             assets.resident(ProtocolObject::from_ref(&**pipeline));
         }
-        assets.commit();
+        assets.commit()?;
         materials.insert(extension.id(), material);
         self.extensions.material_generation.fetch_add(1, Ordering::Release);
         Ok(())

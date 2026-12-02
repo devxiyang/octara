@@ -1,22 +1,19 @@
 use crate::{
     GpuContext, MetalError,
     extensions::{ProfileStage, WindowExtensions},
-    target::{Buffer, Command, Device, Library},
+    submit::{ComputeEncoder, FrameEncoder},
+    target::{Buffer, Device, Library},
 };
+use bytemuck::{Pod, bytes_of};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::NSString;
-use objc2_metal::{
-    MTLBarrierScope, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice,
-    MTLFence, MTLLibrary, MTLSize,
-};
+use objc2_metal::{MTLBarrierScope, MTLBuffer, MTLComputePipelineState, MTLDevice, MTLFence, MTLLibrary, MTLSize};
 use octara_render::{
     abi::{PREFIX_SCAN_THREADS, SceneRootPush},
     extensions::ComputePhase,
 };
-use std::{ffi::c_void, ptr::NonNull};
 
 type Pipeline = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
-type Encoder = ProtocolObject<dyn MTLComputeCommandEncoder>;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ComputeCounts {
@@ -73,18 +70,14 @@ impl SpatialCompute {
 
     pub(crate) fn encode(
         &self,
-        command: &Command,
+        frame: &impl FrameEncoder,
         root: &Buffer,
         fence: &ProtocolObject<dyn MTLFence>,
         counts: ComputeCounts,
         extensions: Option<(&GpuContext, &WindowExtensions)>,
     ) -> Result<(), MetalError> {
-        let mut encoder = if let Some((_, extensions)) = extensions {
-            extensions.compute_encoder(command, ProfileStage::Motion)
-        } else {
-            command.computeCommandEncoder()
-        }
-        .ok_or("Could not begin Metal spatial compute")?;
+        let profiler = extensions.and_then(|(_, extensions)| extensions.profiler.as_ref());
+        let mut encoder = frame.compute(profiler, ProfileStage::Motion)?;
         let push = SceneRootPush { scene_root_ptr: root.gpuAddress() };
         set_bytes(&encoder, 0, &push);
 
@@ -103,30 +96,28 @@ impl SpatialCompute {
         if counts.scrollbars > 0 {
             dispatch(&encoder, &self.scrollbars, counts.scrollbars);
         }
-        if let Some((_, extensions)) = extensions
-            && extensions.profiler.is_some()
-        {
-            encoder.updateFence(fence);
-            encoder.endEncoding();
-            encoder = extensions.compute_encoder(command, ProfileStage::Expand).ok_or("Could not begin profiled Metal expansion")?;
-            encoder.waitForFence(fence);
+        if profiler.is_some() {
+            encoder.update_fence(fence);
+            encoder.finish();
+            encoder = frame.compute(profiler, ProfileStage::Expand)?;
+            encoder.wait_fence(fence);
             set_bytes(&encoder, 0, &push);
         }
         self.expand(&encoder, counts);
         let result = if let Some((context, extensions)) = extensions {
             if extensions.has_compute(ComputePhase::PreCull) {
-                encoder.memoryBarrierWithScope(MTLBarrierScope::Buffers | MTLBarrierScope::Textures);
+                encoder.barrier(MTLBarrierScope::Buffers | MTLBarrierScope::Textures);
             }
             extensions.run_compute(context, &encoder, root, ComputePhase::PreCull)
         } else {
             Ok(())
         };
-        encoder.updateFence(fence);
-        encoder.endEncoding();
+        encoder.update_fence(fence);
+        encoder.finish();
         result
     }
 
-    fn expand(&self, encoder: &Encoder, counts: ComputeCounts) {
+    fn expand(&self, encoder: &impl ComputeEncoder, counts: ComputeCounts) {
         if counts.paragraphs > 0 {
             dispatch(encoder, &self.paragraphs, counts.paragraphs);
         }
@@ -146,7 +137,7 @@ impl SpatialCompute {
         }
     }
 
-    fn propagate(&self, encoder: &Encoder, counts: ComputeCounts, preserve_anchor_offsets: bool) {
+    fn propagate(&self, encoder: &impl ComputeEncoder, counts: ComputeCounts, preserve_anchor_offsets: bool) {
         if counts.spatial_nodes == 0 {
             return;
         }
@@ -157,7 +148,7 @@ impl SpatialCompute {
         }
     }
 
-    fn scan_lists(&self, encoder: &Encoder, lists: u32, blocks: u32) {
+    fn scan_lists(&self, encoder: &impl ComputeEncoder, lists: u32, blocks: u32) {
         if blocks > 0 {
             dispatch_scan(encoder, &self.prefix_blocks, blocks, lists);
             barrier(encoder);
@@ -170,35 +161,30 @@ impl SpatialCompute {
     }
 }
 
-fn set_bytes<T>(encoder: &Encoder, index: usize, value: &T) {
-    let bytes = NonNull::from_ref(value).cast::<c_void>();
-    // Metal copies the value to encoder-owned storage.
-    unsafe { encoder.setBytes_length_atIndex(bytes, size_of::<T>(), index) };
+fn set_bytes<T: Pod>(encoder: &impl ComputeEncoder, index: usize, value: &T) {
+    encoder.set_bytes(index, bytes_of(value));
 }
 
-fn dispatch(encoder: &Encoder, pipeline: &Pipeline, count: u32) {
+fn dispatch(encoder: &impl ComputeEncoder, pipeline: &Pipeline, count: u32) {
     dispatch_grid(encoder, pipeline, count, 1);
 }
 
-fn dispatch_grid(encoder: &Encoder, pipeline: &Pipeline, columns: u32, rows: u32) {
+fn dispatch_grid(encoder: &impl ComputeEncoder, pipeline: &Pipeline, columns: u32, rows: u32) {
     let width = pipeline.threadExecutionWidth().min(columns as usize);
-    encoder.setComputePipelineState(pipeline);
-    encoder.dispatchThreads_threadsPerThreadgroup(
-        MTLSize { width: columns as usize, height: rows as usize, depth: 1 },
-        MTLSize { width, height: 1, depth: 1 },
-    );
+    encoder.set_pipeline(pipeline);
+    encoder.dispatch_threads(MTLSize { width: columns as usize, height: rows as usize, depth: 1 }, MTLSize { width, height: 1, depth: 1 });
 }
 
-fn dispatch_scan(encoder: &Encoder, pipeline: &Pipeline, columns: u32, rows: u32) {
-    encoder.setComputePipelineState(pipeline);
-    encoder.dispatchThreadgroups_threadsPerThreadgroup(
+fn dispatch_scan(encoder: &impl ComputeEncoder, pipeline: &Pipeline, columns: u32, rows: u32) {
+    encoder.set_pipeline(pipeline);
+    encoder.dispatch_groups(
         MTLSize { width: columns as usize, height: rows as usize, depth: 1 },
         MTLSize { width: PREFIX_SCAN_THREADS as usize, height: 1, depth: 1 },
     );
 }
 
-fn barrier(encoder: &Encoder) {
-    encoder.memoryBarrierWithScope(MTLBarrierScope::Buffers);
+fn barrier(encoder: &impl ComputeEncoder) {
+    encoder.barrier(MTLBarrierScope::Buffers);
 }
 
 #[cfg(all(test, target_os = "macos"))]

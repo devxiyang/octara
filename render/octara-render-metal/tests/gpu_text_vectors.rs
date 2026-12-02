@@ -195,11 +195,9 @@ fn cold_cjk_gpu_prepare_p50_meets_the_budget() {
     for frame in 0..12 {
         let scene = glyph_scene(0x435a_4b00 + frame, font, &ids, 10_000, 100, 10.0);
         window.update_scene(&scene).unwrap();
-        let command = gpu.queue().commandBuffer().unwrap();
-        window.encode(&command, &target, FrameParameters::default()).unwrap();
-        command.commit();
-        command.waitUntilCompleted();
-        assert_eq!(command.status(), MTLCommandBufferStatus::Completed, "{:?}", command.error());
+        window.encode(&target, FrameParameters::default()).unwrap();
+        window.submit().unwrap();
+        window.wait_for_frame().unwrap();
         let (_, _, feedback) = window.completed_spatial().unwrap();
         assert_eq!(feedback.glyph_miss_count, ids.len() as u32);
         assert_eq!(feedback.visible_alpha_count, 10_000);
@@ -234,16 +232,13 @@ fn windows_share_atlas_reads_and_misses_on_the_same_queue() {
     let targets = std::array::from_fn::<_, 2, _>(|_| gpu.device().newTextureWithDescriptor(&descriptor).unwrap());
 
     let submit = |window: &mut WindowGpuState, target: &objc2::runtime::ProtocolObject<dyn MTLTexture>| {
-        let command = gpu.queue().commandBuffer().unwrap();
-        window.encode(&command, target, FrameParameters::default()).unwrap();
-        command.commit();
-        command
+        window.encode(target, FrameParameters::default()).unwrap();
+        window.submit().unwrap();
     };
-    let initial = submit(&mut first, &targets[0]);
-    let cached = submit(&mut second, &targets[1]);
-    cached.waitUntilCompleted();
-    assert_eq!(initial.status(), MTLCommandBufferStatus::Completed);
-    assert_eq!(cached.status(), MTLCommandBufferStatus::Completed);
+    submit(&mut first, &targets[0]);
+    submit(&mut second, &targets[1]);
+    second.wait_for_frame().unwrap();
+    first.wait_for_frame().unwrap();
     assert_eq!(first.completed_spatial().unwrap().2.glyph_miss_count, 8);
     assert_eq!(second.completed_spatial().unwrap().2.glyph_miss_count, 0);
 }

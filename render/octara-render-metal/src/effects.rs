@@ -10,19 +10,19 @@ use crate::{
     media::display_function,
     residency::Residency,
     scene::write,
-    target::{self, Buffer, Command, Device, Encoder, Library},
+    submit::{FrameEncoder, RenderEncoder, RenderProfile},
+    target::{self, Buffer, Device, Library},
     window::FrameParameters,
 };
-use bytemuck::{Pod, Zeroable};
+use bytemuck::{Pod, Zeroable, bytes_of};
 pub(crate) use large::Kawase;
 use large::LargeBlur;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{NSArray, NSString};
 use objc2_metal::*;
 use octara_render::{abi::*, pages::GpuScene};
-use std::ptr::NonNull;
 
-const TILE: usize = 32;
+pub(crate) const TILE: usize = 32;
 const TILE_BYTES: usize = TILE * TILE * 2 * size_of::<[u16; 4]>();
 const TILE_LIMIT: f32 = 12.0;
 const MAX_CHECKPOINTS: usize = (u32::MAX >> 11) as usize;
@@ -252,9 +252,7 @@ impl Effects {
     }
 
     pub(crate) fn trim_retired(&mut self, residency: &mut Residency) {
-        if !self.visible || self.pressure {
-            self.blur.make_volatile(residency);
-        }
+        self.blur.retire(residency, !self.visible || self.pressure);
     }
 
     pub(crate) fn heap_bytes(&self) -> usize {
@@ -278,7 +276,7 @@ impl Effects {
         Ok(())
     }
 
-    pub(crate) fn render(&mut self, frame: EffectFrame<'_>) -> Result<u32, MetalError> {
+    pub(crate) fn render<F: FrameEncoder>(&mut self, frame: EffectFrame<'_, F>) -> Result<u32, MetalError> {
         let scale = frame.parameters.scale_factor;
         let uses_heap = self.max_radius * scale > TILE_LIMIT;
         let tile = self.entries.iter().any(|checkpoint| match checkpoint.operation {
@@ -302,16 +300,14 @@ impl Effects {
                 }
                 Operation::Backdrop(radius) => {
                     finish_glyphs(&frame, &pass);
-                    self.blur.end_prefix(&pass, sampled.take(), tile);
+                    self.blur.end_prefix(pass, sampled.take(), tile);
                     let filtered = self.blur.filter(frame.command, &frame.context.kawase, radius * scale)?;
                     pass = begin(&frame, target, MTLLoadAction::Load, push, tile)?;
-                    pass.waitForFence_beforeStages(self.blur.fence(), MTLRenderStages::Fragment | MTLRenderStages::Tile);
-                    pass.setRenderPipelineState(&pipelines.large);
-                    unsafe {
-                        pass.setVertexBytes_length_atIndex(NonNull::from_ref(&checkpoint.reference).cast(), size_of::<u32>(), 2);
-                        pass.setFragmentTexture_atIndex(Some(&filtered), 0);
-                        pass.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 54);
-                    }
+                    pass.wait_fence(self.blur.fence(), MTLRenderStages::Fragment | MTLRenderStages::Tile);
+                    pass.set_pipeline(&pipelines.large);
+                    pass.set_vertex_bytes(2, bytes_of(&checkpoint.reference));
+                    pass.set_fragment_texture(0, &filtered);
+                    pass.draw_triangles(54);
                     sampled = Some(filtered);
                 }
                 Operation::Extension { pipeline_id, flags } => {
@@ -328,27 +324,24 @@ impl Effects {
         }
         finish_glyphs(&frame, &pass);
         if let Some(scratch) = scratch {
-            self.blur.end_prefix(&pass, sampled, tile);
+            self.blur.end_prefix(pass, sampled, tile);
             let descriptor = target::pass_descriptor(frame.target, None, MTLLoadAction::DontCare, [0.0; 4]);
-            frame.extensions.color_profile_pass(&descriptor);
-            let copy = target::begin_configured_pass(frame.command, &descriptor)?;
-            copy.waitForFence_beforeStages(self.blur.fence(), MTLRenderStages::Fragment);
-            copy.setRenderPipelineState(&pipelines.copy);
-            unsafe {
-                copy.setFragmentTexture_atIndex(Some(&scratch), 0);
-                copy.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
-            }
-            copy.endEncoding();
+            let copy = frame.command.render(&descriptor, frame.extensions.profiler.as_ref(), RenderProfile::Color)?;
+            copy.wait_fence(self.blur.fence(), MTLRenderStages::Fragment);
+            copy.set_pipeline(&pipelines.copy);
+            copy.set_fragment_texture(0, &scratch);
+            copy.draw_triangles(3);
+            copy.finish();
         } else {
-            pass.endEncoding();
+            pass.finish();
         }
 
         Ok(2 + self.entries.len() as u32)
     }
 }
 
-pub(crate) struct EffectFrame<'a> {
-    pub(crate) command: &'a Command,
+pub(crate) struct EffectFrame<'a, F: FrameEncoder> {
+    pub(crate) command: &'a F,
     pub(crate) target: &'a ProtocolObject<dyn MTLTexture>,
     pub(crate) depth: &'a ProtocolObject<dyn MTLTexture>,
     pub(crate) context: &'a GpuContext,
@@ -371,44 +364,39 @@ fn reserve<'a>(device: &Device, residency: &mut Residency, slot: &'a mut Option<
     Ok(slot.as_ref().expect("effect buffer"))
 }
 
-fn begin(
-    frame: &EffectFrame<'_>,
+fn begin<'a, F: FrameEncoder>(
+    frame: &EffectFrame<'a, F>,
     target: &ProtocolObject<dyn MTLTexture>,
     load: MTLLoadAction,
     push: SceneRootPush,
     tile: bool,
-) -> Result<Encoder, MetalError> {
+) -> Result<F::Render<'a>, MetalError> {
     let descriptor = target::pass_descriptor(target, Some(frame.depth), load, frame.parameters.clear_color);
     if tile {
         descriptor.setTileWidth(TILE);
         descriptor.setTileHeight(TILE);
         descriptor.setThreadgroupMemoryLength(TILE_BYTES);
     }
-    frame.extensions.color_profile_pass(&descriptor);
-    let pass = target::begin_configured_pass(frame.command, &descriptor)?;
+    let pass = frame.command.render(&descriptor, frame.extensions.profiler.as_ref(), RenderProfile::Color)?;
     frame.cull.wait_for_commands(&pass, tile);
-    pass.setDepthStencilState(Some(&frame.context.alpha_depth));
-    unsafe {
-        pass.setVertexBytes_length_atIndex(NonNull::from_ref(&push).cast(), size_of::<SceneRootPush>(), 0);
-        pass.setFragmentBuffer_offset_atIndex(Some(frame.texture_table), 0, 1);
-    }
+    pass.set_depth(&frame.context.alpha_depth);
+    pass.set_vertex_bytes(0, bytes_of(&push));
+    pass.set_fragment_buffer(1, frame.texture_table, 0);
     if let Some(glyphs) = frame.glyphs {
         frame.context.glyphs.bind(&pass, glyphs);
     }
     Ok(pass)
 }
 
-fn dispatch_tile(pass: &Encoder, pipelines: &EffectPipelines, push: &SceneRootPush, reference: &u32) {
-    pass.setRenderPipelineState(&pipelines.tile);
-    unsafe {
-        pass.setTileBytes_length_atIndex(NonNull::from_ref(push).cast(), size_of::<SceneRootPush>(), 0);
-        pass.setTileBytes_length_atIndex(NonNull::from_ref(reference).cast(), size_of::<u32>(), 1);
-        pass.setThreadgroupMemoryLength_offset_atIndex(TILE_BYTES, 0, 0);
-    }
-    pass.dispatchThreadsPerTile(MTLSize { width: TILE, height: TILE, depth: 1 });
+fn dispatch_tile(pass: &impl RenderEncoder, pipelines: &EffectPipelines, push: &SceneRootPush, reference: &u32) {
+    pass.set_pipeline(&pipelines.tile);
+    pass.set_tile_bytes(0, bytes_of(push));
+    pass.set_tile_bytes(1, bytes_of(reference));
+    pass.set_tile_memory(0, 0, TILE_BYTES);
+    pass.dispatch_tile(MTLSize { width: TILE, height: TILE, depth: 1 });
 }
 
-fn finish_glyphs(frame: &EffectFrame<'_>, pass: &Encoder) {
+fn finish_glyphs(frame: &EffectFrame<'_, impl FrameEncoder>, pass: &impl RenderEncoder) {
     if frame.glyphs.is_some() {
         frame.context.glyphs.finish(pass);
     }
