@@ -1,431 +1,591 @@
-//! Project Phase 1 paint publications directly into logical GPU primitive pages.
+//! Transactional writes of typed primitive pages and spatial descriptors.
 
-use octara_model::geometry::{Point, Rect};
-use octara_model::identity::{NativeId, NodeId};
-use octara_model::image::{ExternalTextureHandle, Sample};
-use octara_model::paint::{FontId, FrameScene, GlyphRun, Item, PaintChunk, PathPaint, Quad};
-use octara_model::theme::{Color, Gradient};
+mod bands;
+mod geometry;
+mod node;
+mod spatial;
+
+pub use geometry::NativeCutoutGeometry;
+pub(crate) use geometry::{source_point, world_rect};
+pub(crate) use node::radius;
+
+use node::{BuildNode, NodePage, PendingAssets};
+use octara_model::geometry::WindowViewport;
+use octara_model::identity::{EntityMap, ExitTicket};
+use octara_model::input::HostReply;
+use octara_model::motion::Curve;
+use octara_model::paint::Image;
+use octara_model::telemetry::PaintMetrics;
+use octara_model::theme::{Color, ColorToken};
 use octara_render::abi::{
-    ChunkBounds, CurvePayload, CutoutPayload, GRADIENT_STOP_END_SHIFT, GRADIENT_STOP_MASK, GRADIENT_STOP_START_SHIFT, GlyphPayload,
-    NO_SPATIAL_NODE, NO_TRACK, PRIM_LINEAR_GRADIENT, PRIMS_PER_PAGE, PrimHeader, PrimKind, PrimPayload, QuadPayload,
-    SCENE_HAS_NATIVE_CUTOUT, SPATIAL_HAS_CLIP, SPATIAL_ROUNDED_CLIP, ShadowPayload, SolidPayload, SpatialNode, WORLD_CLIPPED_OUT,
-    WORLD_VISIBLE, WorldSpatial,
+    ChunkBounds, NO_SPATIAL_NODE, PRIMS_PER_PAGE, PrimHeader, PrimPayload, SCENE_HAS_NATIVE_CUTOUT, SPATIAL_HAS_CLIP, SPATIAL_TRANSFORM_2D,
+    SpatialNode,
 };
-use octara_render::pages::{GpuScene, PageError, PageId, SceneTexture};
-use rustc_hash::FxHashMap;
+use octara_render::pages::{EpochReclaimer, GpuScene, PageError, PageId};
+use octara_tree::arbiter::{ScrollbarHit, ScrollbarKey};
+use octara_tree::{DirtyBitmap, NodeId, RetiredNode, Tree, TreeDelta};
 use smallvec::SmallVec;
+use std::time::Duration;
 
-/// An ordered GPU scene and its host-side source identities for inspection and cutout routing.
+use crate::layout::LayoutKernel;
+use crate::text::TextEngine;
+
+#[derive(Default)]
 pub struct GpuProjection {
     pub scene: GpuScene,
-    sources: Vec<[Option<NodeId>; PRIMS_PER_PAGE]>,
-    hit_primitives: Vec<HitPrimitive>,
+    pub viewport: WindowViewport,
+    nodes: EntityMap<SceneNode>,
+    sources: Vec<Option<NodeId>>,
+    revision: u64,
+    pub(crate) sampled_at: f64,
+    cutout_nodes: SmallVec<[NodeId; 4]>,
+    free_chunks: Vec<u32>,
+    text_bands: EntityMap<crate::text::TextBand>,
+    background: Option<Color>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NativeCutoutGeometry {
-    pub id: NativeId,
-    pub rect: Rect,
-    pub radius: [f32; 4],
-    pub clip: Rect,
-    pub clip_radii: [f32; 4],
-    pub opacity: f32,
+#[derive(Default)]
+struct SceneNode {
+    pages: SmallVec<[PageId; 2]>,
+    scrollbars: [Option<usize>; 2],
+    scrollbar_page: Option<PageId>,
+    motion: [Option<usize>; 2],
+    reveal: Option<usize>,
+    anchor: Option<usize>,
+    paragraph: Option<usize>,
+    words: Vec<usize>,
+    selection: Option<usize>,
+    cutout: bool,
+    z: i32,
+    selection_page: Option<PageId>,
 }
 
 impl GpuProjection {
-    pub fn from_draw(draw: &FrameScene) -> Result<Self, PageError> {
-        let viewport = Rect::new(0.0, 0.0, draw.size.width, draw.size.height);
-        let has_cutout = draw.chunks.iter().any(|chunk| chunk.chunk.feature_mask & PaintChunk::HAS_NATIVE_CUT != 0);
-        let mut writer = Writer::new(viewport, has_cutout);
-        writer.fill(None, viewport, [0.0; 4], draw.background)?;
-        for placed in draw.placed_items() {
-            writer.item(placed.resolve().as_ref())?;
-        }
-        writer.flush()?;
-        Ok(writer.projection)
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn page_source(&self, page: PageId, primitive_index: usize) -> Option<NodeId> {
-        self.sources.get(page.index() as usize)?.get(primitive_index).copied().flatten()
+        let page = page.index() as usize;
+        (primitive_index < self.scene.page_descs().get(page)?.primitive_count())
+            .then(|| self.sources.get(page).copied().flatten())
+            .flatten()
     }
 
-    /// Native geometry sampled in the same logical coordinate space as the submitted pages.
-    ///
-    /// Hosts use this when synchronizing moved native layers with the drawable.
-    pub fn native_cutout_geometry(&self) -> impl Iterator<Item = NativeCutoutGeometry> + '_ {
-        self.hit_primitives.iter().filter_map(|primitive| {
-            let id = primitive.native?;
-            let spatial = &self.scene.spatial_nodes[primitive.spatial_id as usize];
-            Some(NativeCutoutGeometry {
-                id,
-                rect: primitive.rect,
-                radius: primitive.radii,
-                clip: from_edges(spatial.local_clip),
-                clip_radii: spatial.clip_radii,
-                opacity: spatial.base_opacity,
-            })
+    pub fn primitives(&self) -> impl DoubleEndedIterator<Item = (Option<NodeId>, &PrimHeader, &PrimPayload)> {
+        self.scene.page_order().iter().flat_map(|&page| {
+            let desc = self.scene.page_descs()[page.index() as usize];
+            let segment = self.scene.segment(desc.segment_index()).expect("active page segment");
+            let begin_header = desc.page_in_segment as usize * PRIMS_PER_PAGE;
+            let begin_payload = desc.payload_page_slot as usize * PRIMS_PER_PAGE;
+            let count = desc.primitive_count();
+            let source = self.sources[page.index() as usize];
+            segment.headers()[begin_header..begin_header + count]
+                .iter()
+                .zip(&segment.payloads()[begin_payload..begin_payload + count])
+                .map(move |(header, payload)| (source, header, payload))
         })
     }
 
-    /// Resolve the frontmost cutout at a logical point using the completed frame's spatial data.
-    pub fn native_cutout_at(&self, world: &[WorldSpatial], position: Point) -> Option<NativeId> {
-        self.hit_primitives.iter().rev().find_map(|primitive| {
-            let spatial = world.get(primitive.spatial_id as usize)?;
-            primitive.contains(spatial, position).then_some(primitive.native)
-        })?
+    fn retire_page(&mut self, page: PageId, epoch: u64) {
+        let index = page.index() as usize;
+        self.free_chunks.push(self.scene.page_descs()[index].chunk_id);
+        self.scene.free_page(page, epoch).expect("active page");
+        self.sources[index] = None;
+    }
+
+    fn touch(&mut self) {
+        self.scene.mark_descriptors_changed();
+        self.revision = self.revision.checked_add(1).expect("GPU projection revision exhausted");
+    }
+
+    fn upsert_page(&mut self, source: NodeId, page: Option<PageId>, content: &NodePage) -> Result<PageId, PageError> {
+        let spatial_id = content.spatial_id;
+        let local_bounds = content.bounds;
+        let page = match page {
+            Some(page) => {
+                self.scene.write_page(page, local_bounds, &content.primitives)?;
+                page
+            }
+            None => {
+                let chunk = ChunkBounds { spatial_id, local_bounds, ..ChunkBounds::default() };
+                let chunk_id = match self.free_chunks.pop() {
+                    Some(id) => {
+                        self.scene.chunk_bounds[id as usize] = chunk;
+                        id
+                    }
+                    None => {
+                        let id = self.scene.chunk_bounds.len() as u32;
+                        self.scene.chunk_bounds.push(chunk);
+                        id
+                    }
+                };
+                self.scene.alloc_page(spatial_id, chunk_id, local_bounds, &content.primitives)?
+            }
+        };
+        let index = page.index() as usize;
+        let chunk = self.scene.page_descs()[index].chunk_id as usize;
+        self.scene.chunk_bounds[chunk].local_bounds = local_bounds;
+        if self.sources.len() <= index {
+            self.sources.resize(index + 1, None);
+        }
+        self.sources[index] = Some(source);
+        Ok(page)
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct Clip {
-    rect: Rect,
-    radii: [f32; 4],
+#[derive(Default)]
+pub(crate) struct GpuEmitter {
+    staged: EntityMap<BuildNode>,
+    dirty: DirtyBitmap,
+    rebuild: DirtyBitmap,
+    descriptor: DirtyBitmap,
+    retired: Vec<NodeId>,
+    exits: EntityMap<ExitMotion>,
+    ordered_nodes: Vec<OrderEntry>,
+    staged_order: Option<Vec<OrderEntry>>,
+    order_scratch: Vec<PageId>,
+    assets: PendingAssets,
+    spare_pages: Vec<Vec<NodePage>>,
+    spare_words: Vec<Vec<node::DraftWord>>,
+    epoch: EpochReclaimer,
+    image_generation: u64,
+    staged_image_generation: Option<u64>,
+    viewport: Option<WindowViewport>,
+    background: Option<Color>,
+    metrics: PaintMetrics,
+    hovered: Option<ScrollbarKey>,
+    dragged: Option<ScrollbarKey>,
+    scrollbar_dirty: DirtyBitmap,
+    window_active: Option<bool>,
+    staged_window_active: bool,
+    selection_colors: Vec<(usize, u32)>,
 }
 
-#[derive(Clone, Copy)]
-struct HitPrimitive {
-    spatial_id: u32,
-    rect: Rect,
-    radii: [f32; 4],
-    border: f32,
-    native: Option<NativeId>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct OrderEntry {
+    node: NodeId,
+    scrollbars: bool,
 }
 
-impl HitPrimitive {
-    fn contains(self, spatial: &WorldSpatial, position: Point) -> bool {
-        if spatial.flags & WORLD_VISIBLE == 0
-            || spatial.flags & WORLD_CLIPPED_OUT != 0
-            || spatial.world_opacity <= 0.0
-            || !from_edges(spatial.world_clip).contains_rounded(position, spatial.clip_radii)
-        {
-            return false;
-        }
-        let [sx, sy] = spatial.world_scale;
-        if sx == 0.0 || sy == 0.0 {
-            return false;
-        }
-        let [x, y] = spatial.world_origin;
-        let position = Point::new((position.x - x) / sx, (position.y - y) / sy);
-        if !self.rect.contains_rounded(position, self.radii) {
-            return false;
-        }
-        let width = self.border;
-        if width <= 0.0 {
-            return true;
-        }
-        let inner = Rect::new(self.rect.x + width, self.rect.y + width, self.rect.w - 2.0 * width, self.rect.h - 2.0 * width);
-        !inner.contains_rounded(position, self.radii.map(|radius| (radius - width).max(0.0)))
-    }
+struct ExitMotion {
+    ticket: ExitTicket,
+    deadline: f64,
 }
 
-struct Writer {
-    projection: GpuProjection,
-    pending: SmallVec<[(PrimHeader, PrimPayload); PRIMS_PER_PAGE]>,
-    sources: [Option<NodeId>; PRIMS_PER_PAGE],
-    local_bounds: Rect,
-    clips: SmallVec<[Clip; 8]>,
-    layers: SmallVec<[f32; 8]>,
-    spatial: Option<(Clip, f32, u32)>,
-    texture_samples: FxHashMap<(u64, u64), u32>,
-    external_textures: FxHashMap<ExternalTextureHandle, u32>,
-    fonts: FxHashMap<FontId, u32>,
-    track_hits: bool,
+#[derive(Default)]
+pub(crate) struct EmitFeedback {
+    pub replies: Vec<HostReply>,
+    pub deadline: Option<Duration>,
 }
 
-impl Writer {
-    fn new(viewport: Rect, track_hits: bool) -> Self {
-        Self {
-            projection: GpuProjection { scene: GpuScene::default(), sources: Vec::new(), hit_primitives: Vec::new() },
-            pending: SmallVec::new(),
-            sources: [None; PRIMS_PER_PAGE],
-            local_bounds: Rect::default(),
-            clips: SmallVec::from_buf_and_len([Clip { rect: viewport, radii: [0.0; 4] }; 8], 1),
-            layers: SmallVec::from_buf_and_len([1.0; 8], 1),
-            spatial: None,
-            texture_samples: FxHashMap::default(),
-            external_textures: FxHashMap::default(),
-            fonts: FxHashMap::default(),
-            track_hits,
-        }
-    }
+pub(crate) struct BuildOptions {
+    pub viewport: WindowViewport,
+    pub now: f64,
+    pub window_active: bool,
+    pub transparent: bool,
+    pub reduced_motion: bool,
+    pub hovered: Option<ScrollbarKey>,
+    pub dragged: Option<ScrollbarKey>,
+}
 
-    fn item(&mut self, item: &Item) -> Result<(), PageError> {
-        match item {
-            Item::Quad(quad) => self.quad(quad)?,
-            Item::Custom(paint) => self.quad(&paint.fallback)?,
-            Item::Shadow(shadow) => {
-                let color = packed(shadow.color);
-                if color >> 24 != 0 {
-                    let payload = ShadowPayload {
-                        rect: edges(shadow.rect),
-                        color,
-                        radius: max_corner(shadow.rect, shadow.radius),
-                        sigma: shadow.blur * 0.5,
-                        spread: 0.0,
+impl GpuEmitter {
+    pub(crate) fn project(
+        &mut self,
+        visible: &GpuProjection,
+        tree: &Tree,
+        delta: &TreeDelta,
+        layout: &LayoutKernel,
+        text: &mut TextEngine,
+        mut options: BuildOptions,
+    ) -> Result<EmitFeedback, PageError> {
+        self.viewport = Some(options.viewport);
+        options.hovered = self.hovered;
+        options.dragged = self.dragged;
+        self.staged_window_active = options.window_active;
+        if self.window_active != Some(options.window_active) {
+            self.selection_colors.clear();
+            for (node, record) in visible.nodes.iter() {
+                if let Some(index) = record.selection
+                    && visible.scene.selections[index].output_capacity != 0
+                    && tree.is_live(node)
+                {
+                    let theme = tree.theme_at(node);
+                    let color = if options.window_active {
+                        theme.get(ColorToken::Selection)
+                    } else {
+                        ColorToken::TextSubtle.alpha(0.28).resolve(theme).0
                     };
-                    let reach = shadow.reach();
-                    let bounds =
-                        Rect::new(shadow.rect.x - reach, shadow.rect.y - reach, shadow.rect.w + 2.0 * reach, shadow.rect.h + 2.0 * reach);
-                    self.primitive(Some(shadow.source), PrimKind::AnalyticShadow, 0, payload.into(), bounds, None)?;
+                    self.selection_colors.push((index, node::packed(color)));
                 }
             }
-            Item::Image(image) => {
-                let texture = self.sample_texture(&image.image);
-                self.texture(image.source, image.rect, Clip { rect: image.bounds, radii: image.radius }, image.opacity, texture)?;
+        }
+        let mut full = std::mem::take(&mut self.rebuild);
+        full.union_with(&delta.paint_dirty);
+        full.union_with(text.changed());
+        full.union_with(&delta.editor_dirty);
+        full.extend(delta.created.iter().copied());
+        let mut spatial_only = std::mem::take(&mut self.descriptor);
+        for (node, change) in layout.paint_changes() {
+            spatial_only.insert(node);
+            if change.local {
+                full.insert(node);
             }
-            Item::ExternalTexture(image) => {
-                let texture = self.external_texture(&image.texture);
-                self.texture(image.source, image.rect, Clip { rect: image.bounds, radii: image.radius }, image.opacity, texture)?;
-            }
-            Item::Glyphs(run) => self.glyphs(run)?,
-            Item::Path(path) => self.path(path)?,
-            Item::Native { source, rect, radius, cut: true, .. } => {
-                let radii = rect.corner_radii(*radius);
-                let payload = CutoutPayload { rect: edges(*rect), radii };
-                let hit = self.hit(*rect, radii, 0.0, Some(NativeId::from(*source)));
-                if self.primitive(Some(*source), PrimKind::NativeCutout, 0, payload.into(), *rect, hit)? {
-                    self.projection.scene.flags |= SCENE_HAS_NATIVE_CUTOUT;
+        }
+        spatial_only.union_with(&delta.scroll_dirty);
+        spatial_only.union_with(layout.scroll_changed());
+        spatial_only.union_with(&self.scrollbar_dirty);
+        spatial_only.union_with(&delta.overlay_dirty);
+        let topology = self.ordered_nodes.is_empty()
+            || !delta.topology_dirty.is_empty()
+            || !delta.retired.is_empty()
+            || delta.paint_dirty.iter().any(|node| {
+                self.staged.get(node).map(|draft| draft.z).or_else(|| visible.nodes.get(node).map(|node| node.z))
+                    != Some(tree.stacking_key(node).1)
+            });
+        if topology {
+            let mut order = self.staged_order.take().unwrap_or_default();
+            order.clear();
+            let mut stack = SmallVec::<[OrderEntry; 16]>::new();
+            stack.push(OrderEntry { node: tree.root(), scrollbars: false });
+            while let Some(entry) = stack.pop() {
+                order.push(entry);
+                if !entry.scrollbars {
+                    stack.push(OrderEntry { scrollbars: true, ..entry });
+                    stack.extend(crate::paint_order(tree, entry.node).iter().rev().map(|&node| OrderEntry { node, scrollbars: false }));
                 }
             }
-            Item::PushClip { rect, radius, .. } => self.push_clip(Clip { rect: *rect, radii: *radius }),
-            Item::PopClip => {
-                if self.clips.len() > 1 {
-                    self.clips.pop();
+            if self.ordered_nodes.is_empty() {
+                full.extend(order.iter().filter(|entry| !entry.scrollbars).map(|entry| entry.node));
+            }
+            self.staged_order = Some(order);
+        }
+
+        let generation = Image::pixel_generation();
+        if generation != self.staged_image_generation.unwrap_or(self.image_generation) {
+            for (node, _) in tree.nodes().filter(|(node, _)| tree.is_live(*node)) {
+                if tree.image(node).is_some() || tree.canvas(node).is_some() || tree.text(node).is_some() || tree.editor(node).is_some() {
+                    full.insert(node);
                 }
             }
-            Item::PushLayer { opacity, .. } => self.push_opacity(*opacity),
-            Item::PushTransition(paint) => self.push_opacity(paint.opacity),
-            Item::PushTransform { .. } => self.push_opacity(1.0),
-            Item::PopLayer => {
-                if self.layers.len() > 1 {
-                    self.layers.pop();
-                }
-            }
-            Item::Native { .. } | Item::PushAxisClip { .. } | Item::SkipTransition { .. } => {}
+            self.staged_image_generation = Some(generation);
         }
-        Ok(())
-    }
-
-    fn push_clip(&mut self, clip: Clip) {
-        let parent = self.clips.last().expect("viewport clip");
-        let intersection = parent.rect.intersect(&clip.rect);
-        let radii = if intersection == clip.rect {
-            clip.radii
-        } else if intersection == parent.rect {
-            parent.radii
-        } else {
-            [0.0; 4]
-        };
-        self.clips.push(Clip { rect: intersection, radii });
-    }
-
-    fn push_opacity(&mut self, opacity: f32) {
-        self.layers.push(self.layers.last().expect("root opacity") * opacity);
-    }
-
-    fn quad(&mut self, quad: &Quad) -> Result<(), PageError> {
-        let source = Some(quad.source);
-        let radius = max_corner(quad.rect, quad.radius);
-        if let Some(gradient) = quad.gradient {
-            self.gradient(quad, gradient)?;
-        } else if let Some(color) = quad.fill {
-            self.fill(source, quad.rect, quad.radius, color)?;
+        self.background = (!options.transparent).then(|| tree.theme().get(ColorToken::Background));
+        if visible.background != self.background || (self.background.is_some() && visible.viewport.size != options.viewport.size) {
+            full.insert(tree.root());
         }
-        let border = quad.border.into_iter().fold(0.0, f32::max);
-        let color = packed(quad.border_color);
-        if border > 0.0 && color >> 24 != 0 {
-            let payload = QuadPayload { rect: edges(quad.rect), color, radius, border, ..Default::default() };
-            let hit = self.hit(quad.rect, [radius; 4], border, None);
-            self.primitive(source, PrimKind::RoundedQuad, 0, payload.into(), quad.rect, hit)?;
-        }
-        Ok(())
-    }
 
-    fn gradient(&mut self, quad: &Quad, gradient: Gradient) -> Result<(), PageError> {
-        let color = packed(gradient.from.0);
-        let end_color = packed(gradient.to.0);
-        if (color | end_color) >> 24 == 0 {
-            return Ok(());
+        if !layout.changed().is_empty() || !delta.scroll_dirty.is_empty() || visible.viewport.size != options.viewport.size {
+            bands::refresh(visible, tree, layout, text, &mut full);
         }
-        let stop = |position: f32| (position.clamp(0.0, 1.0) * GRADIENT_STOP_MASK as f32).round() as u32;
-        let flags =
-            PRIM_LINEAR_GRADIENT | stop(gradient.from.1) << GRADIENT_STOP_START_SHIFT | stop(gradient.to.1) << GRADIENT_STOP_END_SHIFT;
-        let radius = max_corner(quad.rect, quad.radius);
-        let payload = QuadPayload { rect: edges(quad.rect), color, texture: end_color, radius, border: gradient.angle };
-        let hit = self.hit(quad.rect, [radius; 4], 0.0, None);
-        self.primitive(Some(quad.source), PrimKind::RoundedQuad, flags, payload.into(), quad.rect, hit)?;
-        Ok(())
-    }
-
-    fn fill(&mut self, source: Option<NodeId>, rect: Rect, radii: [f32; 4], color: Color) -> Result<(), PageError> {
-        let color = packed(color);
-        if color >> 24 == 0 {
-            return Ok(());
-        }
-        let radius = max_corner(rect, radii);
-        let rectangular_clip = self.clips.last().is_some_and(|clip| clip.radii == [0.0; 4]);
-        let (kind, payload) = if radius == 0.0 && color >> 24 == 255 && self.layers.last() == Some(&1.0) && rectangular_clip {
-            (PrimKind::SolidOpaque, SolidPayload { rect: edges(rect), color, ..Default::default() }.into())
-        } else {
-            (PrimKind::RoundedQuad, QuadPayload { rect: edges(rect), color, radius, ..Default::default() }.into())
-        };
-        let hit = self.hit(rect, [radius; 4], 0.0, None);
-        self.primitive(source, kind, 0, payload, rect, hit)?;
-        Ok(())
-    }
-
-    fn sample_texture(&mut self, sample: &Sample) -> u32 {
-        *self.texture_samples.entry((sample.source().id(), sample.frame().version)).or_insert_with(|| {
-            let index = self.projection.scene.textures.len() as u32;
-            self.projection.scene.textures.push(SceneTexture::Pixels(sample.clone()));
-            index
-        })
-    }
-
-    fn external_texture(&mut self, texture: &ExternalTextureHandle) -> u32 {
-        *self.external_textures.entry(texture.clone()).or_insert_with(|| {
-            let index = self.projection.scene.textures.len() as u32;
-            self.projection.scene.textures.push(SceneTexture::External(texture.clone()));
-            index
-        })
-    }
-
-    fn texture(&mut self, source: NodeId, rect: Rect, clip: Clip, opacity: f32, texture: u32) -> Result<(), PageError> {
-        let color = packed(Color::new([1.0, 1.0, 1.0, opacity]));
-        if color >> 24 == 0 {
-            return Ok(());
-        }
-        let payload = QuadPayload { rect: edges(rect), color, texture, radius: 0.0, border: 0.0 };
-        let needs_clip = clip.radii != [0.0; 4] || rect.intersect(&clip.rect) != rect;
-        if needs_clip {
-            self.push_clip(clip);
-        }
-        let hit = self.hit(rect, [0.0; 4], 0.0, None);
-        self.primitive(Some(source), PrimKind::RoundedQuad, 0, payload.into(), rect, hit)?;
-        if needs_clip {
-            self.clips.pop();
-        }
-        Ok(())
-    }
-
-    fn path(&mut self, path: &PathPaint) -> Result<(), PageError> {
-        let color = packed(path.gradient.map_or(path.color, |gradient| gradient.from.0));
-        if color >> 24 == 0 {
-            return Ok(());
-        }
-        let Some(range) = self.projection.scene.curves.add_path(&path.path, &path.style, path.transform) else { return Ok(()) };
-        let payload =
-            CurvePayload { rect: range.bounds, color, first_band: range.first_band, band_count: range.band_count, flags: range.flags };
-        let bounds = from_edges(range.bounds);
-        let hit = self.hit(bounds, [0.0; 4], 0.0, None);
-        self.primitive(Some(path.source), PrimKind::AnalyticCurve, 0, payload.into(), bounds, hit)?;
-        Ok(())
-    }
-
-    fn glyphs(&mut self, run: &GlyphRun) -> Result<(), PageError> {
-        let font_id = *self.fonts.entry(run.font.id).or_insert_with(|| {
-            let index = self.projection.scene.fonts.len() as u32;
-            self.projection.scene.fonts.push(run.font.clone());
-            index
-        });
-        for (glyph, color) in run.placed_colored() {
-            let color = packed(color);
-            if color >> 24 == 0 {
+        spatial_only.union_with(&full);
+        for node in spatial_only.iter() {
+            if !tree.is_live(node) {
                 continue;
             }
-            let glyph_origin = Rect::new(glyph.x, glyph.y, run.size, run.size);
-            let bounds = Rect::new(glyph.x - run.size, glyph.y - run.size, 2.0 * run.size, 2.0 * run.size);
-            let payload = GlyphPayload { rect: edges(glyph_origin), color, glyph_id: glyph.id, font_id, font_size: run.size };
-            self.primitive(Some(run.source), PrimKind::GlyphPrim, 0, payload.into(), bounds, None)?;
-        }
-        Ok(())
-    }
-
-    fn hit(&self, rect: Rect, radii: [f32; 4], border: f32, native: Option<NativeId>) -> Option<HitPrimitive> {
-        self.track_hits.then_some(HitPrimitive { spatial_id: 0, rect, radii, border, native })
-    }
-
-    fn primitive(
-        &mut self,
-        source: Option<NodeId>,
-        kind: PrimKind,
-        flags: u32,
-        payload: PrimPayload,
-        bounds: Rect,
-        hit: Option<HitPrimitive>,
-    ) -> Result<bool, PageError> {
-        let clip = *self.clips.last().expect("viewport clip");
-        let opacity = *self.layers.last().expect("root opacity");
-        if bounds.is_empty() || clip.rect.is_empty() || opacity <= 0.0 {
-            return Ok(false);
-        }
-        let spatial_id = match self.spatial {
-            Some((current_clip, current_opacity, id)) if current_clip == clip && current_opacity == opacity => id,
-            _ => {
-                self.flush()?;
-                let spatial_id = self.projection.scene.spatial_nodes.len() as u32;
-                self.projection.scene.spatial_nodes.push(SpatialNode {
-                    parent: NO_SPATIAL_NODE,
-                    track_offset_id: NO_TRACK,
-                    track_opacity_id: NO_TRACK,
-                    flags: SPATIAL_HAS_CLIP | if clip.radii != [0.0; 4] { SPATIAL_ROUNDED_CLIP } else { 0 },
-                    local_clip: edges(clip.rect),
-                    clip_radii: clip.rect.corner_radii(clip.radii),
-                    base_opacity: opacity,
-                    ..Default::default()
-                });
-                self.spatial = Some((clip, opacity, spatial_id));
-                spatial_id
+            let mut draft = self.staged.remove(node).unwrap_or_default();
+            draft.z = tree.stacking_key(node).1;
+            spatial::update(
+                &mut draft,
+                tree,
+                layout,
+                text,
+                node,
+                &options,
+                visible.nodes.get(node).and_then(|_| {
+                    let spatial = visible.scene.spatial_nodes.get(node.index() as usize).copied()?;
+                    let track = visible.scene.tracks.get(spatial.track_opacity_id as usize).copied();
+                    Some((spatial, track))
+                }),
+            );
+            if full.contains(&node) {
+                if draft.pages.capacity() == 0 {
+                    draft.pages = self.spare_pages.pop().unwrap_or_default();
+                }
+                if draft.words.capacity() == 0 {
+                    draft.words = self.spare_words.pop().unwrap_or_default();
+                }
+                draft.active_pages = 0;
+                draft.words.clear();
+                draft.paragraph = None;
+                draft.selection = None;
+                draft.bar_lanes = [None; 2];
+                draft.cutout = false;
+                node::build(
+                    &mut draft,
+                    &visible.scene,
+                    &mut self.assets,
+                    text,
+                    node::NodeContext { tree, layout, node, options: &options },
+                );
+                draft.has_geometry = true;
             }
-        };
-        if self.pending.len() == PRIMS_PER_PAGE {
-            self.flush()?;
+            self.staged.insert(node, draft);
+            self.dirty.insert(node);
         }
-        let index = self.pending.len();
-        self.local_bounds = if index == 0 { bounds } else { union(self.local_bounds, bounds) };
-        self.sources[index] = source;
-        let header = PrimHeader::new(kind, flags, spatial_id, source.map_or(u32::MAX, NodeId::index));
-        self.pending.push((header, payload));
-        if let Some(hit) = hit {
-            self.projection.hit_primitives.push(HitPrimitive { spatial_id, ..hit });
+        full.clear();
+        spatial_only.clear();
+        self.rebuild = full;
+        self.descriptor = spatial_only;
+        let mut feedback = EmitFeedback::default();
+        for (_, exit) in self.exits.iter() {
+            if (exit.deadline <= options.now || options.reduced_motion) && tree.accepts_exit(exit.ticket) {
+                feedback.replies.push(HostReply::ExitFinished(exit.ticket));
+            } else if tree.accepts_exit(exit.ticket) {
+                let deadline = Duration::from_secs_f64(exit.deadline);
+                feedback.deadline = Some(feedback.deadline.map_or(deadline, |other| other.min(deadline)));
+            }
         }
-        Ok(true)
+        for &retired in &delta.retired {
+            let node = retired.node();
+            self.staged.remove(node);
+            self.dirty.remove(node);
+            match retired {
+                RetiredNode::Destroyed(node) => self.retired.push(node),
+                RetiredNode::Exiting { ticket, .. } if tree.accepts_exit(ticket) => {
+                    let exit = if options.reduced_motion { None } else { stage_exit(self, visible, tree, ticket, options.now) };
+                    if let Some(deadline) = exit {
+                        let deadline = Duration::from_secs_f64(deadline);
+                        feedback.deadline = Some(feedback.deadline.map_or(deadline, |other| other.min(deadline)));
+                    } else {
+                        feedback.replies.push(HostReply::ExitFinished(ticket));
+                    }
+                }
+                RetiredNode::Exiting { .. } => {}
+            }
+        }
+        let page_growth = self
+            .staged
+            .iter()
+            .map(|(node, draft)| {
+                let owned = visible.nodes.get(node).map_or(0, |node| node.pages.len());
+                draft.active_pages.saturating_sub(owned)
+            })
+            .sum();
+        if !visible.scene.can_allocate_pages(page_growth) {
+            return Err(PageError::Capacity);
+        }
+        Ok(feedback)
     }
 
-    fn flush(&mut self) -> Result<(), PageError> {
-        if self.pending.is_empty() {
-            return Ok(());
+    pub(crate) fn commit(&mut self, projection: &mut GpuProjection, epoch: u64) {
+        // The CPU page bytes are consumed synchronously by backend upload. GPU commands use the
+        // backend's independently fenced segment buffers.
+        self.epoch.complete(epoch);
+        projection.scene.reclaim_pages(&self.epoch);
+        let mut changed = self.assets.commit(&mut projection.scene);
+        for (index, color) in self.selection_colors.drain(..) {
+            let selection = &mut projection.scene.selections[index];
+            if selection.color != color {
+                selection.color = color;
+                changed = true;
+            }
         }
-        let spatial_id = self.pending[0].0.spatial_id;
-        let local_bounds = edges(self.local_bounds);
-        let scene = &mut self.projection.scene;
-        let chunk_id = scene.chunk_bounds.len() as u32;
-        scene.chunk_bounds.push(ChunkBounds { spatial_id, local_bounds, ..Default::default() });
-        let page = scene.alloc_page(spatial_id, chunk_id, local_bounds, &self.pending)?;
-        debug_assert_eq!(page.index() as usize, self.projection.sources.len());
-        self.projection.sources.push(self.sources);
-        self.sources.fill(None);
-        self.pending.clear();
-        Ok(())
+        self.window_active = Some(self.staged_window_active);
+        let mut order_dirty = false;
+        if let Some(order) = self.staged_order.take() {
+            order_dirty = self.ordered_nodes != order;
+            self.ordered_nodes = order;
+        }
+        for node in self.retired.drain(..) {
+            self.exits.remove(node);
+            projection.text_bands.remove(node);
+            if let Some(record) = projection.nodes.remove(node) {
+                for &page in &record.pages {
+                    projection.retire_page(page, epoch);
+                }
+                spatial::retire(projection, node, &record);
+                projection.cutout_nodes.retain(|source| *source != node);
+                order_dirty = true;
+                changed = true;
+            }
+        }
+        for node in self.dirty.iter() {
+            let Some(mut draft) = self.staged.remove(node) else { continue };
+            if let Some((ticket, deadline)) = draft.exit {
+                self.exits.insert(node, ExitMotion { ticket, deadline });
+                order_dirty = true;
+            }
+            let mut record = projection.nodes.remove(node).unwrap_or_default();
+            if draft.has_geometry {
+                bands::commit(projection, node, draft.text_band.take());
+                let old_count = record.pages.len();
+                for (index, page) in draft.pages.iter().take(draft.active_pages).enumerate() {
+                    let existing = record.pages.get(index).copied();
+                    if let Some(id) = existing
+                        && page_matches(&projection.scene, id, page)
+                    {
+                        continue;
+                    }
+                    let id = projection.upsert_page(node, existing, page).expect("preflighted page write");
+                    if existing.is_none() {
+                        record.pages.push(id);
+                        order_dirty = true;
+                    }
+                    self.metrics.drawings_compiled = self.metrics.drawings_compiled.saturating_add(1);
+                    changed = true;
+                }
+                if old_count > draft.active_pages {
+                    for page in record.pages.drain(draft.active_pages..) {
+                        projection.retire_page(page, epoch);
+                    }
+                    order_dirty = true;
+                    changed = true;
+                }
+                let scrollbar_page = draft.bar_lanes.into_iter().flatten().next().map(|(page, _)| record.pages[page]);
+                order_dirty |= scrollbar_page != record.scrollbar_page;
+                record.scrollbar_page = scrollbar_page;
+                if draft.cutout != record.cutout {
+                    if draft.cutout {
+                        projection.cutout_nodes.push(node);
+                    } else {
+                        projection.cutout_nodes.retain(|source| *source != node);
+                    }
+                    record.cutout = draft.cutout;
+                }
+            }
+            changed |= spatial::commit(projection, node, &mut draft, &mut record);
+            if (1..=64).contains(&draft.pages.capacity()) && self.spare_pages.len() < 32 {
+                self.spare_pages.push(draft.pages);
+            }
+            if draft.words.capacity() > 0 && self.spare_words.len() < 32 {
+                draft.words.clear();
+                self.spare_words.push(draft.words);
+            }
+            record.z = draft.z;
+            projection.nodes.insert(node, record);
+        }
+        if order_dirty {
+            self.order_scratch.clear();
+            for entry in &self.ordered_nodes {
+                if let Some(record) = projection.nodes.get(entry.node) {
+                    if entry.scrollbars {
+                        self.order_scratch.extend(record.scrollbar_page);
+                    } else {
+                        self.order_scratch.extend(record.pages.iter().copied().filter(|&page| Some(page) != record.scrollbar_page));
+                    }
+                }
+            }
+            self.order_scratch.extend(
+                self.exits
+                    .iter()
+                    .filter(|(node, _)| !self.ordered_nodes.iter().any(|entry| entry.node == *node))
+                    .filter_map(|(node, _)| projection.nodes.get(node))
+                    .flat_map(|node| node.pages.iter().copied()),
+            );
+            projection.scene.replace_page_order(&self.order_scratch).expect("complete scene page order");
+        }
+        if !projection.cutout_nodes.is_empty() {
+            projection.scene.flags |= SCENE_HAS_NATIVE_CUTOUT;
+        } else {
+            projection.scene.flags &= !SCENE_HAS_NATIVE_CUTOUT;
+        }
+        if let Some(viewport) = self.viewport.take() {
+            projection.viewport = viewport;
+            projection.background = self.background;
+        }
+        if changed || order_dirty {
+            for (_, record) in projection.nodes.iter() {
+                if let Some((index, page)) = record.selection.zip(record.selection_page)
+                    && let Some(position) = projection.scene.page_order().iter().position(|&candidate| candidate == page)
+                {
+                    projection.scene.selections[index].output_page_order = position as u32;
+                }
+            }
+            projection.touch();
+        }
+        if let Some(generation) = self.staged_image_generation.take() {
+            self.image_generation = generation;
+        }
+        self.dirty.clear();
+        self.scrollbar_dirty.clear();
+    }
+
+    pub(crate) fn rollback(&mut self) {
+        for node in self.dirty.iter() {
+            self.staged.remove(node);
+        }
+        self.dirty.clear();
+        self.staged_order = None;
+        self.retired.clear();
+        self.viewport = None;
+        self.assets.clear();
+        self.staged_image_generation = None;
+        self.selection_colors.clear();
+    }
+
+    pub(crate) fn metrics(&self) -> PaintMetrics {
+        self.metrics
+    }
+
+    pub(crate) fn scrollbar_hit(
+        &self,
+        tree: &Tree,
+        layout: &LayoutKernel,
+        node: NodeId,
+        pos: octara_model::geometry::Point,
+    ) -> Option<ScrollbarHit> {
+        spatial::scrollbar_hit(tree, layout, node, pos, self.hovered, self.dragged)
+    }
+
+    pub(crate) fn set_scrollbar_focus(&mut self, hovered: Option<ScrollbarKey>, dragged: Option<ScrollbarKey>) -> bool {
+        if (self.hovered, self.dragged) == (hovered, dragged) {
+            return false;
+        }
+        for key in [self.hovered, self.dragged, hovered, dragged].into_iter().flatten() {
+            self.scrollbar_dirty.insert(key.node);
+        }
+        self.hovered = hovered;
+        self.dragged = dragged;
+        true
     }
 }
 
-fn max_corner(rect: Rect, radii: [f32; 4]) -> f32 {
-    rect.corner_radii(radii).into_iter().fold(0.0, f32::max)
+fn stage_exit(emitter: &mut GpuEmitter, visible: &GpuProjection, tree: &Tree, ticket: ExitTicket, now: f64) -> Option<f64> {
+    let record = visible.nodes.get(ticket.node)?;
+    if record.pages.is_empty() || record.cutout {
+        return None;
+    }
+    let world = visible.static_world(ticket.node.index())?;
+    let authored = tree.visual(ticket.node).motion.opacity;
+    let duration = match authored {
+        Curve::Fade(duration) | Curve::EaseOut(duration) => duration,
+        Curve::Spring(spring) => spring.duration * 3.0,
+        Curve::Instant => return None,
+    };
+    let deadline = now + f64::from(duration);
+    let mut track =
+        spatial::motion(authored, now, [world.world_opacity, 0.0, 0.0, 0.0], [0.0; 4], octara_model::motion::PropClass::Opacity)?;
+    track.duration_s = duration;
+    let [x, y] = world.world_origin;
+    let [sx, sy] = world.world_scale;
+    let clip = world.world_clip;
+    let spatial = SpatialNode {
+        parent: NO_SPATIAL_NODE,
+        base_opacity: 1.0,
+        local_origin: [x, y],
+        local_scale: [sx, sy],
+        local_clip: [(clip[0] - x) / sx, (clip[1] - y) / sy, (clip[2] - x) / sx, (clip[3] - y) / sy],
+        flags: SPATIAL_HAS_CLIP | SPATIAL_TRANSFORM_2D,
+        ..spatial::inactive_spatial()
+    };
+    emitter
+        .staged
+        .insert(ticket.node, BuildNode { exit: Some((ticket, deadline)), tracks: [None, Some(track)], spatial, ..BuildNode::default() });
+    emitter.dirty.insert(ticket.node);
+    Some(deadline)
 }
 
-fn packed(color: Color) -> u32 {
-    u32::from_le_bytes(color.to_rgba8().to_u8_array())
-}
-
-fn edges(rect: Rect) -> [f32; 4] {
-    [rect.x, rect.y, rect.right(), rect.bottom()]
-}
-
-fn from_edges([x0, y0, x1, y1]: [f32; 4]) -> Rect {
-    Rect::new(x0, y0, x1 - x0, y1 - y0)
-}
-
-fn union(a: Rect, b: Rect) -> Rect {
-    from_edges([a.x.min(b.x), a.y.min(b.y), a.right().max(b.right()), a.bottom().max(b.bottom())])
+fn page_matches(scene: &GpuScene, id: PageId, page: &NodePage) -> bool {
+    let desc = scene.page_descs()[id.index() as usize];
+    if desc.primitive_count() != page.primitives.len() || desc.local_bounds != page.bounds || desc.spatial_id != page.spatial_id {
+        return false;
+    }
+    let segment = scene.segment(desc.segment_index()).expect("active page segment");
+    let base = desc.page_in_segment as usize * PRIMS_PER_PAGE;
+    page.primitives.iter().enumerate().all(|(lane, (header, payload))| {
+        let old = segment.headers()[base + lane];
+        old == PrimHeader { payload_slot: lane as u32, ..*header }
+            && segment.payloads()[desc.payload_page_slot as usize * PRIMS_PER_PAGE + lane] == *payload
+    })
 }

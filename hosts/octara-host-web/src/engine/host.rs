@@ -96,7 +96,7 @@ impl HostEngine for DomEngine {
         #[cfg(feature = "webgpu")]
         self.gpu.publish(self.frame + 1, pending.gpu);
         self.frame += 1;
-        CommitOutput { draw: None, frame: Some(self.frame) }
+        CommitOutput { frame: Some(self.frame) }
     }
 
     fn rollback(&mut self) {

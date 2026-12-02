@@ -1,4 +1,4 @@
-use super::{Protocol, Shared};
+use super::{Protocol, Shared, presentation, underlay};
 use crate::os::{
     ActiveEditorView, OsWindow, PlatformEvent, PlatformSender, ServiceCleanup, WindowAccessibility, WindowHostEvent, WindowTextInput,
 };
@@ -41,22 +41,23 @@ pub(super) struct WindowState {
     logical_size: Cell<[u32; 2]>,
     windowed_size: Cell<[u32; 2]>,
     limits: Limits,
-    configured: Cell<bool>,
+    pub(super) configured: Cell<bool>,
     mapped: Cell<bool>,
     focused: Cell<bool>,
     maximized: Cell<bool>,
     fullscreen: Cell<bool>,
     live_resize: Cell<bool>,
-    waiting_for_frame: Cell<bool>,
-    redraw_pending: Cell<bool>,
+    pub(super) clock: presentation::Clock,
+    pub(super) underlays: underlay::Factory,
 }
 
 pub(super) struct WaylandWindow {
-    native: Rc<WindowState>,
-    shared: Rc<Shared>,
+    pub(super) native: Rc<WindowState>,
+    pub(super) shared: Rc<Shared>,
     sender: PlatformSender,
     accessibility: Accessibility,
     non_activating: bool,
+    pub(super) transactional: bool,
 }
 
 struct Limits {
@@ -119,15 +120,6 @@ impl WindowState {
         let scale = self.preferred_scale.get().map(u64::from).unwrap_or_else(|| self.integer_scale.get() as u64 * 120);
         self.logical_size.get().map(|size| buffer_pixels(size, scale))
     }
-
-    fn request_frame(&self, shared: &Shared) {
-        if self.closed.get() || !self.configured.get() {
-            return;
-        }
-        if !self.redraw_pending.replace(true) && !self.waiting_for_frame.get() {
-            shared.emit(PlatformEvent::WindowRedrawRequested(self.id));
-        }
-    }
 }
 
 impl Drop for WindowState {
@@ -185,12 +177,19 @@ impl WaylandWindow {
             maximized: Cell::new(options.maximized),
             fullscreen: Cell::default(),
             live_resize: Cell::default(),
-            waiting_for_frame: Cell::default(),
-            redraw_pending: Cell::default(),
+            clock: presentation::Clock::default(),
+            underlays: underlay::Factory::new(shared.clone(), surface.clone()),
         });
         shared.windows.borrow_mut().insert(surface.id(), Rc::downgrade(&native));
         native.native.commit();
-        Self { native, shared, accessibility: Accessibility::new(id, sender.clone()), sender, non_activating: options.non_activating_panel }
+        Self {
+            native,
+            shared,
+            accessibility: Accessibility::new(id, sender.clone()),
+            sender,
+            non_activating: options.non_activating_panel,
+            transactional: false,
+        }
     }
 
     fn native_handles(&self) -> Result<(WaylandDisplayHandle, WaylandWindowHandle), String> {
@@ -224,7 +223,7 @@ unsafe impl OsWindow for WaylandWindow {
     }
 
     fn host_surface(&self) -> HostSurface<'_> {
-        let host = HostSurface::new(HostSurfaceKind::Linux, Some(self.native.id));
+        let host = HostSurface::new(HostSurfaceKind::Linux, Some(self.native.id)).with_wayland_underlays(&self.native.underlays);
         let Ok((display, window)) = self.native_handles() else {
             return host;
         };
@@ -241,10 +240,14 @@ unsafe impl OsWindow for WaylandWindow {
     }
 
     fn request_redraw(&mut self) {
-        self.native.request_frame(&self.shared);
+        self.native.clock.request(&self.shared, &self.native);
     }
 
-    fn pre_present_notify(&mut self) {
+    fn presentation(&mut self) -> Option<&mut dyn crate::os::WindowPresentation> {
+        Some(self)
+    }
+
+    fn pre_present_notify(&mut self, stamp: octara_model::identity::FrameStamp) {
         let state = &self.native;
         let surface = state.native.wl_surface();
         if let Some(viewport) = &state.viewport
@@ -261,10 +264,7 @@ unsafe impl OsWindow for WaylandWindow {
                 surface.set_buffer_scale(state.integer_scale.get());
             }
         }
-        state.redraw_pending.set(false);
-        if !state.waiting_for_frame.replace(true) {
-            surface.frame(&self.shared.queue, surface.clone());
-        }
+        state.clock.before_present(&self.shared, surface, stamp);
     }
 
     fn is_focused(&self) -> bool {
@@ -514,14 +514,7 @@ impl CompositorHandler for Protocol {
 
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
 
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
-        if let Some(window) = self.shared.window(surface) {
-            window.waiting_for_frame.set(false);
-            if window.redraw_pending.get() {
-                self.shared.emit(PlatformEvent::WindowRedrawRequested(window.id));
-            }
-        }
-    }
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
 
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}

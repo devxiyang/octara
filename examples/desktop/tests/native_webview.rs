@@ -18,11 +18,10 @@ mod macos {
     use objc2_app_kit::{NSApplication, NSView, NSVisualEffectView};
     use objc2_foundation::NSPoint;
     use objc2_web_kit::WKWebView;
-    use octara::model::capture::FrameReceipt;
     use octara::module::ModuleError;
     use octara::prelude::*;
     use octara::runtime::WindowId;
-    use octara_host_native::{ShellError, ShellHook, run_app_with_hook};
+    use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
     use octara_webview::{RpcMethod, SchemeResponse, WebViewCommand, WebViewEvent, WebViewProps};
     use serde_json::json;
     use std::cell::{Cell, RefCell};
@@ -188,9 +187,9 @@ window.octara.call("greet", "WebKit")
     }
 
     impl ShellHook for Bridge {
-        fn tick(&mut self, app: &mut App, presented: &dyn Fn(WindowId) -> Option<FrameReceipt>) -> Result<Option<Duration>, ShellError> {
+        fn tick(&mut self, app: &mut App, frames: &ShellFrames<'_>) -> Result<Option<Duration>, ShellError> {
             let Some((&window, _)) = app.runtime().windows().next() else { return Ok(None) };
-            let frame = presented(window);
+            let frame = frames.presented(window);
             self.events.append(&mut self.received.borrow_mut());
             let events = &self.events;
             if self.started.elapsed() > Duration::from_secs(15) {
@@ -318,8 +317,9 @@ window.octara.call("greet", "WebKit")
                 }
                 Step::Covered(previous) if frame.is_some_and(|frame| frame.gpu_complete && frame.stamp.native_rev > previous) => {
                     assert_live_cutout(self.overlay_clip.as_ref().unwrap());
-                    let runtime = app.runtime().window(window).unwrap();
-                    let picture = octara_examples::capture::window(runtime, 1.0).map_err(|error| ShellError(error.to_string()))?;
+                    let publication = frames.publication(window).expect("WebKit native publication");
+                    let picture = octara_examples::capture::window(publication, 1.0, app.runtime().now())
+                        .map_err(|error| ShellError(error.to_string()))?;
                     assert_eq!(picture.pixel(40, 275), Some([0, 0, 0, 0]));
                     let [red, green, blue, alpha] = picture.pixel(120, 270).unwrap();
                     assert!(blue > green && green > red && alpha == 255);
@@ -329,8 +329,9 @@ window.octara.call("greet", "WebKit")
                 }
                 Step::Uncovered(previous) if frame.is_some_and(|frame| frame.gpu_complete && frame.stamp.native_rev > previous) => {
                     assert_live_cutout(self.overlay_clip.as_ref().unwrap());
-                    let runtime = app.runtime().window(window).unwrap();
-                    let picture = octara_examples::capture::window(runtime, 1.0).map_err(|error| ShellError(error.to_string()))?;
+                    let publication = frames.publication(window).expect("WebKit native publication");
+                    let picture = octara_examples::capture::window(publication, 1.0, app.runtime().now())
+                        .map_err(|error| ShellError(error.to_string()))?;
                     assert_eq!(picture.pixel(120, 270), Some([0, 0, 0, 0]));
                     app.close_window(window).map_err(|error| ShellError(error.to_string()))?;
                     return Ok(None);

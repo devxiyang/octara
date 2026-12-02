@@ -30,9 +30,9 @@ objc2-io-surface = { version = "0.3.2", default-features = false, features = [
     "std", "objc2", "objc2-core-foundation", "IOSurfaceRef",
 ] }
 objc2-metal = { workspace = true, features = [
-    "std", "block2", "dispatch2", "MTLAllocation", "MTLBinaryArchive", "MTLBlitCommandEncoder", "MTLBuffer",
+    "std", "block2", "dispatch2", "MTLAllocation", "MTLArgumentEncoder", "MTLBinaryArchive", "MTLBlitCommandEncoder", "MTLBuffer",
     "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePipeline", "MTLDepthStencil", "MTLDevice", "objc2-core-foundation",
-    "MTLDrawable", "MTLEvent", "MTLFence", "MTLHeap", "MTLLibrary", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder",
+    "MTLDrawable", "MTLEvent", "MTLFence", "MTLHeap", "MTLIndirectCommandBuffer", "MTLLibrary", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder",
     "MTLRenderPass", "MTLRenderPipeline", "MTLResidencySet", "MTLResource", "MTLSampler", "MTLTexture", "MTLTypes", "objc2-io-surface",
 ] }
 

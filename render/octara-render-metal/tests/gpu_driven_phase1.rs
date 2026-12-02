@@ -54,9 +54,9 @@ fn a_hundred_distinct_textures_use_one_draw() {
         for page in quads.chunks(PRIMS_PER_PAGE) {
             scene.alloc_page(0, 0, [0.0, 0.0, 200.0, 4.0], page).unwrap();
         }
-        let pixels = capture(context, &scene, 200, 4, 1.0).unwrap();
-        assert_eq!(pixels.frame.draw_calls, 1);
-        assert_eq!(pixels.frame.opaque_instances, 100);
+        let pixels = capture(context, &scene, 200, 4, 1.0, 0.0).unwrap();
+        assert_eq!(pixels.feedback.indirect_draw_count, 1);
+        assert_eq!(pixels.feedback.visible_opaque_count, 100);
         for (index, color) in colors.into_iter().enumerate() {
             let actual = pixel(&pixels, index * 2 + 1, 2);
             assert!(actual.into_iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 1), "Texture {index}: expected {color:?}, got {actual:?}");
@@ -96,7 +96,7 @@ fn a_bindless_iosurface_samples_the_producers_storage() {
         let rect = [0.0, 0.0, 4.0, 4.0];
         let quad = QuadPayload { rect, color: u32::MAX, texture: 0, ..QuadPayload::default() };
         scene.alloc_page(0, 0, rect, &[primitive(PrimKind::RoundedQuad, quad)]).unwrap();
-        let readback = capture(context, &scene, 4, 4, 1.0).unwrap();
+        let readback = capture(context, &scene, 4, 4, 1.0, 0.0).unwrap();
         assert_eq!(pixel(&readback, 2, 2), [0, 255, 255, 255]);
     });
 }
@@ -126,7 +126,7 @@ fn cutout_survives_opaque_depth_and_allows_later_overlays() {
             ),
         ];
         scene.alloc_page(0, 0, rect, &primitives).unwrap();
-        let pixels = capture(context, &scene, 32, 24, 1.0).unwrap();
+        let pixels = capture(context, &scene, 32, 24, 1.0, 0.0).unwrap();
         assert_eq!(pixel(&pixels, 2, 2), [255, 0, 0, 255]);
         assert_eq!(pixel(&pixels, 12, 12), [0, 0, 0, 0]);
         assert_eq!(pixel(&pixels, 20, 12), [0, 0, 255, 255]);
@@ -148,7 +148,7 @@ fn erf_shadows_decay_and_are_hidden_by_opaque_coverage() {
             solid([13.0, 12.0, 20.0, 20.0], [255, 20, 0, 255]),
         ];
         scene.alloc_page(0, 0, [0.0, 0.0, 32.0, 32.0], &primitives).unwrap();
-        let pixels = capture(context, &scene, 32, 32, 1.0).unwrap();
+        let pixels = capture(context, &scene, 32, 32, 1.0, 0.0).unwrap();
         assert!(pixel(&pixels, 10, 16)[3] > 200);
         assert!(pixel(&pixels, 7, 16)[3] > pixel(&pixels, 5, 16)[3]);
         assert_eq!(pixel(&pixels, 1, 16), [0; 4]);
@@ -223,7 +223,7 @@ fn quadratic_curve_bands_render_even_odd_holes() {
             flags: range.flags,
         };
         scene.alloc_page(0, 0, range.bounds, &[primitive(PrimKind::AnalyticCurve, payload)]).unwrap();
-        let pixels = capture(context, &scene, 24, 24, 1.0).unwrap();
+        let pixels = capture(context, &scene, 24, 24, 1.0, 0.0).unwrap();
         assert_eq!(pixel(&pixels, 1, 1), [0, 0, 0, 0]);
         assert_eq!(pixel(&pixels, 7, 7), [255, 255, 255, 255]);
         assert_eq!(pixel(&pixels, 12, 12), [0, 0, 0, 0]);

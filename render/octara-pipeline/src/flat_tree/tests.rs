@@ -1,6 +1,6 @@
 use super::*;
 use octara_model::geometry::{Size, Vec2, WindowViewport};
-use octara_model::style::{Overflow, Position, Radius, StyleProp};
+use octara_model::style::{Overflow, Position, Radius, StyleProp, Transform3D};
 use octara_tree::tables::AuthoredStyle;
 use octara_tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, TreeId};
 
@@ -19,7 +19,7 @@ impl Projection {
         let viewport = WindowViewport { size: Size::new(1024.0, 256.0), ..Default::default() };
         self.text.begin_stage();
         self.layout.project(tree, delta, viewport, &mut self.text);
-        self.flat.project(tree, delta, &self.layout);
+        self.flat.project(tree, delta, &self.layout, None);
     }
 
     fn commit(&mut self) {
@@ -239,4 +239,51 @@ fn overlay_hits_respect_the_root_rounded_clip() {
 
     assert_eq!(projection.hit(&tree, 2.0, 2.0), None);
     assert_eq!(projection.hit(&tree, 35.0, 35.0), receipt.node(child));
+}
+
+#[test]
+fn authored_transforms_keep_input_geometry_without_a_draw_stream() {
+    let mut tree = Tree::new(TreeId::new([31, 71], 5), Default::default());
+    let mut tx = tree.transaction();
+    let parent = tx.create(NodeSpec::new(NodeContent::Box));
+    let child = tx.create(NodeSpec::new(NodeContent::Box));
+    let translated = |x| StyleProp::transform_3d(Some(Transform3D::default().translate(x, 0.0, 0.0)));
+    tx.change(parent, style(bounds(0, 0, 50).into_iter().chain([translated(100.0)])));
+    tx.change(child, style(bounds(0, 0, 15).into_iter().chain([translated(10.0)])));
+    tx.place(tree.node_ref(tree.root()), 0, parent);
+    tx.place(parent, 0, child);
+    let (receipt, mounted) = tree.apply(tx.finish()).unwrap();
+    let mut delta = tree.initial_delta();
+    delta.merge(mounted);
+    let mut projection = Projection::new();
+    projection.project(&tree, &delta);
+    projection.commit();
+    assert_eq!(projection.hit(&tree, 2.0, 2.0), Some(tree.root()));
+    assert_eq!(projection.hit(&tree, 103.0, 2.0), receipt.node(parent));
+    assert_eq!(projection.hit(&tree, 112.0, 2.0), receipt.node(child));
+}
+
+#[test]
+fn native_hits_follow_completed_world_motion_and_clip() {
+    let (tree, initial, nodes) = siblings();
+    let mut projection = Projection::new();
+    projection.project(&tree, &initial);
+    projection.commit();
+    let child = nodes[0];
+    let root = tree.root();
+    let count = nodes.iter().copied().chain([root]).map(|node| node.index() as usize).max().unwrap() + 1;
+    let mut world = vec![WorldSpatial::default(); count];
+    world[root.index() as usize] =
+        WorldSpatial { world_scale: [1.0; 2], world_clip: [0.0, 0.0, 1024.0, 256.0], flags: WORLD_VISIBLE, ..Default::default() };
+    world[child.index() as usize] = WorldSpatial {
+        world_origin: [100.0, 30.0],
+        world_scale: [1.0; 2],
+        world_clip: [103.0, 30.0, 110.0, 42.0],
+        flags: WORLD_VISIBLE,
+        ..Default::default()
+    };
+    let hit = |x, y| projection.flat.hit_in_world(&projection.layout, &tree, &projection.text, Point::new(x, y), &world);
+    assert_eq!(hit(104.0, 32.0), Some(child));
+    assert_eq!(hit(101.0, 32.0), Some(root));
+    assert_eq!(hit(2.0, 2.0), Some(root));
 }

@@ -16,10 +16,6 @@ impl AppRuntime {
             {
                 window.back = None;
             }
-            #[cfg(debug_assertions)]
-            if window.authoring.inspecting_paint {
-                window.authoring.previous_devtools_draw = window.last_commit.as_ref().and_then(|commit| commit.draw.clone());
-            }
             window.last_commit = Some(window.engine.commit());
             window.committed_at = Some(now);
             window.settled = Some(octara_model::identity::WindowRev { tree: window.tree.revision(), viewport: window.viewport_rev });

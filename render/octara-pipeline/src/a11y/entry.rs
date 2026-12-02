@@ -54,6 +54,10 @@ impl Geometry {
         }
     }
 
+    pub(super) fn logical_size(self) -> [f32; 2] {
+        [self.rect.w, self.rect.h]
+    }
+
     pub(super) fn apply(self, node: &mut ak::Node) {
         // AccessKit composes node transforms through ancestors. Counter-offset the
         // scroller's own bounds so its viewport stays fixed while its children move.

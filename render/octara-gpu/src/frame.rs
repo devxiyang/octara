@@ -35,6 +35,7 @@ impl std::error::Error for GpuError {}
 #[derive(Clone, Copy)]
 pub struct FrameParameters {
     pub stamp: FrameStamp,
+    pub scene_revision: u64,
     pub scale: f32,
     pub pointer_px: [f32; 2],
 }
@@ -72,25 +73,48 @@ pub struct FrameCompletion {
     pub gpu: Option<Duration>,
 }
 
-impl FrameProgress {
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    pub(super) fn new(stamp: FrameStamp) -> Self {
-        Self { stamp, state: Arc::default() }
-    }
+pub(super) struct ProgressPool(Vec<Arc<Progress>>);
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+impl Default for ProgressPool {
+    fn default() -> Self {
+        // A previous receipt can be observed while its successor is being encoded.
+        Self((0..3).map(|_| Arc::default()).collect())
+    }
+}
+
+impl ProgressPool {
+    pub(super) fn acquire(&mut self, stamp: FrameStamp) -> FrameProgress {
+        for state in &mut self.0 {
+            if let Some(previous) = Arc::get_mut(state) {
+                *previous = Progress::default();
+                return FrameProgress { stamp, state: state.clone() };
+            }
+        }
+        let state = Arc::new(Progress::default());
+        self.0.push(state.clone());
+        FrameProgress { stamp, state }
+    }
+}
+
+impl FrameProgress {
     pub(super) fn complete(&self, gpu: Option<Duration>) {
         let _ = self.state.completion.set(FrameCompletion { at: Instant::now(), gpu });
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn record_presented_time(&self, seconds: f64) {
-        let timestamp = if seconds.is_finite() && seconds > 0.0 {
-            ((seconds * 1_000_000_000.0).round() as u64).clamp(1, CANCELLED_SCANOUT - 1)
-        } else {
-            CANCELLED_SCANOUT
-        };
+        let timestamp = (seconds.is_finite() && seconds > 0.0).then(|| (seconds * 1_000_000_000.0).round() as u64);
+        self.record_scanout(timestamp);
+    }
+
+    /// Record the platform's observed scanout time in its monotonic clock.
+    pub fn record_scanout(&self, timestamp_ns: Option<u64>) {
+        let timestamp = timestamp_ns.map_or(CANCELLED_SCANOUT, |value| value.clamp(1, CANCELLED_SCANOUT - 1));
         self.state.presented_at_ns.store(timestamp, Ordering::Release);
+    }
+
+    pub fn stamp(&self) -> FrameStamp {
+        self.stamp
     }
 
     pub fn presented_at_ns(&self) -> Option<u64> {
@@ -116,5 +140,43 @@ impl FrameProgress {
             gpu_complete: self.gpu_complete(),
             presented_at_ns: presented_at_ns.or_else(|| self.presented_at_ns()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use octara_model::{
+        capture::PaintSample,
+        identity::{FencingEpoch, TreeId},
+    };
+
+    #[test]
+    fn warm_frame_progress_slots_recycle_without_overwriting_live_receipts() {
+        let mut pool = ProgressPool::default();
+        let mut previous: Option<FrameProgress> = None;
+        for frame in 1..=100 {
+            let stamp = FrameStamp {
+                tree: TreeId::new([1, 2], 3),
+                frame,
+                surface_generation: 1,
+                device_generation: 1,
+                native_rev: frame,
+                epoch: FencingEpoch(frame),
+                sample: PaintSample { revision: frame, sampled_at: Duration::ZERO },
+            };
+            let progress = pool.acquire(stamp);
+            assert!(progress.completion().is_none());
+            assert!(progress.presented_at_ns().is_none());
+            assert!(!progress.scanout_cancelled());
+            if let Some(previous) = &previous {
+                assert_eq!(previous.presented_at_ns(), Some(frame - 1));
+                assert!(previous.gpu_complete());
+            }
+            progress.complete(None);
+            progress.record_scanout(Some(frame));
+            previous = Some(progress);
+        }
+        assert_eq!(pool.0.len(), 3);
     }
 }

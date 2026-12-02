@@ -52,9 +52,25 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
         )
         .launch(app, None)
         .unwrap()[0];
+    let publication = driver.publication(window).unwrap();
+    let root = driver.app().runtime().window(window).unwrap().tree().root();
+    let app = driver.app_mut();
+    let background = || {
+        publication
+            .with_gpu_scene(|projection, _| {
+                projection
+                    .primitives()
+                    .find_map(|(source, header, payload)| {
+                        (source == Some(root) && header.kind() == Some(octara_render::abi::PrimKind::SolidOpaque))
+                            .then(|| octara_render::abi::SolidPayload::from(*payload).color.to_le_bytes())
+                    })
+                    .unwrap_or([0; 4])
+            })
+            .unwrap()
+    };
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.presentation().title.as_ref(), "Initial");
-    assert_eq!(current.last_commit().unwrap().draw.as_ref().unwrap().background, current.tree().theme().get(ColorToken::Background));
+    assert_eq!(background(), current.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array());
     assert!(matches!(app.runtime_mut().take_host_commands().as_slice(), [
         HostCommand::Opened(opened),
         HostCommand::UpdateWindowPresentation {
@@ -79,10 +95,10 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.presentation().theme, Theme::dark());
     assert_eq!(current.tree().theme(), &current.presentation().theme);
-    assert_eq!(current.last_commit().unwrap().draw.as_ref().unwrap().background, Color::TRANSPARENT);
+    assert_eq!(background(), [0; 4]);
 
-    let background = rgb(0x203757);
-    let theme = Theme::dark().color(ColorToken::Background, background);
+    let custom_color = rgb(0x203757);
+    let theme = Theme::dark().color(ColorToken::Background, custom_color);
     app.update_window(window, |write| {
         write.set_window_theme(theme.clone());
         write.set_window_material(WindowMaterial::Opaque);
@@ -93,7 +109,7 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.options().presentation.title.as_ref(), "Final");
     assert_eq!(current.tree().theme(), &theme);
-    assert_eq!(current.last_commit().unwrap().draw.as_ref().unwrap().background, background);
+    assert_eq!(background(), custom_color.to_rgba8().to_u8_array());
     assert!(matches!(app.runtime_mut().take_host_commands().as_slice(), [
         HostCommand::UpdateWindowPresentation {
             window: updated, title, color_scheme: ColorScheme::Dark, material: WindowMaterial::Opaque, status_bar: StatusBarStyle::Hidden, level: WindowLevel::AlwaysOnTop,

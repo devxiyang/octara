@@ -1,6 +1,5 @@
 //! Per-window negotiation of surfaces, frame admission and native publication.
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod hit_routing;
 mod pacing;
 mod render;
@@ -25,15 +24,13 @@ use octara_model::native::NativeChange;
 use octara_model::telemetry::FrameTelemetryTicket;
 use octara_model::theme::{ColorToken, Theme};
 use octara_model::window::WindowChrome;
-use octara_pipeline::paint::SampleScratch;
 use octara_pipeline::{NativeFrame, NativePublication};
 use octara_render::OutputColor;
 use std::time::{Duration, Instant};
 
 struct PendingDraw {
     frame: NativeDrawnFrame,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    projection: std::sync::Arc<octara_pipeline::GpuProjection>,
+    pointer_px: [f32; 2],
     telemetry: Option<FrameTelemetryTicket>,
     budget: Duration,
     deadline: Option<Instant>,
@@ -88,8 +85,6 @@ pub(crate) struct HostWindow {
     pub id: WindowId,
     pub native_mounts: NativeViewMounts,
     pending_module_views: PendingNativeViews<Box<dyn NativeViewInstance>>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    hit_routing: hit_routing::HitRouting,
     // Drop the surface before releasing the native handles it borrows.
     surface: NativeSurfaceSession,
     pub os: Box<dyn OsWindow>,
@@ -114,11 +109,11 @@ pub(crate) struct HostWindow {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     color_space: octara_model::window::WindowColorSpace,
     draw: Option<PendingDraw>,
-    sample_scratch: SampleScratch,
+    pointer_px: [f32; 2],
+    presented_gpu_frame: Option<u64>,
     pacing: pacing::Pacing,
     clock_activity: FrameClockActivity,
     continuous_input: bool,
-    scroll_draw: Option<(Instant, DisplayPulse)>,
     cursor: CursorStyle,
     redraw_at: Option<Instant>,
     suspended: bool,
@@ -146,7 +141,10 @@ impl HostWindow {
             && self.draw.is_none()
             && self.pacing.can_submit()
             && self.redraw_at.is_none_or(|deadline| deadline <= now)
-            && self.publication.latest().is_some_and(|frame| !self.presentation.presented_revision(frame.number))
+            && self
+                .publication
+                .latest()
+                .is_some_and(|frame| !self.presentation.presented_revision(frame.number) || self.gpu_tracks_active())
     }
 
     pub fn externally_paced(&mut self) -> bool {
@@ -181,21 +179,35 @@ impl HostWindow {
         self.draw.is_none() && !self.externally_paced()
     }
 
-    pub fn scroll_horizon(&self) -> Option<Duration> {
-        let horizon = self.publication.latest()?.scene.as_ref()?.scroll_horizon()?;
-        let duration = Duration::try_from_secs_f64(horizon).ok()?;
-        Some(if duration.as_secs_f64() < horizon { duration.saturating_add(Duration::from_nanos(1)) } else { duration })
-    }
-
-    pub fn defer_scroll_draw(&mut self, at: Instant, pulse: DisplayPulse) {
-        self.scroll_draw = Some((at, pulse));
-    }
-
-    pub fn take_scroll_draw(&mut self, now: Instant, newer_display_tick: bool) -> Option<DisplayPulse> {
-        if newer_display_tick {
-            self.scroll_draw = None;
+    pub fn gpu_tracks_active(&self) -> bool {
+        let current = self.presented_gpu_frame;
+        let feedback = self.surface.with_completed_spatial(|index, _, feedback| (index, feedback.any_track_active));
+        if let Some((index, active)) = feedback
+            && current == Some(index)
+        {
+            return active != 0;
         }
-        self.scroll_draw.take_if(|(at, _)| *at <= now).map(|(_, pulse)| pulse)
+        self.publication.with_gpu_scene(|projection, _| !projection.scene.tracks.is_empty()).unwrap_or(false)
+    }
+
+    pub fn poll_gpu_completion(&self) {
+        self.surface.poll_completion();
+    }
+
+    pub fn synchronize_completed_accessibility(&mut self) {
+        let Some(progress) = &self.presented else { return };
+        let stamp = progress.stamp();
+        if self.publication.latest().is_none_or(|frame| frame.number != stamp.native_rev) {
+            return;
+        }
+        let Some(completed) = self.surface.with_completed_spatial(|index, world, _| {
+            self.presented_gpu_frame == Some(index) && self.publication.update_accessibility_world(stamp.native_rev, stamp.frame, world)
+        }) else {
+            return;
+        };
+        if completed {
+            self.synchronize_accessibility();
+        }
     }
 
     pub fn end_input_tick(&mut self, dispatched_input: bool) {
@@ -212,10 +224,8 @@ impl HostWindow {
             && !self.pending_resize
             && !self.live_resize
             && !self.configure_needed()
-            && self.publication.latest().is_none_or(|frame| {
-                self.presentation.presented_revision(frame.number)
-                    && frame.scene.as_ref().is_none_or(|scene| !scene.continuously_animated(frame.sampled_at.as_secs_f64()))
-            })
+            && !self.gpu_tracks_active()
+            && self.publication.latest().is_none_or(|frame| self.presentation.presented_revision(frame.number))
         {
             self.set_frame_clock_activity(FrameClockActivity::Idle);
         }
@@ -313,7 +323,6 @@ impl HostWindow {
         if rebuild {
             self.pacing.reset();
             self.resize_draw = None;
-            self.scroll_draw = None;
         }
         self.abandon_native_view_frame();
     }
@@ -351,20 +360,15 @@ impl HostWindow {
             if self.presentation.rebuild() {
                 self.replace_surface(backend)?;
             }
-            let color = self.surface.configure(device, extent, self.transparent)?;
+            let Some(color) = self.surface.configure(device, extent, self.transparent)? else {
+                self.redraw_at = Some(Instant::now() + Duration::from_millis(8));
+                return Ok(false);
+            };
             self.surface_info = Some(SurfaceInfo { color, extent });
         }
         self.presentation.configure(self.requested_size);
         self.redraw_at = None;
         Ok(true)
-    }
-
-    pub fn sample_gpu(
-        &mut self,
-        frame: &NativeFrame,
-        seconds: f64,
-    ) -> Result<std::sync::Arc<octara_pipeline::GpuProjection>, octara_render::pages::PageError> {
-        frame.sample_gpu(seconds, &mut self.sample_scratch)
     }
 
     pub fn synchronize_native(&mut self, runtime: &mut AppRuntime, dispatcher: &ModuleDispatcher) {
@@ -401,8 +405,10 @@ impl HostWindow {
 
     pub fn synchronize(&mut self, runtime: &WindowRuntime, frame: &NativeFrame) {
         self.synchronized = Some(frame.number);
-        let has_cutout =
-            frame.gpu_projection().is_ok_and(|projection| projection.scene.flags & octara_render::abi::SCENE_HAS_NATIVE_CUTOUT != 0);
+        let has_cutout = self
+            .publication
+            .with_gpu_scene(|projection, _| projection.scene.flags & octara_render::abi::SCENE_HAS_NATIVE_CUTOUT != 0)
+            .unwrap_or(false);
         let transparent = transparent_background(&runtime.presentation().theme) || has_cutout || self.os.window_is_vibrant();
         if transparent != self.transparent {
             self.transparent = transparent;
@@ -490,7 +496,7 @@ impl HostWindow {
     }
 
     pub fn deadline(&self) -> Option<Instant> {
-        self.redraw_at.into_iter().chain(self.scroll_draw.map(|(at, _)| at)).min()
+        self.redraw_at
     }
 }
 
@@ -510,7 +516,11 @@ fn acquisition_retry_deadline(
     externally_paced: bool,
     interval: Duration,
 ) -> Option<Instant> {
-    (!externally_paced && matches!(acquisition, DrawableAcquisition::Retry)).then(|| now + interval)
+    match acquisition {
+        DrawableAcquisition::RetryAfter(delay) => now.checked_add(*delay),
+        DrawableAcquisition::Retry if !externally_paced => now.checked_add(interval),
+        _ => None,
+    }
 }
 
 pub(crate) fn transparent_background(theme: &Theme) -> bool {
@@ -535,7 +545,7 @@ mod tests {
             let mut latest = 1;
             for tick in 0..hz {
                 let sample = interval * tick;
-                assert!(presentation.needs_draw(latest, sample));
+                assert!(!presentation.presented_revision(latest));
                 let stamp = presentation.stamp(tree, 1, latest, sample);
                 // Both inputs publish while this tick's GPU work is still in flight.
                 let scroll = latest + 1;
@@ -556,11 +566,13 @@ mod tests {
     }
 
     #[test]
-    fn only_unpaced_drawable_retry_sets_a_deadline() {
+    fn drawable_retry_preserves_the_platform_cadence() {
         let now = Instant::now();
         let interval = Duration::from_secs(1) / 144;
         assert_eq!(acquisition_retry_deadline(&DrawableAcquisition::Retry, now, false, interval), Some(now + interval));
         assert_eq!(acquisition_retry_deadline(&DrawableAcquisition::WaitingForClock, now, false, interval), None);
+        let delay = Duration::from_millis(16);
+        assert_eq!(acquisition_retry_deadline(&DrawableAcquisition::RetryAfter(delay), now, true, interval), Some(now + delay));
     }
 
     #[test]

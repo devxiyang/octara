@@ -40,6 +40,7 @@ pub enum PageError {
     InvalidPrimitiveKind,
     Capacity,
     InactivePage,
+    DuplicatePage,
 }
 
 impl std::fmt::Display for PageError {
@@ -49,6 +50,7 @@ impl std::fmt::Display for PageError {
             Self::InvalidPrimitiveKind => "a primitive kind is outside the GPU scene ABI",
             Self::Capacity => "all GPU scene segments are allocated",
             Self::InactivePage => "the primitive page is not active",
+            Self::DuplicatePage => "a primitive page appears more than once in painter order",
         })
     }
 }
@@ -160,9 +162,16 @@ impl PagePool {
 /// CPU-owned sparse scene writes and painter order for a single window.
 #[derive(Default)]
 pub struct GpuScene {
+    identity: SceneIdentity,
     pool: PagePool,
     descs: Vec<PrimPageDesc>,
     page_order: Vec<PageId>,
+    page_revisions: Vec<u64>,
+    order_marks: Vec<u64>,
+    scene_revision: u64,
+    page_data_revision: u64,
+    order_revision: u64,
+    order_validation: u64,
     pub spatial_nodes: Vec<SpatialNode>,
     pub chunk_bounds: Vec<ChunkBounds>,
     pub tracks: Vec<MotionTrack>,
@@ -172,15 +181,54 @@ pub struct GpuScene {
     pub word_spans: Vec<WordSpan>,
     pub code_grids: Vec<CodeGridDesc>,
     pub selections: Vec<SelectionRange>,
+    pub prefix_lists: Vec<PrefixList>,
     pub textures: Vec<SceneTexture>,
     pub fonts: Vec<FontFace>,
     pub curves: CurveBuf,
     pub flags: u32,
 }
 
+/// Opt-in list positioning input in logical pixels.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrefixList {
+    /// Nonnegative finite row extents in list order, including any following gap.
+    pub extents: Vec<f32>,
+    pub origin: f32,
+}
+
+impl PrefixList {
+    /// Returns the row and block counts when both inputs and their output range fit the GPU ABI.
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        let row_count = u32::try_from(self.extents.len()).ok()?;
+        let size = self
+            .extents
+            .iter()
+            .try_fold(0.0_f64, |sum, &extent| (extent.is_finite() && extent >= 0.0).then_some(sum + f64::from(extent)))?;
+        let end = f64::from(self.origin) + size;
+        (self.origin.is_finite() && size <= f64::from(f32::MAX) && end <= f64::from(f32::MAX))
+            .then_some((row_count, row_count.div_ceil(crate::abi::PREFIX_SCAN_BLOCK_ROWS)))
+    }
+}
+
+struct SceneIdentity(u64);
+
+impl Default for SceneIdentity {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        assert_ne!(id, 0, "GPU scene identity exhausted");
+        Self(id)
+    }
+}
+
 impl GpuScene {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Identifies revisions belonging to the same persistent allocation.
+    pub fn id(&self) -> u64 {
+        self.identity.0
     }
 
     pub fn page_order(&self) -> &[PageId] {
@@ -189,6 +237,57 @@ impl GpuScene {
 
     pub fn page_descs(&self) -> &[PrimPageDesc] {
         &self.descs
+    }
+
+    pub fn page_revision(&self, id: PageId) -> u64 {
+        self.page_revisions.get(id.index() as usize).copied().unwrap_or(0)
+    }
+
+    /// Latest revision of any primitive page, descriptor, or painter order change.
+    pub fn scene_revision(&self) -> u64 {
+        self.scene_revision
+    }
+
+    pub fn order_revision(&self) -> u64 {
+        self.order_revision
+    }
+
+    /// Latest change to the primitive page pool and its segment allocations.
+    pub fn page_data_revision(&self) -> u64 {
+        self.page_data_revision
+    }
+
+    /// Publishes writes to spatial, motion, or expansion tables without dirtying primitive pages.
+    pub fn mark_descriptors_changed(&mut self) {
+        self.advance_revision();
+    }
+
+    /// Capacity for a staged commit, excluding slots still in use by the GPU.
+    pub fn can_allocate_pages(&self, additional: usize) -> bool {
+        let unused = MAX_SEGMENTS * PAGES_PER_SEGMENT - self.pool.next_index as usize;
+        additional <= unused + self.pool.free.len()
+    }
+
+    /// Updates painter order while leaving allocations and primitive bytes in place.
+    pub fn replace_page_order(&mut self, order: &[PageId]) -> Result<(), PageError> {
+        if self.page_order == order {
+            return Ok(());
+        }
+        self.order_validation = self.order_validation.checked_add(1).expect("page order validation exhausted");
+        for id in order {
+            let index = id.index() as usize;
+            if self.descs.get(index).is_none_or(|desc| desc.primitive_count() == 0) {
+                return Err(PageError::InactivePage);
+            }
+            if self.order_marks[index] == self.order_validation {
+                return Err(PageError::DuplicatePage);
+            }
+            self.order_marks[index] = self.order_validation;
+        }
+        self.page_order.clear();
+        self.page_order.extend_from_slice(order);
+        self.order_revision = self.advance_revision();
+        Ok(())
     }
 
     pub fn segment(&self, index: usize) -> Option<&PageSegment> {
@@ -212,6 +311,7 @@ impl GpuScene {
     ) -> Result<PageId, PageError> {
         validate(primitives)?;
         let id = self.pool.allocate()?;
+        let revision = self.advance_revision();
         self.pool.segments[id.segment()].write(id.slot(), primitives);
         let desc = PrimPageDesc {
             spatial_id,
@@ -224,10 +324,15 @@ impl GpuScene {
         };
         if id.0 as usize == self.descs.len() {
             self.descs.push(desc);
+            self.page_revisions.push(revision);
+            self.order_marks.push(0);
         } else {
             self.descs[id.0 as usize] = desc;
+            self.page_revisions[id.0 as usize] = revision;
         }
         self.page_order.push(id);
+        self.page_data_revision = revision;
+        self.order_revision = revision;
         Ok(id)
     }
 
@@ -239,6 +344,9 @@ impl GpuScene {
         self.pool.segments[id.segment()].write(id.slot(), primitives);
         desc.local_bounds = local_bounds;
         desc.segment_and_count = (desc.segment_and_count & !0xff) | primitives.len() as u32;
+        let revision = self.advance_revision();
+        self.page_revisions[id.index() as usize] = revision;
+        self.page_data_revision = revision;
         Ok(())
     }
 
@@ -248,6 +356,10 @@ impl GpuScene {
         desc.segment_and_count &= !0xff;
         self.page_order.retain(|&page| page != id);
         self.pool.retire(id, submitted_epoch);
+        let revision = self.advance_revision();
+        self.page_revisions[id.index() as usize] = revision;
+        self.page_data_revision = revision;
+        self.order_revision = revision;
         Ok(())
     }
 
@@ -274,10 +386,18 @@ impl GpuScene {
             self.pool.segments.truncate(retained);
             let limit = retained * PAGES_PER_SEGMENT;
             self.descs.truncate(limit);
+            self.page_revisions.truncate(limit);
+            self.order_marks.truncate(limit);
             self.pool.free.retain(|&page| page.segment() < retained);
             self.pool.next_index = self.pool.next_index.min(limit as u32);
+            self.page_data_revision = self.advance_revision();
         }
         released
+    }
+
+    fn advance_revision(&mut self) -> u64 {
+        self.scene_revision = self.scene_revision.checked_add(1).expect("primitive page revision exhausted");
+        self.scene_revision
     }
 }
 

@@ -14,24 +14,16 @@ impl HostWindow {
         transparent: bool,
         _color_space: octara_model::window::WindowColorSpace,
     ) -> Result<Self, String> {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
         let mut os = os;
         let requested_size = os.physical_size();
         let surface = create_surface(backend, os.as_ref())?;
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let surface = surface.with_color_space(_color_space);
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let hit_routing = {
-            let hit_routing = super::hit_routing::HitRouting::default();
-            hit_routing.install(&mut *os, &surface);
-            hit_routing
-        };
+        super::hit_routing::install(os.as_mut(), &surface, &publication);
         Ok(Self {
             id,
             native_mounts: NativeViewMounts::default(),
             pending_module_views: PendingNativeViews::default(),
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            hit_routing,
             os,
             accessibility_active: false,
             publication,
@@ -55,11 +47,11 @@ impl HostWindow {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             color_space: _color_space,
             draw: None,
-            sample_scratch: Default::default(),
+            pointer_px: [-1.0, -1.0],
+            presented_gpu_frame: None,
             pacing: Default::default(),
             clock_activity: FrameClockActivity::Paused,
             continuous_input: false,
-            scroll_draw: None,
             cursor: CursorStyle::Arrow,
             redraw_at: None,
             suspended: false,
@@ -70,9 +62,9 @@ impl HostWindow {
         let surface = create_surface(backend, self.os.as_ref())?;
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let surface = surface.with_color_space(self.color_space);
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        self.hit_routing.install(&mut *self.os, &surface);
+        super::hit_routing::install(&mut *self.os, &surface, &self.publication);
         self.surface = surface;
+        self.presented_gpu_frame = None;
         Ok(())
     }
 }

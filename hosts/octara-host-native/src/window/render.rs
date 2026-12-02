@@ -3,7 +3,7 @@
 use super::{DrawTime, DrawTrigger, HostWindow, PendingDraw, acquisition_retry_deadline};
 use crate::os::{DrawableAcquisition, FrameClockActivity, NativeGpuDevice};
 use octara::WindowRuntime;
-use octara_gpu::{DrawablePresent, DrawableTarget, FrameParameters, GpuDevice, GpuError, SurfaceSession};
+use octara_gpu::{DrawablePresent, DrawableTarget, FrameParameters, FrameProgress, GpuDevice, GpuError, SurfaceSession};
 use octara_model::{
     identity::FrameStamp,
     telemetry::{FrameDisplayTick, GpuTimingScope, RenderWork},
@@ -49,21 +49,30 @@ impl HostWindow {
         else {
             return Ok(None);
         };
-        let sample = if frame.scene.as_ref().is_some_and(|scene| scene.continuously_animated(frame.sampled_at.as_secs_f64())) {
-            sample.max(frame.sampled_at)
-        } else {
-            frame.sampled_at
-        };
-        if frame.scene.as_ref().and_then(|scene| scene.scroll_horizon()).is_some_and(|horizon| sample.as_secs_f64() >= horizon) {
+        let moving = self.gpu_tracks_active();
+        let scale = runtime.options().viewport.scale;
+        let pointer_px = self.pointer.map_or([-1.0; 2], |point| [point.x * scale, point.y * scale]);
+        let retry_scanout = display_target.is_some() && self.presented.as_ref().is_some_and(FrameProgress::scanout_cancelled);
+        let sample = if moving || pointer_px != self.pointer_px { sample.max(frame.sampled_at) } else { frame.sampled_at };
+        if let Some(previous) = self.presentation.sampled_at(frame.number)
+            && (!moving || sample == previous)
+            && pointer_px == self.pointer_px
+            && !retry_scanout
+        {
             return Ok(None);
         }
-        let retry_scanout = display_target.is_some() && self.presented.as_ref().is_some_and(octara_gpu::FrameProgress::scanout_cancelled);
-        if !self.presentation.needs_draw(frame.number, sample) && !retry_scanout {
-            return Ok(None);
-        }
-        let projection = self.sample_gpu(&frame, sample.as_secs_f64()).map_err(|error| error.to_string())?;
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        self.pending_module_views.place_for_cutouts(projection.native_cutout_geometry());
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+        self.publication.with_gpu_scene(|projection, _| {
+            if projection.scene.flags & octara_render::abi::SCENE_HAS_NATIVE_CUTOUT == 0 {
+                return;
+            }
+            let applied = self.surface.with_completed_spatial(|_, world, _| {
+                self.pending_module_views.place_for_cutouts(projection.native_cutout_geometry_at(Some(world)));
+            });
+            if applied.is_none() {
+                self.pending_module_views.place_for_cutouts(projection.native_cutout_geometry_at(None));
+            }
+        });
         self.presentation.fence(frame.epoch);
         let transactional = self.pending_module_views.prepare(frame.number, frame.epoch);
         let resizing = self.presentation.size_changed_since_present() || matches!(trigger, DrawTrigger::ResizeEnd(_));
@@ -99,7 +108,7 @@ impl HostWindow {
                         DrawTrigger::Redraw(_) | DrawTrigger::ResizeEnd(_) => None,
                     };
                     DrawableTarget::report_stages(
-                        target.as_mut(),
+                        &mut target,
                         tick_at,
                         Instant::now(),
                         Box::new(move |stages| {
@@ -119,9 +128,13 @@ impl HostWindow {
                         }),
                     );
                 }
-                let scale = runtime.options().viewport.scale;
-                let pointer_px = self.pointer.map_or([0.0; 2], |point| [point.x * scale, point.y * scale]);
-                match device.draw(target, &projection.scene, FrameParameters { stamp, scale, pointer_px }) {
+                let Some(result) = self.publication.with_gpu_scene(|projection, scene_revision| {
+                    device.draw(target, &projection.scene, FrameParameters { stamp, scene_revision, scale, pointer_px })
+                }) else {
+                    self.abandon_native_view_frame();
+                    return Ok(None);
+                };
+                match result {
                     Ok(frame) => {
                         let budget = match trigger {
                             DrawTrigger::Display(pulse) => pulse.interval,
@@ -131,16 +144,8 @@ impl HostWindow {
                             DrawTrigger::Display(pulse) => Some(pulse.target),
                             _ => None,
                         };
-                        self.draw = Some(PendingDraw {
-                            frame,
-                            #[cfg(any(target_os = "macos", target_os = "ios"))]
-                            projection,
-                            telemetry: ticket,
-                            budget,
-                            deadline,
-                            admitted_at: now,
-                            resizing,
-                        });
+                        self.draw =
+                            Some(PendingDraw { frame, pointer_px, telemetry: ticket, budget, deadline, admitted_at: now, resizing });
                         return Ok(Some(stamp));
                     }
                     Err(GpuError::Busy) if !externally_paced => self.redraw_at = Some(now + interval),
@@ -149,7 +154,7 @@ impl HostWindow {
                     Err(error) => return Err(error.to_string()),
                 }
             }
-            retry @ (DrawableAcquisition::WaitingForClock | DrawableAcquisition::Retry) => {
+            retry @ (DrawableAcquisition::WaitingForClock | DrawableAcquisition::Retry | DrawableAcquisition::RetryAfter(_)) => {
                 self.redraw_at = acquisition_retry_deadline(&retry, now, externally_paced, interval);
             }
             DrawableAcquisition::Reconfigure => self.invalidate_surface(false),
@@ -160,7 +165,7 @@ impl HostWindow {
         Ok(None)
     }
 
-    pub fn finish_draw(&mut self, runtime: &WindowRuntime, device: &NativeGpuDevice, reduced_motion: bool) -> Result<bool, String> {
+    pub fn finish_draw(&mut self, runtime: &WindowRuntime, device: &NativeGpuDevice) -> Result<bool, String> {
         self.pacing.poll(Instant::now());
         let Some(pending) = self.draw.take() else { return Ok(false) };
         let generation = device.generation();
@@ -191,7 +196,7 @@ impl HostWindow {
             return Ok(false);
         }
         let suboptimal = frame.target.suboptimal();
-        self.os.pre_present_notify();
+        self.os.pre_present_notify(frame.stamp);
         let mut commit_native_views = || {
             self.pending_module_views.commit(frame.stamp.native_rev, frame.stamp.epoch, |_, placement, retired| {
                 if let Some(view) = retired {
@@ -221,8 +226,8 @@ impl HostWindow {
             }
             Err(error) => return Err(error),
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        self.hit_routing.record(frame.profile.frame_index, pending.projection);
+        self.presented_gpu_frame = Some(frame.profile.frame_index);
+        self.pointer_px = pending.pointer_px;
         self.pacing.submit(frame.progress.clone(), pending.budget, pending.deadline);
         if let Some(scene) = self.os.scene() {
             scene.did_present();
@@ -247,21 +252,16 @@ impl HostWindow {
             if self.pending_resize || self.live_resize || self.configure_needed() || !self.presentation.presented_revision(latest.number) {
                 self.request_frame();
             } else if !self.continuous_input {
-                use octara_model::frame_pacing::FrameCadence;
-                let time = frame.stamp.sample.sampled_at.as_secs_f64();
-                let cadence = latest.scene.as_ref().map_or(FrameCadence::Idle, |scene| scene.frame_cadence(time, reduced_motion));
-                let activity = match cadence {
-                    FrameCadence::Interactive => FrameClockActivity::Interactive,
-                    FrameCadence::Standard => FrameClockActivity::Standard,
-                    FrameCadence::Low => FrameClockActivity::Low,
-                    FrameCadence::Idle => FrameClockActivity::Idle,
-                };
-                if activity != FrameClockActivity::Idle || !self.externally_paced() {
-                    self.set_frame_clock_activity(activity);
-                } else {
+                let moving = self.gpu_tracks_active();
+                if moving {
+                    self.set_frame_clock_activity(FrameClockActivity::Interactive);
+                } else if self.externally_paced() {
                     self.idle_frame_clock_if_clean();
+                } else {
+                    self.set_frame_clock_activity(FrameClockActivity::Idle);
                 }
-                if cadence != FrameCadence::Idle && !self.externally_paced() {
+                if moving && !self.externally_paced() {
+                    let activity = FrameClockActivity::Interactive;
                     if let Some(interval) = activity.cadence().interval() {
                         self.redraw_at = pending.admitted_at.checked_add(interval);
                     }

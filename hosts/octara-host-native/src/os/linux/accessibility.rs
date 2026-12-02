@@ -60,7 +60,7 @@ impl WindowAccessibility for Accessibility {
     fn synchronize(&mut self, publication: &NativePublication) {
         if let Some(previous) = self.published {
             for (version, update) in publication.take_accessibility_updates() {
-                if version > previous {
+                if version >= previous {
                     self.adapter.update_if_active(|| update.as_ref().clone());
                     self.published = Some(version);
                 }

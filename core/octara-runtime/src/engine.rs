@@ -8,7 +8,6 @@ pub use trace::{HostTraceEvent, HostTraceStartup};
 use octara_model::ask::{Ask, AskId, AskRoute, Menu, ServiceId, ServiceRequest};
 use octara_model::geometry::{LayoutBox, Point, Rect, Vec2, WindowViewport};
 use octara_model::input::{ContactTarget, HostReply, Modifiers};
-use octara_model::paint::FrameScene;
 use octara_model::semantics::TextClip;
 use octara_model::text::{TextGeometry, TextPreShaper};
 use octara_model::window::WindowMaterial;
@@ -19,7 +18,6 @@ use std::time::Duration;
 
 #[derive(Clone, Debug, Default)]
 pub struct CommitOutput {
-    pub draw: Option<Arc<FrameScene>>,
     pub frame: Option<u64>,
 }
 

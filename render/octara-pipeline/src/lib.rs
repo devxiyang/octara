@@ -8,21 +8,15 @@
 pub mod a11y;
 #[cfg(feature = "layout")]
 pub mod layout;
-#[cfg(feature = "paint")]
-pub mod paint;
 #[cfg(feature = "text")]
 pub mod text;
 
 #[cfg(feature = "paint")]
 mod flat_tree;
 #[cfg(feature = "paint")]
-mod frame_arena;
-#[cfg(feature = "paint")]
 mod gpu_emit;
 #[cfg(feature = "text")]
 mod icon;
-#[cfg(feature = "paint")]
-mod motion;
 #[cfg(feature = "paint")]
 mod native;
 #[cfg(feature = "layout")]

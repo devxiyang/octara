@@ -6,7 +6,7 @@ use super::{
     line_block::LineLayout,
 };
 use crate::layout::LayoutKernel;
-use octara_model::geometry::{Point, Rect, Size};
+use octara_model::geometry::{Point, Rect, Size, Vec2};
 use octara_model::text::TextGeometry;
 use octara_tree::{NodeId, Tree};
 use std::{ops::Range, sync::Arc};
@@ -92,7 +92,7 @@ impl TextEngine {
                 };
                 let y = effective.y - origin;
                 let (ahead_min, ahead_max) = scroll_span(tree, viewport, node);
-                blocks.visible(&layout, y - effective.h + ahead_min, y + 2.0 * effective.h + ahead_max)
+                blocks.visible(&layout, y - effective.h + ahead_min.y, y + 2.0 * effective.h + ahead_max.y)
             });
             BlockWindow { range, layout }
         });
@@ -342,16 +342,21 @@ impl TextEngine {
     }
 }
 
-fn scroll_span(tree: &Tree, layout: &LayoutKernel, node: NodeId) -> (f32, f32) {
+pub(super) fn scroll_span(tree: &Tree, layout: &LayoutKernel, node: NodeId) -> (Vec2, Vec2) {
     let first = if tree.editor(node).is_some() && layout.scroll_range(node).is_some() { Some(node) } else { layout.scroll_ancestor(node) };
     // Scroll motion can advance on the compositor before the next projection. Cover
     // every row it can expose during the published trajectory.
     std::iter::successors(first, |&port| layout.scroll_ancestor(port))
         .filter_map(|port| {
             let active = tree.scroll(port)?.track?;
-            let current = layout.visual_scroll_offset(port).y;
-            let (min, max) = active.track.vertical_span(active.horizon_time);
-            Some(((min - current).min(0.0), (max - current).max(0.0)))
+            let current = layout.visual_scroll_offset(port);
+            let (min, max) = active.track.span(active.horizon_time);
+            Some((
+                Vec2::new((min.x - current.x).min(0.0), (min.y - current.y).min(0.0)),
+                Vec2::new((max.x - current.x).max(0.0), (max.y - current.y).max(0.0)),
+            ))
         })
-        .fold((0.0, 0.0), |(min, max), (lower, upper)| (min + lower, max + upper))
+        .fold((Vec2::default(), Vec2::default()), |(min, max), (lower, upper)| {
+            (Vec2::new(min.x + lower.x, min.y + lower.y), Vec2::new(max.x + upper.x, max.y + upper.y))
+        })
 }

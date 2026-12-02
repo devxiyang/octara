@@ -63,7 +63,7 @@ enum Tab {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Layers {
-    chunks: bool,
+    pages: bool,
     damage: bool,
     overdraw: bool,
 }

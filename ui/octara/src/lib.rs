@@ -32,13 +32,12 @@ pub use view::*;
 
 pub use authoring::*;
 pub use octara_model::{
-    capture::{CaptureSource, FrameReceipt, PaintFallback, PaintOutcome, PaintSample},
+    capture::{CaptureSource, FrameReceipt, PaintFallback, PaintOutcome, PaintSample, Picture},
     identity::{EditorSessionId, TargetGuard},
     input::{
         BackPhase, ContactTarget, EditorEvent, GestureEvent, GesturePhase, HostReply, InteractionEvent, PointerId, PointerKind, WheelPhase,
     },
     memory::{CacheBudget, CachePriority, CacheTrim, ManagedCache, MemoryPressure},
-    paint::{FrameScene, Item as PaintItem, Picture},
     privacy::{Redacted, SensitiveCx},
     text::{AtomicRange, CommitKind, TextEdit},
 };

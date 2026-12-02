@@ -2,10 +2,9 @@ use super::ReproError;
 use crate::InspectHost;
 use octara::{App, runtime::WindowRuntime};
 use octara_model::{
-    capture::CaptureSource,
+    capture::{CaptureSource, Picture},
     geometry::{Edges, Rect, WindowViewport},
     identity::WindowId,
-    paint::Picture,
     telemetry::FrameTelemetrySnapshot,
 };
 use serde::{Deserialize, Serialize};

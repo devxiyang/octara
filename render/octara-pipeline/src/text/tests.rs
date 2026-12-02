@@ -5,6 +5,31 @@ use octara_model::text::InlineAttachment;
 use octara_tree::{NodeContent, NodeSpec, TreeId, TxBuilder};
 use parley::{FontWeight, LayoutContext, StyleProperty};
 
+#[derive(Default)]
+struct TextProbe {
+    quads: Vec<Rect>,
+    runs: Vec<GlyphRun>,
+}
+
+impl super::paint::TextSink for TextProbe {
+    fn push_clip(&mut self, _: Rect, _: [bool; 2]) {}
+    fn pop_clip(&mut self) {}
+    fn box_fill(&mut self, rect: Rect, _: [f32; 4], _: Option<Color>, _: Option<Color>) {
+        self.quads.push(rect);
+    }
+    fn path(&mut self, _: &octara_model::paint::Path, _: &octara_model::paint::PathStyle, _: octara_model::paint::Transform, _: Color) {}
+    fn glyphs(&mut self, glyphs: GlyphRun) {
+        self.runs.push(glyphs);
+    }
+    fn selection(&mut self, _: Option<Range<usize>>, _: Color, _: usize) {}
+}
+
+fn probe(text: &TextEngine, tree: &Tree, node: NodeId) -> TextProbe {
+    let mut result = TextProbe::default();
+    text.emit_text(tree, node, true, None, &mut result);
+    result
+}
+
 #[cfg(all(feature = "paint", any(unix, windows)))]
 #[test]
 fn mapped_font_reaches_rasterization_without_copying() {
@@ -250,7 +275,7 @@ fn retains_shaping_and_projects_utf8_to_visual_lines() {
     assert!(geometry.lines[0].fragments.iter().any(|fragment| fragment.range == (2..5)));
     assert_eq!(geometry::hit_byte(&geometry, geometry.origin), Some(0));
     assert_eq!(geometry::vertical_byte(&geometry, 0, 1, None), Some((9, 0.0)));
-    assert!(text.items(&tree, label, true).iter().any(|item| matches!(item, Item::Glyphs(run) if !run.font.data.is_empty())));
+    assert!(probe(&text, &tree, label).runs.iter().any(|run| !run.font.data.is_empty()));
     let work = text.work();
     let thinner = WindowViewport { size: Size::new(240.0, 160.0), ..viewport };
     layout.project_with_shaping(&tree, &TreeDelta::default(), thinner, &mut text);
@@ -407,21 +432,32 @@ fn inline_image_drawings_refresh_the_sample_and_keep_logical_accessibility_text(
     let mut engine = NativeEngine::new(NativeEngineConfig { check_paint_cache: true, ..Default::default() });
     engine.project(&tree, &delta, viewport, 0.0).unwrap();
     engine.commit();
-    let first = engine.publication().latest().unwrap();
-    let version = |draw: &octara_model::paint::FrameScene| {
-        draw.items().into_iter().find_map(|item| match item {
-            Item::Image(item) if item.source == label => Some(item.image.frame().version),
-            _ => None,
+    let publication = engine.publication();
+    let version = |projection: &crate::GpuProjection| {
+        use octara_render::abi::{PrimKind, QuadPayload};
+        use octara_render::pages::SceneTexture;
+        projection.primitives().find_map(|(source, header, payload)| {
+            (source == Some(label) && header.kind() == Some(PrimKind::RoundedQuad))
+                .then(|| {
+                    let texture = QuadPayload::from(*payload).texture;
+                    match projection.scene.textures.get(texture as usize)? {
+                        SceneTexture::Pixels(sample) => Some(sample.clone()),
+                        SceneTexture::External(_) => None,
+                    }
+                })
+                .flatten()
         })
     };
-    assert_eq!(version(&first.draw), Some(0));
+    let first = publication.with_gpu_scene(|scene, _| version(scene)).flatten().unwrap();
+    assert_eq!(first.frame().version, 0);
     engine.set_accessibility_active(&tree, octara_runtime::engine::AccessibilityConsumer::Inspector, true);
     assert!(engine.publication().snapshot_full().unwrap().nodes.iter().any(|(_, node)| node.value() == Some(source)));
     image.set(1, 1, [0, 180, 0, 255]);
     engine.project(&tree, &TreeDelta::default(), viewport, 1.0).unwrap();
     engine.commit();
-    assert_eq!(version(&engine.publication().latest().unwrap().draw), Some(1));
-    assert_eq!(version(&first.draw), Some(0));
+    let latest = publication.with_gpu_scene(|scene, _| version(scene)).flatten().unwrap();
+    assert_eq!(latest.frame().version, 1);
+    assert_eq!(first.frame().version, 0);
 }
 
 #[test]

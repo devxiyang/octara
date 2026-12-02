@@ -4,14 +4,12 @@ use octara::{
     runtime::{Input, WindowRuntime, cycle::WINDOW_ROUNDS},
 };
 use octara_model::{
-    capture::PaintSample,
     identity::{NativeId, WindowId},
     input::HostReply,
     native::NativeChange,
-    paint::FrameScene,
 };
 use octara_pipeline::{NativeEngine, NativeEngineConfig, NativePublication};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 #[derive(Default)]
 pub(super) struct NativeHost {
@@ -26,14 +24,8 @@ struct WindowViews {
 }
 
 impl NativeHost {
-    pub(super) fn sample_scene(&self, id: WindowId, now: Duration) -> Option<(Arc<FrameScene>, PaintSample)> {
-        let frame = self.publications.borrow().get(&id)?.latest()?;
-        let scene = frame.scene.as_ref()?;
-        let at = now.as_secs_f64();
-        if now <= frame.sampled_at || !scene.continuously_animated(at) || scene.scroll_horizon().is_some_and(|horizon| at >= horizon) {
-            return None;
-        }
-        Some((scene.sample(at), PaintSample { revision: frame.number, sampled_at: now }))
+    pub(super) fn publication(&self, id: WindowId) -> Option<NativePublication> {
+        self.publications.borrow().get(&id).cloned()
     }
 
     pub(super) fn engine_factory(

@@ -126,7 +126,6 @@ EXEMPT_RUST_FILES = {
 TEMPORARY_RUST_LIMITS = {
     # U1: Style and theme kernel cleanup.
     "core/octara-model/src/motion.rs": (786, "U1"),
-    "core/octara-model/src/scroll.rs": (773, "U1"),
     # U2: Authoring and remaining handwritten source cleanup.
     "apps/chat/src/ui.rs": (1438, "U2"),
     "core/octara-runtime/src/cycle/scroll.rs": (879, "U2"),

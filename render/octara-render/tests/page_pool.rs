@@ -20,6 +20,33 @@ fn writes_preserve_order_and_validate_without_allocating_slots() {
 }
 
 #[test]
+fn only_written_pages_advance_their_revisions_and_reordering_is_atomic() {
+    let mut scene = GpuScene::new();
+    let first = scene.alloc_page(0, 0, [0.0; 4], &SINGLE).unwrap();
+    let second = scene.alloc_page(0, 0, [0.0; 4], &SINGLE).unwrap();
+    let original_order = scene.order_revision();
+    let unchanged_page = scene.page_revision(second);
+    scene.write_page(first, [0.0, 0.0, 10.0, 10.0], &SINGLE).unwrap();
+    assert!(scene.page_revision(first) > original_order);
+    assert_eq!(scene.page_revision(second), unchanged_page);
+    assert_eq!(scene.order_revision(), original_order);
+
+    assert_eq!(scene.replace_page_order(&[first, first]), Err(PageError::DuplicatePage));
+    assert_eq!(scene.page_order(), &[first, second]);
+    scene.replace_page_order(&[second, first]).unwrap();
+    assert!(scene.order_revision() > original_order);
+    assert_eq!(scene.page_revision(second), unchanged_page);
+    let scene_revision = scene.scene_revision();
+    let page_data_revision = scene.page_data_revision();
+    scene.replace_page_order(&[second, first]).unwrap();
+    assert_eq!(scene.scene_revision(), scene_revision);
+    scene.mark_descriptors_changed();
+    assert!(scene.scene_revision() > scene_revision);
+    assert_eq!(scene.page_data_revision(), page_data_revision);
+    assert_eq!(scene.page_revision(second), unchanged_page);
+}
+
+#[test]
 fn fenced_pages_keep_the_same_slot_across_one_hundred_thousand_reuses() {
     let mut scene = GpuScene::new();
     let reclaimer = EpochReclaimer::default();

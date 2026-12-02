@@ -38,9 +38,6 @@ pub(super) struct Frame {
 #[cfg(feature = "paint")]
 pub(crate) struct PaintChange {
     pub local: bool,
-    pub scroll: bool,
-    pub placement_changed: bool,
-    pub placement: Option<Vec2>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -50,15 +47,9 @@ pub(super) struct ContentAnchor {
 }
 
 impl Frame {
-    #[cfg(feature = "paint")]
-    fn scene_bounds(self) -> Rect {
-        self.paint_space.origin().map_or(self.bounds, |origin| Rect::new(origin.x, origin.y, self.bounds.w, self.bounds.h))
-    }
-
     fn visual_scroll_offset(self) -> Vec2 {
         Vec2::new(self.offset.x + self.overscroll.x, self.offset.y + self.overscroll.y)
     }
-
     fn anchor_bounds(self) -> (Rect, Rect, Option<NodeId>) {
         (self.bounds, self.local_content, self.scroll_parent)
     }
@@ -274,8 +265,9 @@ impl LayoutKernel {
             if previous.map(Frame::anchor_bounds) != next.map(Frame::anchor_bounds) {
                 self.queue_anchor_watchers(tree, node, projection);
             }
-            if previous.map_or_else(Vec2::default, Frame::visual_scroll_offset)
-                != next.map_or_else(Vec2::default, Frame::visual_scroll_offset)
+            if !self.gpu_anchor_motion
+                && previous.map_or_else(Vec2::default, Frame::visual_scroll_offset)
+                    != next.map_or_else(Vec2::default, Frame::visual_scroll_offset)
             {
                 for target in self.anchors.watchers.keys() {
                     if self.scroll_parents(target).any(|parent| parent == node) {

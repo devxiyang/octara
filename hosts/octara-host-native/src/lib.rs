@@ -17,6 +17,7 @@ pub use octara::runtime::engine::{HostTraceEvent as ShellTraceEvent, HostTraceSt
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use os::apple_media::AppleImageSource;
 pub use os::{HostWake, PlatformEvent};
+pub use shell::ShellFrames;
 
 #[cfg(debug_assertions)]
 use octara::runtime::cycle::CycleReceipt;
@@ -82,7 +83,7 @@ pub trait ShellHook {
     fn after_trace(&mut self, _app: &App, _event: ShellTraceEvent<'_>, _receipt: Option<&CycleReceipt>) {}
 
     /// Runs after publication. A returned delay schedules the next tick.
-    fn tick(&mut self, app: &mut App, presented: &dyn Fn(WindowId) -> Option<FrameReceipt>) -> Result<Option<Duration>, ShellError>;
+    fn tick(&mut self, app: &mut App, frames: &ShellFrames<'_>) -> Result<Option<Duration>, ShellError>;
 
     /// Permits an idle poll to share a runtime wake within this delay.
     fn timer_slack_ms(&self) -> u64 {

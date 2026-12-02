@@ -507,7 +507,7 @@ impl WindowPresentation for MacWindow {
 
     fn present_with_native_views(
         &mut self,
-        drawable: Box<Drawable>,
+        drawable: Drawable,
         _native_rev: u64,
         commit_native_views: &mut dyn FnMut(),
     ) -> Result<octara_gpu::DrawablePresent, String> {

@@ -181,7 +181,7 @@ impl LayoutKernel {
 
     #[cfg(feature = "paint")]
     pub(crate) fn scroll_aligned_y(&self, translation: f32) -> f32 {
-        // Match the cumulative vertical translation used by FrameScene.
+        // Align the cumulative vertical translation to the viewport pixel grid.
         let scale = self.viewport.map_or(1.0, |viewport| viewport.scale);
         (translation * scale).round() / scale
     }
@@ -265,37 +265,31 @@ impl LayoutKernel {
     }
 
     #[cfg(feature = "paint")]
-    pub(crate) fn scene_bounds(&self, node: NodeId) -> Option<Rect> {
-        self.projected_frame(node).map(|frame| frame.scene_bounds())
-    }
-
-    #[cfg(feature = "paint")]
-    pub(crate) fn paint_slot_offset(&self, node: NodeId) -> Option<Vec2> {
-        self.projected_frame(node)?.paint_space.placement()
+    pub(crate) fn layout_motion_changes(&self) -> impl Iterator<Item = (NodeId, Rect, Rect)> {
+        self.frames.stage_changes().chain(self.links.stage_changes()).filter_map(|(node, previous)| {
+            let from = previous?.layout.rect;
+            let target = self.projected_frame(node)?.layout.rect;
+            (from != target).then_some((node, from, target))
+        })
     }
 
     #[cfg(feature = "paint")]
     pub(crate) fn paint_changes(&self) -> impl Iterator<Item = (NodeId, PaintChange)> {
         self.frames.stage_changes().chain(self.links.stage_changes()).map(|(node, previous)| {
             let current = self.projected_frame(node);
-            let placement = current.and_then(|frame| frame.paint_space.placement());
-            let placement_changed = placement != previous.and_then(|frame| frame.paint_space.placement());
-            let (local, scroll) = match (previous, current) {
+            let local = match (previous, current) {
                 (Some(old), Some(new)) => {
-                    let bounds = old.scene_bounds() != new.scene_bounds() || old.local_client != new.local_client;
-                    let local = bounds
+                    old.bounds.w != new.bounds.w
+                        || old.bounds.h != new.bounds.h
+                        || old.local_client != new.local_client
                         || old.layout.padding != new.layout.padding
                         || old.layout.border != new.layout.border
                         || old.clip_axes != new.clip_axes
-                        || old.clip_parent != new.clip_parent
-                        || old.scroll_parent != new.scroll_parent
-                        || old.scroll.is_some() != new.scroll.is_some();
-                    let scroll = old.scroll != new.scroll || (new.scroll.is_some() && bounds);
-                    (local, scroll)
+                        || old.scroll.is_some() != new.scroll.is_some()
                 }
-                _ => (previous != current, previous.and_then(|frame| frame.scroll) != current.and_then(|frame| frame.scroll)),
+                _ => previous != current,
             };
-            (node, PaintChange { local, scroll, placement_changed, placement })
+            (node, PaintChange { local })
         })
     }
 

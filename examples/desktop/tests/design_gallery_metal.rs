@@ -21,8 +21,8 @@ fn gallery_readback_distinguishes_theme_density_and_page() {
             .open_window(window_options(design_gallery::TITLE, width, height), move |build| design_gallery::view_with(build, options))
             .unwrap();
         driver.advance_to(Duration::from_millis(500)).unwrap();
-        let window = driver.app().runtime().window(id).unwrap();
-        let pixels = capture::window(window, 1.0).unwrap();
+        let publication = driver.publication(id).unwrap();
+        let pixels = capture::window(&publication, 1.0, driver.app().runtime().now()).unwrap();
         assert_eq!((pixels.width(), pixels.height()), (width as u32, height as u32));
         let background = pixels.pixel(0, 0).unwrap();
         assert_eq!(background[3], 255);

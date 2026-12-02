@@ -1,7 +1,9 @@
 //! Paint and presentation receipts, independent of how capture pixels are produced.
 
+mod picture;
+pub use picture::Picture;
+
 use crate::identity::{FrameStamp, NodeId};
-use crate::paint::Picture;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 

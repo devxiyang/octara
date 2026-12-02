@@ -5,30 +5,31 @@ mod engine;
 #[cfg(feature = "a11y")]
 use crate::a11y::{AccessKitProjector, AccessPublication, AccessibilityCommit, AccessibilityContext, AccessibilityWork};
 use crate::flat_tree::{FlatTree, FlatTreeMetrics, InputProjection};
-use crate::gpu_emit::GpuProjection;
+use crate::gpu_emit::{BuildOptions, GpuEmitter, GpuProjection, source_point, world_rect};
 use crate::layout::LayoutKernel;
-use crate::paint::{self, CompileOptions, PaintCompiler, PaintScene, SampleScratch};
 use crate::telemetry::{ProjectionProfile, WorkCounters};
 use crate::text::TextEngine;
 use octara_model::geometry::{LayoutBox, Point, Rect, WindowViewport};
 use octara_model::identity::{EntityMap, FencingClock, FencingEpoch, MeasureTicket, NativeId, ViewportRev, WindowRev};
 use octara_model::input::{ContactTarget, HostReply};
 use octara_model::native::{NativeChange, NativeMeasureRequest, NativeMeasureTicket, NativePlacement, TypedNativeProps};
-use octara_model::paint::{FontData, FrameScene, SnapshotPool};
+use octara_model::paint::FontData;
 use octara_model::semantics::TextClip;
 use octara_model::telemetry::{
     CpuTimer, FrameBackend, FrameCapabilities, FrameStageTimings, FrameWork, LayoutWork, PaintMetrics, TextWork,
 };
 use octara_model::text::{TextGeometry, TextPreShaper};
 use octara_model::window::WindowMaterial;
-use octara_render::pages::PageError;
+use octara_render::abi::WorldSpatial;
 #[cfg(feature = "a11y")]
 use octara_runtime::engine::AccessibilityConsumer;
 use octara_runtime::engine::ScrollRange;
 use octara_runtime::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
 use octara_tree::arbiter::{ScrollbarHit, ScrollbarKey};
 use octara_tree::{NodeId, NodeKind, Tree, TreeDelta};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -49,10 +50,10 @@ pub struct NativeFrame {
     pub number: u64,
     pub epoch: FencingEpoch,
     pub sampled_at: std::time::Duration,
-    pub draw: Arc<FrameScene>,
+    pub viewport: WindowViewport,
+    pub scene_revision: u64,
     /// Cumulative text work through this publication, including its projection rounds.
     pub text_work: TextWork,
-    pub scene: Option<Arc<PaintScene>>,
     #[cfg(feature = "a11y")]
     /// The incremental accessibility update, if this frame changed the active tree.
     pub accessibility: Option<Arc<accesskit::TreeUpdate>>,
@@ -62,50 +63,24 @@ pub struct NativeFrame {
     pub editor_caret: Option<Rect>,
     pub editor_geometry: Option<TextGeometry>,
     pub measurements: Vec<NativeMeasureRequest>,
-    gpu: OnceLock<Result<Arc<GpuProjection>, PageError>>,
-}
-
-impl NativeFrame {
-    /// Sample on the presentation clock using storage retained by the host.
-    pub fn sample(&self, time: f64, scratch: &mut SampleScratch) -> Arc<FrameScene> {
-        self.scene.as_ref().map_or_else(|| self.draw.clone(), |scene| scene.sample_with_scratch::<false>(time, scratch).0)
-    }
-
-    /// Sample a frame and count the timed nodes and child spans visited.
-    pub fn sample_with_work(&self, time: f64, scratch: &mut SampleScratch) -> (Arc<FrameScene>, u64, u64) {
-        self.scene.as_ref().map_or_else(
-            || (self.draw.clone(), 0, 0),
-            |scene| {
-                let (draw, work) = scene.sample_with_scratch::<true>(time, scratch);
-                (draw, work.nodes, work.spans)
-            },
-        )
-    }
-
-    /// Project the committed paint into logical GPU pages.
-    pub fn gpu_projection(&self) -> Result<Arc<GpuProjection>, PageError> {
-        self.gpu.get_or_init(|| GpuProjection::from_draw(&self.draw).map(Arc::new)).as_ref().map(Arc::clone).map_err(|&error| error)
-    }
-
-    /// Project sampled motion at the presentation clock.
-    pub fn sample_gpu(&self, time: f64, scratch: &mut SampleScratch) -> Result<Arc<GpuProjection>, PageError> {
-        let draw = self.sample(time, scratch);
-        if Arc::ptr_eq(&draw, &self.draw) { self.gpu_projection() } else { GpuProjection::from_draw(&draw).map(Arc::new) }
-    }
 }
 
 /// Allows a platform event loop to consume native-only frame information after Publish.
 #[derive(Clone, Default)]
 pub struct NativePublication {
     state: Arc<Mutex<NativePublicationState>>,
+    world_reader: Rc<RefCell<Option<Box<WorldReader>>>>,
     #[cfg(feature = "a11y")]
     accessibility: AccessPublication,
     clock: FencingClock,
 }
 
+type WorldReader = dyn Fn(&mut dyn FnMut(u64, &[WorldSpatial]));
+
 #[derive(Default)]
 struct NativePublicationState {
     frame: Option<Arc<NativeFrame>>,
+    projection: GpuProjection,
     pending_native_changes: Option<Vec<NativeChange>>,
     geometry_floor: FencingEpoch,
 }
@@ -123,6 +98,27 @@ impl NativePublication {
 
     pub fn latest(&self) -> Option<Arc<NativeFrame>> {
         self.state.lock().expect("native publication").frame.clone()
+    }
+
+    /// Borrow the persistent scene after its latest transaction has committed.
+    pub fn with_gpu_scene<R>(&self, read: impl FnOnce(&GpuProjection, u64) -> R) -> Option<R> {
+        let state = self.state.lock().expect("native publication");
+        state.frame.as_ref()?;
+        Some(read(&state.projection, state.projection.revision()))
+    }
+
+    /// Install a scoped view of completed shared GPU geometry on the owning host thread.
+    pub fn set_world_reader(&self, reader: impl Fn(&mut dyn FnMut(u64, &[WorldSpatial])) + 'static) {
+        *self.world_reader.borrow_mut() = Some(Box::new(reader));
+    }
+
+    fn read_world<R>(&self, read: impl FnOnce(&[WorldSpatial]) -> R) -> Option<R> {
+        let reader = self.world_reader.borrow();
+        let reader = reader.as_ref()?;
+        let mut read = Some(read);
+        let mut output = None;
+        reader(&mut |_, world| output = read.take().map(|read| read(world)));
+        output
     }
 
     pub fn epoch(&self) -> FencingEpoch {
@@ -167,6 +163,11 @@ impl NativePublication {
         self.accessibility.take_platform_commits()
     }
 
+    /// Publish changed platform accessibility bounds from a completed frame.
+    pub fn update_accessibility_world(&self, native_revision: u64, rendered_frame: u64, world: &[WorldSpatial]) -> bool {
+        self.accessibility.update_world(native_revision, rendered_frame, world)
+    }
+
     /// Scope and scale of the tree returned by `snapshot_full`.
     pub fn accessibility_context(&self) -> Option<AccessibilityContext> {
         self.accessibility.context()
@@ -192,10 +193,8 @@ impl NativePublication {
 }
 
 struct StagedFrame {
-    draw: Arc<FrameScene>,
-    scene: Option<Arc<PaintScene>>,
+    viewport: WindowViewport,
     sampled_at: std::time::Duration,
-    scale: f32,
     editor_stamp: Option<(octara_model::identity::EditorSessionId, u64)>,
     editor_caret: Option<Rect>,
     editor_geometry: Option<TextGeometry>,
@@ -208,7 +207,7 @@ pub struct NativeEngine {
     pub(super) layout: LayoutKernel,
     flat: FlatTree,
     pub(super) text: TextEngine,
-    paint: PaintCompiler,
+    emitter: GpuEmitter,
     frame_interval: Option<Duration>,
     #[cfg(feature = "a11y")]
     accessibility: AccessKitProjector,
@@ -216,10 +215,9 @@ pub struct NativeEngine {
     frame: u64,
     committed_scale: f32,
     committed_at: Duration,
-    committed_scene: Option<Arc<PaintScene>>,
     interaction_time: Option<Duration>,
     publication: NativePublication,
-    frame_pool: SnapshotPool<NativeFrame>,
+    frame_pool: PublicationPool,
     staged: Option<StagedFrame>,
     frame_backend: FrameBackend,
     profile: Option<ProjectionProfile>,
@@ -238,7 +236,7 @@ impl NativeEngine {
             layout: LayoutKernel::default(),
             flat: FlatTree::default(),
             text: TextEngine::new(config.system_fonts),
-            paint: PaintCompiler::default(),
+            emitter: GpuEmitter::default(),
             frame_interval: None,
             #[cfg(feature = "a11y")]
             accessibility: AccessKitProjector::new(publication.accessibility.clone()),
@@ -246,10 +244,9 @@ impl NativeEngine {
             frame: 0,
             committed_scale: 1.0,
             committed_at: Duration::ZERO,
-            committed_scene: None,
             interaction_time: None,
             publication,
-            frame_pool: SnapshotPool::default(),
+            frame_pool: PublicationPool::default(),
             staged: None,
             frame_backend: FrameBackend::NativeProjection,
             profile: None,
@@ -271,10 +268,9 @@ impl NativeEngine {
         WorkCounters { layout: self.layout_work(), text: self.text_work(), paint: self.paint_metrics() }
     }
 
-    fn check_layout(&self, tree: &Tree, cold: &LayoutKernel, cold_text: &TextEngine, projected: Option<(&Arc<FrameScene>, f32)>) {
+    fn check_layout(&self, tree: &Tree, cold: &LayoutKernel, cold_text: &TextEngine) {
         let mut cold_flat = FlatTree::default();
-        cold_flat.project(tree, &TreeDelta::default(), cold);
-        cold_flat.project_draw(projected);
+        cold_flat.project(tree, &TreeDelta::default(), cold, None);
         let incremental_flat = self.flat.fork_for_layout_check();
         for (node, _) in tree.nodes().filter(|(node, _)| tree.is_live(*node)) {
             assert_eq!(self.layout.geometry(node), cold.geometry(node), "layout box for {node:?}");
@@ -288,8 +284,8 @@ impl NativeEngine {
                 if !visible.is_empty() {
                     let point = Point::new(visible.x + visible.w * 0.5, visible.y + visible.h * 0.5);
                     assert_eq!(
-                        incremental_flat.projection(&self.layout, None, 0.0, 1.0).hit(tree, &self.text, point),
-                        cold_flat.projection(cold, None, 0.0, 1.0).hit(tree, cold_text, point),
+                        incremental_flat.projection(&self.layout, f64::INFINITY).hit(tree, &self.text, point),
+                        cold_flat.projection(cold, f64::INFINITY).hit(tree, cold_text, point),
                         "flat hit for {node:?} at {point:?}"
                     );
                 }
@@ -307,7 +303,7 @@ impl NativeEngine {
     }
 
     pub fn drawings_compiled(&self) -> u64 {
-        self.paint.built()
+        self.emitter.metrics().drawings_compiled
     }
 
     pub fn layout_work(&self) -> LayoutWork {
@@ -323,7 +319,7 @@ impl NativeEngine {
     }
 
     pub fn paint_metrics(&self) -> PaintMetrics {
-        self.paint.metrics()
+        self.emitter.metrics()
     }
 
     /// Register a font and its supported script tags before mounting application windows.
@@ -375,9 +371,7 @@ impl NativeEngine {
     }
 
     fn input_projection(&self, now: Duration) -> InputProjection<'_> {
-        let (scene, scale) =
-            self.staged.as_ref().map_or((self.committed_scene.as_ref(), self.committed_scale), |frame| (frame.scene.as_ref(), frame.scale));
-        self.flat.projection(&self.layout, scene.filter(|scene| scene.input_projection_changes()), now.as_secs_f64(), scale)
+        self.flat.projection(&self.layout, now.as_secs_f64())
     }
 
     pub fn text_vertical(&self, node: NodeId, byte: usize, direction: i32, column: Option<f32>) -> Option<(usize, f32)> {
@@ -395,6 +389,32 @@ fn timestamp_error() -> ProjectError {
 #[inline(never)]
 fn viewport_error() -> ProjectError {
     ProjectError("native viewport requires nonnegative finite size and positive finite scale".into())
+}
+
+#[derive(Default)]
+struct PublicationPool {
+    slots: Vec<Arc<NativeFrame>>,
+    evict: usize,
+}
+
+impl PublicationPool {
+    fn store(&mut self, frame: NativeFrame) -> Arc<NativeFrame> {
+        const MAX_FRAMES: usize = 128;
+        for slot in self.slots.iter_mut().rev() {
+            if let Some(available) = Arc::get_mut(slot) {
+                *available = frame;
+                return Arc::clone(slot);
+            }
+        }
+        let frame = Arc::new(frame);
+        if self.slots.len() == MAX_FRAMES {
+            self.slots[self.evict] = Arc::clone(&frame);
+            self.evict = (self.evict + 1) % MAX_FRAMES;
+        } else {
+            self.slots.push(Arc::clone(&frame));
+        }
+        frame
+    }
 }
 
 struct NativeView {
@@ -443,7 +463,7 @@ impl NativeViews {
                         id: NativeId::from(node),
                         slot: native.slot,
                         rect,
-                        radius: paint::radius(visual, rect),
+                        radius: crate::gpu_emit::radius(visual, rect),
                         clip,
                         clip_radius: 0.0,
                         opacity: visual.opacity,

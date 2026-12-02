@@ -39,6 +39,9 @@ impl Shell {
             }
         }
         let Some(device) = &self.device else { return Ok(()) };
+        for host in &self.retired {
+            host.poll_gpu_completion();
+        }
         if device.generation().pending_submissions() == 0 {
             self.retired.clear();
         }
@@ -52,12 +55,13 @@ impl Shell {
 
     pub(super) fn finish_frames(&mut self) -> Result<(), String> {
         let Some(device) = &self.device else { return Ok(()) };
-        let reduced_motion = self.app.runtime().system_preferences().reduced_motion;
         let mut shown = Vec::new();
         for host in self.windows.values_mut() {
+            host.poll_gpu_completion();
+            host.synchronize_completed_accessibility();
             let Some(runtime) = self.app.runtime().window(host.id) else { continue };
             let first = host.presented.is_none();
-            if host.finish_draw(runtime, device, reduced_motion)? {
+            if host.finish_draw(runtime, device)? {
                 if first {
                     shown.push(host.id);
                 }
@@ -96,17 +100,8 @@ impl Shell {
         if let (Some(host), Some(runtime), Some(device)) = (self.windows.get_mut(&id), self.app.runtime().window(id), self.device.as_ref())
         {
             let now = Instant::now();
-            let runtime_now = self.app.runtime().now();
-            let sample = if self.config.manual_clock { runtime_now } else { trigger.target().saturating_duration_since(self.started) };
-            if !self.config.manual_clock
-                && let DrawTrigger::Display(pulse) = trigger
-                && let Some(horizon) = host.scroll_horizon().filter(|horizon| runtime_now < *horizon && *horizon <= sample)
-                && let Some(deadline) = self.started.checked_add(horizon)
-            {
-                // Use this pulse once the runtime has settled the predicted scroll horizon.
-                host.defer_scroll_draw(deadline, pulse);
-                return Ok(());
-            }
+            let sample =
+                if self.config.manual_clock { self.app.runtime().now() } else { trigger.target().saturating_duration_since(self.started) };
             let interval = self.app.runtime().frame_interval();
             let time = DrawTime { sample, now, started: self.started, trigger, interval, trace_stages: self.config.trace_frame_stages };
             host.draw(runtime, device, time)?;
@@ -135,14 +130,17 @@ impl Shell {
                 }
             }
             None if self.started.elapsed() >= request.after => {
-                if let (Some(device), Some(host)) = (&self.device, self.windows.values_mut().next())
-                    && let Some(frame) = host.publication.latest()
-                {
+                if let (Some(device), Some(host)) = (&self.device, self.windows.values_mut().next()) {
                     let at = self.app.runtime().now();
                     let scale = host.viewport().scale;
                     let size = host.os.physical_size().map(|axis| axis.max(1));
-                    let projection = host.sample_gpu(&frame, at.as_secs_f64()).map_err(|error| error.to_string())?;
-                    let picture = device.capture(&projection.scene, size[0], size[1], scale).map_err(|error| error.to_string())?;
+                    let Some(result) = host
+                        .publication
+                        .with_gpu_scene(|projection, _| device.capture(&projection.scene, size[0], size[1], scale, at.as_secs_f64()))
+                    else {
+                        return Ok(());
+                    };
+                    let picture = result.map_err(|error| error.to_string())?;
                     if self.capture_writer.is_none() {
                         let setup = os.background_thread_setup().unwrap_or(|| {});
                         self.capture_writer = Some(CaptureWriter::spawn_with_thread_setup(setup).map_err(|error| error.to_string())?);

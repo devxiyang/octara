@@ -39,13 +39,11 @@ impl DeviceGeneration {
         self.pending.load(Ordering::Acquire)
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn begin_submission(self: &Arc<Self>) -> Submission {
         self.pending.fetch_add(1, Ordering::Relaxed);
         Submission(self.clone())
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn mark_lost(&self) {
         if !self.lost.swap(true, Ordering::AcqRel) {
             self.notify(DeviceNotice::Lost);
@@ -59,10 +57,8 @@ impl DeviceGeneration {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(super) struct Submission(Arc<DeviceGeneration>);
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl Drop for Submission {
     fn drop(&mut self) {
         self.0.pending.fetch_sub(1, Ordering::AcqRel);

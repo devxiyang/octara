@@ -12,7 +12,7 @@
 //! let _ = (Stroke::new(2.0).cap(LineCap::Round), FillRule::EvenOdd, check, ring);
 //! ```
 //!
-//! A [`crate::paint::PathPaint`] tells the renderer how to fill or stroke the path.
+//! A [`PathStyle`] describes how to fill or stroke the path.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;

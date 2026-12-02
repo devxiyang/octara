@@ -63,7 +63,7 @@ impl Drop for MetalDrawableTarget {
 }
 
 impl DrawableTarget for MetalDrawableTarget {
-    fn present(mut self: Box<Self>) -> Result<DrawablePresent, String> {
+    fn present(mut self) -> Result<DrawablePresent, String> {
         let Encoded { command, progress, generation } = self.encoded.take().ok_or("the Metal drawable has no commands")?;
         self.awaiting_scanout.store(true, Ordering::Release);
         let stages = self.stages.take().map(StageProbe::new).map(Arc::new);

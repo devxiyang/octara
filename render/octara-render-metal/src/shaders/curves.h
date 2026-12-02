@@ -49,14 +49,9 @@ static bool inside_curve(device const CurveTable &table, CurvePayload prim, floa
     return (prim.flags & 1u) ? ((sum & 1) != 0) : (sum != 0);
 }
 
-static half curve_coverage(device const SceneRoot &root, Primitive prim, device const WorldSpatial &world, float2 point)
+static half curve_coverage(device const CurveTable &table, CurvePayload payload, float2 p)
 {
-    CurvePayload payload = {
-        packed_float4(rect_for(prim)), prim.payload.words[4], prim.payload.words[5], prim.payload.words[6], prim.payload.words[7],
-    };
-    device const CurveTable &table = *reinterpret_cast<device const CurveTable *>(root.curve_bands_ptr);
-    float2 p = (point - float2(world.world_origin)) / float2(world.world_scale);
-    float2 step = 0.25f / (root.scale_factor * float2(world.world_scale));
+    float2 step = 0.25f * float2(dfdx(p.x), dfdy(p.y));
     return 0.25h * (
         half(inside_curve(table, payload, p + step)) + half(inside_curve(table, payload, p - step)) +
         half(inside_curve(table, payload, p + float2(step.x, -step.y))) + half(inside_curve(table, payload, p + float2(-step.x, step.y)))

@@ -1,10 +1,17 @@
 use crate::protocol::Capture;
 use octara::{App, AppError, runtime::WindowRuntime};
 use octara_model::{capture::CaptureSource, identity::WindowId};
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+use octara_pipeline::NativePublication;
 use std::time::Duration;
 
 /// The presentation observations and capture sources supplied by an inspection host.
 pub trait InspectHost {
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    fn publication(&self, _window: WindowId) -> Option<NativePublication> {
+        None
+    }
+
     fn presented_frame(&self, _window: WindowId) -> Option<u64> {
         None
     }

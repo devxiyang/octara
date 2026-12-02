@@ -59,7 +59,7 @@ flowchart TB
         S15["Stage 1.5 [Compute — On-Demand Text & Geometry Expansion]\nGPU Parallel Resize Word-Wrap (200 paragraphs / O(1) Monospace)\n4B-Cell Code Grids · Selection/Search/Caret Gen · Prefix-Sum Lists\nExtension Hook: GpuComputeExtension (PreCull)"]
         S2["Stage 2 [Compute — 64-Prim Page Culling, Compaction & ICB Encoding]\n1 Workgroup (64 lanes) = 1 PrimPage (Coalesced, Zero Tail Latency)\nAuto Opaque-Core Split · Order-Preserving Prefix Sum (Opaque F2B / Alpha B2F)\nMetal: GPU-Encoded ICB · Vulkan: RunDesc + Indirect · GPU Picking"]
         S3["Stage 3 [Compute / Micro-Pass — On-Demand Atlas & Media Prep]\nGPU Self-Rasterized Private R8Unorm Glyph Atlas (+ LRU Stamps)\nMipmaps · Premultiply · Display-P3 / XDR EDR Color Transforms\nExtension Hook: GpuComputeExtension (PreRender)"]
-        S4["Stage 4 [Hardware TBDR + Tile SRAM + Mesh Shaders]\nSingle executeCommandsInBuffer(icb)\nMemoryless Depth16 (0 DRAM) Early-Z / Hardware HSR\nSlim half4 PSOs · Analytic Erf Shadows · Slug Beziers · NativeCutout\n[[color(0)]] & imageblock Tile Shaders · Material/Mesh/Profiler Hooks"]
+        S4["Stage 4 [Hardware TBDR + Tile SRAM + Mesh Shaders]\nTwo GPU-generated indirect ranges in one render pass\nMemoryless Depth16 (0 DRAM) Early-Z / Hardware HSR\nSlim half4 PSOs · Analytic Erf Shadows · Slug Beziers · NativeCutout\n[[color(0)]] & imageblock Tile Shaders · Material/Mesh/Profiler Hooks"]
         Disp["Pull-Based Display Engine (Per-Window Clock)\nApple: CAMetalDisplayLink (<= 1 VSync, 0Hz Idle) + CATransaction Native Sync\nLinux: Wayland wp_presentation + wl_subsurface · IOSurface/DMABUF Direct"]
     end
 
@@ -128,7 +128,7 @@ pub struct SceneRoot {
     pub code_grids_ptr: u64,         // *const CodeGridDesc (4B-cell monospace grids)
     pub selections_ptr: u64,         // *const SelectionRange (GPU highlight/caret generation)
     pub world_spatial_ptr: u64,      // *mut WorldSpatial (active slot of double-buffered UMA table)
-    pub curve_bands_ptr: u64,        // *const CurveBand (global shared read-only font/SVG Beziers)
+    pub curve_bands_ptr: u64,        // *const CurveTable (shared bands, curves, and index streams)
     pub glyph_table_ptr: u64,        // *mut GlyphAtlasEntry (global shared, GPU-populated + LRU)
     pub bindless_textures_ptr: u64,  // Global shared argument buffer / descriptor heap root
     pub visible_opaque_ptr: u64,     // *mut u32 (Front-to-Back, Stage 2 output)
@@ -154,9 +154,17 @@ pub struct SceneRoot {
     pub selection_count: u32,
     pub max_spatial_depth: u32,
     pub flags: u32,                  // PICKING | EDR | HAS_NATIVE_CUTOUT | PROFILER_ACTIVE
+    pub code_grid_count: u32,
+    pub track_values_ptr: u64,       // *mut [f32; 4] (one sampled value per motion track)
+    pub prefix_lists_ptr: u64,       // *const PrefixListDesc (optional variable-size list layouts)
+    pub prefix_list_count: u32,
     pub _pad: u32,
 }
 ```
+
+The first 256 bytes contain the fixed scene fields above the optional list
+table. The list descriptor extends the root to 272 bytes and uses the same
+8-byte root push payload.
 
 ### 3.2 Double-Buffered UMA Readback (Zero GPU Stall)
 
@@ -173,7 +181,7 @@ pub struct WorldSpatial {
     pub clip_radii: [f32; 4],
     pub world_opacity: f32,
     pub flags: u32,                  // VISIBLE | CLIPPED_OUT | ANCHOR_FLIPPED
-    pub _pad: [u32; 2],
+    pub anchor_shift: [f32; 2],     // World-space correction applied to anchored nodes
 }
 
 #[repr(C)]
@@ -184,7 +192,9 @@ pub struct GpuFrameFeedback {
     pub visible_opaque_count: u32,
     pub visible_alpha_count: u32,
     pub glyph_miss_count: u32,       // > 0 triggers Stage 3 GPU glyph rasterization
-    pub _pad: [u32; 3],
+    pub scene_primitive_count: u32,
+    pub indirect_draw_count: u32,
+    pub _pad: u32,
 }
 ```
 
@@ -201,8 +211,9 @@ pub struct PrimPageDesc {
     pub segment_and_count: u32,      // bits 0..7: prim_count (1..=64), bits 8..15: segment_idx (0..15)
     pub page_in_segment: u32,        // Fixed-stride page slot (64 * 16B = 1 KB headers)
     pub payload_page_slot: u32,      // Fixed-stride payload slot (64 * 32B = 2 KB payloads)
-    pub z_base: u32,                 // Assigned monotonically in Stage 1 prefix sum
-    pub _pad: [u32; 2],
+    pub z_base: u32,                 // Monotonic painter-order prefix
+    pub flags: u32,                  // Dynamic geometry requires per-primitive culling
+    pub _pad: u32,
     pub local_bounds: [f32; 4],      // Logical AABB in owning SpatialNode coordinates
 }
 
@@ -220,7 +231,7 @@ pub struct ChunkBounds {
 pub struct SpatialNode {
     pub parent: u32,                 // u32::MAX for root
     pub depth: u16,                  // 0..max_spatial_depth (UI typically 4..12)
-    pub flags: u16,                  // HAS_CLIP | ROUNDED_CLIP | STICKY | TRANSFORM_2D | ANCHORED
+    pub flags: u16,                  // HAS_CLIP | ROUNDED_CLIP | STICKY | TRANSFORM_2D | ANCHORED | SCROLL
     pub track_offset_id: u32,        // MotionTrack index for scroll/spring translation
     pub track_opacity_id: u32,       // MotionTrack index for opacity fade
     pub local_origin: [f32; 2],
@@ -230,7 +241,7 @@ pub struct SpatialNode {
     pub sticky_limits: [f32; 4],     // [min_x, min_y, max_x, max_y] for GPU position: sticky
     pub base_opacity: f32,
     pub elevation_z: f32,            // Physical UI elevation for shadows / depth effects
-    pub _pad: [u32; 2],
+    pub local_scale: [f32; 2],       // Used when TRANSFORM_2D is set
 }
 
 #[repr(C)]
@@ -291,17 +302,21 @@ pub struct ParagraphDesc {
     pub alignment: u32,
     pub out_height_px: f32,          // Written back to UMA for layout feedback
     pub flags: u32,
+    pub origin: [f32; 2],           // Immutable inline start and first baseline
+    pub reveal_track_id: u32,       // MotionTrack for the UTF-8 reveal frontier
+    pub _pad: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct WordSpan {
-    pub glyph_start: u32,
+    pub glyph_start: u32,           // Page ID * 64 + first glyph lane
     pub glyph_count: u32,
     pub advance_px: f32,
     pub trailing_ws_px: f32,
-    pub flags: u32,                  // MANDATORY_BREAK | CJK_BREAKABLE | HYPHEN_OPPORTUNITY
-    pub _pad: [u32; 3],
+    pub flags: u32,                  // MANDATORY_BREAK | CJK_BREAKABLE | HYPHEN_OPPORTUNITY | CONTINUATION
+    pub source_end: u32,             // UTF-8 endpoint for reveal
+    pub origin: [f32; 2],           // Inline start and baseline from the original shaping
 }
 
 /// 4 bytes per character for monospace code views, logs, and terminals (10,000 chars = 40 KB).
@@ -309,6 +324,7 @@ pub struct WordSpan {
 #[derive(Clone, Copy)]
 pub struct CodeGridDesc {
     pub spatial_id: u32,
+    pub output_page_order: u32,     // First reserved page's index in PageOrder
     pub cells_ptr: u64,              // *const u32: (glyph_id:16 | fg_palette:8 | bg_palette:8)
     pub palette_ptr: u64,            // *const [f32; 4]
     pub cols: u32,
@@ -317,18 +333,49 @@ pub struct CodeGridDesc {
     pub origin_px: [f32; 2],
     pub font_id: u32,
     pub font_size_px: f32,
+    pub output_lane: u32,           // First reserved lane, with two primitive lanes per cell
+    pub _pad: u32,
 }
 
-/// Replaces CPU selection/search quad rebuilding: CPU writes an 8-byte range only.
+/// Retained selection paint and reserved output pages.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SelectionRange {
     pub paragraph_or_grid_id: u32,
     pub start_index: u32,
     pub end_index: u32,
-    pub kind_and_color: u32,         // Selection | SearchHit | SquigglyUnderline | Caret + packed RGBA8
+    pub color: u32,                  // Packed RGBA8
+    pub flags: u32,                  // Selection | SearchHit | SquigglyUnderline | Caret, plus code-grid bit
+    pub output_page_order: u32,     // First reserved page's index in PageOrder
+    pub output_lane: u32,
+    pub output_capacity: u32,
 }
 ```
+
+Output ranges address the painter-order table so reserved pages can use any
+allocator slot. A word that crosses a page boundary continues in a second span.
+Selection changes update the two 32-bit endpoints in the retained descriptor,
+then expansion updates the reserved highlight geometry before culling.
+
+```rust
+#[repr(C, align(16))]
+pub struct PrefixListDesc {
+    pub extents_ptr: u64,           // *const f32, one logical extent per row including its following gap
+    pub offsets_ptr: u64,           // *mut f32, row starts and the terminal end
+    pub block_totals_ptr: u64,      // *mut f32, one scratch value per 512 rows
+    pub row_count: u32,
+    pub block_count: u32,
+    pub origin: f32,
+    pub _pad: [u32; 3],
+}
+```
+
+`GpuScene.prefix_lists` registers variable row extents and a logical origin.
+Stage 1.5 scans the extents and writes one exclusive start per row plus a
+terminal end. An empty list has just the origin as its terminal end. GPU
+consumers can use the active output through `SceneRoot`. CPU consumers borrow
+offsets from the newest successfully completed list generation without waiting
+for an in-flight submission.
 
 ### 3.5 Compact Primitive Table (8 Built-In Kinds + 1 Generic Extension Kind)
 
@@ -370,7 +417,7 @@ pub struct PrimHeader {
 Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero and no `PreCull` extension is active:
 1. **Parallel Resize Word-Wrap**: One thread / SIMD-group per dirty `ParagraphDesc` wraps hundreds of paragraphs simultaneously (~20 us), updating `GlyphPrim` `(x, y)` positions in place and writing updated heights back to UMA; monospace grids use closed-form `O(1)` math (< 0.05 ms for 1M chars).
 2. **Selection / Search Highlight / Caret Generation**: Expands 8–16 byte `SelectionRange` inputs into merged multi-line rounded highlights, search hits, squiggly underlines, and carets directly on GPU.
-3. **Prefix-Sum List Layout**: Computes `Y[0..N]` positions for 100k-row regular/virtualized lists in a single GPU parallel prefix sum (~40 us).
+3. **Prefix-Sum List Layout**: Computes `Y[0..=N]` positions for variable-size regular or virtualized rows. Each 128-lane block scans 512 rows. A second dispatch scans the block totals, and a third adds the block offsets to the local results.
 4. **Extension Hook (`GpuComputeExtension::PreCull`)**: Invokes registered compute extensions with `(&SceneRoot, ComputeContext)` sharing the active compute encoder and residency set.
 
 ### Stage 2 [Compute]: 64-Prim Page Culling, Order-Preserving Compaction & GPU-Encoded ICB
@@ -382,7 +429,7 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
    - Intra-group `simd_ballot` + `simd_prefix_exclusive_sum` followed by a single-workgroup prefix sum over `GroupCounts[]` (~5 us for 65,536 primitives).
    - Scatters in one pass into both **exact Back-to-Front `VisibleAlpha[]`** and **exact Front-to-Back `VisibleOpaque[]`** (`total_opaque - 1 - out_idx`).
 3. **GPU Command Generation**:
-   - **Metal 3.2**: Detects contiguous runs of matching `PrimKind` / `MaterialId` via `simd_shuffle_down` and encodes `set_render_pipeline_state` + `draw_primitives` directly into **`MTLIndirectCommandBuffer` (ICB)** (command 0 draws all `VisibleOpaque[]` in one shot). The CPU executes the entire frame with **one call: `encoder.executeCommandsInBuffer(icb, range)`**.
+   - **Metal 3.2**: Detects contiguous runs of matching `PrimKind` / `MaterialId` via `simd_shuffle_down` and encodes `set_render_pipeline_state` + `draw_primitives` directly into an **`MTLIndirectCommandBuffer` (ICB)**. The GPU generates two ranges, one for opaque primitives and native cutouts and one for translucent primitives. The CPU executes both ranges in one render pass, setting the writable and read-only depth states on the render encoder between executions. This preserves the Apple7 hardware floor.
    - **Vulkan 1.3**: Emits compact `RunDesc[]` + `vkCmdDrawIndirectCount` (or GPU-generated commands where `VK_EXT_device_generated_commands` is available).
 4. **Asynchronous GPU Picking**: When enabled, visible primitives test `pointer_px` and `atomic_max` the top-most hit into `feedback.picked_node_packed`.
 
@@ -399,6 +446,7 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
    - `VisibleAlpha[]` (Back-to-Front) runs read-only depth testing (`DepthWrite = false, Compare = Less`) → text, shadows, quads, and blurs behind opaque cards incur **0 fragment invocations**.
 2. **Slim Specialized `half4` PSOs (2x Fragment Throughput)**:
    - Strict vertex output budgets: `SolidOpaque <= 24B`, `GlyphPrim <= 36B`, `RoundedQuad <= 48B`.
+   - Vertex shaders load the primitive and its spatial state once for each vertex. Fragment shaders use packed varyings and sample texture or curve data directly, with zero scene-root, primitive, or spatial lookups per pixel.
    - Geometry/SDF math stays `float`; color, opacity, coverage, texture sampling (`texture2d<half>`), and `fragment half4` outputs use native FP16.
    - `NativeCutout` writes `half4(0, 0, 0, 0)` + `Depth16`; cursor-tracking edge highlights evaluate `SceneRoot.pointer_px` directly in fragment shaders with zero CPU repaints.
 3. **On-Chip Tile SRAM Effects**:

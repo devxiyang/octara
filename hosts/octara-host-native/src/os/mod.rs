@@ -8,7 +8,7 @@ use octara::tree::editor::{Composition, EditorSlot};
 use octara_gpu::{DeviceDrawnFrame, DrawablePresent, GpuBackend, GpuDevice};
 use octara_model::ask::{Ask, AskId, ClipboardItem, ClipboardKinds, Menu, ServiceError, ServiceId, ServiceRequest};
 use octara_model::geometry::{Rect, WindowViewport};
-use octara_model::identity::{EditorSessionId, TargetGuard};
+use octara_model::identity::{EditorSessionId, FrameStamp, TargetGuard};
 use octara_model::input::{CursorStyle, DragItem, HostReply};
 use octara_model::paint::Image;
 use octara_model::semantics::A11yAction;
@@ -185,7 +185,7 @@ pub unsafe trait OsWindow {
     fn physical_size(&self) -> [u32; 2];
     fn scale_factor(&self) -> f32;
     fn request_redraw(&mut self) {}
-    fn pre_present_notify(&mut self) {}
+    fn pre_present_notify(&mut self, _stamp: FrameStamp) {}
     fn set_cursor(&mut self, _style: CursorStyle) {}
     fn set_transparent(&mut self, _transparent: bool) {}
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -329,6 +329,7 @@ pub trait WindowPresentation {
     }
     fn set_transactional_presentation(&mut self, _native_rev: u64, _transactional: bool, _resizing: bool) {}
     fn abandon_native_view_frame(&mut self) {}
+    fn end_frame_tick(&mut self) {}
     fn try_acquire_drawable(
         &mut self,
         surface: &NativeSurfaceSession,
@@ -340,7 +341,7 @@ pub trait WindowPresentation {
     /// Backends with a platform transaction call the callback inside that transaction.
     fn present_with_native_views(
         &mut self,
-        drawable: Box<Drawable>,
+        drawable: Drawable,
         _native_rev: u64,
         commit_native_views: &mut dyn FnMut(),
     ) -> Result<DrawablePresent, String> {

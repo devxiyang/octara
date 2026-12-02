@@ -1,5 +1,6 @@
 use super::*;
 use headless::Choice;
+use octara_render::abi::{CurvePayload, GlyphPayload, PrimKind, QuadPayload, SolidPayload};
 
 #[test]
 fn controls_update_bindings_before_application_handlers() {
@@ -157,14 +158,42 @@ fn control_labels_center_within_their_vertical_bounds() {
             .child(segmented(active.into(), options.read_only()).id("segments").label("Segments"))
             .child(badge("Label").tone(Tone::Success).test_id("badge").min_h(60))
     });
-    let draw = mounted.window().last_commit().unwrap().draw.as_deref().unwrap();
+    let publication = mounted.driver.publication(mounted.id).unwrap();
     assert!(mounted.tree().text(mounted.node("button")).is_none(), "the button styles a flex container");
     let baseline_from_center = |name, background| {
         let node = mounted.node(name);
         let background = mounted.node(background);
-        let rect = draw.quads().find(|quad| quad.source == background).unwrap().rect;
-        let run = draw.glyph_runs().find(|run| mounted.tree().is_within(run.source, node)).unwrap();
-        run.placed().next().unwrap().y - (rect.y + rect.h * 0.5)
+        publication
+            .with_gpu_scene(|projection, _| {
+                let world_y = |spatial, local| {
+                    let world = projection.static_world(spatial).unwrap();
+                    world.world_origin[1] + local * world.world_scale[1]
+                };
+                let (header, rect) = projection
+                    .primitives()
+                    .find_map(|(source, header, payload)| {
+                        if source != Some(background) {
+                            return None;
+                        }
+                        let rect = match header.kind()? {
+                            PrimKind::RoundedQuad => QuadPayload::from(*payload).rect,
+                            PrimKind::SolidOpaque => SolidPayload::from(*payload).rect,
+                            _ => return None,
+                        };
+                        Some((header, rect))
+                    })
+                    .expect("background is visible in the GPU scene");
+                let center = world_y(header.spatial_id, (rect[1] + rect[3]) * 0.5);
+                let baseline = projection
+                    .primitives()
+                    .find_map(|(source, header, payload)| {
+                        (header.kind() == Some(PrimKind::GlyphPrim) && source.is_some_and(|source| mounted.tree().is_within(source, node)))
+                            .then(|| world_y(header.spatial_id, GlyphPayload::from(*payload).rect[1]))
+                    })
+                    .expect("control label glyphs");
+                baseline - center
+            })
+            .unwrap()
     };
     for (name, background, label) in [
         ("button", "button", "control-label"),
@@ -260,11 +289,25 @@ fn collapsible_progress_and_split_use_controlled_state_and_clock() {
     assert_eq!(mounted.update(|w| w.get(split.value()).collapsed), Some(Pane::Primary));
     assert!(mounted.a11y("panes-primary-toggle", A11yAction::Press));
     assert_eq!(mounted.update(|w| w.get(split.value())), SplitPaneValue::new(188.0));
-    let before = mounted.window().last_commit().unwrap().draw.clone().unwrap();
-    mounted.driver.advance_to(Duration::from_millis(100)).unwrap();
-    let after = mounted.window().last_commit().unwrap().draw.as_deref().unwrap();
-    assert_ne!(before.paths().collect::<Vec<_>>(), after.paths().collect::<Vec<_>>());
+    let publication = mounted.driver.publication(mounted.id).unwrap();
     let fixed = mounted.node("progress");
+    let spinner_geometry = |mounted: &Mounted| {
+        publication
+            .with_gpu_scene(|projection, _| {
+                projection
+                    .primitives()
+                    .filter(|(source, header, _)| {
+                        header.kind() == Some(PrimKind::AnalyticCurve) && source.is_some_and(|node| mounted.tree().is_within(node, fixed))
+                    })
+                    .map(|(_, _, payload)| CurvePayload::from(*payload))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap()
+    };
+    let before = spinner_geometry(&mounted);
+    assert!(!before.is_empty());
+    mounted.driver.advance_to(Duration::from_millis(100)).unwrap();
+    assert_ne!(before, spinner_geometry(&mounted));
     assert_eq!(mounted.tree().semantics(fixed).unwrap().numeric_range.unwrap().value, None);
     mounted.update(|w| w.set(value, Some(20.0)));
     assert_eq!(mounted.node("progress"), fixed);

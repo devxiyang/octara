@@ -28,7 +28,7 @@ fn two_offscreen_windows_share_the_device_and_capture_scene_pages() {
         let header = PrimHeader::new(PrimKind::SolidOpaque, 0, 0, 0);
         let payload = SolidPayload { rect, color: 0xff00_00ff, ..SolidPayload::default() };
         scene.alloc_page(0, 0, rect, &[(header, payload.into())]).unwrap();
-        let output = octara_gpu::capture(&scene, 8, 8, 2.0).unwrap();
+        let output = octara_gpu::capture(&scene, 8, 8, 2.0, 0.0).unwrap();
         assert_eq!(output.pixel(4, 4), Some([255, 0, 0, 255]));
         assert_eq!(output.pixel(0, 0), Some([0, 0, 0, 0]));
 

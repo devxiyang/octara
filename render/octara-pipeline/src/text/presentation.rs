@@ -182,6 +182,7 @@ impl TextEngine {
                     fragments: fragments.into(),
                 });
                 let origin = Point::new(shift, y - metrics.block_min_coord);
+                let first_run = out.glyphs.len();
                 let mut visual_clusters = clusters.iter().peekable();
                 let mut glyph_ends = std::iter::from_fn(|| {
                     let mut cluster = visual_clusters.next()?;
@@ -207,6 +208,7 @@ impl TextEngine {
                     let mut ends = std::iter::repeat(document.byte(byte_range.end));
                     self.extract_runs(ellipsis, 0..usize::MAX, Point::new(dots_x, dots_y), &mut ends, &mut out);
                 }
+                out.line_runs.push(first_run..out.glyphs.len());
                 out.size.width = out.size.width.max(used_width);
                 paragraph_height += metrics.line_height;
             }
@@ -216,6 +218,7 @@ impl TextEngine {
         {
             out.clip = Some(TextClip::LineClamp(0));
         }
+        out.glyph_count = out.glyphs.iter().map(|run| run.glyphs.len()).sum();
         out.lines = lines.into();
         out
     }

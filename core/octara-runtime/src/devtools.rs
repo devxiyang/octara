@@ -5,7 +5,7 @@ use crate::{AppRuntime, ReactiveId, WindowRuntime};
 use octara_model::devtools::{LayoutDetails, LayoutProbe};
 use octara_model::geometry::Rect;
 use octara_model::identity::{NodeId, TargetGuard, WindowId};
-use octara_model::paint::{FrameScene, PaintProgram};
+use octara_model::paint::PaintProgram;
 use octara_model::telemetry::FrameBackend;
 use octara_model::theme::Theme;
 use octara_tree::{NodeRef, RuntimeOp};
@@ -21,11 +21,8 @@ impl AppRuntime {
     pub fn enable_devtools_observation(&mut self, id: WindowId) {
         self.enable_frame_telemetry();
         self.world.enable_inspection();
-        if let Some(window) = self.windows.get_mut(&id) {
-            window.authoring.inspecting_paint = true;
-            if let Some(telemetry) = window.frame_telemetry() {
-                telemetry.enable_paint_inspection();
-            }
+        if let Some(telemetry) = self.windows.get(&id).and_then(|window| window.frame_telemetry()) {
+            telemetry.enable_paint_inspection();
         }
     }
 
@@ -63,10 +60,6 @@ impl WindowRuntime {
 
     pub fn devtools_layout(&self, node: NodeId) -> LayoutDetails {
         self.engine.devtools_layout(&self.tree, node)
-    }
-
-    pub fn previous_devtools_draw(&self) -> Option<&FrameScene> {
-        self.authoring.previous_devtools_draw.as_deref()
     }
 
     pub fn devtools_hovered(&self) -> Option<TargetGuard> {

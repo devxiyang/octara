@@ -1,9 +1,11 @@
 //! Scene residency, presentation encoding, and completed spatial feedback for one window.
 
 use crate::{
-    GpuContext, MetalError, external,
+    GpuContext, MetalError,
+    cull::CullState,
+    external,
     residency::Residency,
-    scene::{SceneUpload, write},
+    scene::{PrefixLists, SceneBuffers, SceneUpload, TextureLeases, write},
     target::{self, Buffer, Command, Texture},
 };
 use objc2::{rc::Retained, runtime::ProtocolObject};
@@ -11,7 +13,7 @@ use objc2_metal::*;
 use octara_render::{abi::*, pages::GpuScene};
 use std::{
     ptr::{self, NonNull},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -34,9 +36,8 @@ impl Default for FrameParameters {
 #[derive(Clone, Copy, Debug)]
 pub struct FrameStats {
     pub frame_index: u64,
-    pub draw_calls: u32,
-    pub opaque_instances: u32,
-    pub alpha_instances: u32,
+    /// CPU execution calls. The GPU determines the number of draws in each range.
+    pub render_executions: u32,
     pub encode: Duration,
 }
 
@@ -45,19 +46,31 @@ pub struct WindowGpuState {
     context: Arc<GpuContext>,
     residency: Residency,
     scene: SceneUpload,
+    cull: CullState,
+    pins: FramePins,
     root: Buffer,
     readback: [SpatialSlot; 2],
     frame_index: u64,
     completed: Option<u64>,
+    completed_expansion: Option<ExpansionKey>,
+    completed_prefix: Option<Arc<PrefixLists>>,
+    pending_prefix: Option<Arc<PrefixLists>>,
+    pending_expansion: Option<ExpansionKey>,
     pending: Option<Retained<Command>>,
     depth: Option<Texture>,
     _heap: Retained<ProtocolObject<dyn MTLHeap>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ExpansionKey {
+    revision: u64,
+    logical_width: u32,
+}
+
 struct SpatialSlot {
     world: Buffer,
     feedback: Buffer,
-    scene_revision: Option<u64>,
+
     spatial_count: usize,
 }
 
@@ -66,6 +79,7 @@ impl WindowGpuState {
         let device = context.device();
         let mut residency = Residency::new(device, None, "Octara window scene residency")?;
         let scene = SceneUpload::new(&context, &mut residency)?;
+        let cull = CullState::new(&context, &mut residency)?;
         let root = target::shared_buffer(device, size_of::<SceneRoot>())?;
         residency.add(ProtocolObject::from_ref(&*root));
         let mut spatial_slot = || -> Result<SpatialSlot, MetalError> {
@@ -73,7 +87,7 @@ impl WindowGpuState {
             let feedback = target::shared_buffer(device, size_of::<GpuFrameFeedback>())?;
             residency.add(ProtocolObject::from_ref(&*world));
             residency.add(ProtocolObject::from_ref(&*feedback));
-            Ok(SpatialSlot { world, feedback, scene_revision: None, spatial_count: 0 })
+            Ok(SpatialSlot { world, feedback, spatial_count: 0 })
         };
         let readback = [spatial_slot()?, spatial_slot()?];
         let heap_desc = MTLHeapDescriptor::new();
@@ -82,7 +96,24 @@ impl WindowGpuState {
         let heap = device.newHeapWithDescriptor(&heap_desc).ok_or("Could not create the window's Metal transient heap")?;
         residency.add(ProtocolObject::from_ref(&*heap));
         residency.commit();
-        Ok(Self { context, residency, scene, root, readback, frame_index: 0, completed: None, pending: None, depth: None, _heap: heap })
+        Ok(Self {
+            context,
+            residency,
+            scene,
+            cull,
+            pins: FramePins::new(),
+            root,
+            readback,
+            frame_index: 0,
+            completed: None,
+            completed_expansion: None,
+            completed_prefix: None,
+            pending_prefix: None,
+            pending_expansion: None,
+            pending: None,
+            depth: None,
+            _heap: heap,
+        })
     }
 
     pub fn context(&self) -> &Arc<GpuContext> {
@@ -98,6 +129,8 @@ impl WindowGpuState {
         if !self.ready_for_frame() {
             return Err("The Metal window has a pending frame".into());
         }
+        let prim_count = scene.page_order().iter().map(|id| scene.page_descs()[id.index() as usize].primitive_count()).sum();
+        self.cull.reserve(&self.context, &mut self.residency, scene.page_order().len(), prim_count)?;
         self.scene.update(&self.context, &mut self.residency, scene)
     }
 
@@ -105,8 +138,15 @@ impl WindowGpuState {
     pub fn ready_for_frame(&mut self) -> bool {
         if let Some(command) = &self.pending {
             match command.status() {
-                MTLCommandBufferStatus::Completed => self.completed = Some(self.frame_index),
-                MTLCommandBufferStatus::Error => {}
+                MTLCommandBufferStatus::Completed => {
+                    self.completed = Some(self.frame_index);
+                    self.completed_expansion = self.pending_expansion.take();
+                    self.completed_prefix = self.pending_prefix.take();
+                }
+                MTLCommandBufferStatus::Error => {
+                    self.pending_expansion = None;
+                    self.pending_prefix = None;
+                }
                 _ => return false,
             }
             self.pending = None;
@@ -116,8 +156,12 @@ impl WindowGpuState {
 
     /// Discards a pending encoding whose owner has abandoned it before enqueueing.
     pub fn discard_unsubmitted(&mut self) {
-        if self.pending.as_ref().is_some_and(|command| command.status() == MTLCommandBufferStatus::NotEnqueued) {
-            self.pending = None;
+        if self.pending.as_ref().is_some_and(|command| command.status() == MTLCommandBufferStatus::NotEnqueued)
+            && let Some(command) = self.pending.take()
+        {
+            self.pins.release(ptr::from_ref(&*command).addr());
+            self.pending_expansion = None;
+            self.pending_prefix = None;
         }
     }
 
@@ -131,6 +175,12 @@ impl WindowGpuState {
         let spatial = unsafe { std::slice::from_raw_parts(slot.world.contents().cast::<WorldSpatial>().as_ptr(), slot.spatial_count) };
         let feedback = unsafe { slot.feedback.contents().cast::<GpuFrameFeedback>().as_ptr().read() };
         Some((index, spatial, feedback))
+    }
+
+    /// Returns the newest completed list offsets, including the terminal row offset.
+    pub fn completed_prefix_offsets(&mut self, list: usize) -> Option<&[f32]> {
+        self.ready_for_frame();
+        self.completed_prefix.as_ref()?.completed_offsets(list)
     }
 
     /// Records one display pass into an open command buffer from this context's queue.
@@ -163,85 +213,79 @@ impl WindowGpuState {
             // An abandoned or failed submission cannot replace a readable slot.
             frame_index = frame_index.checked_add(1).ok_or("Metal frame index exhausted")?;
         }
-        self.prepare_root(frame_index, [width as f32, height as f32], parameters)?;
-        let pipeline = self.context.pipelines(target.pixelFormat())?;
+        let expansion =
+            ExpansionKey { revision: self.scene.expansion_revision, logical_width: (width as f32 / parameters.scale_factor).to_bits() };
+        let mut work = self.scene.compute_counts;
+        if self.completed_expansion == Some(expansion) {
+            work.paragraphs = 0;
+            work.code_grids = 0;
+            work.selections = 0;
+        }
+        if self.scene.prefix_lists.as_ref().zip(self.completed_prefix.as_ref()).is_some_and(|(next, prior)| Arc::ptr_eq(next, prior)) {
+            work.prefix_lists = 0;
+        }
+        self.prepare_root(frame_index, [width as f32, height as f32], parameters, work)?;
         self.residency.attach(command);
         let external = external::Frame::begin(command, &self.scene.external)?;
+        self.context.spatial_compute.encode(command, &self.root, &self.cull.read_spatial, work)?;
+        self.context.cull_compute.encode(command, &self.root, &self.cull, target.pixelFormat(), self.scene.page_count)?;
         let pass = target::begin_pass(command, target, self.depth.as_deref().expect("depth attachment"), parameters.clear_color)?;
         let push = SceneRootPush { scene_root_ptr: self.root.gpuAddress() };
         unsafe {
             pass.setVertexBytes_length_atIndex(NonNull::from_ref(&push).cast(), size_of::<SceneRootPush>(), 0);
-            pass.setFragmentBytes_length_atIndex(NonNull::from_ref(&push).cast(), size_of::<SceneRootPush>(), 0);
         }
-        let draw = self.scene.draw;
-        let mut draw_calls = 0;
-        pass.setDepthStencilState(Some(&self.context.opaque_depth));
-        if draw.solid > 0 {
-            pass.setRenderPipelineState(&pipeline.opaque);
-            draw_instances(&pass, draw.solid, 0);
-            draw_calls += 1;
-        }
-        if draw.cutout > 0 {
-            pass.setRenderPipelineState(&pipeline.cutout);
-            draw_instances(&pass, draw.cutout, draw.solid);
-            draw_calls += 1;
-        }
-        if draw.alpha > 0 {
-            pass.setDepthStencilState(Some(&self.context.alpha_depth));
-            pass.setRenderPipelineState(&pipeline.alpha);
-            draw_instances(&pass, draw.alpha, 0);
-            draw_calls += 1;
-        }
+        unsafe { pass.setFragmentBuffer_offset_atIndex(Some(&self.scene.texture_table), 0, 1) };
+        self.cull.execute(&pass, &self.context);
         pass.endEncoding();
         external.finish(command);
 
-        // The command may outlive a closed window. Metal retains directly
-        // referenced attachments, but the scene root also contains GPU addresses.
-        pin_scene(command, &self.context, &self.scene, &self.root, &self.readback[(frame_index & 1) as usize]);
+        self.pins.keep(command, &self.context, &self.scene, &self.root, &self.readback[(frame_index & 1) as usize]);
         self.pending = Some(unsafe { Retained::retain(ptr::from_ref(command).cast_mut()) }.expect("live Metal command buffer"));
         self.frame_index = frame_index;
-        Ok(FrameStats {
-            frame_index,
-            draw_calls,
-            opaque_instances: draw.solid + draw.cutout,
-            alpha_instances: draw.alpha,
-            encode: start.elapsed(),
-        })
+        self.pending_expansion = Some(expansion);
+        self.pending_prefix = self.scene.prefix_lists.clone();
+        Ok(FrameStats { frame_index, render_executions: 2, encode: start.elapsed() })
     }
 
-    fn prepare_root(&mut self, index: u64, viewport: [f32; 2], parameters: FrameParameters) -> Result<(), MetalError> {
+    fn prepare_root(
+        &mut self,
+        index: u64,
+        viewport: [f32; 2],
+        parameters: FrameParameters,
+        work: crate::compute::ComputeCounts,
+    ) -> Result<(), MetalError> {
         let slot = &mut self.readback[(index & 1) as usize];
-        if slot.scene_revision != Some(self.scene.revision) {
-            let size = size_of_val(self.scene.world.as_slice());
-            if slot.world.length() < size {
-                let buffer = target::shared_buffer(self.context.device(), size.next_power_of_two())?;
-                self.residency.remove(ProtocolObject::from_ref(&*slot.world));
-                self.residency.add(ProtocolObject::from_ref(&*buffer));
-                self.residency.commit();
-                slot.world = buffer;
-            }
-            write(&slot.world, 0, &self.scene.world);
-            slot.spatial_count = self.scene.world.len();
-            slot.scene_revision = Some(self.scene.revision);
+        slot.spatial_count = self.scene.compute_counts.spatial_nodes as usize;
+        let size = slot.spatial_count * size_of::<WorldSpatial>();
+        if slot.world.length() < size {
+            let buffer = target::shared_buffer(self.context.device(), size.next_power_of_two())?;
+            self.residency.remove(ProtocolObject::from_ref(&*slot.world));
+            self.residency.add(ProtocolObject::from_ref(&*buffer));
+            self.residency.commit();
+            slot.world = buffer;
         }
-        let feedback = GpuFrameFeedback {
-            visible_opaque_count: self.scene.draw.solid + self.scene.draw.cutout,
-            visible_alpha_count: self.scene.draw.alpha,
-            ..GpuFrameFeedback::default()
-        };
-        write(&slot.feedback, 0, &[feedback]);
         let buffers = &self.scene.buffers;
         let root = SceneRoot {
             segment_table_ptr: buffers.segment_table.gpuAddress(),
             page_descs_ptr: buffers.page_descs.gpuAddress(),
             page_order_ptr: buffers.page_order.gpuAddress(),
-            chunk_bounds_ptr: buffers.chunk_bounds.gpuAddress(),
-            spatial_nodes_ptr: buffers.spatial_nodes.gpuAddress(),
+            chunk_bounds_ptr: buffers.input.chunk_bounds.gpuAddress(),
+            spatial_nodes_ptr: buffers.input.spatial_nodes.gpuAddress(),
+            tracks_ptr: buffers.input.tracks.gpuAddress(),
+            anchors_ptr: buffers.input.anchors.gpuAddress(),
+            scrollbars_ptr: buffers.input.scrollbars.gpuAddress(),
+            paragraphs_ptr: buffers.input.paragraphs.gpuAddress(),
+            word_spans_ptr: buffers.input.words.gpuAddress(),
+            code_grids_ptr: buffers.input.code_grids.gpuAddress(),
+            selections_ptr: buffers.input.selections.gpuAddress(),
+            track_values_ptr: buffers.track_values.gpuAddress(),
+            prefix_lists_ptr: self.scene.prefix_lists.as_ref().map_or(0, |lists| lists.gpu_address()),
+            prefix_list_count: self.scene.compute_counts.prefix_lists,
             world_spatial_ptr: slot.world.gpuAddress(),
             frame_feedback_ptr: slot.feedback.gpuAddress(),
             visible_opaque_ptr: buffers.visible_opaque.gpuAddress(),
             visible_alpha_ptr: buffers.visible_alpha.gpuAddress(),
-            bindless_textures_ptr: self.scene.texture_table,
+            bindless_textures_ptr: self.scene.texture_table.gpuAddress(),
             curve_bands_ptr: buffers.curve_table.gpuAddress(),
             frame_time_s: parameters.frame_time_s,
             frame_index: index,
@@ -252,6 +296,13 @@ impl WindowGpuState {
             spatial_node_count: slot.spatial_count as u32,
             page_order_count: self.scene.page_count,
             flags: self.scene.flags,
+            active_track_count: self.scene.compute_counts.tracks,
+            anchor_count: self.scene.compute_counts.anchors,
+            scrollbar_count: self.scene.compute_counts.scrollbars,
+            dirty_paragraph_count: work.paragraphs,
+            code_grid_count: self.scene.compute_counts.code_grids,
+            selection_count: work.selections,
+            max_spatial_depth: self.scene.compute_counts.max_spatial_depth,
             focused_spatial_id: NO_SPATIAL_NODE,
             prev_focused_spatial_id: NO_SPATIAL_NODE,
             hovered_spatial_id: NO_SPATIAL_NODE,
@@ -276,24 +327,60 @@ impl WindowGpuState {
     }
 }
 
-fn draw_instances(pass: &ProtocolObject<dyn MTLRenderCommandEncoder>, count: u32, start: u32) {
-    unsafe {
-        pass.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-            MTLPrimitiveType::TriangleStrip,
-            0,
-            4,
-            count as usize,
-            start as usize,
-        );
-    }
+type CompletionBlock = block2::RcBlock<dyn Fn(NonNull<Command>)>;
+
+struct FramePins {
+    pending: Arc<Mutex<Option<FrameOwners>>>,
+    completed: CompletionBlock,
 }
 
-fn pin_scene(command: &Command, context: &Arc<GpuContext>, scene: &SceneUpload, root: &Buffer, slot: &SpatialSlot) {
-    let owners = (context.clone(), scene.buffers.clone(), scene.leases.clone(), root.clone(), slot.world.clone(), slot.feedback.clone());
-    let completed = block2::RcBlock::new(move |_: NonNull<Command>| {
-        // Capturing the whole set retains it until Metal retires the copied handler.
-        std::hint::black_box(&owners);
-    });
-    // The retained Metal buffer owners do not mutate their data when dropped.
-    unsafe { command.addCompletedHandler(block2::RcBlock::as_ptr(&completed)) };
+struct FrameOwners {
+    command: usize,
+    _context: Arc<GpuContext>,
+    _scene: SceneBuffers,
+    _textures: Arc<TextureLeases>,
+    _prefix: Option<Arc<PrefixLists>>,
+    _root: Buffer,
+    _world: Buffer,
+    _feedback: Buffer,
+}
+
+// Completion only releases the retained resources. The window is the sole writer
+// of their contents and checks the current command before sending another one.
+unsafe impl Send for FrameOwners {}
+
+impl FramePins {
+    fn new() -> Self {
+        let pending = Arc::new(Mutex::new(None::<FrameOwners>));
+        let owners = pending.clone();
+        let completed = block2::RcBlock::new(move |command: NonNull<Command>| {
+            let mut pending = owners.lock().expect("Metal frame pins");
+            if pending.as_ref().is_some_and(|owners| owners.command == command.as_ptr().addr()) {
+                pending.take();
+            }
+        });
+        Self { pending, completed }
+    }
+
+    fn release(&self, command: usize) {
+        let mut pending = self.pending.lock().expect("Metal frame pins");
+        if pending.as_ref().is_some_and(|owners| owners.command == command) {
+            pending.take();
+        }
+    }
+
+    fn keep(&self, command: &Command, context: &Arc<GpuContext>, scene: &SceneUpload, root: &Buffer, slot: &SpatialSlot) {
+        *self.pending.lock().expect("Metal frame pins") = Some(FrameOwners {
+            command: ptr::from_ref(command).addr(),
+            _context: context.clone(),
+            _scene: scene.buffers.clone(),
+            _textures: scene.leases.clone(),
+            _prefix: scene.prefix_lists.clone(),
+            _root: root.clone(),
+            _world: slot.world.clone(),
+            _feedback: slot.feedback.clone(),
+        });
+        // Metal copies this block and no per-frame Rust callback allocation is needed.
+        unsafe { command.addCompletedHandler(block2::RcBlock::as_ptr(&self.completed)) };
+    }
 }

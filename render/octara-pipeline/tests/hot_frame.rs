@@ -5,8 +5,8 @@ use octara_model::identity::TreeId;
 use octara_model::scroll::{ActiveScrollTrack, ScrollActivity, ScrollState, ScrollTrack};
 use octara_model::style::{FlexDirection, Overflow, Position, StyleProp};
 use octara_model::theme::{Color, Fill, rgb};
-use octara_pipeline::paint::SampleScratch;
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
+use octara_render::abi::{MOTION_MOMENTUM, PrimKind, SolidPayload};
 use octara_runtime::HostEngine;
 use octara_tree::tables::AuthoredStyle;
 use octara_tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
@@ -166,10 +166,13 @@ fn warm_scroll_and_edit_allocations() {
     engine.commit();
     assert!(engine.scroll_range(scroll).unwrap().max.y > 400.0);
     let publication = engine.publication();
-    let initial_snapshot = publication.latest().unwrap();
-    let initial_manifest = initial_snapshot.draw.chunks.clone();
-    let mut scratch = SampleScratch::default();
-    let mut last_sample = initial_snapshot.draw.clone();
+    let target_page = publication
+        .with_gpu_scene(|projection, _| {
+            projection.scene.page_order().iter().copied().find(|&page| projection.page_source(page, 0) == Some(target))
+        })
+        .flatten()
+        .unwrap();
+    let initial_revision = publication.with_gpu_scene(|projection, _| projection.scene.page_revision(target_page)).unwrap();
 
     for (phase, name) in ["scroll", "style edit"].into_iter().enumerate() {
         let mut timings = [0u64; SAMPLES];
@@ -195,7 +198,8 @@ fn warm_scroll_and_edit_allocations() {
             let start = Instant::now();
             let projected = engine.project(&tree, &delta, viewport, now);
             engine.commit();
-            let draw = publication.latest().unwrap().sample(now, &mut scratch);
+            let observed = publication.with_gpu_scene(|projection, _| projection.scene.scene_revision()).unwrap();
+            black_box(observed);
             let elapsed = start.elapsed();
             if measured {
                 max_allocations = max_allocations.max(ALLOCATIONS.swap(INACTIVE, Relaxed));
@@ -204,17 +208,21 @@ fn warm_scroll_and_edit_allocations() {
             let feedback = projected.unwrap();
             assert!(feedback.updates.is_empty());
             assert!(feedback.replies.is_empty());
-            if phase == 0 {
-                assert_eq!(draw.scrolls.get(scroll).unwrap().offset.y, -offset);
-            } else {
-                use octara_model::paint::Item;
-                assert!(
-                    draw.placed_items()
-                        .any(|placed| matches!(placed.item, Item::Quad(quad) if quad.source == target && quad.fill == Some(color)))
-                );
-            }
-            drop(last_sample);
-            last_sample = draw;
+            publication
+                .with_gpu_scene(|projection, _| {
+                    if phase == 0 {
+                        assert_eq!(projection.scene.spatial_nodes[scroll.index() as usize].local_scroll[1], offset);
+                        assert_eq!(projection.scene.page_revision(target_page), initial_revision);
+                    } else {
+                        let expected = u32::from_le_bytes(color.to_rgba8().to_u8_array());
+                        assert!(projection.primitives().any(|(source, header, payload)| {
+                            source == Some(target)
+                                && header.kind() == Some(PrimKind::SolidOpaque)
+                                && SolidPayload::from(*payload).color == expected
+                        }));
+                    }
+                })
+                .unwrap();
         }
         timings.sort_unstable();
         let p999 = timings[(SAMPLES * 999).div_ceil(1000) - 1];
@@ -224,16 +232,6 @@ fn warm_scroll_and_edit_allocations() {
             assert!(p999 <= FRAME_BUDGET_NS, "{name} exceeds 120 Hz frame budget: {p999} ns");
         }
     }
-    assert!(std::sync::Arc::ptr_eq(&initial_snapshot.draw.chunks, &initial_manifest));
-    assert_eq!(initial_snapshot.draw.scrolls.get(scroll).unwrap().offset, Vec2::default());
-    use octara_model::paint::Item;
-    assert!(
-        initial_snapshot
-            .draw
-            .placed_items()
-            .any(|placed| { matches!(placed.item, Item::Quad(quad) if quad.source == target && quad.fill == Some(color_at(u32::MAX))) })
-    );
-
     let track = ScrollTrack::Decay { origin: Vec2::new(0.0, 200.0), velocity: Vec2::new(0.0, 100.0), rate_per_ms: 0.998, start_s: 20.0 };
     let delta = tree.apply_runtime(RuntimeOp::UpdateScroll {
         node: scroll,
@@ -244,24 +242,31 @@ fn warm_scroll_and_edit_allocations() {
     });
     engine.project(&tree, &delta, viewport, 20.0).unwrap();
     engine.commit();
-    let frame = publication.latest().unwrap();
-    assert_eq!(frame.scene.as_ref().unwrap().scroll_horizon(), Some(22.0));
+    let motion = publication
+        .with_gpu_scene(|projection, _| {
+            let port = projection.scene.spatial_nodes[scroll.index() as usize];
+            projection.scene.tracks[port.track_offset_id as usize]
+        })
+        .unwrap();
+    assert_eq!(motion.kind, MOTION_MOMENTUM);
+    assert_eq!(motion.start_time_s, 20.0);
+    assert_eq!(motion.duration_s, 2.0);
+    let revision = publication.with_gpu_scene(|projection, _| projection.scene.page_revision(target_page)).unwrap();
     let mut max_allocations = 0;
     for index in 0..WARMUP as usize + SAMPLES {
-        let time = 20.0 + index as f64 / SAMPLES as f64;
         let measured = index >= WARMUP as usize;
         if measured {
             ALLOCATIONS.store(0, Relaxed);
         }
-        let draw = if index % 2 == 0 { frame.sample(time, &mut scratch) } else { frame.sample_with_work(time, &mut scratch).0 };
+        publication
+            .with_gpu_scene(|projection, _| {
+                assert_eq!(projection.scene.page_revision(target_page), revision);
+                black_box(&projection.scene.tracks);
+            })
+            .unwrap();
         if measured {
             max_allocations = max_allocations.max(ALLOCATIONS.swap(INACTIVE, Relaxed));
         }
-        assert_eq!(draw.scrolls.get(scroll).unwrap().offset.y, -track.sample(time).0.y);
-        assert!(std::sync::Arc::ptr_eq(&draw.chunks, &frame.draw.chunks));
-        drop(last_sample);
-        last_sample = draw;
     }
-    eprintln!("warm host scroll sampling: {max_allocations} allocations/sample max over {SAMPLES} samples");
     assert_eq!(max_allocations, 0);
 }

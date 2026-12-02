@@ -3,17 +3,46 @@
 use octara_model::geometry::{Point, Rect, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport};
 use octara_model::identity::{NativeId, TreeId};
 use octara_model::native::{NativeChange, NativeSlot, TypedNativeProps};
-use octara_model::paint::Item;
 use octara_model::scroll::{ScrollAnchorPolicy, ScrollAxes, ScrollPolicy as PortPolicy};
 use octara_model::style::{FlexDirection, Overflow, Position as PositionMode, Radius, ScrollbarVisibility, StyleProp};
 use octara_model::theme::{Fill, rgb};
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
+use octara_render::abi::{PrimKind, QuadPayload, SPATIAL_HAS_CLIP, SolidPayload};
 use octara_runtime::HostEngine;
 use octara_tree::tables::AuthoredStyle;
 use octara_tree::{NodeChange, NodeContent, NodeId, NodeSpec, Retirement, RuntimeOp, ScrollUpdate, Tree};
 
 fn engine() -> NativeEngine {
     NativeEngine::new(NativeEngineConfig { check_layout_cache: true, check_paint_cache: true, ..Default::default() })
+}
+
+fn quad_rect(engine: &NativeEngine, node: NodeId, clipped: bool) -> Option<Rect> {
+    engine
+        .publication()
+        .with_gpu_scene(|projection, _| {
+            projection.primitives().find_map(|(source, header, payload)| {
+                if source != Some(node) {
+                    return None;
+                }
+                let coords = match header.kind()? {
+                    PrimKind::SolidOpaque => SolidPayload::from(*payload).rect,
+                    PrimKind::RoundedQuad => QuadPayload::from(*payload).rect,
+                    _ => return None,
+                };
+                let world = projection.static_world(header.spatial_id)?;
+                let [sx, sy] = world.world_scale;
+                let [x, y] = world.world_origin;
+                let [x0, y0, x1, y1] = coords;
+                let rect = Rect::new(x + x0 * sx, y + y0 * sy, (x1 - x0) * sx, (y1 - y0) * sy);
+                if !clipped {
+                    return Some(rect);
+                }
+                let [x0, y0, x1, y1] = world.world_clip;
+                let visible = rect.intersect(&Rect::new(x0, y0, x1 - x0, y1 - y0));
+                (!visible.is_empty()).then_some(visible)
+            })
+        })
+        .flatten()
 }
 
 fn tree() -> Tree {
@@ -82,7 +111,7 @@ fn two_dimensional_slots_use_client_coordinates_and_contain_fixed_descendants() 
 
     let mut engine = engine();
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
-    let draw = engine.commit().draw.unwrap();
+    engine.commit();
 
     let slot_bounds = Rect::new(27.0, 23.0, 40.0, 30.0);
     assert_eq!(engine.geometry(slot).unwrap().rect, Rect::new(0.0, 0.0, 40.0, 30.0));
@@ -90,10 +119,10 @@ fn two_dimensional_slots_use_client_coordinates_and_contain_fixed_descendants() 
     assert_eq!(engine.interaction_bounds(slot), Some(slot_bounds));
     assert_eq!(engine.interaction_local_point(slot, Point::new(30.0, 34.0)), Some(Point::new(3.0, 11.0)));
     assert_eq!(hit(&engine, &tree, 30.0, 34.0), Some(slot));
-    assert!(draw.quads().any(|quad| quad.source == slot && quad.rect == slot_bounds));
+    assert_eq!(quad_rect(&engine, slot, false), Some(slot_bounds));
     assert_eq!(engine.interaction_bounds(overflow), Some(Rect::new(72.0, 29.0, 8.0, 8.0)));
     assert_ne!(hit(&engine, &tree, 74.0, 32.0), Some(overflow));
-    assert!(!draw.quads().any(|quad| quad.source == overflow));
+    assert_eq!(quad_rect(&engine, overflow, true), None);
 }
 
 #[test]
@@ -151,59 +180,34 @@ fn moving_a_slot_preserves_scrolled_transforms_and_native_clips() {
     let mut engine = engine();
     let viewport = WindowViewport { scale: 2.0, ..viewport() };
     engine.project(&tree, &delta, viewport, 0.0).unwrap();
-    let first = engine.commit().draw.unwrap();
+    engine.commit();
+    let previous_thumb = quad_rect(&engine, inner, false).unwrap();
+    assert_eq!(quad_rect(&engine, fixed, false), Some(Rect::new(45.75, 22.5, 8.0, 8.0)));
 
     let before = engine.paint_metrics();
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(slot), origin(12.75, 35.75));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport, 0.1).unwrap();
-    let draw = engine.commit().draw.unwrap();
-    let items = draw.placed_items_at(viewport.scale).map(|placed| placed.resolve().into_owned());
+    engine.commit();
     let after = engine.paint_metrics();
     assert_eq!(after.drawings_compiled, before.drawings_compiled);
-    assert_eq!(after.draw_keys_evaluated, before.draw_keys_evaluated);
-    assert_eq!(after.subtrees_rebuilt - before.subtrees_rebuilt, 2);
-
-    let mut clips = Vec::new();
-    let mut verified = 0;
-    for item in items {
-        match item {
-            Item::PushClip { source, .. } | Item::PushAxisClip { source, .. } => clips.push(source),
-            Item::PopClip => {
-                clips.pop().unwrap();
-            }
-            Item::PushTransform { source, rect, transform: value } if source == inner => {
-                assert_eq!(value, transform);
-                assert_eq!(rect, Rect::new(12.75, 25.75, 30.0, 20.0));
-                assert!(clips.contains(&port) && clips.contains(&slot));
-                assert!(!clips.contains(&inner));
-                verified += 1;
-            }
-            Item::Quad(quad) if quad.source == content => {
-                assert_eq!(quad.rect, Rect::new(12.75, 20.75, 10.0, 60.0));
-                assert!(clips.contains(&inner));
-                verified += 1;
-            }
-            Item::Quad(quad) if quad.source == fixed => {
-                assert_eq!(quad.rect, Rect::new(48.25, 28.0, 8.0, 8.0));
-                assert!(clips.contains(&slot) && !clips.contains(&inner));
-                verified += 1;
-            }
-            Item::Native { source, rect, cut: true, .. } if source == native => {
-                assert_eq!(rect, Rect::new(72.75, 55.75, 20.0, 20.0));
-                assert!(clips.contains(&port) && clips.contains(&slot));
-                verified += 1;
-            }
-            _ => {}
-        }
-    }
-    assert_eq!(verified, 4);
-    assert!(clips.is_empty());
-    assert!(first.quads().any(|quad| quad.source == fixed && quad.rect == Rect::new(45.75, 22.5, 8.0, 8.0)));
-    let thumb = |draw: &octara_model::paint::FrameScene| draw.quads().find(|quad| quad.source == inner).unwrap().rect;
-    let previous = thumb(&first);
-    assert_eq!(thumb(&draw), Rect::new(previous.x + 2.5, previous.y + 5.5, previous.w, previous.h));
+    assert!(engine.interaction_bounds(inner).unwrap().w > 30.0);
+    assert_eq!(quad_rect(&engine, content, false), Some(Rect::new(12.75, 20.75, 10.0, 60.0)));
+    assert_eq!(quad_rect(&engine, fixed, false), Some(Rect::new(48.25, 28.0, 8.0, 8.0)));
+    assert_eq!(
+        quad_rect(&engine, inner, false),
+        Some(Rect::new(previous_thumb.x + 2.5, previous_thumb.y + 5.5, previous_thumb.w, previous_thumb.h))
+    );
+    engine
+        .publication()
+        .with_gpu_scene(|projection, _| {
+            let spatial = projection.scene.spatial_nodes[inner.index() as usize];
+            assert_ne!(spatial.flags & SPATIAL_HAS_CLIP, 0);
+            let cutout = projection.native_cutout_geometry().find(|cutout| cutout.id == NativeId::from(native)).unwrap();
+            assert_eq!(cutout.rect, Rect::new(72.75, 55.75, 20.0, 20.0));
+        })
+        .unwrap();
 
     let frame = engine.publication().latest().unwrap();
     let placement = frame.native_changes.iter().find_map(|change| match change {
@@ -252,9 +256,9 @@ fn a_visible_slot_exit_uses_its_committed_offset_after_rollback() {
     tx.retire(tree.node_ref(slot), Retirement::VisibleExit);
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.2).unwrap();
-    let draw = engine.commit().draw.unwrap();
+    engine.commit();
     assert_eq!(engine.interaction_bounds(slot), None);
-    assert!(draw.quads().any(|quad| quad.source == slot && quad.rect == committed));
+    assert_eq!(quad_rect(&engine, slot, false), Some(committed));
 }
 
 #[test]
@@ -317,24 +321,20 @@ fn mount_park_and_resize_keep_surviving_slot_layout_and_paint_warm() {
     assert_eq!(mounted_layout.computes - before_layout.computes, 1);
     assert_eq!(mounted_layout.frames - before_layout.frames, 1);
     assert_eq!(mounted_paint.drawings_compiled - before_paint.drawings_compiled, 1);
-    assert_eq!(mounted_paint.draw_keys_evaluated - before_paint.draw_keys_evaluated, 1);
-    assert_eq!(mounted_paint.subtrees_rebuilt - before_paint.subtrees_rebuilt, 3);
 
     let mut tx = tree.transaction();
     tx.park(tree.node_ref(added));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.2).unwrap();
-    let draw = engine.commit().draw.unwrap();
+    engine.commit();
     assert_eq!(engine.geometry(added), None);
     assert_ne!(hit(&engine, &tree, 30.0, 25.0), Some(added));
-    assert!(!draw.quads().any(|quad| quad.source == added));
+    assert_eq!(quad_rect(&engine, added, true), None);
     assert_eq!(row_layouts(&engine), layout);
     let parked_layout = engine.layout_work();
     let parked_paint = engine.paint_metrics();
     assert_eq!(parked_layout.computes, mounted_layout.computes);
     assert_eq!(parked_layout.frames - mounted_layout.frames, 1);
-    assert_eq!(parked_paint.draw_keys_evaluated, mounted_paint.draw_keys_evaluated);
-    assert_eq!(parked_paint.subtrees_rebuilt - mounted_paint.subtrees_rebuilt, 2);
 
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(added), origin(0.0, 20.0));
@@ -364,20 +364,17 @@ fn mount_park_and_resize_keep_surviving_slot_layout_and_paint_warm() {
     tx.adjust_virtual_scroll(tree.node_ref(port), Vec2::new(0.0, 10.0));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.5).unwrap();
-    let draw = engine.commit().draw.unwrap();
+    engine.commit();
     assert_eq!(engine.layout_work().computes - before_resize.computes, 1);
     assert_eq!(engine.geometry(rows[0]).unwrap().rect.h, 30.0);
     assert_eq!(row_layouts(&engine)[1..], layout[1..]);
     assert_eq!(engine.interaction_bounds(rows[1]), anchored);
-    assert!(draw.quads().any(|quad| quad.source == rows[1] && Some(quad.rect) == anchored));
+    assert_eq!(quad_rect(&engine, rows[1], false), anchored);
     assert_eq!(engine.scroll_range(port).unwrap().max.y, 1_210.0);
     let after_resize = engine.paint_metrics();
     assert_eq!(after_resize.drawings_compiled - paint.drawings_compiled, 1);
-    assert_eq!(after_resize.draw_keys_evaluated - paint.draw_keys_evaluated, 1);
-    assert_eq!(after_resize.subtrees_rebuilt - paint.subtrees_rebuilt, 3);
 
     let before_evict = engine.layout_work();
-    let paint = engine.paint_metrics();
     let mut tx = tree.transaction();
     tx.retire(tree.node_ref(added), Retirement::Destroy);
     let (_, delta) = tree.apply(tx.finish()).unwrap();
@@ -386,8 +383,6 @@ fn mount_park_and_resize_keep_surviving_slot_layout_and_paint_warm() {
     assert_eq!(engine.geometry(added), None);
     assert_eq!(engine.interaction_bounds(rows[1]), anchored);
     assert_eq!(engine.layout_work().computes, before_evict.computes);
-    assert_eq!(engine.paint_metrics().draw_keys_evaluated, paint.draw_keys_evaluated);
-    assert_eq!(engine.paint_metrics().subtrees_rebuilt - paint.subtrees_rebuilt, 2);
 }
 
 #[test]

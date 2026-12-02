@@ -8,6 +8,11 @@ pub const MAX_SEGMENTS: usize = 16;
 pub const PAGES_PER_SEGMENT: usize = SEGMENT_BYTES / (PRIMS_PER_PAGE * size_of::<PrimPayload>());
 
 pub const PRIM_LINEAR_GRADIENT: u32 = 1 << 4;
+pub const PRIM_SQUIGGLY_UNDERLINE: u32 = 1 << 6;
+pub const PRIM_TEXT_REVEAL: u32 = 1 << 7;
+pub const PRIM_TEXT_REVEAL_SHIFT: u32 = 8;
+pub const PRIM_GLYPH_ORIGIN_CACHED: u32 = 1 << 28;
+pub const PRIM_SCROLLBAR_ALPHA_CACHED: u32 = 1 << 29;
 pub const GRADIENT_STOP_START_SHIFT: u32 = 8;
 pub const GRADIENT_STOP_END_SHIFT: u32 = 18;
 pub const GRADIENT_STOP_MASK: u32 = 1023;
@@ -26,10 +31,53 @@ pub const SPATIAL_ROUNDED_CLIP: u16 = 2;
 pub const SPATIAL_STICKY: u16 = 4;
 pub const SPATIAL_TRANSFORM_2D: u16 = 8;
 pub const SPATIAL_ANCHORED: u16 = 16;
+pub const SPATIAL_SCROLL: u16 = 32;
 
 pub const WORLD_VISIBLE: u32 = 1;
 pub const WORLD_CLIPPED_OUT: u32 = 2;
 pub const WORLD_ANCHOR_FLIPPED: u32 = 4;
+pub const WORLD_ANCHOR_ADJUSTED: u32 = 8;
+
+pub const PAGE_DYNAMIC_GEOMETRY: u32 = 1;
+pub const PREFIX_SCAN_THREADS: u32 = 128;
+pub const PREFIX_SCAN_BLOCK_ROWS: u32 = 512;
+
+pub const MOTION_SPRING: u32 = 0;
+pub const MOTION_MOMENTUM: u32 = 1;
+pub const MOTION_CUBIC_BEZIER: u32 = 2;
+pub const MOTION_TEXT_REVEAL: u32 = 3;
+pub const MOTION_CARET_BLINK: u32 = 4;
+pub const MOTION_FOCUS_MORPH: u32 = 5;
+pub const MOTION_REVEAL_FADE: u32 = 1;
+
+pub const ANCHOR_TOP: u32 = 0;
+pub const ANCHOR_RIGHT: u32 = 1;
+pub const ANCHOR_BOTTOM: u32 = 2;
+pub const ANCHOR_LEFT: u32 = 3;
+pub const ANCHOR_AUTO_FLIP: u32 = 1;
+pub const ANCHOR_CLAMP_VIEWPORT: u32 = 2;
+pub const ANCHOR_WRITE_ARROW_OFFSET: u32 = 4;
+
+pub const SCROLLBAR_VERTICAL: u32 = 0;
+pub const SCROLLBAR_HORIZONTAL: u32 = 1;
+pub const SCROLLBAR_ENGAGED: u32 = 1 << 8;
+
+pub const WORD_MANDATORY_BREAK: u32 = 1;
+pub const WORD_CJK_BREAKABLE: u32 = 2;
+pub const WORD_HYPHEN_OPPORTUNITY: u32 = 4;
+pub const WORD_CONTINUATION: u32 = 8;
+
+pub const PARAGRAPH_START: u32 = 0;
+pub const PARAGRAPH_CENTER: u32 = 1;
+pub const PARAGRAPH_END: u32 = 2;
+pub const PARAGRAPH_JUSTIFY: u32 = 3;
+pub const PARAGRAPH_REFLOW: u32 = 1;
+
+pub const SELECTION_HIGHLIGHT: u32 = 0;
+pub const SELECTION_SEARCH_HIT: u32 = 1;
+pub const SELECTION_SQUIGGLE: u32 = 2;
+pub const SELECTION_CARET: u32 = 3;
+pub const SELECTION_CODE_GRID: u32 = 4;
 
 /// Passed to every shader stage as an 8-byte push constant / setBytes payload.
 #[repr(C)]
@@ -88,8 +136,11 @@ pub struct SceneRoot {
     pub selection_count: u32,
     pub max_spatial_depth: u32,
     pub flags: u32,
+    pub code_grid_count: u32,
+    pub track_values_ptr: u64,
+    pub prefix_lists_ptr: u64,
+    pub prefix_list_count: u32,
     pub _pad: u32,
-    pub _tail: [u32; 2],
 }
 
 /// Double-buffered in StorageModeShared (UMA) / Host-Visible Coherent memory.
@@ -104,7 +155,8 @@ pub struct WorldSpatial {
     pub clip_radii: [f32; 4],
     pub world_opacity: f32,
     pub flags: u32,
-    pub _pad: [u32; 2],
+    /// World-space displacement applied by the anchor solver.
+    pub anchor_shift: [f32; 2],
 }
 
 #[repr(C, align(16))]
@@ -115,7 +167,9 @@ pub struct GpuFrameFeedback {
     pub visible_opaque_count: u32,
     pub visible_alpha_count: u32,
     pub glyph_miss_count: u32,
-    pub _pad: [u32; 3],
+    pub scene_primitive_count: u32,
+    pub indirect_draw_count: u32,
+    pub _pad: u32,
 }
 
 /// Uniform 64-primitive page: mathematically zero external fragmentation and
@@ -129,7 +183,8 @@ pub struct PrimPageDesc {
     pub page_in_segment: u32,
     pub payload_page_slot: u32,
     pub z_base: u32,
-    pub _pad: [u32; 2],
+    pub flags: u32,
+    pub _pad: u32,
     pub local_bounds: [f32; 4],
 }
 
@@ -143,7 +198,7 @@ pub struct ChunkBounds {
 }
 
 #[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SpatialNode {
     pub parent: u32,
     pub depth: u16,
@@ -157,7 +212,21 @@ pub struct SpatialNode {
     pub sticky_limits: [f32; 4],
     pub base_opacity: f32,
     pub elevation_z: f32,
-    pub _pad: [u32; 2],
+    /// Parent-relative scale when `SPATIAL_TRANSFORM_2D` is set.
+    pub local_scale: [f32; 2],
+}
+
+impl Default for SpatialNode {
+    fn default() -> Self {
+        Self {
+            parent: NO_SPATIAL_NODE,
+            track_offset_id: NO_TRACK,
+            track_opacity_id: NO_TRACK,
+            base_opacity: 1.0,
+            local_scale: [1.0; 2],
+            ..Self::zeroed()
+        }
+    }
 }
 
 #[repr(C, align(16))]
@@ -204,7 +273,7 @@ pub struct ScrollbarDesc {
 
 /// Shaped once on E-core/CPU; re-wrapped in parallel on GPU during live resize (~20us for 200 paragraphs).
 #[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct ParagraphDesc {
     pub word_offset: u32,
     pub word_count: u32,
@@ -214,17 +283,31 @@ pub struct ParagraphDesc {
     pub alignment: u32,
     pub out_height_px: f32,
     pub flags: u32,
+    /// Immutable inline start and first baseline in the owning spatial node.
+    pub origin: [f32; 2],
+    pub reveal_track_id: u32,
+    pub _pad: u32,
+}
+
+impl Default for ParagraphDesc {
+    fn default() -> Self {
+        Self { reveal_track_id: NO_TRACK, ..Self::zeroed() }
+    }
 }
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct WordSpan {
+    /// Page ID multiplied by 64, plus the first glyph lane. A span fits one page.
     pub glyph_start: u32,
     pub glyph_count: u32,
     pub advance_px: f32,
     pub trailing_ws_px: f32,
     pub flags: u32,
-    pub _pad: [u32; 3],
+    /// Source UTF-8 byte endpoint of the glyph cluster.
+    pub source_end: u32,
+    /// Inline start and baseline in the originally shaped layout.
+    pub origin: [f32; 2],
 }
 
 /// 4 bytes per character for monospace code views, logs, and terminals (10,000 chars = 40 KB).
@@ -232,7 +315,8 @@ pub struct WordSpan {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct CodeGridDesc {
     pub spatial_id: u32,
-    pub _align_cells: u32,
+    /// Painter-order index of the first reserved page. Each cell owns two lanes.
+    pub output_page_order: u32,
     pub cells_ptr: u64,
     pub palette_ptr: u64,
     pub cols: u32,
@@ -241,17 +325,38 @@ pub struct CodeGridDesc {
     pub origin_px: [f32; 2],
     pub font_id: u32,
     pub font_size_px: f32,
-    pub _tail: [u32; 2],
+    pub output_lane: u32,
+    pub _pad: u32,
 }
 
-/// Replaces CPU selection/search quad rebuilding: CPU writes an 8-byte range only.
+/// Retained selection paint and its reserved pages. Updates write the two range endpoints.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct SelectionRange {
     pub paragraph_or_grid_id: u32,
     pub start_index: u32,
     pub end_index: u32,
-    pub kind_and_color: u32,
+    pub color: u32,
+    pub flags: u32,
+    /// Painter-order index of the first reserved page.
+    pub output_page_order: u32,
+    pub output_lane: u32,
+    pub output_capacity: u32,
+}
+
+/// Variable-size list rows in logical pixels, scanned by Stage 1.5.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct PrefixListDesc {
+    pub extents_ptr: u64,
+    /// The row start positions followed by the end of the final row.
+    pub offsets_ptr: u64,
+    /// Scratch storage for one total per block of `PREFIX_SCAN_BLOCK_ROWS` rows.
+    pub block_totals_ptr: u64,
+    pub row_count: u32,
+    pub block_count: u32,
+    pub origin: f32,
+    pub _pad: [u32; 3],
 }
 
 /// 16-byte cache-line-friendly header (4 headers per 64B cache line; 64 headers = 1 KB per PrimPage).

@@ -79,7 +79,7 @@ impl WindowAccessibility for Accessibility {
         let mut queued = Vec::new();
         if let Some(previous) = state.published {
             for (version, update) in publication.take_accessibility_updates() {
-                if version > previous {
+                if version >= previous {
                     queued.extend(state.adapter.update_if_active(|| update.as_ref().clone()));
                     state.published = Some(version);
                 }

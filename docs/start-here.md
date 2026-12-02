@@ -534,7 +534,7 @@ Look up runtime diagnostics through `octara::diagnostics` or with `octara explai
 
 Run `octara dev -p my-app` to rebuild on source changes and relaunch the desktop app. The running window stays active during the build. Use `--web` to build with `wasm-bindgen` and serve a local browser preview, or `--ios` to relaunch on a booted iOS Simulator. Give windows a `persistence_key` and give scrollports and focusable nodes a unique `id` or `test_id` to restore them across development restarts. Editor selection restores only when the editor is eligible and the saved offsets fit the new value.
 
-In a native development session, send `inspect_devtools` to the Inspector socket with `octara run --connect SOCKET --json`. The receipt includes boxes, paint chunks, damage, frame stages, and the reactive graph. The optional native HUD uses the same request. Activate it with Cmd+Shift+D on macOS or Ctrl+Shift+D on Linux, and use **Detach** to inspect in a companion window. [Enable the HUD in the native examples](../examples/README.md)
+In a native development session, send `inspect_devtools` to the Inspector socket with `octara run --connect SOCKET --json`. The receipt includes boxes, GPU primitive pages, damage, frame stages, and the reactive graph. The optional native HUD uses the same request. Activate it with Cmd+Shift+D on macOS or Ctrl+Shift+D on Linux, and use **Detach** to inspect in a companion window. [Enable the HUD in the native examples](../examples/README.md)
 
 Send `live_patch` to try theme and layout edits in the running process. This request sets the accent color and spacing step on the only open window.
 

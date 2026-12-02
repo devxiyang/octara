@@ -14,7 +14,7 @@ use octara_model::{
     text::Wrap,
     theme::{RadiusToken, rgb},
 };
-use octara_pipeline::{GpuProjection, NativeEngine, NativeEngineConfig};
+use octara_pipeline::{NativeEngine, NativeEngineConfig, NativePublication};
 
 fn tile(e: &'static icons::Entry) -> El {
     col()
@@ -92,30 +92,35 @@ fn main() {
     let mut shots = Vec::new();
     for theme in [Theme::light(), Theme::dark()] {
         let q = query.clone();
-        let mut app = App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig::default())));
+        let publication = NativePublication::default();
+        let output = publication.clone();
+        let mut app = App::new(move |_, _| Box::new(NativeEngine::with_publication(NativeEngineConfig::default(), output.clone())));
         let options = WindowOptions {
             viewport: WindowViewport { size: Size::new(720.0, 520.0), scale: 2.0, safe_area: None, keyboard_inset: 0.0 },
             presentation: WindowPresentation { theme, ..Default::default() },
             ..Default::default()
         };
-        let window = app
-            .open_window(options, move |_| match &q {
-                Some(q) => row()
-                    .size(rel(1.0))
-                    .p(sp(4.0))
-                    .gap(sp(2.0))
-                    .wrap(FlexWrap::Wrap)
-                    .align(AlignItems::Start)
-                    .bg(ColorToken::Background)
-                    .children(icons::search(q).into_iter().take(120).map(tile))
-                    .into(),
-                None => sample(),
+        app.open_window(options, move |_| match &q {
+            Some(q) => row()
+                .size(rel(1.0))
+                .p(sp(4.0))
+                .gap(sp(2.0))
+                .wrap(FlexWrap::Wrap)
+                .align(AlignItems::Start)
+                .bg(ColorToken::Background)
+                .children(icons::search(q).into_iter().take(120).map(tile))
+                .into(),
+            None => sample(),
+        })
+        .unwrap();
+        let shot = publication
+            .with_gpu_scene(|projection, _| {
+                let size = projection.viewport.size;
+                let (width, height) = octara_render::pixels::dimensions((size.width, size.height), 2.0).unwrap();
+                octara_gpu::capture(&projection.scene, width, height, 2.0, app.runtime().now().as_secs_f64()).unwrap()
             })
             .unwrap();
-        let draw = app.runtime().window(window).unwrap().last_commit().unwrap().draw.as_deref().unwrap();
-        let projection = GpuProjection::from_draw(draw).unwrap();
-        let (width, height) = octara_render::pixels::dimensions((draw.size.width, draw.size.height), 2.0).unwrap();
-        shots.push(octara_gpu::capture(&projection.scene, width, height, 2.0).unwrap());
+        shots.push(shot);
     }
     // Light above dark.
     let mut writer = std::io::BufWriter::new(std::fs::File::create(&out).unwrap());

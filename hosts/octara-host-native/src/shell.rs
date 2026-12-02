@@ -29,6 +29,21 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// Window state published by the native host for an observation callback.
+pub struct ShellFrames<'a> {
+    windows: &'a BTreeMap<WindowId, HostWindow>,
+}
+
+impl ShellFrames<'_> {
+    pub fn publication(&self, window: WindowId) -> Option<&NativePublication> {
+        self.windows.get(&window).map(|host| &host.publication)
+    }
+
+    pub fn presented(&self, window: WindowId) -> Option<FrameReceipt> {
+        self.windows.get(&window)?.presented.as_ref().map(|progress| progress.receipt(None))
+    }
+}
+
 enum CaptureStage {
     Write(CaptureOutput<StagedCapture>),
     Publish(CaptureOutput<PathBuf>),

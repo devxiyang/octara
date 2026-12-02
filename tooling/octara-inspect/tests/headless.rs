@@ -89,7 +89,10 @@ fn painted_capture_reports_when_no_gpu_provider_is_installed() {
 
 #[test]
 fn authored_external_texture_updates_the_retained_image_without_loading_pixels() {
-    use octara_model::paint::Item;
+    use octara_render::{
+        abi::{PrimKind, QuadPayload, SolidPayload},
+        pages::SceneTexture,
+    };
     let mut driver = driver();
     let first = ExternalTextureHandle::new(ExternalTextureKind::Metal, (40, 20), ());
     let texture = driver.app_mut().build(|b| b.signal(first.clone())).unwrap();
@@ -107,27 +110,50 @@ fn authored_external_texture_updates_the_retained_image_without_loading_pixels()
         let runtime = driver.app().runtime().window(window).unwrap();
         let [node] = runtime.tree().test_ids("external") else { panic!("expected the external image node") };
         let slot = runtime.tree().media_source(*node).unwrap();
-        let list = runtime.last_commit().unwrap().draw.as_deref().unwrap();
-        let mut draws = list.items().into_iter().filter_map(|item| match item {
-            Item::ExternalTexture(draw) => Some(draw),
-            Item::Image(_) => panic!("external image became a CPU image"),
-            _ => None,
-        });
-        let draw = draws.next().expect("external image reaches the scene");
-        assert_eq!(draw.source, *node);
-        assert!(draws.next().is_none());
-        (slot.state.clone(), draw)
+        let (texture, rect) = driver
+            .publication(window)
+            .unwrap()
+            .with_gpu_scene(|projection, _| {
+                let mut draws = projection.primitives().filter_map(|(source, header, payload)| {
+                    if source != Some(*node) {
+                        return None;
+                    }
+                    let (texture, rect) = match header.kind()? {
+                        PrimKind::RoundedQuad => {
+                            let quad = QuadPayload::from(*payload);
+                            (quad.texture, quad.rect)
+                        }
+                        PrimKind::SolidOpaque => {
+                            let solid = SolidPayload::from(*payload);
+                            (solid.texture, solid.rect)
+                        }
+                        _ => return None,
+                    };
+                    let texture_slot = texture as usize;
+                    let texture = match projection.scene.textures.get(texture_slot)? {
+                        SceneTexture::External(texture) => texture.clone(),
+                        SceneTexture::Pixels(_) => panic!("external image became a CPU image"),
+                    };
+                    let [x0, y0, x1, y1] = rect;
+                    Some((texture, Rect::new(x0, y0, x1 - x0, y1 - y0)))
+                });
+                let draw = draws.next().expect("external image reaches the GPU scene");
+                assert!(draws.next().is_none());
+                draw
+            })
+            .unwrap();
+        (slot.state.clone(), texture, rect)
     };
     driver.advance_to(std::time::Duration::from_millis(1)).unwrap();
-    let (state, initial) = sample(&driver);
+    let (state, published_texture, rect) = sample(&driver);
     assert_eq!(state, ImageState::Ready { natural_size: (40, 20) });
-    assert_eq!(initial.texture, first);
-    assert_eq!(initial.rect, Rect::new(0.0, 15.0, 100.0, 50.0));
+    assert_eq!(published_texture, first);
+    assert_eq!(rect, Rect::new(0.0, 15.0, 100.0, 50.0));
 
     let next = ExternalTextureHandle::new(ExternalTextureKind::Metal, (40, 20), ());
     driver.app_mut().update(|w| w.set(texture, next.clone())).unwrap();
     driver.advance_to(std::time::Duration::from_millis(2)).unwrap();
-    assert_eq!(sample(&driver).1.texture, next);
+    assert_eq!(sample(&driver).1, next);
 }
 
 #[test]

@@ -1,6 +1,5 @@
 //! Run on a desktop session with `OCTARA_TEST_NATIVE_WINDOW=1`.
 
-use octara::model::capture::FrameReceipt;
 use octara::model::identity::NativeId;
 use octara::model::native::{NativePlacement, NativeSlot, TypedNativeProps};
 use octara::model::theme::{Color, ColorToken, Theme};
@@ -10,7 +9,7 @@ use octara::module::{
 };
 use octara::prelude::*;
 use octara::runtime::WindowId;
-use octara_host_native::{ShellError, ShellHook, run_app_with_hook};
+use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -189,7 +188,7 @@ struct TestWindows {
 }
 
 impl ShellHook for TestWindows {
-    fn tick(&mut self, app: &mut App, presented: &dyn Fn(WindowId) -> Option<FrameReceipt>) -> Result<Option<Duration>, ShellError> {
+    fn tick(&mut self, app: &mut App, frames: &ShellFrames<'_>) -> Result<Option<Duration>, ShellError> {
         if self.commands_sent {
             return Err(ShellError("native view callbacks did not close both windows".into()));
         }
@@ -198,7 +197,7 @@ impl ShellHook for TestWindows {
         for (&id, window) in app.runtime().windows() {
             let title = window.presentation().title.as_ref();
             let index = usize::from(title == TRANSPARENT);
-            let receipt = presented(id);
+            let receipt = frames.presented(id);
             if receipt.is_some()
                 && let Some((visible, opaque)) = appkit_window(title)
             {

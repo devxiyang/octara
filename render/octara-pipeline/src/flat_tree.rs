@@ -1,7 +1,9 @@
 //! Flat, paint-ordered geometry for viewport culling and native hit tests.
 
 mod grid;
+mod motion;
 mod projected;
+mod scroll;
 mod spatial;
 #[cfg(test)]
 mod tests;
@@ -9,14 +11,17 @@ mod topology;
 
 pub use topology::FlatNode;
 
-use crate::{layout::LayoutKernel, paint::PaintScene, text::TextEngine};
+use crate::{layout::LayoutKernel, text::TextEngine};
+use motion::LayoutMotions;
 use octara_model::geometry::{Point, Rect, Vec2};
-use octara_model::paint::{FrameScene, ScrollPlacements};
 use octara_model::style::PlanePolygon;
-use octara_tree::{DirtyBitmap, NodeId, Tree, TreeDelta};
-use projected::ProjectedLayers;
-use spatial::{ScrollGeometry, SpatialIndex, hits_scroll_clips};
-use std::sync::{Arc, Mutex, OnceLock};
+use octara_render::abi::{WORLD_CLIPPED_OUT, WORLD_VISIBLE, WorldSpatial};
+use octara_tree::{NodeFlags, NodeId, Tree, TreeDelta};
+use projected::{ProjectedLayers, ProjectionSource};
+use scroll::{LogicalScroll, Trajectories, trajectories};
+use spatial::{SpatialIndex, contains_node, hits_scroll_clips};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use topology::Topology;
 
 /// Cumulative work performed by the spatial index.
@@ -30,60 +35,79 @@ pub struct FlatTreeMetrics {
     pub lazy_skips: u64,
 }
 
-#[derive(Clone)]
-struct ProjectedFrame {
-    draw: Arc<FrameScene>,
-    scale: f32,
-    layers: OnceLock<ProjectedLayers>,
-}
-
 #[derive(Default)]
 struct FlatFrame {
     topology: Arc<Topology>,
     spatial: Mutex<SpatialIndex>,
-    projected: Option<ProjectedFrame>,
+    sources: Arc<Vec<ProjectionSource>>,
+    scrolls: Arc<Trajectories>,
 }
 
 #[derive(Default)]
 pub(crate) struct FlatTree {
     current: FlatFrame,
     staged_topology: Option<Arc<Topology>>,
-    // A staged draw can remove all projected layers.
-    staged_projected: Option<Option<ProjectedFrame>>,
-    sampled: Mutex<Option<SampledProjection>>,
+    staged_sources: Option<Arc<Vec<ProjectionSource>>>,
+    staged_scrolls: Option<Arc<Trajectories>>,
+    layout_motion: LayoutMotions,
+    sampled: Mutex<Option<(f64, Arc<ProjectedLayers>)>>,
 }
 
 impl FlatTree {
-    pub(crate) fn project(&mut self, tree: &Tree, delta: &TreeDelta, layout: &LayoutKernel) {
+    pub(crate) fn project(
+        &mut self,
+        tree: &Tree,
+        delta: &TreeDelta,
+        layout: &LayoutKernel,
+        semantic_time: Option<f64>,
+    ) -> Option<Duration> {
         self.sampled.get_mut().expect("interaction geometry").take();
         let previous = self.staged_topology.as_ref().unwrap_or(&self.current.topology);
         let spatial = self.current.spatial.get_mut().expect("spatial index");
-        if previous.changed(tree, delta) {
+        let topology_changed = previous.changed(tree, delta);
+        if topology_changed {
             self.staged_topology = Some(Arc::new(previous.rebuild(tree, delta)));
             spatial.staged_patch.clear();
         } else {
             spatial.staged_patch.union_with(layout.changed());
         }
-    }
 
-    pub(crate) fn project_draw(&mut self, draw: Option<(&Arc<FrameScene>, f32)>) {
-        if self.staged_topology.is_none()
-            && draw
-                .zip(self.current.projected.as_ref())
-                .is_some_and(|((draw, scale), current)| scale == current.scale && Arc::ptr_eq(draw, &current.draw))
-        {
-            self.staged_projected = None;
-            return;
+        if topology_changed || !delta.scroll_dirty.is_empty() {
+            let scrolls = self.staged_scrolls.as_ref().unwrap_or(&self.current.scrolls);
+            if !trajectories(tree).eq(scrolls.iter().copied()) {
+                self.staged_scrolls = Some(Arc::new(trajectories(tree).collect()));
+            }
         }
-        self.staged_projected = Some(draw.map(|(draw, scale)| ProjectedFrame { draw: draw.clone(), scale, layers: OnceLock::new() }));
+
+        let (motion_changed, deadline) = self.layout_motion.project(tree, layout, semantic_time);
+        let sources = self.staged_sources.as_ref().unwrap_or(&self.current.sources);
+        let geometry_changed = !sources.is_empty() && !layout.changed().is_empty();
+        let changed_source = || {
+            delta.paint_dirty.iter().any(|node| {
+                let visual = tree.visual(node);
+                visual.transform.is_some() || visual.translation.is_some() || sources.iter().any(|source| source.depends_on(node))
+            })
+        };
+        if topology_changed || geometry_changed || motion_changed || changed_source() {
+            let topology = self.staged_topology.as_ref().unwrap_or(&self.current.topology);
+            let next = ProjectionSource::collect(topology, tree, layout, &self.layout_motion);
+            if next != **sources {
+                self.staged_sources = Some(Arc::new(next));
+            }
+        }
+        deadline
     }
 
     pub(crate) fn commit(&mut self) {
+        self.layout_motion.commit();
         if let Some(topology) = self.staged_topology.take() {
             self.current.topology = topology;
         }
-        if let Some(projected) = self.staged_projected.take() {
-            self.current.projected = projected;
+        if let Some(sources) = self.staged_sources.take() {
+            self.current.sources = sources;
+        }
+        if let Some(scrolls) = self.staged_scrolls.take() {
+            self.current.scrolls = scrolls;
         }
         let spatial = self.current.spatial.get_mut().expect("spatial index");
         let matches = spatial.matches(&self.current.topology);
@@ -100,8 +124,11 @@ impl FlatTree {
     }
 
     pub(crate) fn rollback(&mut self) {
+        self.layout_motion.rollback();
         self.staged_topology = None;
-        self.staged_projected = None;
+        self.staged_sources = None;
+        self.staged_scrolls = None;
+        self.sampled.get_mut().expect("interaction geometry").take();
         let spatial = self.current.spatial.get_mut().expect("spatial index");
         if spatial.matches(&self.current.topology) {
             spatial.pending_patch.union_with(&spatial.staged_materialized);
@@ -120,99 +147,88 @@ impl FlatTree {
             current: FlatFrame {
                 topology: self.current.topology.clone(),
                 spatial: Mutex::new(self.current.spatial.lock().expect("spatial index").clone()),
-                projected: self.current.projected.clone(),
+                sources: self.current.sources.clone(),
+                scrolls: self.current.scrolls.clone(),
             },
             staged_topology: self.staged_topology.clone(),
-            staged_projected: self.staged_projected.clone(),
+            staged_sources: self.staged_sources.clone(),
+            staged_scrolls: self.staged_scrolls.clone(),
+            layout_motion: LayoutMotions::default(),
             sampled: Mutex::default(),
         }
     }
 
-    fn projected_layers(&self, topology: &Topology) -> Option<&ProjectedLayers> {
-        let frame = self.staged_projected.as_ref().unwrap_or(&self.current.projected).as_ref()?;
-        let layers = frame.layers.get_or_init(|| ProjectedLayers::collect(topology, &frame.draw, frame.scale, DirtyBitmap::default()));
-        (!layers.layers.is_empty()).then_some(layers)
+    pub(crate) fn projection<'a>(&'a self, layout: &'a LayoutKernel, now: f64) -> InputProjection<'a> {
+        let topology = self.staged_topology.as_ref().unwrap_or(&self.current.topology);
+        let sources = self.staged_sources.as_ref().unwrap_or(&self.current.sources);
+        let tracks = self.staged_scrolls.as_ref().unwrap_or(&self.current.scrolls);
+        let scroll = LogicalScroll { layout, tracks, now };
+        let layers = if sources.is_empty() {
+            None
+        } else {
+            let mut cache = self.sampled.lock().expect("interaction geometry");
+            let (_, layers) = match &*cache {
+                Some((at, _)) if *at == now => cache.as_ref().expect("cached interaction geometry"),
+                _ => cache.insert((now, Arc::new(ProjectedLayers::sample(topology, &scroll, sources)))),
+            };
+            (!layers.layers.is_empty()).then(|| layers.clone())
+        };
+        InputProjection { flat: self, topology, layout, layers, scroll }
     }
 
-    pub(crate) fn projection<'a>(
-        &'a self,
-        layout: &'a LayoutKernel,
-        scene: Option<&Arc<PaintScene>>,
-        now: f64,
-        scale: f32,
-    ) -> InputProjection<'a> {
-        let topology = self.staged_topology.as_ref().unwrap_or(&self.current.topology);
-        let layers = if let Some(scene) = scene {
-            let mut cache = self.sampled.lock().expect("interaction geometry");
-            if !cache.as_ref().is_some_and(|entry| {
-                entry.now == now && entry.scale == scale && Arc::ptr_eq(scene, &entry.scene) && Arc::ptr_eq(topology, &entry.topology)
-            }) {
-                let draw = scene.sample(now);
-                let geometry = ScrollGeometry { layout, sampled: Some(&draw.scrolls) };
-                let layers = if scene.has_projected_layers() {
-                    ProjectedLayers::collect(topology, &draw, scale, scene.flip_clips(now))
-                } else {
-                    ProjectedLayers { layers: Vec::new() }
-                };
-                let layers = layers.insert_translations(topology, &geometry, scene.translations_at_time(now));
-                *cache = Some(SampledProjection {
-                    scene: scene.clone(),
-                    topology: topology.clone(),
-                    now,
-                    scale,
-                    layers: Arc::new(layers),
-                    scrolls: draw.scrolls.clone(),
-                });
+    /// Resolves the last completed frame's geometry in front-to-back painter order.
+    pub(crate) fn hit_in_world(
+        &self,
+        layout: &LayoutKernel,
+        tree: &Tree,
+        text: &TextEngine,
+        pos: Point,
+        world: &[WorldSpatial],
+    ) -> Option<NodeId> {
+        let topology = &self.current.topology;
+        (0..topology.len() as u32).rev().find_map(|rank| {
+            let entry = topology.node(rank);
+            let node = entry.node;
+            let state = world.get(node.index() as usize)?;
+            if state.flags & (WORLD_VISIBLE | WORLD_CLIPPED_OUT) != WORLD_VISIBLE || entry.flags & topology::OVERLAY_ROOT != 0 {
+                return None;
             }
-            let entry = cache.as_ref().expect("sampled interaction geometry");
-            ProjectionLayers::Sampled(entry.layers.clone(), entry.scrolls.clone())
-        } else {
-            ProjectionLayers::Settled(self.projected_layers(topology))
-        };
-        InputProjection { flat: self, topology, layout, layers }
+            let [left, top, right, bottom] = state.world_clip;
+            if !Rect::new(left, top, right - left, bottom - top).contains_rounded(pos, state.clip_radii)
+                || tree.node(node)?.flags.contains(NodeFlags::POINTER_EVENTS_NONE)
+                || !tree.is_shown(node)
+                || tree.is_inert(node)
+            {
+                return None;
+            }
+            let [sx, sy] = state.world_scale;
+            if sx == 0.0 || sy == 0.0 {
+                return None;
+            }
+            let [x, y] = state.world_origin;
+            let bounds = layout.bounds(node)?;
+            let source = Point::new(bounds.x + (pos.x - x) / sx, bounds.y + (pos.y - y) / sy);
+            contains_node(tree, layout, text, entry, source).then_some(node)
+        })
     }
 
     #[cfg(test)]
     fn hit(&self, tree: &Tree, layout: &LayoutKernel, text: &TextEngine, pos: Point) -> Option<NodeId> {
-        self.projection(layout, None, 0.0, 1.0).hit(tree, text, pos)
+        self.projection(layout, 0.0).hit(tree, text, pos)
     }
-}
-
-enum ProjectionLayers<'a> {
-    Settled(Option<&'a ProjectedLayers>),
-    Sampled(Arc<ProjectedLayers>, ScrollPlacements),
-}
-
-struct SampledProjection {
-    scene: Arc<PaintScene>,
-    topology: Arc<Topology>,
-    now: f64,
-    scale: f32,
-    layers: Arc<ProjectedLayers>,
-    scrolls: ScrollPlacements,
 }
 
 pub(crate) struct InputProjection<'a> {
     flat: &'a FlatTree,
     topology: &'a Arc<Topology>,
     layout: &'a LayoutKernel,
-    layers: ProjectionLayers<'a>,
+    layers: Option<Arc<ProjectedLayers>>,
+    scroll: LogicalScroll<'a>,
 }
 
 impl InputProjection<'_> {
-    fn scroll_geometry(&self) -> ScrollGeometry<'_> {
-        let sampled = match &self.layers {
-            ProjectionLayers::Settled(_) => None,
-            ProjectionLayers::Sampled(_, scrolls) => Some(scrolls),
-        };
-        ScrollGeometry { layout: self.layout, sampled }
-    }
-
     fn layers(&self) -> Option<&ProjectedLayers> {
-        match &self.layers {
-            ProjectionLayers::Settled(layers) => *layers,
-            ProjectionLayers::Sampled(layers, _) => Some(layers),
-        }
+        self.layers.as_deref()
     }
 
     fn layer_for(&self, node: NodeId) -> Option<(&ProjectedLayers, usize)> {
@@ -245,22 +261,19 @@ impl InputProjection<'_> {
             Some((layers, layer)) => layers.source_point(layer, pos, clipped)?,
             None => pos,
         };
-        Some(self.scroll_geometry().source_point(node, pos))
+        Some(self.scroll.source_point(node, pos))
     }
 
     pub(crate) fn offset(&self, node: NodeId) -> Vec2 {
-        self.scroll_geometry().offset(node)
+        self.scroll.offset(node)
     }
 
     pub(crate) fn scroll_shift(&self, node: NodeId) -> Vec2 {
-        self.scroll_geometry().shift(node)
+        self.scroll.shift(node)
     }
 
-    pub(crate) fn rect(&self, node: NodeId, mut rect: Rect, clipped: bool) -> Option<Rect> {
-        let geometry = self.scroll_geometry();
-        let offset = geometry.displacement(node);
-        rect.x += offset.x;
-        rect.y += offset.y;
+    pub(crate) fn rect(&self, node: NodeId, rect: Rect, clipped: bool) -> Option<Rect> {
+        let rect = self.scroll.translated(node, rect);
         if rect.is_empty() {
             return None;
         }
@@ -269,14 +282,14 @@ impl InputProjection<'_> {
         if let Some((layers, mut index)) = self.layer_for(node) {
             loop {
                 let layer = &layers.layers[index];
+                if clipped && let Some(clip) = layer.source_clip {
+                    region.intersect(clip.rect, clip.axes);
+                }
                 if clipped && layer.translation.is_none() {
-                    if let Some(clip) = layer.source_clip {
-                        region.intersect(clip.rect, clip.axes);
-                    }
                     while let Some(ancestor) = clip_ancestor
                         .filter(|ancestor| self.topology.rank(*ancestor).is_some_and(|index| self.topology.is_within(index, layer.start)))
                     {
-                        self.clip_region(&geometry, &mut region, ancestor);
+                        self.clip_region(&mut region, ancestor);
                         clip_ancestor = self.layout.clip_ancestor(ancestor);
                     }
                 }
@@ -292,30 +305,26 @@ impl InputProjection<'_> {
         }
         if clipped {
             for ancestor in std::iter::successors(clip_ancestor, |&node| self.layout.clip_ancestor(node)) {
-                self.clip_region(&geometry, &mut region, ancestor);
+                self.clip_region(&mut region, ancestor);
             }
             region.intersect(self.layout.viewport_bounds(), [true; 2]);
         }
         region.bounds()
     }
 
-    fn clip_region(&self, geometry: &ScrollGeometry<'_>, region: &mut PlanePolygon, ancestor: NodeId) {
-        let Some(mut clip) = self.layout.world_client(ancestor) else { return };
-        let offset = geometry.displacement(ancestor);
-        clip.x += offset.x;
-        clip.y += offset.y;
-        region.intersect(clip, self.layout.clip_axes(ancestor));
+    fn clip_region(&self, region: &mut PlanePolygon, ancestor: NodeId) {
+        let Some(clip) = self.layout.world_client(ancestor) else { return };
+        region.intersect(self.scroll.translated(ancestor, clip), self.layout.clip_axes(ancestor));
     }
 
     pub(crate) fn scrollbar_point(&self, tree: &Tree, node: NodeId, pos: Point) -> Option<Point> {
-        let geometry = self.scroll_geometry();
         let Some((layers, layer)) = self.layer_for(node) else {
-            return hits_scroll_clips(&geometry, node, pos, true).then(|| geometry.source_point(node, pos));
+            return hits_scroll_clips(&self.scroll, node, pos, true).then(|| self.scroll.source_point(node, pos));
         };
         let pos = layers.source_point(layer, pos, true)?;
-        (layers.source_clips_contain(self.topology, tree, &geometry, layer, node, pos)
-            && ProjectedLayers::source_child_clip_contains(tree, &geometry, node, pos))
-        .then(|| geometry.source_point(node, pos))
+        (layers.source_clips_contain(self.topology, tree, &self.scroll, layer, node, pos)
+            && ProjectedLayers::source_child_clip_contains(tree, &self.scroll, node, pos))
+        .then(|| self.scroll.source_point(node, pos))
     }
 
     pub(crate) fn hit(&self, tree: &Tree, text: &TextEngine, pos: Point) -> Option<NodeId> {
@@ -325,10 +334,9 @@ impl InputProjection<'_> {
         }
         let mut spatial = self.flat.current.spatial.lock().expect("spatial index");
         spatial.materialize(topology, self.layout, self.flat.staged_topology.is_some());
-        let geometry = self.scroll_geometry();
         let projected = self.layers();
-        let top = spatial.hit(topology, tree, &geometry, text, pos, projected);
-        let top = projected.map_or(top, |layers| layers.hit(topology, tree, &geometry, text, pos, top));
-        top.map(|index| topology.paint_node(index).node)
+        let top = spatial.hit(topology, tree, &self.scroll, text, pos, projected);
+        let top = projected.map_or(top, |layers| layers.hit(topology, tree, &self.scroll, text, pos, top));
+        top.map(|index| topology.ranked(index).node)
     }
 }

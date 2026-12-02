@@ -1,28 +1,47 @@
-use crate::protocol::devtools::{Chunk, DevtoolsSnapshot, HUD_ROOT, HUD_VISUALIZATION, OverdrawTile};
+use crate::protocol::devtools::{DevtoolsSnapshot, GpuPage, HUD_ROOT, HUD_VISUALIZATION, OverdrawTile};
 use octara::WindowRuntime;
 use octara_model::geometry::Rect;
 use octara_model::identity::DirtyBitmap;
 use octara_pipeline::GpuProjection;
 use octara_render::{
     GpuScene,
-    abi::{PRIMS_PER_PAGE, PrimHeader, PrimKind, PrimPageDesc, PrimPayload},
+    abi::{PRIMS_PER_PAGE, PrimHeader, PrimKind, PrimPageDesc, PrimPayload, WorldSpatial},
+    pages::PageId,
+};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
 };
 
 #[derive(Default)]
 pub(super) struct PaintObservation {
-    revision: Option<u64>,
-    chunks: Vec<Chunk>,
+    revision: Option<(u64, u64)>,
+    page_history: HashMap<PageId, PageState>,
+    pages: Vec<GpuPage>,
     damage: Vec<Rect>,
     backdrop: Vec<Rect>,
     overdraw: Vec<OverdrawTile>,
 }
 
+struct PageState {
+    seen: (u64, u64),
+    fingerprint: u64,
+    bounds: Rect,
+}
+
 impl PaintObservation {
-    pub(super) fn observe(&mut self, window: &WindowRuntime, snapshot: &mut DevtoolsSnapshot) {
-        if self.revision != Some(window.observation_revision()) {
-            self.refresh(window);
+    pub(super) fn observe(
+        &mut self,
+        window: &WindowRuntime,
+        projection: &GpuProjection,
+        scene_revision: u64,
+        snapshot: &mut DevtoolsSnapshot,
+    ) {
+        let revision = (window.observation_revision(), scene_revision);
+        if self.revision != Some(revision) {
+            self.refresh(window, projection, revision);
         }
-        snapshot.chunks.clone_from(&self.chunks);
+        snapshot.pages.clone_from(&self.pages);
         let damage =
             window.last_commit().and_then(|commit| commit.frame).and_then(|frame| window.frame_telemetry()?.inspection_damage(frame));
         snapshot.damage = damage.unwrap_or_else(|| self.damage.clone());
@@ -30,17 +49,14 @@ impl PaintObservation {
         snapshot.overdraw.clone_from(&self.overdraw);
     }
 
-    fn refresh(&mut self, window: &WindowRuntime) {
-        self.revision = Some(window.observation_revision());
-        self.chunks.clear();
+    fn refresh(&mut self, window: &WindowRuntime, projection: &GpuProjection, revision: (u64, u64)) {
+        let first = self.revision.replace(revision).is_none();
+        self.pages.clear();
         self.damage.clear();
         self.backdrop.clear();
         self.overdraw.clear();
-        let Some(draw) = window.last_commit().and_then(|commit| commit.draw.as_deref()) else { return };
-        let Ok(projection) = GpuProjection::from_draw(draw) else { return };
-        let prior = window.previous_devtools_draw().and_then(|draw| GpuProjection::from_draw(draw).ok());
-        let assets_match = prior.as_ref().is_some_and(|prior| same_assets(&prior.scene, &projection.scene));
-        let viewport = Rect::new(0.0, 0.0, draw.size.width, draw.size.height);
+        let size = projection.viewport.size;
+        let viewport = Rect::new(0.0, 0.0, size.width, size.height);
         let mut tiles = Tiles::new(viewport);
         let tree = window.tree();
         let hud_nodes: DirtyBitmap =
@@ -50,55 +66,43 @@ impl PaintObservation {
             let index = page.index() as usize;
             let desc = projection.scene.page_descs()[index];
             let contents = page_contents(&projection.scene, desc);
-            let prior_desc = prior.as_ref().and_then(|prior| prior.scene.page_descs().get(index)).copied();
-            let spatial = projection.scene.spatial_nodes.get(desc.spatial_id as usize);
-            let reused = assets_match
-                && prior.as_ref().zip(prior_desc).is_some_and(|(prior, prior_desc)| {
-                    desc == prior_desc
-                        && spatial == prior.scene.spatial_nodes.get(prior_desc.spatial_id as usize)
-                        && contents == page_contents(&prior.scene, prior_desc)
-                });
-            let page_rect = rect(desc.local_bounds).intersect(&viewport);
+            let spatial = projection.static_world(desc.spatial_id);
+            let clip = spatial.map_or(viewport, |world| rect(world.world_clip).intersect(&viewport));
+            let page_rect = world_rect(rect(desc.local_bounds), spatial).intersect(&clip);
+            let fingerprint = page_fingerprint(desc, contents, &projection.scene);
+            let prior = self.page_history.insert(page, PageState { seen: revision, fingerprint, bounds: page_rect });
+            let reused = prior.as_ref().is_some_and(|prior| prior.fingerprint == fingerprint && prior.bounds == page_rect);
             if !reused {
                 if !page_rect.is_empty() {
                     self.damage.push(page_rect);
                 }
-                if let Some(old) = prior_desc.map(|old| rect(old.local_bounds).intersect(&viewport))
-                    && !old.is_empty()
-                    && old != page_rect
+                if let Some(prior) = prior
+                    && !prior.bounds.is_empty()
+                    && prior.bounds != page_rect
                 {
-                    self.damage.push(old);
+                    self.damage.push(prior.bounds);
                 }
             }
-            let clip = spatial.map_or(viewport, |spatial| rect(spatial.local_clip).intersect(&viewport));
-            let mut sources = DirtyBitmap::default();
-            for (primitive, (header, payload)) in contents.0.iter().zip(contents.1).enumerate() {
-                let Some(source) = projection.page_source(page, primitive).filter(|&source| tree.is_live(source)) else { continue };
-                if hud_nodes.contains(&source) {
-                    continue;
-                }
+            let source = projection.page_source(page, 0).filter(|source| tree.is_live(*source));
+            if source.is_some_and(|source| hud_nodes.contains(&source)) {
+                continue;
+            }
+            if !page_rect.is_empty() {
+                self.pages.push(GpuPage { id: page.index(), target: source.map(|source| tree.guard(source)), bounds: page_rect, reused });
+            }
+            for (header, payload) in contents.0.iter().zip(contents.1) {
                 let kind = header.kind();
-                let region = primitive_bounds(kind, *payload).intersect(&clip);
+                let region = world_rect(primitive_bounds(kind, *payload), spatial).intersect(&clip);
                 tiles.add(region);
                 if kind == Some(PrimKind::BackdropEffect) && !region.is_empty() {
                     self.backdrop.push(region);
                 }
-                if sources.insert(source)
-                    && let Some(bounds) = window.devtools_node_bounds(source).map(|bounds| bounds.intersect(&viewport))
-                    && !bounds.is_empty()
-                {
-                    self.chunks.push(Chunk { target: Some(tree.guard(source)), bounds, reused });
-                }
             }
         }
-        if let Some(prior) = prior {
-            for &old in prior.scene.page_order().iter().skip(projection.scene.page_order().len()) {
-                let region = rect(prior.scene.page_descs()[old.index() as usize].local_bounds).intersect(&viewport);
-                if !region.is_empty() {
-                    self.damage.push(region);
-                }
-            }
-        } else if !viewport.is_empty() {
+        self.damage.extend(
+            self.page_history.extract_if(|_, page| page.seen != revision).map(|(_, page)| page.bounds).filter(|bounds| !bounds.is_empty()),
+        );
+        if first && !viewport.is_empty() {
             self.damage.clear();
             self.damage.push(viewport);
         }
@@ -106,12 +110,22 @@ impl PaintObservation {
     }
 }
 
-fn same_assets(a: &GpuScene, b: &GpuScene) -> bool {
-    a.textures == b.textures
-        && a.fonts == b.fonts
-        && a.curves.curves == b.curves.curves
-        && a.curves.bands == b.curves.bands
-        && a.curves.indices == b.curves.indices
+fn page_fingerprint(desc: PrimPageDesc, (headers, payloads): (&[PrimHeader], &[PrimPayload]), scene: &GpuScene) -> u64 {
+    let mut hash = DefaultHasher::new();
+    [desc.spatial_id, desc.chunk_id, desc.z_base].hash(&mut hash);
+    for (header, payload) in headers.iter().zip(payloads) {
+        [header.kind_and_flags, header.spatial_id, header.payload_slot, header.z_or_hit_id].hash(&mut hash);
+        payload.words.hash(&mut hash);
+    }
+    if let Some(spatial) = scene.spatial_nodes.get(desc.spatial_id as usize) {
+        [spatial.parent, spatial.track_offset_id, spatial.track_opacity_id].hash(&mut hash);
+        spatial.flags.hash(&mut hash);
+        spatial.local_origin.map(f32::to_bits).hash(&mut hash);
+        spatial.local_scroll.map(f32::to_bits).hash(&mut hash);
+        spatial.local_clip.map(f32::to_bits).hash(&mut hash);
+        spatial.base_opacity.to_bits().hash(&mut hash);
+    }
+    hash.finish()
 }
 
 fn primitive_bounds(kind: Option<PrimKind>, payload: PrimPayload) -> Rect {
@@ -128,6 +142,15 @@ fn primitive_bounds(kind: Option<PrimKind>, payload: PrimPayload) -> Rect {
 
 fn rect([x0, y0, x1, y1]: [f32; 4]) -> Rect {
     Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+fn world_rect(bounds: Rect, spatial: Option<WorldSpatial>) -> Rect {
+    let Some(spatial) = spatial else { return bounds };
+    let [sx, sy] = spatial.world_scale;
+    let [ox, oy] = spatial.world_origin;
+    let [x0, x1] = [bounds.x, bounds.right()].map(|x| ox + x * sx);
+    let [y0, y1] = [bounds.y, bounds.bottom()].map(|y| oy + y * sy);
+    Rect::new(x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs())
 }
 
 fn page_contents(scene: &GpuScene, desc: PrimPageDesc) -> (&[PrimHeader], &[PrimPayload]) {

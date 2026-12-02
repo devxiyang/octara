@@ -7,8 +7,7 @@ use octara::{
     prelude::*,
 };
 use octara_model::{identity::NativeId, native::TypedNativeProps};
-use octara_pipeline::GpuProjection;
-use octara_render::abi::{SCENE_HAS_NATIVE_CUTOUT, WORLD_VISIBLE, WorldSpatial};
+use octara_render::abi::SCENE_HAS_NATIVE_CUTOUT;
 use std::any::Any;
 
 const KIND: &str = "test.cutout";
@@ -75,39 +74,25 @@ fn native_cutout_routes_hits_at_the_completed_position_and_respects_coverage() {
         ))
     }));
     let window = driver.launch(definition).unwrap()[0];
-    let inspect = |driver: &octara_inspect::HeadlessDriver| {
-        let window = driver.app().runtime().window(window).unwrap();
-        let node = window.tree().test_ids("native")[0];
-        let projection = GpuProjection::from_draw(window.last_commit().unwrap().draw.as_deref().unwrap()).unwrap();
-        assert_ne!(projection.scene.flags & SCENE_HAS_NATIVE_CUTOUT, 0);
-        let spatial: Vec<_> = projection
-            .scene
-            .spatial_nodes
-            .iter()
-            .map(|node| WorldSpatial {
-                world_origin: node.local_origin,
-                world_scale: [1.0; 2],
-                world_clip: node.local_clip,
-                clip_radii: node.clip_radii,
-                world_opacity: node.base_opacity,
-                flags: WORLD_VISIBLE,
-                ..Default::default()
-            })
-            .collect();
-        (NativeId::from(node), projection, spatial)
-    };
-
-    let (view, before, spatial_before) = inspect(&driver);
+    let node = driver.app().runtime().window(window).unwrap().tree().test_ids("native")[0];
+    let view = NativeId::from(node);
+    let publication = driver.publication(window).unwrap();
     let left = Point::new(76.0, 40.0);
     let right = Point::new(152.0, 40.0);
-    assert_eq!(before.native_cutout_at(&spatial_before, left), Some(view));
-    assert_eq!(before.native_cutout_at(&spatial_before, Point::new(40.0, 40.0)), None);
-    assert_eq!(before.native_cutout_at(&spatial_before, right), None);
+    let covered = Point::new(40.0, 40.0);
+    let hits = || {
+        publication
+            .with_gpu_scene(|projection, _| {
+                assert_ne!(projection.scene.flags & SCENE_HAS_NATIVE_CUTOUT, 0);
+                let spatial: Vec<_> =
+                    (0..projection.scene.spatial_nodes.len()).map(|id| projection.static_world(id as u32).unwrap_or_default()).collect();
+                [left, right, covered].map(|point| projection.native_cutout_at(&spatial, point))
+            })
+            .unwrap()
+    };
+    assert_eq!(hits(), [Some(view), None, None]);
 
     driver.app_mut().update(|write| write.set(moved, true)).unwrap();
     driver.sync_native_views().unwrap();
-    let (_, after, spatial_after) = inspect(&driver);
-    assert_eq!(after.native_cutout_at(&spatial_after, left), None);
-    assert_eq!(after.native_cutout_at(&spatial_after, right), Some(view));
-    assert_eq!(before.native_cutout_at(&spatial_before, left), Some(view));
+    assert_eq!(hits(), [None, Some(view), None]);
 }

@@ -1,7 +1,7 @@
 //! Mapped capture buffers and off-thread PNG encoding and publication.
 
+use octara_model::capture::Picture;
 use octara_model::capture::{PaintReceipt, PaintedPicture};
-use octara_model::paint::Picture;
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, BufWriter};

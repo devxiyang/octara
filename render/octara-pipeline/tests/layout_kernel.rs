@@ -4,7 +4,6 @@ use accesskit::NodeId as AccessNodeId;
 use octara_model::geometry::{Placement, Point, Rect, Size, WindowViewport};
 use octara_model::identity::TreeId;
 use octara_model::overlay::AnchorTarget;
-use octara_model::paint::Item;
 use octara_model::semantics::Role;
 use octara_model::style::{
     AlignItems as Alignment, Contain as Containment, Display as DisplayMode, FlexDirection, LineHeight as Leading, Overflow,
@@ -13,6 +12,7 @@ use octara_model::style::{
 use octara_model::text::Wrap;
 use octara_model::theme::Color as PaintColor;
 use octara_pipeline::{NativeEngine, NativeEngineConfig, a11y::node_identity};
+use octara_render::abi::SPATIAL_HAS_CLIP;
 use octara_runtime::HostEngine;
 use octara_runtime::engine::AccessibilityConsumer;
 use octara_tree::tables::{AuthoredStyle, SemanticsSlot};
@@ -465,7 +465,7 @@ fn strict_containment_isolates_intrinsic_size_fixed_positioning_and_paint() {
     tx.change(tree.node_ref(overflow), style([Height(152.into()), Shrink(0.0)]));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport, 0.1).unwrap();
-    let draw = engine.commit().draw.unwrap();
+    engine.commit();
 
     let after = engine.layout_work();
     let frames = after.frames - before.frames;
@@ -481,8 +481,17 @@ fn strict_containment_isolates_intrinsic_size_fixed_positioning_and_paint() {
     let (_, access_port) = snapshot.nodes.iter().find(|(id, _)| *id == node_identity(port)).unwrap();
     assert_eq!(access_port.scroll_x_max(), Some(0.0));
     assert_eq!(access_port.scroll_y_max(), Some(0.0));
-    assert!(draw.quads().any(|quad| quad.source == fixed));
-    assert!(draw.items().contains(&Item::PushClip { source: boundary, rect: boundary_rect, radius: [0.0; 4] }));
+    publication
+        .with_gpu_scene(|projection, _| {
+            assert!(projection.primitives().any(|(source, _, _)| source == Some(fixed)));
+            let node = projection.scene.spatial_nodes[boundary.index() as usize];
+            assert_ne!(node.flags & SPATIAL_HAS_CLIP, 0);
+            assert_eq!(
+                projection.static_world(boundary.index()).unwrap().world_clip,
+                [boundary_rect.x, boundary_rect.y, boundary_rect.right(), boundary_rect.bottom()]
+            );
+        })
+        .unwrap();
     assert_eq!(hit(&engine, &tree, Point::new(65.0, 55.0)), Some(fixed));
     assert_ne!(hit(&engine, &tree, Point::new(85.0, 55.0)), Some(fixed));
     assert_ne!(hit(&engine, &tree, Point::new(65.0, 75.0)), Some(fixed));

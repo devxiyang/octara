@@ -95,8 +95,8 @@ impl Assets {
         })
     }
 
-    pub(crate) fn table_address(&self) -> u64 {
-        self.table.gpuAddress()
+    pub(crate) fn table(&self) -> &Buffer {
+        &self.table
     }
 
     pub(crate) fn reap(&mut self) {
@@ -108,6 +108,10 @@ impl Assets {
             self.residency.remove(ProtocolObject::from_ref(&*asset.texture));
             false
         });
+    }
+
+    pub(crate) fn resident(&mut self, allocation: &ProtocolObject<dyn MTLAllocation>) {
+        self.residency.add(allocation);
     }
 
     pub(crate) fn commit(&mut self) {
@@ -125,7 +129,9 @@ impl Assets {
         let (texture, premultiplied) = match source {
             SceneTexture::Pixels(sample) => {
                 let frame = sample.frame();
-                let texture = upload(device, MTLPixelFormat::RGBA8Unorm_sRGB, frame.width, frame.height, 4, &frame.rgba)?;
+                let (width, height, pixels): (_, _, &[u8]) =
+                    if frame.width == 0 || frame.height == 0 { (1, 1, &[0; 4]) } else { (frame.width, frame.height, &frame.rgba) };
+                let texture = upload(device, MTLPixelFormat::RGBA8Unorm_sRGB, width, height, 4, pixels)?;
                 (texture, false)
             }
             SceneTexture::External(handle) => {

@@ -2,7 +2,7 @@
 
 use crate::{FrameParameters, FrameStats, GpuContext, MetalError, WindowGpuState, target};
 use objc2_metal::*;
-use octara_render::pages::GpuScene;
+use octara_render::{abi::GpuFrameFeedback, pages::GpuScene};
 use std::{sync::Arc, time::Duration};
 
 #[derive(Debug)]
@@ -13,10 +13,18 @@ pub struct Readback {
     pub rgba: Vec<u8>,
     pub frame: FrameStats,
     pub gpu_time: Duration,
+    pub feedback: GpuFrameFeedback,
 }
 
 /// Renders the native GPU scene into an offscreen texture using the display pass.
-pub fn capture(context: Arc<GpuContext>, scene: &GpuScene, width: u32, height: u32, scale: f32) -> Result<Readback, MetalError> {
+pub fn capture(
+    context: Arc<GpuContext>,
+    scene: &GpuScene,
+    width: u32,
+    height: u32,
+    scale: f32,
+    frame_time_s: f64,
+) -> Result<Readback, MetalError> {
     let row = (width as usize).checked_mul(4).ok_or("Metal readback stride overflowed")?;
     let stride = row.checked_next_multiple_of(256).ok_or("Metal readback alignment overflowed")?;
     let height_px = height as usize;
@@ -34,7 +42,7 @@ pub fn capture(context: Arc<GpuContext>, scene: &GpuScene, width: u32, height: u
     let command = context.queue().commandBuffer().ok_or("Could not acquire an offscreen command buffer")?;
     let mut window = WindowGpuState::new(context)?;
     window.update_scene(scene)?;
-    let frame = window.encode(&command, &texture, FrameParameters { scale_factor: scale, ..FrameParameters::default() })?;
+    let frame = window.encode(&command, &texture, FrameParameters { scale_factor: scale, frame_time_s, ..FrameParameters::default() })?;
     let blit = command.blitCommandEncoder().ok_or("Could not start Metal readback")?;
     unsafe {
         blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
@@ -56,5 +64,6 @@ pub fn capture(context: Arc<GpuContext>, scene: &GpuScene, width: u32, height: u
     for scanline in bytes.chunks_exact(stride) {
         rgba.extend_from_slice(&scanline[..row]);
     }
-    Ok(Readback { width, height, rgba, frame, gpu_time })
+    let (_, _, feedback) = window.completed_spatial().ok_or("Metal capture has no completed feedback")?;
+    Ok(Readback { width, height, rgba, frame, gpu_time, feedback })
 }

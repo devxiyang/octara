@@ -3,6 +3,8 @@
 use crate::{
     MetalError,
     assets::Assets,
+    compute::SpatialCompute,
+    cull::CullCompute,
     target::{Device, Queue},
 };
 use dispatch2::DispatchData;
@@ -28,7 +30,10 @@ unsafe impl Sync for Archive {}
 
 pub(crate) struct PassPipelines {
     pub(crate) opaque: RenderPipeline,
-    pub(crate) alpha: RenderPipeline,
+    pub(crate) quad: RenderPipeline,
+    pub(crate) shadow: RenderPipeline,
+    pub(crate) glyph: RenderPipeline,
+    pub(crate) curve: RenderPipeline,
     pub(crate) cutout: RenderPipeline,
 }
 
@@ -36,7 +41,9 @@ pub(crate) struct PassPipelines {
 pub struct GpuContext {
     device: Retained<Device>,
     queue: Retained<Queue>,
-    pipelines: [(MTLPixelFormat, PassPipelines); 5],
+    pub(crate) pipelines: [(MTLPixelFormat, PassPipelines); 5],
+    pub(crate) spatial_compute: SpatialCompute,
+    pub(crate) cull_compute: CullCompute,
     pub(crate) opaque_depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     pub(crate) alpha_depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     pub(crate) assets: Mutex<Assets>,
@@ -75,14 +82,6 @@ impl GpuContext {
         &self.queue
     }
 
-    pub(crate) fn pipelines(&self, format: MTLPixelFormat) -> Result<&PassPipelines, MetalError> {
-        self.pipelines
-            .iter()
-            .find(|(key, _)| *key == format)
-            .map(|(_, pipeline)| pipeline)
-            .ok_or_else(|| format!("Unsupported Metal display pixel format {format:?}").into())
-    }
-
     fn new(device: Retained<Device>) -> Result<Self, MetalError> {
         let queue = device.newCommandQueue().ok_or("Could not create the Metal command queue")?;
         let library = device
@@ -90,16 +89,24 @@ impl GpuContext {
             .map_err(|error| format!("Could not open OctaraCore.metallib: {error}"))?;
         let archive = device.newBinaryArchiveWithDescriptor_error(&MTLBinaryArchiveDescriptor::new()).map_err(|error| error.to_string())?;
         let function = |name| library.newFunctionWithName(&NSString::from_str(name)).ok_or_else(|| format!("Missing Metal shader {name}"));
-        let opaque_vertex = function("octara_opaque_vertex")?;
-        let alpha_vertex = function("octara_alpha_vertex")?;
-        let opaque_fragment = function("octara_opaque_fragment")?;
+        let solid_vertex = function("octara_solid_vertex")?;
+        let solid_fragment = function("octara_solid_fragment")?;
+        let cutout_vertex = function("octara_cutout_vertex")?;
         let cutout_fragment = function("octara_cutout_fragment")?;
-        let alpha_fragment = function("octara_alpha_fragment")?;
+        let quad_vertex = function("octara_quad_vertex")?;
+        let quad_fragment = function("octara_quad_fragment")?;
+        let shadow_vertex = function("octara_shadow_vertex")?;
+        let shadow_fragment = function("octara_shadow_fragment")?;
+        let glyph_vertex = function("octara_glyph_vertex")?;
+        let glyph_fragment = function("octara_glyph_fragment")?;
+        let curve_vertex = function("octara_curve_vertex")?;
+        let curve_fragment = function("octara_curve_fragment")?;
         let pipeline = |format| {
             let create = |vertex: &ProtocolObject<dyn MTLFunction>, fragment: &ProtocolObject<dyn MTLFunction>, blending| {
                 let descriptor = MTLRenderPipelineDescriptor::new();
                 descriptor.setVertexFunction(Some(vertex));
                 descriptor.setFragmentFunction(Some(fragment));
+                descriptor.setSupportIndirectCommandBuffers(true);
                 descriptor.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth16Unorm);
                 let attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
                 attachment.setPixelFormat(format);
@@ -115,9 +122,12 @@ impl GpuContext {
             Ok::<_, MetalError>((
                 format,
                 PassPipelines {
-                    opaque: create(&opaque_vertex, &opaque_fragment, false)?,
-                    alpha: create(&alpha_vertex, &alpha_fragment, true)?,
-                    cutout: create(&opaque_vertex, &cutout_fragment, false)?,
+                    opaque: create(&solid_vertex, &solid_fragment, false)?,
+                    quad: create(&quad_vertex, &quad_fragment, true)?,
+                    shadow: create(&shadow_vertex, &shadow_fragment, true)?,
+                    glyph: create(&glyph_vertex, &glyph_fragment, true)?,
+                    curve: create(&curve_vertex, &curve_fragment, true)?,
+                    cutout: create(&cutout_vertex, &cutout_fragment, false)?,
                 },
             ))
         };
@@ -130,8 +140,27 @@ impl GpuContext {
         ];
         let opaque_depth = depth_state(&device, true)?;
         let alpha_depth = depth_state(&device, false)?;
-        let assets = Mutex::new(Assets::new(&device, queue.clone())?);
-        Ok(Self { device, queue, pipelines, opaque_depth, alpha_depth, assets, _archive: Archive { _archive: archive } })
+        let mut assets = Assets::new(&device, queue.clone())?;
+        for (_, pass) in &pipelines {
+            for state in [&pass.opaque, &pass.cutout, &pass.quad, &pass.shadow, &pass.glyph, &pass.curve] {
+                assets.resident(ProtocolObject::from_ref(&**state));
+            }
+        }
+        assets.commit();
+        let assets = Mutex::new(assets);
+        let spatial_compute = SpatialCompute::new(&device, &library)?;
+        let cull_compute = CullCompute::new(&device, &library)?;
+        Ok(Self {
+            device,
+            queue,
+            pipelines,
+            spatial_compute,
+            cull_compute,
+            opaque_depth,
+            alpha_depth,
+            assets,
+            _archive: Archive { _archive: archive },
+        })
     }
 }
 

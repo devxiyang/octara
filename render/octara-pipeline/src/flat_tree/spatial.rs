@@ -3,12 +3,12 @@
 use super::FlatTreeMetrics;
 use super::grid::{CellFootprint, Cells, Grid, hits_in_cell};
 use super::projected::{PlaneClip, ProjectedLayers};
-use super::topology::{FlatNode, LINK, OVERLAY_ROOT, PaintNode, Topology};
+use super::scroll::LogicalScroll;
+use super::topology::{FlatNode, LINK, OVERLAY_ROOT, RankedNode, Topology};
 use crate::{layout::LayoutKernel, text::TextEngine};
 use octara_kernel::Aabb;
-use octara_model::geometry::{Point, Vec2};
+use octara_model::geometry::Point;
 use octara_model::identity::EntityMap;
-use octara_model::paint::ScrollPlacements;
 use octara_tree::{DirtyBitmap, NodeFlags, NodeId, Tree};
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -51,7 +51,7 @@ impl SpatialIndex {
             let patch_limit = topology.len().div_ceil(4);
             if matches && changes.clone().take(patch_limit).count() < patch_limit {
                 for index in changes {
-                    self.update(layout, index, topology.paint_node(index));
+                    self.update(layout, index, topology.ranked(index));
                     self.metrics.nodes_patched += 1;
                 }
             } else {
@@ -75,7 +75,7 @@ impl SpatialIndex {
         self.metrics.grid_rebuilds += 1;
     }
 
-    fn update(&mut self, layout: &LayoutKernel, index: u32, entry: PaintNode) {
+    fn update(&mut self, layout: &LayoutKernel, index: u32, entry: RankedNode) {
         let slot = index as usize;
         let bounds = layout.paint_bounds(entry.node).unwrap_or_default();
         let aabb = Aabb::new(bounds.x, bounds.y, bounds.right(), bounds.bottom());
@@ -120,11 +120,12 @@ impl SpatialIndex {
         &self,
         topology: &Topology,
         tree: &Tree,
-        geometry: &ScrollGeometry<'_>,
+        scroll: &LogicalScroll<'_>,
         text: &TextEngine,
         pos: Point,
         projected: Option<&ProjectedLayers>,
     ) -> Option<u32> {
+        let layout = scroll.layout;
         let mut pending = SmallVec::<[(&Grid, Point); 4]>::new();
         pending.push((&self.root, pos));
         let overlay = topology.rank(tree.overlay_root());
@@ -135,7 +136,7 @@ impl SpatialIndex {
                     projected.is_none_or(|layers| layers.containing(index).is_none())
                         && exact_hit(
                             tree,
-                            geometry,
+                            scroll,
                             text,
                             topology.node(index),
                             pos,
@@ -148,13 +149,13 @@ impl SpatialIndex {
             for &index in &grid.scrollports {
                 let entry = topology.node(index);
                 // The Euler interval covers every descendant in this scroll bucket.
-                if top.is_some_and(|top| top >= entry.subtree_end) || !hits_scroll_clips(geometry, entry.node, pos, true) {
+                if top.is_some_and(|top| top >= entry.subtree_end) || !hits_scroll_clips(scroll, entry.node, pos, true) {
                     continue;
                 }
                 if let Some(children) = self.scrolled.get(entry.node) {
-                    let shift = geometry.shift(entry.node);
-                    let offset = geometry.offset(entry.node);
-                    let y = geometry.layout.scroll_aligned_y(shift.y - offset.y);
+                    let shift = scroll.shift(entry.node);
+                    let offset = scroll.offset(entry.node);
+                    let y = layout.scroll_aligned_y(shift.y - offset.y);
                     pending.push((children, Point::new(pos.x - shift.x + offset.x, pos.y - y)));
                 }
             }
@@ -163,74 +164,36 @@ impl SpatialIndex {
     }
 }
 
-pub(super) struct ScrollGeometry<'a> {
-    pub(super) layout: &'a LayoutKernel,
-    pub(super) sampled: Option<&'a ScrollPlacements>,
-}
-
-impl ScrollGeometry<'_> {
-    pub(super) fn offset(&self, node: NodeId) -> Vec2 {
-        self.sampled
-            .and_then(|scrolls| scrolls.get(node))
-            .map_or_else(|| self.layout.visual_scroll_offset(node), |placement| Vec2::new(-placement.offset.x, -placement.offset.y))
-    }
-
-    pub(super) fn shift(&self, node: NodeId) -> Vec2 {
-        if self.sampled.is_none() {
-            return self.layout.scroll_translation(node);
-        }
-        std::iter::successors(self.layout.scroll_ancestor(node), |&node| self.layout.scroll_ancestor(node)).fold(
-            Vec2::default(),
-            |shift, parent| {
-                let offset = self.offset(parent);
-                Vec2::new(shift.x - offset.x, shift.y - offset.y)
-            },
-        )
-    }
-
-    pub(super) fn displacement(&self, node: NodeId) -> Vec2 {
-        let sampled = self.shift(node);
-        let layout = self.layout.scroll_translation(node);
-        Vec2::new(sampled.x - layout.x, self.layout.scroll_aligned_y(sampled.y) - layout.y)
-    }
-
-    pub(super) fn source_point(&self, node: NodeId, pos: Point) -> Point {
-        let offset = self.displacement(node);
-        Point::new(pos.x - offset.x, pos.y - offset.y)
-    }
-}
-
-fn exact_hit(tree: &Tree, geometry: &ScrollGeometry<'_>, text: &TextEngine, entry: FlatNode, pos: Point, overlay: bool) -> bool {
-    let layout = geometry.layout;
+fn exact_hit(tree: &Tree, scroll: &LogicalScroll<'_>, text: &TextEngine, entry: FlatNode, pos: Point, overlay: bool) -> bool {
+    let layout = scroll.layout;
     let node = entry.node;
     let Some(core) = tree.node(node) else { return false };
     if core.flags.contains(NodeFlags::POINTER_EVENTS_NONE)
-        || !hits_scroll_clips(geometry, node, pos, false)
+        || !hits_scroll_clips(scroll, node, pos, false)
         || !tree.is_shown(node)
         || tree.is_inert(node)
     {
         return false;
     }
-    let rounded_clip = |node| {
-        layout.rounded_child_clip(node).is_none_or(|clip| clip.contains_rounded(geometry.source_point(node, pos), radii(tree, node)))
-    };
-    contains_node(tree, layout, text, entry, geometry.source_point(node, pos))
+    let rounded_clip =
+        |node| layout.rounded_child_clip(node).is_none_or(|clip| clip.contains_rounded(scroll.source_point(node, pos), radii(tree, node)));
+    contains_node(tree, layout, text, entry, scroll.source_point(node, pos))
         && std::iter::successors(layout.nearest_rounded_clip(node), |&node| layout.nearest_rounded_clip(node)).all(rounded_clip)
         // Overlay layout starts a new clip chain. Hit testing also respects the two physical roots.
         && (!overlay
             || [tree.overlay_root(), tree.root()]
                 .into_iter()
-                .all(|node| hits_scroll_clips(geometry, node, pos, true) && rounded_clip(node)))
+                .all(|node| hits_scroll_clips(scroll, node, pos, true) && rounded_clip(node)))
 }
 
-pub(super) fn hits_scroll_clips(geometry: &ScrollGeometry<'_>, node: NodeId, pos: Point, include_port: bool) -> bool {
-    let layout = geometry.layout;
+pub(super) fn hits_scroll_clips(scroll: &LogicalScroll<'_>, node: NodeId, pos: Point, include_port: bool) -> bool {
+    let layout = scroll.layout;
     let parent = if include_port && layout.clip_axes(node) != [false; 2] { Some(node) } else { layout.clip_ancestor(node) };
     layout.viewport_bounds().contains(pos)
         && std::iter::successors(parent, |&node| layout.clip_ancestor(node)).all(|node| {
             layout.world_client(node).is_some_and(|rect| {
                 let clip = PlaneClip { rect, axes: layout.clip_axes(node), radius: [0.0; 4] };
-                clip.contains(geometry.source_point(node, pos))
+                clip.contains(scroll.source_point(node, pos))
             })
         })
 }

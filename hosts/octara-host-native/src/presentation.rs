@@ -43,12 +43,12 @@ impl Presentation {
         self.presented_size.is_some() && self.presented_size != self.surface_size
     }
 
-    pub fn needs_draw(&self, revision: u64, at: Duration) -> bool {
-        self.last_sample != Some((revision, at))
+    pub fn presented_revision(&self, revision: u64) -> bool {
+        self.sampled_at(revision).is_some()
     }
 
-    pub fn presented_revision(&self, revision: u64) -> bool {
-        self.last_sample.is_some_and(|(presented, _)| presented == revision)
+    pub fn sampled_at(&self, revision: u64) -> Option<Duration> {
+        self.last_sample.and_then(|(presented, at)| (presented == revision).then_some(at))
     }
 
     pub fn fence(&mut self, epoch: FencingEpoch) {
@@ -96,7 +96,7 @@ pub(crate) struct PendingNativeViews<View> {
     prepared_rev: Option<(u64, FencingEpoch)>,
     prepared: BTreeMap<NativeId, NativePlacement>,
     next: BTreeMap<NativeId, NativePlacement>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
     displayed: BTreeMap<NativeId, NativePlacement>,
     prepared_removals: Vec<View>,
     retiring: Vec<View>,
@@ -114,7 +114,7 @@ impl<View> Default for PendingNativeViews<View> {
             prepared_rev: None,
             prepared: BTreeMap::new(),
             next: BTreeMap::new(),
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
             displayed: BTreeMap::new(),
             prepared_removals: Vec::new(),
             retiring: Vec::new(),
@@ -128,7 +128,7 @@ impl<View> PendingNativeViews<View> {
         self.next.insert(placement.id, placement);
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
     pub fn place_for_cutouts(&mut self, cutouts: impl Iterator<Item = octara_pipeline::NativeCutoutGeometry>) {
         for cutout in cutouts {
             let Some(current) = self.next.get(&cutout.id).or_else(|| self.displayed.get(&cutout.id)) else { continue };
@@ -151,7 +151,7 @@ impl<View> PendingNativeViews<View> {
 
     pub fn retire(&mut self, id: NativeId, view: View, placed: bool) {
         self.next.remove(&id);
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
         self.displayed.remove(&id);
         // The admitted frame may change this exact instance,
         // even if another view with the same id has since been created.
@@ -208,7 +208,7 @@ impl<View> PendingNativeViews<View> {
                 apply(id, change, Some(&mut retired.view));
                 self.retiring.push(retired.view);
             } else {
-                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
                 self.displayed.insert(id, change.clone());
                 apply(id, change, None);
             }
@@ -266,7 +266,7 @@ mod tests {
         let frame = present.stamp(tree, 1, 5, Duration::from_millis(10));
         assert!(present.did_present(frame));
         assert!(!present.accepts(frame, tree, 1));
-        assert!(!present.needs_draw(5, Duration::from_millis(10)));
+        assert!(present.presented_revision(5));
         present.invalidate(true);
         present.configure([120, 160]);
         let frame = present.stamp(tree, 2, 6, Duration::from_millis(11));
@@ -389,11 +389,11 @@ mod tests {
         for frame in 1..=120 {
             let stamp = presentation.stamp(tree, 1, frame, Duration::from_millis(frame * 16));
             let requested = [640 + frame as u32 * 2, 480];
-            assert!(presentation.needs_draw(frame, stamp.sample.sampled_at));
+            assert!(!presentation.presented_revision(frame));
             assert!(!presentation.ready(requested));
             assert!(presentation.accepts(stamp, tree, 1));
             presentation.did_present(stamp);
-            assert!(!presentation.needs_draw(frame, stamp.sample.sampled_at));
+            assert!(presentation.presented_revision(frame));
             assert!(!presentation.size_changed_since_present());
             presentation.configure(requested);
             assert!(!presentation.accepts(stamp, tree, 1));

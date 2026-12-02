@@ -52,7 +52,7 @@ pub struct ThemeTokens {
 pub struct DevtoolsSnapshot {
     pub hovered: Option<TargetRef>,
     pub nodes: Vec<BoxModel>,
-    pub chunks: Vec<Chunk>,
+    pub pages: Vec<GpuPage>,
     pub damage: Vec<Rect>,
     pub backdrop: Vec<Rect>,
     pub overdraw: Vec<OverdrawTile>,
@@ -72,7 +72,8 @@ pub struct BoxModel {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Chunk {
+pub struct GpuPage {
+    pub id: u32,
     pub target: Option<TargetRef>,
     pub bounds: Rect,
     pub reused: bool,

@@ -1,12 +1,16 @@
-//! Offscreen capture using the same GPU scene projection as the native host.
+//! Offscreen readback of a scene published by the native pipeline.
 
-use octara::{Picture, WindowRuntime};
-use octara_pipeline::GpuProjection;
+use octara::Picture;
+use octara_pipeline::NativePublication;
 use octara_render::pixels::dimensions;
+use std::{error::Error, time::Duration};
 
-pub fn window(window: &WindowRuntime, scale: f32) -> Result<Picture, Box<dyn std::error::Error>> {
-    let frame = window.last_commit().and_then(|frame| frame.draw.as_deref()).ok_or("missing published drawing")?;
-    let projected = GpuProjection::from_draw(frame)?;
-    let (width, height) = dimensions((frame.size.width, frame.size.height), scale)?;
-    Ok(octara_gpu::capture(&projected.scene, width, height, scale)?)
+pub fn window(publication: &NativePublication, scale: f32, time: Duration) -> Result<Picture, Box<dyn Error>> {
+    publication
+        .with_gpu_scene(|projection, _| {
+            let size = projection.viewport.size;
+            let (width, height) = dimensions((size.width, size.height), scale)?;
+            Ok(octara_gpu::capture(&projection.scene, width, height, scale, time.as_secs_f64())?)
+        })
+        .ok_or_else(|| "the window has no published GPU scene".to_owned())?
 }

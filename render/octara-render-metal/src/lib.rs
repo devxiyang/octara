@@ -3,7 +3,9 @@
 #![cfg(any(target_os = "macos", target_os = "ios"))]
 
 mod assets;
+mod compute;
 mod context;
+mod cull;
 mod external;
 mod readback;
 mod residency;

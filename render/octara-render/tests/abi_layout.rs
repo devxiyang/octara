@@ -8,15 +8,22 @@ use octara_render::extensions::{ShaderBinary, ShaderEntry};
 #[test]
 fn scene_root_and_primitive_layout_match_the_shader_abi() {
     assert_eq!((size_of::<SceneRootPush>(), align_of::<SceneRootPush>()), (8, 8));
-    assert_eq!((size_of::<SceneRoot>(), align_of::<SceneRoot>()), (256, 16));
+    assert_eq!((size_of::<SceneRoot>(), align_of::<SceneRoot>()), (272, 16));
     assert_eq!(offset_of!(SceneRoot, frame_time_s), 152);
     assert_eq!(offset_of!(SceneRoot, frame_index), 160);
     assert_eq!(offset_of!(SceneRoot, scale_factor), 192);
     assert_eq!(offset_of!(SceneRoot, flags), 240);
+    assert_eq!(offset_of!(SceneRoot, code_grid_count), 244);
+    assert_eq!(offset_of!(SceneRoot, track_values_ptr), 248);
+    assert_eq!(offset_of!(SceneRoot, prefix_lists_ptr), 256);
+    assert_eq!(offset_of!(SceneRoot, prefix_list_count), 264);
+    assert_eq!((size_of::<PrefixListDesc>(), align_of::<PrefixListDesc>()), (48, 16));
     assert_eq!((size_of::<PrimHeader>(), align_of::<PrimHeader>()), (16, 16));
     assert_eq!((size_of::<PrimPayload>(), align_of::<PrimPayload>()), (32, 16));
     assert_eq!((size_of::<PrimPageDesc>(), align_of::<PrimPageDesc>()), (48, 16));
     assert_eq!((size_of::<WorldSpatial>(), align_of::<WorldSpatial>()), (64, 16));
+    assert_eq!((size_of::<GpuFrameFeedback>(), align_of::<GpuFrameFeedback>()), (32, 16));
+    assert_eq!(offset_of!(GpuFrameFeedback, indirect_draw_count), 24);
     assert_eq!(offset_of!(SpatialNode, depth), 4);
     assert_eq!(offset_of!(SpatialNode, flags), 6);
     assert_eq!(offset_of!(CodeGridDesc, cells_ptr), 8);
@@ -31,9 +38,9 @@ fn scene_root_and_primitive_layout_match_the_shader_abi() {
 
 #[test]
 fn abi_version_fingerprints_both_shader_headers_and_validates_extensions() {
-    assert_eq!(GPU_SCENE_ABI_VERSION, 0x41d4_7145_b23d_ef97);
-    assert!(ABI_METAL_HEADER.contains("0x41d47145b23def97ul"));
-    assert!(ABI_GLSL_HEADER.contains("uvec2(0xb23def97u, 0x41d47145u)"));
+    assert_eq!(GPU_SCENE_ABI_VERSION, 0x9d0c_24e9_e11f_4454);
+    assert!(ABI_METAL_HEADER.contains("0x9d0c24e9e11f4454ul"));
+    assert!(ABI_GLSL_HEADER.contains("uvec2(0xe11f4454u, 0x9d0c24e9u)"));
     assert!(ABI_METAL_HEADER.contains("ulong frame_time_s;"));
     assert!(ABI_GLSL_HEADER.contains("uvec2 frame_time_s;"));
     let entry = ShaderEntry { binary: ShaderBinary::Spirv(&[]), entry: "main", scene_abi: GPU_SCENE_ABI_VERSION };

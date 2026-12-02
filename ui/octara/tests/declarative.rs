@@ -21,7 +21,7 @@ impl HostEngine for TestHost {
     }
 
     fn commit(&mut self) -> CommitOutput {
-        CommitOutput { frame: Some(1), ..Default::default() }
+        CommitOutput { frame: Some(1) }
     }
 
     fn rollback(&mut self) {}

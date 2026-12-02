@@ -154,7 +154,6 @@ mod tests {
     use crate::os::{HostWake, OsHost, OsWindow, OsWindowContext, PlatformEvent, PlatformSender, ShellDriver};
     use crate::{NativeAppOptions, ShellConfig, ShellError, ShellTraceStartup};
     use octara::{AppDefinition, WindowOptions, prelude::el};
-    use octara_model::capture::FrameReceipt;
     use octara_model::input::InteractionEvent;
     use octara_pipeline::NativeEngine;
     use std::cell::RefCell;
@@ -206,7 +205,7 @@ mod tests {
             self.observe(app, event, receipt.copied());
         }
 
-        fn tick(&mut self, _: &mut App, _: &dyn Fn(WindowId) -> Option<FrameReceipt>) -> Result<Option<Duration>, ShellError> {
+        fn tick(&mut self, _: &mut App, _: &crate::ShellFrames<'_>) -> Result<Option<Duration>, ShellError> {
             Ok(None)
         }
     }
@@ -290,7 +289,7 @@ mod tests {
             self.0.borrow_mut().push(operation);
         }
 
-        fn tick(&mut self, _: &mut App, _: &dyn Fn(WindowId) -> Option<FrameReceipt>) -> Result<Option<Duration>, ShellError> {
+        fn tick(&mut self, _: &mut App, _: &crate::ShellFrames<'_>) -> Result<Option<Duration>, ShellError> {
             Ok(None)
         }
     }

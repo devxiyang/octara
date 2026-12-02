@@ -1,8 +1,70 @@
-//! Required physical-device features for the Vulkan 1.3 renderer.
+//! Vulkan 1.3 submission, persistent scene storage, and offscreen capture.
 
 #![cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod assets;
 mod capabilities;
+mod context;
+#[cfg(target_os = "linux")]
+mod dma_buf;
+mod memory;
+mod pipelines;
+mod prefix;
+mod scene;
+mod surface;
+mod window;
 
 pub use capabilities::{Adapter, Probe};
+pub use context::{GpuContext, Submission};
+#[cfg(target_os = "linux")]
+pub use dma_buf::{DmaBufFrame, DmaBufOrder, import_dma_buf};
+pub use surface::{AcquiredImage, Surface};
+pub use window::{FrameParameters, Readback, SubmittedFrame, WindowGpuState, capture, capture_frame};
+
+use ash::vk;
+use octara_model::diagnostics::Diagnostic;
+
+#[derive(Debug)]
+pub enum VulkanError {
+    Unsupported(Diagnostic),
+    Driver(vk::Result),
+    OutOfDate,
+    Busy,
+    Invalid(&'static str),
+}
+
+impl std::fmt::Display for VulkanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unsupported(diagnostic) => write!(f, "{}: {}", diagnostic.code, diagnostic.message),
+            Self::Driver(status) => write!(f, "Vulkan returned {status:?}"),
+            Self::OutOfDate => f.write_str("the Vulkan swapchain must be reconfigured"),
+            Self::Busy => f.write_str("the window already has a Vulkan submission pending"),
+            Self::Invalid(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for VulkanError {}
+
+impl VulkanError {
+    pub fn device_lost(&self) -> bool {
+        matches!(self, Self::Driver(vk::Result::ERROR_DEVICE_LOST))
+    }
+}
+
+impl From<vk::Result> for VulkanError {
+    fn from(status: vk::Result) -> Self {
+        match status {
+            vk::Result::ERROR_OUT_OF_DATE_KHR => Self::OutOfDate,
+            _ => Self::Driver(status),
+        }
+    }
+}
+
+impl From<Diagnostic> for VulkanError {
+    fn from(diagnostic: Diagnostic) -> Self {
+        Self::Unsupported(diagnostic)
+    }
+}

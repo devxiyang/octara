@@ -23,14 +23,6 @@ impl PaintSpace {
             Self::InSlot(origin) => Some(origin),
         }
     }
-
-    #[cfg(feature = "paint")]
-    pub(super) fn placement(self) -> Option<Vec2> {
-        match self {
-            Self::Slot(offset) => Some(offset),
-            Self::Window | Self::InSlot(_) => None,
-        }
-    }
 }
 
 #[derive(Clone)]

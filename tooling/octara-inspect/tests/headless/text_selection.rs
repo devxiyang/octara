@@ -369,11 +369,24 @@ fn selectable_document_keeps_tree_order_and_pauses_selection_rendering_when_inac
     let tree = app.runtime().window(window).unwrap().tree();
     let normal = tree.theme().get(ColorToken::Selection);
     let dim = ColorToken::TextSubtle.alpha(0.28).resolve(tree.theme()).0;
-    let assert_color = |expected| {
-        let frame = publication.latest().unwrap();
-        for node in [one, two, editor] {
-            assert!(frame.draw.quads().any(|quad| quad.source == node && quad.fill == Some(expected)));
-        }
+    let assert_color = |expected: Color| {
+        let expected = expected.to_rgba8().to_u8_array();
+        publication
+            .with_gpu_scene(|projection, _| {
+                for node in [one, two, editor] {
+                    let paragraph = projection.paragraph_id(node).expect("selection paragraph");
+                    assert!(
+                        projection.scene.selections.iter().any(|selection| {
+                            selection.paragraph_or_grid_id == paragraph
+                                && selection.start_index < selection.end_index
+                                && selection.color.to_le_bytes() == expected
+                        }),
+                        "node {node:?}, paragraph {paragraph}, expected {expected:?}, ranges: {:?}",
+                        projection.scene.selections
+                    );
+                }
+            })
+            .unwrap();
     };
     assert_color(normal);
     assert!(publication.latest().unwrap().editor_caret.is_some());

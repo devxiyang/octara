@@ -405,7 +405,7 @@ impl WindowPresentation for IosWindow {
 
     fn present_with_native_views(
         &mut self,
-        drawable: Box<Drawable>,
+        drawable: Drawable,
         _: u64,
         commit_native_views: &mut dyn FnMut(),
     ) -> Result<octara_gpu::DrawablePresent, String> {

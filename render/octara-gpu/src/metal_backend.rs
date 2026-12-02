@@ -15,7 +15,10 @@ use objc2_core_graphics::{CGColorSpace, kCGColorSpaceExtendedLinearDisplayP3, kC
 use objc2_metal::{MTLPixelFormat, MTLTexture};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 use octara_model::window::WindowColorSpace;
-use octara_render::{OutputColor, abi::WorldSpatial};
+use octara_render::{
+    OutputColor,
+    abi::{GpuFrameFeedback, WorldSpatial},
+};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -69,12 +72,6 @@ impl MetalSurfaceSession {
         self
     }
 
-    pub fn with_completed_spatial<T>(&self, read: impl FnOnce(u64, &[WorldSpatial]) -> T) -> Option<T> {
-        let mut window = self.window.try_borrow_mut().ok()?;
-        let (frame_index, world, _) = window.as_mut()?.state.completed_spatial()?;
-        Some(read(frame_index, world))
-    }
-
     pub fn acquire_display_update(
         &self,
         drawable: Retained<ProtocolObject<dyn CAMetalDrawable>>,
@@ -95,20 +92,20 @@ impl MetalSurfaceSession {
         if self.layer.presentsWithTransaction() != transactional {
             self.layer.setPresentsWithTransaction(transactional);
         }
-        DrawableAcquisition::Ready(Box::new(MetalDrawableTarget::new(
+        DrawableAcquisition::Ready(MetalDrawableTarget::new(
             drawable,
             color,
             transactional,
             self.window.clone(),
             self.awaiting_scanout.clone(),
-        )))
+        ))
     }
 }
 
 impl SurfaceSession for MetalSurfaceSession {
     type Device = MetalGpuDevice;
 
-    fn configure(&self, device: &MetalGpuDevice, [width, height]: [u32; 2], transparent: bool) -> Result<OutputColor, String> {
+    fn configure(&self, device: &MetalGpuDevice, [width, height]: [u32; 2], transparent: bool) -> Result<Option<OutputColor>, String> {
         let _main = MainThreadMarker::new().ok_or("Metal surfaces must be configured on the main thread")?;
         let layer = &self.layer;
         let extended = self.color_space == WindowColorSpace::DisplayP3Extended;
@@ -141,13 +138,31 @@ impl SurfaceSession for MetalSurfaceSession {
         if layer.drawableSize() != size {
             layer.setDrawableSize(size);
         }
-        Ok(if extended {
+        Ok(Some(if extended {
             OutputColor::DisplayP3Extended
         } else if transparent {
             OutputColor::SrgbPremultiplied
         } else {
             OutputColor::SrgbOpaque
+        }))
+    }
+
+    fn spatial_reader(&self) -> crate::SpatialReader {
+        let window = Rc::downgrade(&self.window);
+        Box::new(move |visit| {
+            if let Some(window) = window.upgrade()
+                && let Ok(mut window) = window.try_borrow_mut()
+                && let Some((index, world, _)) = window.as_mut().and_then(|window| window.state.completed_spatial())
+            {
+                visit(index, world);
+            }
         })
+    }
+
+    fn with_completed_spatial<R>(&self, read: impl FnOnce(u64, &[WorldSpatial], GpuFrameFeedback) -> R) -> Option<R> {
+        let mut window = self.window.try_borrow_mut().ok()?;
+        let (frame_index, world, feedback) = window.as_mut()?.state.completed_spatial()?;
+        Some(read(frame_index, world, feedback))
     }
 
     fn acquire(&self, color: OutputColor) -> DrawableAcquisition<MetalDrawableTarget> {

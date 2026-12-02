@@ -3060,6 +3060,7 @@ dependencies = [
  "octara-headless",
  "octara-icons",
  "octara-inspect",
+ "octara-render",
 ]
 
 [[package]]
@@ -3100,6 +3101,7 @@ dependencies = [
  "octara-headless",
  "octara-icons",
  "octara-inspect",
+ "octara-render",
  "pulldown-cmark",
  "swash",
 ]
@@ -3248,8 +3250,11 @@ name = "octara-render-vulkan"
 version = "0.1.12"
 dependencies = [
  "ash",
+ "bytemuck",
  "octara-model",
  "octara-render",
+ "raw-window-handle",
+ "swash",
 ]
 
 [[package]]

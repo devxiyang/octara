@@ -21,7 +21,7 @@ pub struct FlatNode {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct PaintNode {
+pub(super) struct RankedNode {
     pub(super) node: NodeId,
     pub(super) flags: u16,
     z: i32,
@@ -29,7 +29,7 @@ pub(super) struct PaintNode {
 
 #[derive(Default)]
 pub(super) struct Topology {
-    nodes: BlockFlatTree<PaintNode>,
+    nodes: BlockFlatTree<RankedNode>,
     ranks: EntityMap<u32>,
 }
 
@@ -63,7 +63,7 @@ impl Topology {
                 let (old_depth, &entry) = entries.next().expect("cached paint root");
                 cached = entries;
                 cached_root = (old_depth, depth);
-                return Some((depth, PaintNode { z, ..entry }));
+                return Some((depth, RankedNode { z, ..entry }));
             }
             let flags = if node == tree.overlay_root() {
                 OVERLAY_ROOT
@@ -73,7 +73,7 @@ impl Topology {
                 0
             };
             pending.extend(paint_order(tree, node).iter().rev().map(|&child| (child, depth + 1)));
-            Some((depth, PaintNode { node, flags, z }))
+            Some((depth, RankedNode { node, flags, z }))
         });
         let nodes = BlockFlatTree::from_preorder(preorder.enumerate().map(|(rank, (depth, entry))| {
             ranks.insert(entry.node, rank as u32);
@@ -86,7 +86,7 @@ impl Topology {
     fn reordered_parents<'a>(&'a self, tree: &'a Tree, delta: &'a TreeDelta) -> impl Iterator<Item = NodeId> + 'a {
         delta.paint_dirty.iter().filter_map(move |node| {
             let rank = self.rank(node)?;
-            if self.paint_node(rank).z != tree.stacking_key(node).1 { tree.physical_parent(node) } else { None }
+            if self.ranked(rank).z != tree.stacking_key(node).1 { tree.physical_parent(node) } else { None }
         })
     }
 
@@ -108,7 +108,7 @@ impl Topology {
         self.ranks.get(node).copied()
     }
 
-    pub(super) fn paint_node(&self, rank: u32) -> PaintNode {
+    pub(super) fn ranked(&self, rank: u32) -> RankedNode {
         *self.nodes.get(rank as usize).expect("paint-order rank")
     }
 
@@ -125,7 +125,7 @@ impl Topology {
         ancestor <= rank && rank < self.subtree_end(ancestor)
     }
 
-    pub(super) fn entries(&self) -> impl Iterator<Item = PaintNode> + '_ {
+    pub(super) fn entries(&self) -> impl Iterator<Item = RankedNode> + '_ {
         self.nodes.chunks().flatten().copied()
     }
 

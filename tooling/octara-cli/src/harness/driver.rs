@@ -77,7 +77,9 @@ fn execute(startup: fn() -> AppDefinition, entry: &str) -> Result<bool, Box<dyn 
 }
 
 fn painted_capture() -> PaintedCapture {
-    PaintedCapture::new(|scene, width, height, scale| octara_gpu::capture(scene, width, height, scale).map_err(|error| error.to_string()))
+    PaintedCapture::new(|scene, width, height, scale, time_s| {
+        octara_gpu::capture(scene, width, height, scale, time_s).map_err(|error| error.to_string())
+    })
 }
 
 #[derive(Default, Deserialize)]

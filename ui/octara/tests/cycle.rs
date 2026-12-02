@@ -38,7 +38,7 @@ impl HostEngine for ProbeEngine {
         let mut probe = self.0.lock().unwrap();
         probe.commits += 1;
         let frame = probe.commits;
-        CommitOutput { frame: Some(frame as u64), ..Default::default() }
+        CommitOutput { frame: Some(frame as u64) }
     }
 
     fn rollback(&mut self) {

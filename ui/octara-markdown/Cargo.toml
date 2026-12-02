@@ -30,3 +30,4 @@ swash = { workspace = true, optional = true }
 
 [dev-dependencies]
 octara-inspect.workspace = true
+octara-render.workspace = true

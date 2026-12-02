@@ -222,7 +222,7 @@ impl InspectionState {
                 AgentCommand::InspectDevtools => {
                     receipt.event_sequence = Some(self.events.snapshot_cursor(app, host));
                     #[cfg(debug_assertions)]
-                    self.devtools.observe(app, id, self.picking.get(&id).copied().unwrap_or(false), &mut receipt);
+                    self.devtools.observe(app, host, id, self.picking.get(&id).copied().unwrap_or(false), &mut receipt);
                 }
                 AgentCommand::LivePatch { patch } => {
                     #[cfg(debug_assertions)]

@@ -33,9 +33,9 @@ fn metal_readback_contains_the_span_background_and_foreground_glyphs() {
             ))
         })
         .unwrap();
-    let window = driver.app().runtime().window(window).unwrap();
+    let publication = driver.publication(window).unwrap();
     for scale in [1.0, 2.0] {
-        let pixels = capture::window(window, scale).unwrap();
+        let pixels = capture::window(&publication, scale, driver.app().runtime().now()).unwrap();
         let rgba = pixels.rgba().as_chunks::<4>().0;
         assert!(rgba.iter().any(|&[r, g, b, a]| g > 240 && r < 16 && b < 16 && a == 255));
         assert!(rgba.iter().any(|&[r, g, b, a]| r > 200 && g < 72 && b < 16 && a == 255));

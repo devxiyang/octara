@@ -1,6 +1,10 @@
-use ash::{Entry, Instance, vk};
+use ash::{Entry, Instance, khr, vk};
 use octara_model::diagnostics::Diagnostic;
 use octara_render::capabilities::{UnsupportedGpuHardware, VulkanCapabilities};
+use std::{
+    ffi::CStr,
+    sync::{Arc, Mutex, OnceLock, Weak},
+};
 
 /// A graphics/compute queue on a physical device that meets the renderer floor.
 #[derive(Clone, Copy, Debug)]
@@ -11,7 +15,7 @@ pub struct Adapter {
 
 pub struct Probe {
     // Keep the loader library alive while the instance refers to its entry points.
-    _entry: Entry,
+    entry: Entry,
     instance: Instance,
 }
 
@@ -27,24 +31,67 @@ impl Probe {
             return Err(unsupported("the Vulkan loader does not support Vulkan 1.3"));
         }
         let application = vk::ApplicationInfo::default().application_name(c"Octara").api_version(vk::API_VERSION_1_3);
-        let create = vk::InstanceCreateInfo::default().application_info(&application);
+        // SAFETY: No layer is enabled and the loaded library is alive.
+        let available = unsafe { entry.enumerate_instance_extension_properties(None) }
+            .map_err(|error| unsupported(format!("could not enumerate Vulkan instance extensions: {error}")))?;
+        let wanted = [
+            khr::surface::NAME,
+            #[cfg(target_os = "linux")]
+            khr::wayland_surface::NAME,
+            #[cfg(target_os = "linux")]
+            khr::xcb_surface::NAME,
+            #[cfg(target_os = "linux")]
+            khr::xlib_surface::NAME,
+            #[cfg(target_os = "windows")]
+            khr::win32_surface::NAME,
+            #[cfg(target_os = "android")]
+            khr::android_surface::NAME,
+        ];
+        let extensions = wanted
+            .into_iter()
+            .filter(|&name| available.iter().any(|extension| extension.extension_name_as_c_str() == Ok(name)))
+            .map(CStr::as_ptr)
+            .collect::<Vec<_>>();
+        let create = vk::InstanceCreateInfo::default().application_info(&application).enabled_extension_names(&extensions);
         // SAFETY: All instance creation arguments are initialized for the duration of the call.
         let instance = unsafe { entry.create_instance(&create, None) }
             .map_err(|error| unsupported(format!("could not open a Vulkan 1.3 instance: {error}")))?;
-        Ok(Self { _entry: entry, instance })
+        Ok(Self { entry, instance })
     }
 
     pub fn instance(&self) -> &Instance {
         &self.instance
     }
 
+    pub(crate) fn shared() -> Result<Arc<Self>, Diagnostic> {
+        static INSTANCE: OnceLock<Mutex<Weak<Probe>>> = OnceLock::new();
+        let mut current = INSTANCE.get_or_init(Mutex::default).lock().unwrap();
+        if let Some(probe) = current.upgrade() {
+            return Ok(probe);
+        }
+        let probe = Arc::new(Self::new()?);
+        *current = Arc::downgrade(&probe);
+        Ok(probe)
+    }
+
+    pub(crate) fn entry(&self) -> &Entry {
+        &self.entry
+    }
+
     pub fn select_adapter(&self) -> Result<Adapter, Diagnostic> {
+        self.select_adapter_matching(|_, _| true)
+    }
+
+    pub(crate) fn select_adapter_matching(
+        &self,
+        mut supports_queue: impl FnMut(vk::PhysicalDevice, u32) -> bool,
+    ) -> Result<Adapter, Diagnostic> {
         // SAFETY: The physical handles remain valid for the lifetime of this instance.
         let devices = unsafe { self.instance.enumerate_physical_devices() }
             .map_err(|error| unsupported(format!("could not enumerate Vulkan physical devices: {error}")))?;
         let mut rejected = Vec::new();
         for physical_device in devices {
-            match self.check_adapter(physical_device) {
+            match self.check_adapter(physical_device, &mut supports_queue) {
                 Ok(adapter) => return Ok(adapter),
                 Err(error) => rejected.push(error),
             }
@@ -55,7 +102,11 @@ impl Probe {
         Err(unsupported(rejected.join("; ")))
     }
 
-    fn check_adapter(&self, physical_device: vk::PhysicalDevice) -> Result<Adapter, String> {
+    fn check_adapter(
+        &self,
+        physical_device: vk::PhysicalDevice,
+        supports_queue: &mut impl FnMut(vk::PhysicalDevice, u32) -> bool,
+    ) -> Result<Adapter, String> {
         let mut subgroup = vk::PhysicalDeviceSubgroupProperties::default();
         let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut subgroup);
         // SAFETY: The instance owns the physical device, and the output chain remains live during this call.
@@ -85,6 +136,9 @@ impl Probe {
             timeline_semaphore: v12.timeline_semaphore == vk::TRUE,
         };
         caps.validate().map_err(|error| format!("{name}: {}", error.0.message))?;
+        if v13.synchronization2 != vk::TRUE || v13.maintenance4 != vk::TRUE {
+            return Err(format!("{name} is missing Vulkan 1.3 core synchronization or local workgroup support"));
+        }
         if !subgroup.supported_stages.contains(vk::ShaderStageFlags::COMPUTE) {
             return Err(format!("{name} does not support compute subgroups"));
         }
@@ -97,7 +151,11 @@ impl Probe {
         let required_queues = vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE;
         let queue_family = queues
             .iter()
-            .position(|queue| queue.queue_count > 0 && queue.queue_flags.contains(required_queues))
+            .enumerate()
+            .find_map(|(index, queue)| {
+                (queue.queue_count > 0 && queue.queue_flags.contains(required_queues) && supports_queue(physical_device, index as u32))
+                    .then_some(index)
+            })
             .ok_or_else(|| format!("{name} has no graphics and compute queue family"))?;
         Ok(Adapter { physical_device, queue_family: queue_family as u32 })
     }

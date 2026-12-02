@@ -2,6 +2,7 @@ use crate::MetalError;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::*;
 
+pub(crate) type Library = ProtocolObject<dyn MTLLibrary>;
 pub(crate) type Device = ProtocolObject<dyn MTLDevice>;
 pub(crate) type Queue = ProtocolObject<dyn MTLCommandQueue>;
 pub(crate) type Command = ProtocolObject<dyn MTLCommandBuffer>;
@@ -12,6 +13,12 @@ pub(crate) type Encoder = Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>;
 pub(crate) fn shared_buffer(device: &Device, byte_count: usize) -> Result<Buffer, MetalError> {
     let options = MTLResourceOptions::StorageModeShared | MTLResourceOptions::HazardTrackingModeUntracked;
     device.newBufferWithLength_options(byte_count.max(16), options).ok_or_else(|| "Could not allocate a shared Metal buffer".into())
+}
+
+pub(crate) fn gpu_buffer(device: &Device, byte_count: usize) -> Result<Buffer, MetalError> {
+    device
+        .newBufferWithLength_options(byte_count.max(16), MTLResourceOptions::StorageModePrivate)
+        .ok_or_else(|| "Could not allocate a private Metal buffer".into())
 }
 
 pub(crate) fn texture(

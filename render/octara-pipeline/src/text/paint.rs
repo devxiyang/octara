@@ -2,15 +2,26 @@
 
 use super::*;
 
-impl TextEngine {
-    #[cfg(test)]
-    pub(super) fn items(&self, tree: &Tree, node: NodeId, window_active: bool) -> Vec<Item> {
-        let mut items = Vec::new();
-        self.append_items(tree, node, window_active, &mut items);
-        items
-    }
+use octara_model::paint::{Path, PathStyle, Transform};
 
-    pub fn append_items(&self, tree: &Tree, node: NodeId, window_active: bool, items: &mut Vec<Item>) {
+#[cfg(feature = "paint")]
+#[derive(Default)]
+pub(crate) struct AttachmentPlacement {
+    pub clip: Option<(Rect, [bool; 2])>,
+    pub positions: Vec<(usize, Rect)>,
+}
+
+pub(crate) trait TextSink {
+    fn push_clip(&mut self, rect: Rect, axes: [bool; 2]);
+    fn pop_clip(&mut self);
+    fn box_fill(&mut self, rect: Rect, radii: [f32; 4], fill: Option<Color>, border: Option<Color>);
+    fn path(&mut self, path: &Path, style: &PathStyle, transform: Transform, color: Color);
+    fn glyphs(&mut self, glyphs: GlyphRun);
+    fn selection(&mut self, range: Option<Range<usize>>, color: Color, line_count: usize);
+}
+
+impl TextEngine {
+    pub(crate) fn emit_text(&self, tree: &Tree, node: NodeId, window_active: bool, band: Option<&TextBand>, sink: &mut impl TextSink) {
         let Some(text) = self.projected.get(node).map(|projected| &projected.paint) else { return };
         let theme = tree.theme_at(node);
         let text_color = tree.visual(node).text;
@@ -25,12 +36,14 @@ impl TextEngine {
         let selection_color = || {
             if window_active { theme_color(ColorToken::Selection) } else { ColorToken::TextSubtle.alpha(0.28).resolve(theme).0 }
         };
+        let presentation = &text.presentation;
+        let lines = band.map_or(presentation.lines.as_ref(), |band| &presentation.lines[band.lines.clone()]);
+        let includes = |rect| band.is_none_or(|band| band.contains(rect));
         let clip = text.clip.filter(|_| !text.scrolls);
         if let Some((rect, axes)) = clip {
-            items.extend(Item::clip(node, rect, axes, [0.0; 4]));
+            sink.push_clip(rect, axes);
         }
-        let range_rects =
-            |range| geometry::range_rects(&text.presentation.lines, &range).into_iter().map(|rect| geometry::translate(rect, origin));
+        let range_rects = |range| geometry::range_rects(lines, &range).into_iter().map(|rect| geometry::translate(rect, origin));
         for (index, (range, span)) in rich.iter().enumerate() {
             let fill = span.background.map(|color| color.resolve(theme).0);
             let border = span.border_color.map(|color| color.resolve(theme).0);
@@ -39,40 +52,25 @@ impl TextEngine {
             }
             let brush = u16::try_from(index + 1).unwrap_or(0);
             let rects = text.presentation.span_rects(range, brush, nonnegative(span.padding_y));
-            items.extend(rects.map(|rect| {
-                Item::Quad(Quad {
-                    source: node,
-                    rect: geometry::translate(rect, origin),
-                    radius: [nonnegative(span.radius); 4],
-                    fill,
-                    gradient: None,
-                    border: [f32::from(border.is_some()); 4],
-                    border_color: border.unwrap_or(Color::TRANSPARENT),
-                })
-            }));
+            for rect in rects.map(|rect| geometry::translate(rect, origin)).filter(|&rect| includes(rect)) {
+                sink.box_fill(rect, [nonnegative(span.radius); 4], fill, border);
+            }
         }
         let pills = || {
             text.presentation.pills.iter().filter_map(|paint| {
                 let InlineContent::Pill(pill) = &attachments.get(paint.index)?.content else { return None };
                 let rect = geometry::translate(paint.rect, origin);
-                (!rect.is_empty()).then_some((paint, pill, rect, pill.style.normalized()))
+                (!rect.is_empty() && includes(rect)).then_some((paint, pill, rect, pill.style.normalized()))
             })
         };
         for (_, _, rect, style) in pills() {
             let fill = style.background.map(|color| color.resolve(theme).0);
             let border = style.border_color.map(|color| color.resolve(theme).0);
             if fill.is_some() || border.is_some() {
-                items.push(Item::Quad(Quad {
-                    source: node,
-                    rect,
-                    radius: rect.corner_radii([style.radius; 4]),
-                    fill,
-                    gradient: None,
-                    border: [f32::from(border.is_some()); 4],
-                    border_color: border.unwrap_or(Color::TRANSPARENT),
-                }));
+                sink.box_fill(rect, rect.corner_radii([style.radius; 4]), fill, border);
             }
         }
+        let mut selected = None;
         if let Some(editor) = editor {
             let displayed = editor.composition().map_or(editor.value(), |composition| composition.text());
             if displayed.is_empty() {
@@ -83,16 +81,15 @@ impl TextEngine {
                 if let Some((a, b)) = selection
                     && a != b
                 {
-                    let color = selection_color();
-                    items.extend(range_rects(a.min(b)..a.max(b)).map(|rect| quad(node, rect, color)));
+                    selected = Some(a.min(b)..a.max(b));
                 }
                 if let Some(composition) = editor.composition() {
                     let marked = composition.marked();
                     let mut underline = |range, thickness: f32| {
-                        items.extend(range_rects(range).map(|rect| {
+                        for rect in range_rects(range) {
                             let height = thickness.min(rect.h);
-                            quad(node, Rect::new(rect.x, rect.bottom() - height, rect.w, height), foreground)
-                        }));
+                            sink.box_fill(Rect::new(rect.x, rect.bottom() - height, rect.w, height), [0.0; 4], Some(foreground), None);
+                        }
                     };
                     let mut start = marked.start;
                     for clause in composition.clauses() {
@@ -108,12 +105,23 @@ impl TextEngine {
                     underline(start..marked.end, 1.0);
                 }
             }
-        } else if let Some(range) = doc_selection(tree, node) {
-            let color = selection_color();
-            items.extend(range_rects(range).map(|rect| quad(node, rect, color)));
+        } else {
+            selected = doc_selection(tree, node);
         }
+        sink.selection(selected, selection_color(), lines.len());
         let color = |index| brush(rich, index).and_then(|span| span.color).map_or(foreground, |color| color.resolve(theme).0);
-        items.extend(text.presentation.glyphs.iter().map(|run| run.item(node, color(run.brush), origin)));
+        let runs = match band {
+            Some(band) if band.lines.is_empty() => &[][..],
+            Some(band) if presentation.line_runs.len() == presentation.lines.len() => {
+                let start = presentation.line_runs[band.lines.start].start;
+                let end = presentation.line_runs[band.lines.end - 1].end;
+                &presentation.glyphs[start..end]
+            }
+            _ => &presentation.glyphs,
+        };
+        for run in runs {
+            sink.glyphs(run.glyph_run(node, color(run.brush), origin));
+        }
         for (paint, pill, rect, style) in pills() {
             let range_start = attachments[paint.index].range.start;
             let color = style
@@ -122,23 +130,36 @@ impl TextEngine {
                 .map_or(text_color, |color| color.resolve(theme).0);
             if let Some(icon) = &pill.icon {
                 let y = rect.y + (rect.h - style.size) * 0.5;
-                paint_icon(node, icon, Rect::new(rect.x + style.padding_x, y, style.size, style.size), color, items);
+                crate::icon::each_shape(icon, Rect::new(rect.x + style.padding_x, y, style.size, style.size), |path, style, transform| {
+                    sink.path(path, style, transform, color);
+                });
             }
-            items.extend(paint.glyphs.iter().map(|run| run.item(node, color, origin)));
+            for run in &paint.glyphs {
+                sink.glyphs(run.glyph_run(node, color, origin));
+            }
         }
-        items
-            .extend(text.presentation.decorations.iter().map(|line| quad(node, geometry::translate(line.rect, origin), color(line.brush))));
+        for line in &text.presentation.decorations {
+            let rect = geometry::translate(line.rect, origin);
+            if includes(rect) {
+                sink.box_fill(rect, [0.0; 4], Some(color(line.brush)), None);
+            }
+        }
         if clip.is_some() {
-            items.push(Item::PopClip);
+            sink.pop_clip();
         }
     }
 
     #[cfg(feature = "paint")]
-    pub(crate) fn attachments(&self, node: NodeId) -> (Option<Item>, Vec<(usize, Rect)>) {
-        let Some(text) = self.projected.get(node).map(|projected| &projected.paint) else { return (None, Vec::new()) };
-        let positions =
-            text.presentation.attachments.iter().map(|&(index, rect)| (index, geometry::translate(rect, text.local_origin))).collect();
-        (text.clip.filter(|_| !text.scrolls).and_then(|(rect, axes)| Item::clip(node, rect, axes, [0.0; 4])), positions)
+    pub(crate) fn attachments(&self, node: NodeId, band: Option<&TextBand>) -> AttachmentPlacement {
+        let Some(text) = self.projected.get(node).map(|projected| &projected.paint) else { return AttachmentPlacement::default() };
+        let positions = text
+            .presentation
+            .attachments
+            .iter()
+            .map(|&(index, rect)| (index, geometry::translate(rect, text.local_origin)))
+            .filter(|&(_, rect)| band.is_none_or(|band| band.contains(rect)))
+            .collect();
+        AttachmentPlacement { clip: text.clip.filter(|_| !text.scrolls), positions }
     }
 
     pub fn attachment_bounds(&self, node: NodeId, index: usize, layout: &LayoutKernel) -> Option<Rect> {
@@ -155,7 +176,14 @@ impl TextEngine {
         Some(geometry::translate(rect, origin))
     }
 
-    pub fn canvas_items(&mut self, source: NodeId, text: &CanvasText, mut style: TextStyle, color: Color) -> Vec<Item> {
+    pub(crate) fn emit_canvas_text(
+        &mut self,
+        source: NodeId,
+        text: &CanvasText,
+        mut style: TextStyle,
+        color: Color,
+        sink: &mut impl TextSink,
+    ) {
         let ratio = style.line_height / style.font_size.max(1.0);
         style.font_size = text.size.map_or(style.font_size, |size| size * style.text_scale) * text.scale;
         style.line_height = style.font_size * ratio;
@@ -176,19 +204,15 @@ impl TextEngine {
         };
         let origin =
             Point::new(text.at.x - shift(text.align, presentation.size.width), text.at.y - shift(text.valign, presentation.size.height));
-        presentation
-            .glyphs
-            .iter()
-            .map(|run| run.item(source, color, origin))
-            .chain(presentation.decorations.iter().map(|line| quad(source, geometry::translate(line.rect, origin), color)))
-            .collect()
+        for run in &presentation.glyphs {
+            sink.glyphs(run.glyph_run(source, color, origin));
+        }
+        for line in &presentation.decorations {
+            sink.box_fill(geometry::translate(line.rect, origin), [0.0; 4], Some(color), None);
+        }
     }
 }
 
 fn brush(rich: &[(Range<usize>, RichSpan)], brush: u16) -> Option<RichSpan> {
     brush.checked_sub(1).and_then(|index| rich.get(usize::from(index))).map(|(_, span)| *span)
-}
-
-fn quad(source: NodeId, rect: Rect, color: Color) -> Item {
-    Item::Quad(Quad { source, rect, radius: [0.0; 4], fill: Some(color), gradient: None, border: [0.0; 4], border_color: color })
 }

@@ -1,0 +1,224 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "scene.glsl"
+#include "stream.glsl"
+
+layout(local_size_x=64) in;
+shared uvec4 subgroup_scan[64];
+shared uvec4 group_total;
+shared uint subgroup_width[64];
+
+uint capacity(SceneRoot root) { return root.page_order_count * 64u; }
+uint local_offset(SceneRoot root) { return 2u * capacity(root); }
+uint group_offset(SceneRoot root) { return 3u * capacity(root); }
+uint indirect_offset(SceneRoot root) { return group_offset(root) + root.page_order_count * 8u; }
+uint picker(SceneRoot root) { return indirect_offset(root) + 15u; }
+
+uint ordered_lane() {
+    uvec4 lanes = subgroupBallot(true);
+    if (gl_SubgroupInvocationID == subgroupBallotFindLSB(lanes)) {
+        subgroup_width[gl_SubgroupID] = subgroupBallotBitCount(lanes);
+    }
+    barrier();
+    uint lane = subgroupBallotExclusiveBitCount(lanes);
+    for (uint i = 0u; i < gl_SubgroupID; ++i) { lane += subgroup_width[i]; }
+    return lane;
+}
+
+uvec4 lanes(uvec4 info) {
+    uvec4 prefix = subgroupExclusiveAdd(info);
+    // The ballot excludes inactive hardware lanes on implementations with partial subgroups.
+    uvec4 running = subgroupBallot(true);
+    uvec4 total = subgroupAdd(info);
+    if (gl_SubgroupInvocationID == subgroupBallotFindLSB(running)) {
+        subgroup_scan[gl_SubgroupID] = total;
+    }
+    barrier();
+    for (uint i = 0u; i < gl_SubgroupID; ++i) { prefix += subgroup_scan[i]; }
+    return prefix;
+}
+uvec4 elements(uint mask, bool exists) {
+    return uvec4((mask & solid) != 0u,(mask & cutout) != 0u,(mask & alpha) != 0u,exists);
+}
+
+uint classify(SceneRoot root, uint reference, PrimHeader header, PrimPayload payload) {
+    uint kind = header.kind_and_flags & 15u;
+    WorldSpatial world = world_at(root, header.spatial_id);
+    if ((world.flags & WORLD_VISIBLE) == 0u) { return 0u; }
+    vec4 clip = intersect_rect(v4(world.world_clip), viewport(root));
+    vec4 bounds = primitive_rect(payload);
+    if (kind == PRIM_GlyphPrim) {
+        GlyphRecord glyph = Glyphs(root.glyph_table_ptr).item[reference];
+        if (glyph.image == NO_TEXTURE) { return 0u; }
+        bounds = glyph_rect(root, reference, bounds);
+    } else if (kind == PRIM_AnalyticShadow) {
+        float spread = max(0.0, 3.0 * uintBitsToFloat(payload.words[6]) + uintBitsToFloat(payload.words[7]));
+        bounds += vec4(-spread,-spread,spread,spread);
+    }
+    if (!nonempty_rect(world_rect(world,bounds)) || !nonempty_rect(intersect_rect(world_rect(world,bounds),clip))) { return 0u; }
+    if (kind == PRIM_NativeCutout) { return cutout | pick; }
+    bool color_visible = (payload.words[4] >> 24u) != 0u;
+    bool gradient = (header.kind_and_flags & PRIM_LINEAR_GRADIENT) != 0u;
+    if (!color_visible && !(gradient && (payload.words[5] >> 24u) != 0u)) { return 0u; }
+    bool opaque = (payload.words[4] >> 24u) == 255u && world.world_opacity >= 1.0;
+    bool square_clip = all(equal(v4(world.clip_radii),vec4(0)));
+    if (kind == PRIM_SolidOpaque && opaque && square_clip) {
+        return solid | pick;
+    }
+    if (kind == PRIM_RoundedQuad && opaque && square_clip && !gradient && payload.words[5] == NO_TEXTURE
+        && uintBitsToFloat(payload.words[7]) <= 0.0) {
+        vec4 core = world_rect(world,core_bounds(payload));
+        if (all(greaterThanEqual(core.zw - core.xy,vec2(64)))) { return solid | alpha | pick; }
+    }
+    return alpha | (kind == PRIM_AnalyticShadow ? 0u : pick);
+}
+
+void classify_page(SceneRoot root) {
+    uint ordinal = gl_WorkGroupID.x, lane = ordered_lane();
+    uint id = Words(root.page_order_ptr).item[ordinal];
+    PrimPageDesc desc = Pages(root.page_descs_ptr).item[id];
+    uint count = desc.segment_and_count & 255u;
+    bool dynamic_geometry = (desc.flags & PAGE_DYNAMIC_GEOMETRY) != 0u;
+    uint mask = 0u;
+    if (lane < count) {
+        Page page = page_access(root,desc);
+        uint reference = id * 64u + lane;
+        PrimHeader header = header_at(page,reference);
+        WorldSpatial world = world_at(root,desc.spatial_id);
+        bool intersects = dynamic_geometry || nonempty_rect(intersect_rect(world_rect(world,v4(desc.local_bounds)),v4(world.world_clip)));
+        if (!dynamic_geometry && any(notEqual(root.chunk_bounds_ptr,uvec2(0))) && desc.chunk_id != 0xffffffffu) {
+            ChunkBounds chunk = Chunks(root.chunk_bounds_ptr).item[desc.chunk_id];
+            WorldSpatial subtree = world_at(root,chunk.spatial_id);
+            intersects = intersects && nonempty_rect(intersect_rect(world_rect(subtree,v4(chunk.local_bounds)),v4(subtree.world_clip)));
+        }
+        if (intersects || header.spatial_id != desc.spatial_id) {
+            mask = classify(root,reference,header,payload_at(page,header));
+        }
+    }
+    Words memory = Words(root.visible_opaque_ptr);
+    memory.item[local_offset(root) + ordinal * 64u + lane] = mask;
+    uvec4 value = elements(mask,lane < count);
+    uvec4 prefix = lanes(value);
+    if (lane == 63u) {
+        uint start = group_offset(root) + ordinal * 8u;
+        uvec4 total = prefix + value;
+        for (uint i = 0u; i < 4u; ++i) { memory.item[start+i] = total[i]; }
+    }
+}
+
+void scan_groups(SceneRoot root) {
+    Words memory = Words(root.visible_opaque_ptr);
+    uint lane = ordered_lane();
+    if (lane == 0u) { group_total = uvec4(0); }
+    barrier();
+    for (uint base = 0u; base < root.page_order_count; base += 64u) {
+        uint page = base + lane;
+        uint offset = group_offset(root) + page * 8u;
+        uvec4 value = uvec4(0);
+        if (page < root.page_order_count) {
+            for (uint i = 0u; i < 4u; ++i) { value[i] = memory.item[offset + i]; }
+        }
+        uvec4 prefix = lanes(value);
+        uvec4 carry = group_total;
+        barrier();
+        if (page < root.page_order_count) {
+            uvec4 sum = prefix + carry;
+            for (uint i = 0u; i < 4u; ++i) { memory.item[offset + 4u + i] = sum[i]; }
+            Pages(root.page_descs_ptr).item[Words(root.page_order_ptr).item[page]].z_base = sum.w;
+        }
+        if (lane == 63u) { group_total = carry + prefix + value; }
+        barrier();
+    }
+    if (lane == 0u) {
+        Feedback feedback = Feedback(root.frame_feedback_ptr);
+        feedback.state.visible_opaque_count = group_total.x + group_total.y;
+        feedback.state.visible_alpha_count = group_total.z;
+        feedback.state.scene_primitive_count = group_total.w;
+        feedback.state.indirect_draw_count = 0u;
+        memory.item[picker(root)] = 0u;
+        for (uint mode = 0u; mode < 3u; ++mode) {
+            uint offset = indirect_offset(root) + mode * 5u;
+            memory.item[offset] = mode == 0u ? 6u : 54u;
+            memory.item[offset+1u] = group_total[mode];
+            memory.item[offset+2u] = 0u;
+            memory.item[offset+3u] = 0u;
+            uint draw = group_total[mode] != 0u ? 1u : 0u;
+            memory.item[offset+4u] = draw;
+            feedback.state.indirect_draw_count += draw;
+        }
+    }
+}
+
+bool covers_pointer(SceneRoot root, uint reference, PrimHeader header, PrimPayload payload) {
+    WorldSpatial world = world_at(root,header.spatial_id);
+    vec2 point = v2(root.pointer_px) / root.scale_factor;
+    if (round_sdf(point,v4(world.world_clip),v4(world.clip_radii)) >= 0.0) { return false; }
+    vec2 scale = v2(world.world_scale);
+    if (any(equal(scale,vec2(0)))) { return false; }
+    vec2 local = (point - v2(world.world_origin)) / scale;
+    uint kind = header.kind_and_flags & 15u;
+    vec4 bounds = primitive_rect(payload);
+    if (kind == PRIM_GlyphPrim) { bounds = glyph_rect(root,reference,bounds); }
+    if (kind == PRIM_NativeCutout) {
+        vec4 radii = uintBitsToFloat(uvec4(payload.words[4],payload.words[5],payload.words[6],payload.words[7]));
+        return round_sdf(local,bounds,radii) < 0.0;
+    }
+    float radius = kind == PRIM_RoundedQuad && (header.kind_and_flags & PRIM_LINEAR_GRADIENT) == 0u
+        ? uintBitsToFloat(payload.words[6]) : 0.0;
+    return round_sdf(local,bounds,vec4(radius)) < 0.0;
+}
+
+void scatter(SceneRoot root) {
+    uint ordinal = gl_WorkGroupID.x, lane = ordered_lane();
+    Words memory = Words(root.visible_opaque_ptr);
+    uint mask = memory.item[local_offset(root) + ordinal * 64u + lane];
+    uvec4 start = lanes(elements(mask,false));
+    uint offset = group_offset(root) + ordinal * 8u + 4u;
+    for (uint i = 0u; i < 4u; ++i) { start[i] += memory.item[offset+i]; }
+    uint id = Words(root.page_order_ptr).item[ordinal];
+    uint reference = id * 64u + lane;
+    if ((mask & solid) != 0u) {
+        memory.item[memory.item[indirect_offset(root) + 1u] - 1u - start.x] = reference | ((mask & alpha) != 0u ? inner_core : 0u);
+    }
+    if ((mask & cutout) != 0u) {
+        memory.item[capacity(root) + memory.item[indirect_offset(root) + 6u] - 1u - start.y] = reference;
+    }
+    if ((mask & alpha) != 0u) { Words(root.visible_alpha_ptr).item[start.z] = reference; }
+    if ((mask & pick) != 0u && (root.flags & SCENE_PICKING) != 0u) {
+        Page page = primitive_page(root,reference);
+        PrimHeader h = header_at(page,reference);
+        if (h.z_or_hit_id != 0u && covers_pointer(root,reference,h,payload_at(page,h))) {
+            atomicMax(memory.item[picker(root)],start.w + lane + 1u);
+        }
+    }
+}
+
+void finish_pick(SceneRoot root) {
+    uint packed = Words(root.visible_opaque_ptr).item[picker(root)];
+    if (packed == 0u || root.page_order_count == 0u) { return; }
+    uint z = packed - 1u;
+    Words order = Words(root.page_order_ptr);
+    Pages pages = Pages(root.page_descs_ptr);
+    uint low=0u, high=root.page_order_count;
+    while (low + 1u < high) {
+        uint middle = low + (high-low)/2u;
+        if (pages.item[order.item[middle]].z_base <= z) { low=middle; } else { high=middle; }
+    }
+    uint id = order.item[low];
+    uint reference = id * 64u + z - pages.item[id].z_base;
+    uint hit = header_at(primitive_page(root,reference),reference).z_or_hit_id & 0xfffffu;
+    Feedback(root.frame_feedback_ptr).state.picked_node_packed = (min(z,4095u) << 20u) | hit;
+}
+
+void main() {
+    SceneRoot root = Root(push.scene_root_ptr).scene;
+    switch (gl_WorkGroupID.z) {
+        case 0u: classify_page(root); break;
+        case 1u: scan_groups(root); break;
+        case 2u: scatter(root); break;
+        case 3u: if (gl_LocalInvocationIndex == 0u) { finish_pick(root); } break;
+    }
+}

@@ -17,17 +17,22 @@ fn main() {
     let headers = PathBuf::from(env::var_os("DEP_OCTARA_GPU_SCENE_ABI_DIR").expect("octara-render generates shader headers"));
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
     let minimum = env::var(deployment_var).ok().filter(|version| parts(version) >= parts(required)).unwrap_or_else(|| required.into());
-    let object = out_dir.join("OctaraCore.air");
     let library = out_dir.join("OctaraCore.metallib");
-
-    run(Command::new("xcrun")
-        .args(["--sdk", sdk, "metal", "-std=metal3.2", "-O2"])
-        .arg(format!("{version_flag}={minimum}"))
-        .arg("-I")
-        .arg(&headers)
-        .args(["-c", "src/shaders/render.metal", "-o"])
-        .arg(&object));
-    run(Command::new("xcrun").args(["--sdk", sdk, "metallib"]).arg(&object).arg("-o").arg(&library));
+    let sources = ["render", "stage1_motion_spatial", "stage15_expand", "stage2_cull_icb"];
+    let objects = sources.map(|source| {
+        let object = out_dir.join(format!("{source}.air"));
+        run(Command::new("xcrun")
+            .args(["--sdk", sdk, "metal", "-std=metal3.2", "-O2"])
+            .arg(format!("{version_flag}={minimum}"))
+            .arg("-I")
+            .arg(&headers)
+            .arg("-c")
+            .arg(format!("src/shaders/{source}.metal"))
+            .arg("-o")
+            .arg(&object));
+        object
+    });
+    run(Command::new("xcrun").args(["--sdk", sdk, "metallib"]).args(objects).arg("-o").arg(&library));
 }
 
 fn parts(value: &str) -> (u32, u32) {

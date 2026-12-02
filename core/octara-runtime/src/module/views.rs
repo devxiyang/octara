@@ -23,6 +23,19 @@ pub enum RawNativeSurface {
     Xlib { display: NonNull<c_void>, window: u64 },
 }
 
+/// A Wayland child surface placed beneath the renderer. The owner destroys the child and its role.
+pub trait WaylandUnderlay {
+    /// Borrow the live `wl_surface` for attaching a native provider's buffers.
+    fn surface(&self) -> NonNull<c_void>;
+
+    /// Set the logical position relative to the window's primary surface.
+    fn set_position(&self, x: i32, y: i32);
+}
+
+pub trait WaylandUnderlayFactory {
+    fn create(&self) -> Result<Box<dyn WaylandUnderlay>, ModuleError>;
+}
+
 /// Target-neutral access to a window's host surface.
 #[derive(Clone, Copy)]
 pub struct HostSurface<'a> {
@@ -30,11 +43,12 @@ pub struct HostSurface<'a> {
     window: Option<WindowId>,
     native: Option<RawNativeSurface>,
     opaque: Option<&'a dyn Any>,
+    wayland_underlays: Option<&'a dyn WaylandUnderlayFactory>,
 }
 
 impl<'a> HostSurface<'a> {
     pub fn new(kind: HostSurfaceKind, window: Option<WindowId>) -> Self {
-        Self { kind, window, native: None, opaque: None }
+        Self { kind, window, native: None, opaque: None, wayland_underlays: None }
     }
 
     /// Attach handles supplied by the platform host.
@@ -50,6 +64,16 @@ impl<'a> HostSurface<'a> {
     pub fn with_opaque(mut self, opaque: &'a dyn Any) -> Self {
         self.opaque = Some(opaque);
         self
+    }
+
+    pub fn with_wayland_underlays(mut self, factory: &'a dyn WaylandUnderlayFactory) -> Self {
+        self.wayland_underlays = Some(factory);
+        self
+    }
+
+    /// Create a child surface under the GPU canvas for a native provider.
+    pub fn create_wayland_underlay(&self) -> Result<Box<dyn WaylandUnderlay>, ModuleError> {
+        self.wayland_underlays.ok_or(ModuleError::Unavailable)?.create()
     }
 
     pub fn kind(&self) -> HostSurfaceKind {

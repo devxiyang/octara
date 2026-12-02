@@ -1,4 +1,4 @@
-use super::{Shell, frame_input, trace};
+use super::{Shell, ShellFrames, frame_input, trace};
 #[cfg(target_os = "linux")]
 use crate::os;
 use crate::os::{LoopState, OsHost, PlatformEvent, PointerPhase};
@@ -55,9 +55,8 @@ impl Shell {
         if self.hook_deadline.is_none_or(|deadline| deadline <= now)
             && let Some(hook) = self.hook.as_mut()
         {
-            let presented =
-                |window| self.windows.get(&window).and_then(|host| host.presented.as_ref().map(|progress| progress.receipt(None)));
-            let delay = hook.tick(&mut self.app, &presented).map_err(|error| error.to_string())?;
+            let frames = ShellFrames { windows: &self.windows };
+            let delay = hook.tick(&mut self.app, &frames).map_err(|error| error.to_string())?;
             self.hook_deadline = delay.and_then(|delay| hook_wake_deadline(self.started, now, delay, hook.timer_slack_ms()));
             self.drain_commands(os)?;
         }
@@ -65,16 +64,6 @@ impl Shell {
             if host.take_retry(now) || self.app.runtime().needs_display_frame(host.id) {
                 host.request_frame();
             }
-        }
-        let scroll_draws: Vec<_> = self
-            .windows
-            .iter_mut()
-            .filter_map(|(&id, host)| {
-                host.take_scroll_draw(now, display_tick.is_some_and(|(window, _)| window == id)).map(|pulse| (id, pulse))
-            })
-            .collect();
-        for (id, pulse) in scroll_draws {
-            self.draw(id, DrawTrigger::Display(pulse))?;
         }
         // Admit a settled revision when no redraw notification is necessary.
         let ready: Vec<_> = self
@@ -112,6 +101,16 @@ impl Shell {
             .chain(capture_deadline)
             .chain(self.hook_deadline)
             .chain(self.windows.values().filter_map(HostWindow::deadline))
+            .min();
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let deadline = deadline
+            .into_iter()
+            .chain(
+                self.device
+                    .as_ref()
+                    .filter(|device| device.generation().pending_submissions() != 0)
+                    .map(|_| Instant::now() + std::time::Duration::from_millis(1)),
+            )
             .min();
         #[cfg(target_os = "linux")]
         let deadline = deadline.into_iter().chain(self.memory_monitor.as_ref().map(os::memory_pressure::Monitor::deadline)).min();
@@ -247,6 +246,7 @@ impl Shell {
                     | PlatformEvent::Frame { .. }
                     | PlatformEvent::UserWake
                     | PlatformEvent::WindowRedrawRequested(_)
+                    | PlatformEvent::WindowScanout { .. }
                     | PlatformEvent::Device { .. }
             )
         {
@@ -319,6 +319,17 @@ impl Shell {
                 return self.dispatch(window, Input::Host(reply));
             }
             PlatformEvent::Frame { window, target } => self.draw(window, DrawTrigger::Redraw(target))?,
+            PlatformEvent::WindowScanout { window, stamp, timestamp_ns } => {
+                if let Some(host) = self.windows.get_mut(&window) {
+                    host.poll_gpu_completion();
+                    if let Some(progress) = &host.presented
+                        && progress.stamp() == stamp
+                    {
+                        progress.record_scanout(timestamp_ns);
+                    }
+                    host.idle_frame_clock_if_clean();
+                }
+            }
             PlatformEvent::FrameClockTick { window, tick } => {
                 let pulse = DisplayPulse { target: tick.target, received_at: Instant::now(), interval: tick.interval };
                 if self.config.trace_frame_clock {
@@ -336,6 +347,9 @@ impl Shell {
                     host.end_input_tick(flushed_input);
                     if !self.app.runtime().needs_display_frame(window) {
                         host.idle_frame_clock_if_clean();
+                    }
+                    if let Some(presentation) = host.os.presentation() {
+                        presentation.end_frame_tick();
                     }
                 }
             }
