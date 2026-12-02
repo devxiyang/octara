@@ -135,7 +135,7 @@ impl AppRuntime {
         let session = session.id();
         let expected_rev = editor.document_rev();
         let value = editor.value();
-        let hit = |pos| if value.is_empty() { Some((0, 0)) } else { window.engine.text_pointer_hit(node, pos) };
+        let hit = |pos| if value.is_empty() { Some((0, 0)) } else { window.engine.text_pointer_hit(&window.tree, node, pos) };
         let span = |count, pos| {
             let (caret, character) = hit(pos)?;
             Some(text_span(value, caret, character, count, editor.is_secure(), editor.multiline))
@@ -322,7 +322,7 @@ fn document_span(window: &WindowRuntime, region: NodeId, pos: Point, count: u8) 
         tree.selectable_texts(region)
             .into_iter()
             .filter_map(|node| {
-                let rect = window.engine.interaction_bounds(node)?;
+                let rect = window.engine.interaction_bounds(&window.tree, node)?;
                 let dx = (rect.x - pos.x).max(pos.x - rect.right()).max(0.0);
                 let dy = (rect.y - pos.y).max(pos.y - rect.bottom()).max(0.0);
                 Some((node, dx.hypot(dy)))
@@ -331,7 +331,7 @@ fn document_span(window: &WindowRuntime, region: NodeId, pos: Point, count: u8) 
             .map(|(node, _)| node)
     })?;
     let text = &tree.text(node)?.text;
-    let (caret, character) = window.engine.text_pointer_hit(node, pos).or_else(|| text.is_empty().then_some((0, 0)))?;
+    let (caret, character) = window.engine.text_pointer_hit(&window.tree, node, pos).or_else(|| text.is_empty().then_some((0, 0)))?;
     let range = text_span(text, caret, character, count, false, false);
     let address = |byte| -> Address { (node, byte) };
     Some([address(range.start), address(range.end)])

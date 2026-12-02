@@ -11,7 +11,7 @@ use octara_model::{
     text::TextFragment,
     theme::ColorToken,
 };
-use octara_pipeline::{NativeEngine, NativeEngineConfig, NativePublication};
+use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use std::time::Duration;
 use std::{cell::RefCell, rc::Rc};
 
@@ -22,18 +22,12 @@ fn options() -> WindowOptions {
     }
 }
 
-fn native_app() -> (App, NativePublication) {
-    let publication = NativePublication::default();
-    let app = App::new({
-        let publication = publication.clone();
-        move |_, _| {
-            Box::new(NativeEngine::with_publication(
-                NativeEngineConfig { check_paint_cache: true, check_a11y_cache: true, ..Default::default() },
-                publication.clone(),
-            ))
-        }
-    });
-    (app, publication)
+fn native_app() -> App {
+    App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig { check_a11y_cache: true, ..Default::default() })))
+}
+
+fn engine(app: &App, window: WindowId) -> &NativeEngine {
+    app.runtime().window(window).unwrap().host_engine::<NativeEngine>().unwrap()
 }
 
 fn id(app: &App, window: WindowId, name: &str) -> octara_model::identity::NodeId {
@@ -223,7 +217,7 @@ fn paste_bubbles_through_the_portal_owner_before_editor_insertion() {
 
 #[test]
 fn editor_pointer_uses_settled_composition_and_wrapped_geometry() {
-    let (mut app, publication) = native_app();
+    let mut app = native_app();
     let window = app
         .open_window(options(), |cx| {
             let value = cx.signal("élan two\nline two\n第三行\nlast".to_owned());
@@ -233,25 +227,26 @@ fn editor_pointer_uses_settled_composition_and_wrapped_geometry() {
     let field = id(&app, window, "field");
     click(&mut app, window, Point::new(1.0, 8.0), Modifiers::empty());
     app.advance_to(Duration::from_secs(1)).unwrap();
-    let point = |line: usize, fragment: usize| {
-        let frame = publication.latest().unwrap();
+    let point = |app: &App, line: usize, fragment: usize| {
+        let frame = engine(app, window).latest().unwrap();
         let geometry = frame.editor_geometry.as_ref().unwrap();
         let TextFragment { rect, .. } = geometry.lines[line].fragments[fragment];
         Point::new(geometry.origin.x + rect.x + rect.w * 0.25, geometry.origin.y + rect.y + rect.h * 0.5)
     };
-    let first = point(0, 1);
+    let first = point(&app, 0, 1);
     click(&mut app, window, first, Modifiers::empty());
     click(&mut app, window, first, Modifiers::empty());
     assert_eq!(selection(&app, window, field), (0, 5));
 
     down(&mut app, window, first, Modifiers::empty());
     assert_eq!(selection(&app, window, field), (0, 9));
-    up(&mut app, window, point(1, 1));
+    let second = point(&app, 1, 1);
+    up(&mut app, window, second);
     assert_eq!(selection(&app, window, field), (0, 18));
     key(&mut app, window, Key::Down, Modifiers::SHIFT);
     assert_eq!(selection(&app, window, field), (0, 28));
-    assert!(publication.latest().unwrap().editor_geometry.as_ref().unwrap().origin.y < 0.0);
-    let third = point(2, 0);
+    assert!(engine(&app, window).latest().unwrap().editor_geometry.as_ref().unwrap().origin.y < 0.0);
+    let third = point(&app, 2, 0);
     app.advance_to(Duration::from_secs(2)).unwrap();
     click(&mut app, window, third, Modifiers::empty());
     assert_eq!(selection(&app, window, field), (19, 19));
@@ -268,7 +263,7 @@ fn editor_pointer_uses_settled_composition_and_wrapped_geometry() {
         },
     };
     app.dispatch(window, Input::Editor(composing)).unwrap();
-    let third = point(2, 1);
+    let third = point(&app, 2, 1);
     app.advance_to(Duration::from_secs(3)).unwrap();
     click(&mut app, window, third, Modifiers::empty());
     let editor = app.runtime().window(window).unwrap().tree().editor(field).unwrap();
@@ -279,7 +274,7 @@ fn editor_pointer_uses_settled_composition_and_wrapped_geometry() {
 
 #[test]
 fn double_click_drag_uses_words_and_single_click_uses_horizontal_scroll() {
-    let (mut app, publication) = native_app();
+    let mut app = native_app();
     let content = "élan two followed by a long horizontal run 尾字";
     let window = app
         .open_window(options(), |cx| {
@@ -292,8 +287,8 @@ fn double_click_drag_uses_words_and_single_click_uses_horizontal_scroll() {
         })
         .unwrap();
     let [field, secure, empty] = ["field", "secure", "empty"].map(|name| id(&app, window, name));
-    let point = |byte| {
-        let frame = publication.latest().unwrap();
+    let point = |app: &App, byte| {
+        let frame = engine(app, window).latest().unwrap();
         let geometry = frame.editor_geometry.as_ref().unwrap();
         let fragment = geometry.lines[0].fragments.iter().find(|fragment| fragment.range.start == byte).unwrap();
         let rect = fragment.rect;
@@ -301,8 +296,8 @@ fn double_click_drag_uses_words_and_single_click_uses_horizontal_scroll() {
     };
     click(&mut app, window, Point::new(2.0, 10.0), Modifiers::empty());
     app.advance_to(Duration::from_secs(1)).unwrap();
-    let first = point(2);
-    let second = point(6);
+    let first = point(&app, 2);
+    let second = point(&app, 6);
     click(&mut app, window, second, Modifiers::empty());
     down(&mut app, window, second, Modifiers::empty());
     assert_eq!(selection(&app, window, field), (6, 9));
@@ -310,8 +305,8 @@ fn double_click_drag_uses_words_and_single_click_uses_horizontal_scroll() {
     assert_eq!(selection(&app, window, field), (9, 0));
     key(&mut app, window, Key::End, Modifiers::empty());
     let tail = content.len() - "尾字".len();
-    let at = point(tail);
-    assert!(publication.latest().unwrap().editor_geometry.as_ref().unwrap().origin.x < 0.0);
+    let at = point(&app, tail);
+    assert!(engine(&app, window).latest().unwrap().editor_geometry.as_ref().unwrap().origin.x < 0.0);
     assert!(at.x > 0.0 && at.x < 95.0);
     click(&mut app, window, at, Modifiers::empty());
     assert_eq!(selection(&app, window, field), (tail, tail));
@@ -326,7 +321,7 @@ fn double_click_drag_uses_words_and_single_click_uses_horizontal_scroll() {
 
 #[test]
 fn selectable_document_keeps_tree_order_and_pauses_selection_rendering_when_inactive() {
-    let (mut app, publication) = native_app();
+    let mut app = native_app();
     let window = app
         .open_window(options(), |cx| {
             let value = cx.signal("editor".to_owned());
@@ -369,21 +364,35 @@ fn selectable_document_keeps_tree_order_and_pauses_selection_rendering_when_inac
     let tree = app.runtime().window(window).unwrap().tree();
     let normal = tree.theme().get(ColorToken::Selection);
     let dim = ColorToken::TextSubtle.alpha(0.28).resolve(tree.theme()).0;
-    let assert_color = |expected| {
-        let frame = publication.latest().unwrap();
-        for node in [one, two, editor] {
-            assert!(frame.draw.quads().any(|quad| quad.source == node && quad.fill == Some(expected)));
-        }
+    let assert_color = |app: &App, expected: Color| {
+        let expected = expected.to_rgba8().to_u8_array();
+        engine(app, window)
+            .with_gpu_scene(|projection, _| {
+                for node in [one, two, editor] {
+                    let paragraph = projection.paragraph_id(node).expect("selection paragraph");
+                    assert!(
+                        projection.scene.selections.iter().any(|selection| {
+                            selection.paragraph_or_grid_id == paragraph
+                                && selection.start_index < selection.end_index
+                                && selection.color.to_le_bytes() == expected
+                        }),
+                        "node {node:?}, paragraph {paragraph}, expected {expected:?}, ranges: {:?}",
+                        projection.scene.selections
+                    );
+                }
+            })
+            .unwrap();
     };
-    assert_color(normal);
-    assert!(publication.latest().unwrap().editor_caret.is_some());
+    assert_color(&app, normal);
+    assert!(engine(&app, window).latest().unwrap().editor_caret.is_some());
     app.dispatch(window, Input::Interaction(InteractionEvent::WindowActive(false))).unwrap();
-    assert_color(dim);
-    let inactive = publication.latest().unwrap();
+    assert_color(&app, dim);
+    let inactive = engine(&app, window).latest().unwrap();
     assert!(inactive.editor_caret.is_none());
+    let inactive_frame = inactive.number;
     app.advance_to(Duration::from_secs(2)).unwrap();
-    assert_eq!(publication.latest().unwrap().number, inactive.number);
+    assert_eq!(engine(&app, window).latest().unwrap().number, inactive_frame);
     app.dispatch(window, Input::Interaction(InteractionEvent::WindowActive(true))).unwrap();
-    assert_color(normal);
-    assert!(publication.latest().unwrap().editor_caret.is_some());
+    assert_color(&app, normal);
+    assert!(engine(&app, window).latest().unwrap().editor_caret.is_some());
 }

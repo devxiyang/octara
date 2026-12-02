@@ -4,9 +4,7 @@ use octara_model::capture::{FrameReceipt, PaintSample};
 use octara_model::diagnostics::{Diagnostic, Severity, codes};
 use octara_model::identity::{FrameStamp, NodeId, TargetGuard, TreeId};
 use octara_model::input::{DroppedFile, HostReply};
-use octara_model::module::{AirspacePolicy, HostLifecycleEvent, ModuleError, ModuleId};
-use octara_model::native::{NativeSnapshot, NativeSnapshotRequest};
-use octara_model::paint::Picture;
+use octara_model::module::{HostLifecycleEvent, ModuleError, ModuleId};
 use octara_model::system::{SystemEvent, UrlPayload, UrlSource};
 use octara_model::text::TextDocument;
 use serde_json::{json, to_value};
@@ -28,7 +26,6 @@ fn module_protocol_preserves_static_ids_and_owned_event_payloads() {
     let wire = to_value(&error).unwrap();
     assert_eq!(wire, json!({"invalid_args": "missing index"}));
     assert_eq!(serde_json::from_value::<ModuleError>(wire).unwrap(), error);
-    assert_eq!(to_value(AirspacePolicy::default()).unwrap(), "underlay_preferred");
 }
 
 #[test]
@@ -63,20 +60,6 @@ fn file_drop_preserves_its_guard_and_distinguishes_paths_from_bare_names() {
     assert_ne!(target, TargetGuard::for_node(tree, stale));
     let debug = format!("{reply:?}");
     assert!(!debug.contains("notes.md") && !debug.contains("café.png"));
-}
-
-#[test]
-fn native_snapshot_rejects_truncated_pixels_on_the_wire() {
-    let tree = TreeId::new([10, 20], 3);
-    let node = NodeId::new(827, 561).unwrap();
-    let request = NativeSnapshotRequest { epoch: Default::default(), tree, id: node.into(), request: 5 };
-    let picture = Picture::new(2, 1, vec![20, 30, 40, 50, 60, 70, 80, 90]).unwrap();
-    let snapshot = HostReply::NativeSnapshot { request, snapshot: Ok(NativeSnapshot { picture, misses: vec![] }) };
-    let mut wire = to_value(&snapshot).unwrap();
-    assert_eq!(wire["native_snapshot"]["request"]["id"], json!(node.bits()));
-    assert_eq!(serde_json::from_value::<HostReply>(wire.clone()).unwrap(), snapshot);
-    wire["native_snapshot"]["snapshot"]["Ok"]["picture"]["rgba"] = json!([20, 30, 40, 50]);
-    assert!(serde_json::from_value::<HostReply>(wire).is_err());
 }
 
 #[test]

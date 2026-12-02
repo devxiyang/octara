@@ -24,10 +24,6 @@ pub(crate) struct WindowAuthoring {
     pub(crate) open_urls: Vec<(ScopeId, Box<OpenUrl>)>,
     #[cfg(debug_assertions)]
     pub(crate) theme_probe: Option<crate::devtools::ThemeProbe>,
-    #[cfg(debug_assertions)]
-    pub(crate) inspecting_paint: bool,
-    #[cfg(debug_assertions)]
-    pub(crate) previous_devtools_draw: Option<std::sync::Arc<octara_model::paint::FrameScene>>,
 }
 
 impl WindowAuthoring {

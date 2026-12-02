@@ -184,22 +184,6 @@ impl FencingEpoch {
     }
 }
 
-/// Shared by a single window's publication owner and its asynchronous consumers.
-#[derive(Clone, Default)]
-pub struct FencingClock(Arc<AtomicU64>);
-
-impl FencingClock {
-    pub fn current(&self) -> FencingEpoch {
-        FencingEpoch(self.0.load(Ordering::Acquire))
-    }
-
-    pub fn advance(&self) -> FencingEpoch {
-        let previous =
-            self.0.try_update(Ordering::AcqRel, Ordering::Acquire, |value| value.checked_add(1)).expect("fencing epoch exhausted");
-        FencingEpoch(previous + 1)
-    }
-}
-
 /// The identity of a frame from admission through presentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(align(128))]

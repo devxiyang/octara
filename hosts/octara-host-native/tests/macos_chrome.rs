@@ -19,9 +19,8 @@ mod macos {
     use objc2_core_graphics::{CGDisplayIsActive, CGMainDisplayID, CGSessionCopyCurrentDictionary};
     use objc2_foundation::NSPoint;
     use objc2_quartz_core::CAMetalLayer;
-    use octara::model::capture::FrameReceipt;
     use octara::prelude::*;
-    use octara_host_native::{ShellError, ShellHook, run_app_with_hook};
+    use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
     use std::cell::Cell;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
@@ -103,7 +102,7 @@ mod macos {
     }
 
     impl ShellHook for Test {
-        fn tick(&mut self, app: &mut App, presented: &dyn Fn(WindowId) -> Option<FrameReceipt>) -> Result<Option<Duration>, ShellError> {
+        fn tick(&mut self, app: &mut App, frames: &ShellFrames<'_>) -> Result<Option<Duration>, ShellError> {
             let mtm = MainThreadMarker::new().expect("AppKit test runs on the main thread");
             let active = NSApplication::sharedApplication(mtm).isActive();
             if self.started.elapsed() >= Duration::from_secs(20) {
@@ -131,13 +130,22 @@ mod macos {
             let (geometry, chrome) = app.update_window(custom, |write| (write.get(metrics.0), write.get(metrics.1))).unwrap();
             let standard_geometry = app.runtime().window(standard).unwrap().window_geometry();
             match self.phase {
-                Phase::FirstFrame if [custom, standard].into_iter().all(|id| presented(id).is_some_and(|frame| frame.gpu_complete)) => {
+                Phase::FirstFrame
+                    if frames.presented(custom).is_none()
+                        && frames.presented(standard).is_some_and(|frame| frame.gpu_complete)
+                        && !native.isKeyWindow() =>
+                {
+                    // The maximized window can fully cover the custom window before its first display update.
+                    app.update_window(custom, |write| write.focus_window(custom)).unwrap();
+                }
+                Phase::FirstFrame
+                    if [custom, standard].into_iter().all(|id| frames.presented(id).is_some_and(|frame| frame.gpu_complete)) =>
+                {
                     verify_chrome(&native, chrome);
                     self.effect = Some(verify_vibrancy(&native));
                     assert!(other.isOpaque());
                     assert!(standard_geometry.maximized && other.isZoomed());
-                    let list = app.runtime().window(custom).unwrap().last_commit().unwrap().draw.as_ref().unwrap();
-                    assert_eq!(list.background.components[3], 0.0);
+                    assert_eq!(background_pixel(app, custom)[3], 0);
                     verify_geometry(&native, geometry);
                     assert_eq!(geometry.position, Some(POSITION));
                     assert_eq!(geometry.size, SIZE);
@@ -177,10 +185,7 @@ mod macos {
                 Phase::Opaque if native.isOpaque() => {
                     assert!(visual_effect(&native).is_none());
                     let runtime = app.runtime().window(custom).unwrap();
-                    assert_eq!(
-                        runtime.last_commit().unwrap().draw.as_ref().unwrap().background,
-                        runtime.tree().theme().get(ColorToken::Background),
-                    );
+                    assert_eq!(background_pixel(app, custom), runtime.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array());
                     app.update_window(custom, |write| write.set_window_title(CUSTOM)).unwrap();
                     self.phase = Phase::Retitle;
                 }
@@ -240,6 +245,22 @@ mod macos {
     fn appkit_window(title: &str) -> Option<Retained<NSWindow>> {
         let mtm = MainThreadMarker::new().expect("native harness must run on its main thread");
         NSApplication::sharedApplication(mtm).windows().iter().find(|window| window.title().to_string() == title)
+    }
+
+    fn background_pixel(app: &App, window: WindowId) -> [u8; 4] {
+        let engine =
+            app.runtime().window(window).expect("native window").host_engine::<octara_pipeline::NativeEngine>().expect("native engine");
+        let time = engine.latest().expect("published frame").sampled_at.as_secs_f64();
+        engine
+            .with_gpu_scene(|projection, _| {
+                let viewport = projection.viewport;
+                let width = viewport.size.width.ceil().max(1.0) as u32;
+                let height = viewport.size.height.ceil().max(1.0) as u32;
+                let pixels =
+                    octara_render_metal::capture_picture(&projection.scene, width, height, 1.0, time).expect("Metal frame readback");
+                pixels.pixel(width - 1, height - 1).expect("viewport background pixel")
+            })
+            .expect("GPU scene")
     }
 
     fn verify_chrome(window: &NSWindow, chrome: WindowChrome) {

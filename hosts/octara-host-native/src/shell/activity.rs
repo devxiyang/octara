@@ -1,13 +1,13 @@
-use super::{Shell, frame_input, trace};
+use super::{Shell, ShellFrames, frame_input, trace};
 #[cfg(target_os = "linux")]
 use crate::os;
 use crate::os::{LoopState, OsHost, PlatformEvent, PointerPhase};
 use crate::window::{DisplayPulse, DrawTrigger, HostWindow};
 use octara::module::HostLifecycleEvent;
 use octara::runtime::{Input, WindowId};
-use octara_gpu::{DeviceNotice, GpuDevice};
 use octara_model::input::{HostReply, InteractionEvent, Modifiers};
 use octara_model::system::{SystemEvent, UrlPayload, UrlSource};
+use octara_render::device::DeviceNotice;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -41,25 +41,22 @@ impl Shell {
             }
             self.drain_commands(os)?;
         }
-        self.configure_surfaces(os, Instant::now())?;
+        self.configure_surfaces(Instant::now())?;
         let resize_draws: Vec<_> =
             self.windows.values_mut().filter_map(|host| host.take_resize_draw().map(|trigger| (host.id, trigger))).collect();
         if !resize_draws.is_empty() {
             for (window, trigger) in resize_draws {
                 self.draw(window, trigger)?;
             }
-            if self.windows.values_mut().any(|host| host.wait_for_resizing_draw(std::time::Duration::from_millis(16))) {
-                self.finish_frames()?;
-            }
+            self.finish_frames()?;
         }
         self.capture(os)?;
         let now = Instant::now();
         if self.hook_deadline.is_none_or(|deadline| deadline <= now)
             && let Some(hook) = self.hook.as_mut()
         {
-            let presented =
-                |window| self.windows.get(&window).and_then(|host| host.presented.as_ref().map(|progress| progress.receipt(None)));
-            let delay = hook.tick(&mut self.app, &presented).map_err(|error| error.to_string())?;
+            let frames = ShellFrames { windows: &self.windows };
+            let delay = hook.tick(&mut self.app, &frames).map_err(|error| error.to_string())?;
             self.hook_deadline = delay.and_then(|delay| hook_wake_deadline(self.started, now, delay, hook.timer_slack_ms()));
             self.drain_commands(os)?;
         }
@@ -68,28 +65,11 @@ impl Shell {
                 host.request_frame();
             }
         }
-        let scroll_draws: Vec<_> = self
-            .windows
-            .iter_mut()
-            .filter_map(|(&id, host)| {
-                host.take_scroll_draw(now, display_tick.is_some_and(|(window, _)| window == id)).map(|pulse| (id, pulse))
-            })
-            .collect();
-        for (id, pulse) in scroll_draws {
-            self.draw(id, DrawTrigger::Display(pulse))?;
-        }
         // Admit a settled revision when no redraw notification is necessary.
         let ready: Vec<_> = self
             .windows
             .iter_mut()
-            .filter_map(|(&id, host)| {
-                let on_display_tick = display_tick.is_some_and(|(window, _)| window == id);
-                if !on_display_tick && host.needs_wake_frame(now) {
-                    Some((id, DrawTrigger::Wake(now)))
-                } else {
-                    host.needs_unpaced_frame(now).then_some((id, DrawTrigger::Redraw(now)))
-                }
-            })
+            .filter_map(|(&id, host)| host.needs_unpaced_frame(now).then_some((id, DrawTrigger::Redraw(now))))
             .collect();
         for (id, trigger) in ready {
             self.draw(id, trigger)?;
@@ -121,6 +101,16 @@ impl Shell {
             .chain(capture_deadline)
             .chain(self.hook_deadline)
             .chain(self.windows.values().filter_map(HostWindow::deadline))
+            .min();
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let deadline = deadline
+            .into_iter()
+            .chain(
+                self.device_generation
+                    .as_ref()
+                    .filter(|generation| generation.pending_submissions() != 0)
+                    .map(|_| Instant::now() + std::time::Duration::from_millis(1)),
+            )
             .min();
         #[cfg(target_os = "linux")]
         let deadline = deadline.into_iter().chain(self.memory_monitor.as_ref().map(os::memory_pressure::Monitor::deadline)).min();
@@ -181,10 +171,13 @@ impl Shell {
             _ => None,
         };
         let result = self.dispatch_runtime_system(window, event).map(|receipt| receipt.handled).map_err(|error| error.to_string());
-        if let Some(pressure) = pressure
-            && let Some(device) = &self.device
-        {
-            device.set_memory_pressure(pressure);
+        if let Some(pressure) = pressure {
+            for host in self.windows.values() {
+                host.set_gpu_memory_pressure(pressure);
+            }
+            if let Some(device) = &self.device {
+                device.set_memory_pressure(pressure);
+            }
         }
         result
     }
@@ -219,6 +212,11 @@ impl Shell {
         {
             return Ok(());
         }
+        if let Some(active) = active {
+            for host in self.windows.values_mut() {
+                host.set_application_active(active);
+            }
+        }
         if self.definition.is_some() {
             self.pending_lifecycle.push(event);
             return Ok(());
@@ -243,7 +241,26 @@ impl Shell {
         self.run_ready(os, None)
     }
 
+    pub(super) fn ready_for_physical_event(&self, window: WindowId, now: std::time::Duration) -> bool {
+        self.definition.is_none()
+            && self.first_frame.is_none()
+            && !self.terminating
+            && !self.config.manual_clock
+            && self.hook.is_none()
+            && (self.config.capture.is_none() || self.capture_finished)
+            && !self.focus_changed
+            && self.pending_lifecycle.is_empty()
+            && self.pending_windows.is_empty()
+            && self.frame_input.window.is_none()
+            && self.device_generation.as_ref().is_some_and(|device| !device.is_lost())
+            && self.windows.get(&window).is_some_and(|host| host.presented.is_some())
+            && self.windows.values().all(HostWindow::settled_for_physical_event)
+            && !self.app.runtime().needs_display_frame(window)
+            && !self.app.runtime().has_host_work_at(now)
+    }
+
     pub(super) fn platform_event(&mut self, os: &mut dyn OsHost, event: PlatformEvent) -> Result<bool, String> {
+        self.physical_event = false;
         let buffered = match event {
             PlatformEvent::CursorMoved { window, .. } | PlatformEvent::Pointer { window, phase: PointerPhase::Moved, .. } => Some(window),
             PlatformEvent::Interaction { window, event } if frame_input::continuous(event) => Some(window),
@@ -256,6 +273,7 @@ impl Shell {
                     | PlatformEvent::Frame { .. }
                     | PlatformEvent::UserWake
                     | PlatformEvent::WindowRedrawRequested(_)
+                    | PlatformEvent::WindowScanout { .. }
                     | PlatformEvent::Device { .. }
             )
         {
@@ -305,6 +323,12 @@ impl Shell {
                 }
                 self.draw(window, DrawTrigger::Redraw(Instant::now()))?;
             }
+            #[cfg(target_os = "macos")]
+            PlatformEvent::WindowVisibility { window, visible } => {
+                if let Some(host) = self.windows.get_mut(&window) {
+                    host.set_native_visible(visible);
+                }
+            }
             PlatformEvent::WindowFocused { window, active } => {
                 self.focus_changed |= os.follows_window_focus();
                 if let Some(host) = self.windows.get_mut(&window) {
@@ -328,14 +352,30 @@ impl Shell {
                 return self.dispatch(window, Input::Host(reply));
             }
             PlatformEvent::Frame { window, target } => self.draw(window, DrawTrigger::Redraw(target))?,
+            PlatformEvent::WindowScanout { window, stamp, timestamp_ns } => {
+                if let Some(host) = self.windows.get_mut(&window) {
+                    host.poll_gpu_completion();
+                    if let Some(progress) = &host.presented
+                        && progress.stamp() == stamp
+                    {
+                        progress.record_scanout(timestamp_ns);
+                    }
+                    host.idle_frame_clock_if_clean();
+                }
+            }
             PlatformEvent::FrameClockTick { window, tick } => {
                 let pulse = DisplayPulse { target: tick.target, received_at: Instant::now(), interval: tick.interval };
                 if self.config.trace_frame_clock {
                     trace::display_tick(window, pulse, self.started);
                 }
-                self.display_frame(window, tick.target.saturating_duration_since(self.started), tick.interval);
+                let time = tick.target.saturating_duration_since(self.started);
+                let physical = self.ready_for_physical_event(window, time);
+                self.display_frame(window, time, tick.interval);
                 let flushed_input = self.frame_input.window == Some(window) && self.flush_frame_input(Some(pulse.target))?.is_some();
-                if flushed_input {
+                if physical {
+                    self.finish_frames()?;
+                    self.physical_event = true;
+                } else if flushed_input {
                     self.run_ready_after_clock(os, Some((window, pulse)))?;
                 } else {
                     self.run_ready(os, Some((window, pulse)))?;
@@ -345,6 +385,9 @@ impl Shell {
                     host.end_input_tick(flushed_input);
                     if !self.app.runtime().needs_display_frame(window) {
                         host.idle_frame_clock_if_clean();
+                    }
+                    if let Some(presentation) = host.os.presentation() {
+                        presentation.end_frame_tick();
                     }
                 }
             }
@@ -363,8 +406,9 @@ impl Shell {
                 }
             }
             PlatformEvent::AccessKitAction { window, request } => {
-                if let (Some(host), Some(runtime)) = (self.windows.get(&window), self.app.runtime().window(window))
-                    && let Some(reply) = host.publication.accessibility_host_action(runtime.tree(), request)
+                if let Some(runtime) = self.app.runtime().window(window)
+                    && let Some(engine) = runtime.host_engine::<octara_pipeline::NativeEngine>()
+                    && let Some(reply) = engine.accessibility_host_action(runtime.tree(), request)
                 {
                     return self.dispatch(window, Input::Host(reply));
                 }
@@ -372,7 +416,8 @@ impl Shell {
             PlatformEvent::PlatformAccessibilityAction { window, target, action } => {
                 if let Some(host) = self.windows.get_mut(&window)
                     && let Some(accessibility) = host.os.accessibility()
-                    && accessibility.accepts_action(&host.publication, target, &action)
+                    && let Some(engine) = self.app.runtime().window(window).and_then(|w| w.host_engine::<octara_pipeline::NativeEngine>())
+                    && accessibility.accepts_action(engine, target, &action)
                 {
                     return self.dispatch(window, Input::Host(HostReply::AccessibilityAction { target, action }));
                 }
@@ -396,7 +441,9 @@ impl Shell {
             if let Some(pressure) = self.memory_monitor.as_mut().and_then(|monitor| monitor.poll(Instant::now())) {
                 self.dispatch_system(None, SystemEvent::MemoryPressure(pressure))?;
             }
-            self.run_ready(os, None)?;
+            if !std::mem::take(&mut self.physical_event) || self.app.runtime().has_host_work_at(self.started.elapsed()) {
+                self.run_ready(os, None)?;
+            }
         }
         Ok(self.schedule())
     }

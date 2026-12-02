@@ -27,7 +27,7 @@ jobs:
       - name: Latest stable Rust (1.100+)
         run: rustup update stable --no-self-update
       - name: Linux libraries
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libwebkit2gtk-4.1-dev
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools libfontconfig-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@v2
       - name: Package dependency boundaries
         run: python3 tools/check_layers.py
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup update stable --no-self-update
       - run: rustup target add wasm32-unknown-unknown
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libwebkit2gtk-4.1-dev
+      - run: sudo apt-get update && sudo apt-get install -y glslang-tools libfontconfig-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@v2
       - name: Default-host and facade dependency budgets
         run: python3 tools/check_profiles.py
@@ -93,7 +93,7 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: rustup target add "${{ matrix.target }}"
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libwebkit2gtk-4.1-dev
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools libfontconfig-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@v2
       - name: Native host and protected modules
         run: cargo clippy --locked --target "${{ matrix.target }}" --all-targets -p octara-host-native -p octara-biometrics -p octara-location -p octara-secure-store -- -D warnings
@@ -108,9 +108,11 @@ jobs:
         run: rustup update stable --no-self-update
       - name: Android Rust target
         run: rustup target add --toolchain stable aarch64-linux-android
+      - name: Vulkan shader compiler
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools
       - uses: Swatinem/rust-cache@v2
-      - name: Check Octara and Kit for Android
-        run: cargo check --locked --target aarch64-linux-android -p octara -p octara-kit --lib
+      - name: Check Octara, Kit, and Vulkan for Android
+        run: cargo check --locked --target aarch64-linux-android -p octara -p octara-kit -p octara-render-vulkan --lib
 
   performance:
     name: Release performance ceilings
@@ -136,6 +138,8 @@ jobs:
 
   test:
     name: Test (${{ matrix.os }})
+    env:
+      OCTARA_MESA_REV: 4be9918e60b71d92e452272a8e183d3b795ea658
     strategy:
       fail-fast: false
       matrix:
@@ -148,12 +152,66 @@ jobs:
         run: rustup update stable --no-self-update
       - name: Linux libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libwebkit2gtk-4.1-dev
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslang-tools libfontconfig-dev libwebkit2gtk-4.1-dev libvulkan1 libllvm19
+      - name: Cache headless Vulkan driver
+        if: runner.os == 'Linux'
+        id: lavapipe-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/octara-lavapipe/libvulkan_lvp.so
+          key: lavapipe-${{ runner.arch }}-llvm19-${{ env.OCTARA_MESA_REV }}
+      - name: Build headless Vulkan driver
+        if: runner.os == 'Linux' && steps.lavapipe-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          # Use Mesa's 512-bit fragment implementations for subgroup size 16 and framebuffer fetch.
+          sudo apt-get install -y ninja-build llvm-19-dev flex bison libdrm-dev libelf-dev libexpat1-dev libzstd-dev python3-venv
+          venv="$RUNNER_TEMP/octara-mesa-python"
+          python3 -m venv "$venv"
+          "$venv/bin/python" -m pip install meson==1.7.0 mako==1.3.9
+          source="$RUNNER_TEMP/octara-mesa-source"
+          build="$RUNNER_TEMP/octara-mesa-build"
+          git init -q "$source"
+          git -C "$source" fetch --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$OCTARA_MESA_REV"
+          git -C "$source" checkout -q --detach FETCH_HEAD
+          PATH="/usr/lib/llvm-19/bin:$PATH" "$venv/bin/meson" setup "$build" "$source" --buildtype=release \
+            -Dplatforms= -Dgallium-drivers=llvmpipe -Dvulkan-drivers=swrast -Dopengl=false -Dglx=disabled \
+            -Degl=disabled -Dgbm=disabled -Dllvm=enabled -Dshared-llvm=enabled -Dvideo-codecs= -Dbuild-tests=false
+          ninja -C "$build" src/gallium/targets/lavapipe/libvulkan_lvp.so
+          install -D "$build/src/gallium/targets/lavapipe/libvulkan_lvp.so" "$RUNNER_TEMP/octara-lavapipe/libvulkan_lvp.so"
+      - name: Select headless Vulkan ICD
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          icd="$RUNNER_TEMP/octara-lavapipe/lvp_icd.json"
+          printf '%s\n' '{"file_format_version":"1.0.0","ICD":{"library_path":"./libvulkan_lvp.so","api_version":"1.4.368"}}' > "$icd"
+          printf 'VK_DRIVER_FILES=%s\n' "$icd" >> "$GITHUB_ENV"
+          printf 'LP_NATIVE_VECTOR_WIDTH=512\n' >> "$GITHUB_ENV"
+      - name: Windows Vulkan shader compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'glslang'
+          $archive = "$directory.zip"
+          Invoke-WebRequest 'https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-windows-x86_64-release.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '82bf434e69b9bb4829de7e2b4bc2c5e7a7861e53d66cf75e5cc70f5f694a8d9b') {
+              throw 'The Glslang archive has an unexpected SHA-256 hash.'
+          }
+          Expand-Archive $archive $directory
+          "GLSLANG_VALIDATOR=$directory\bin\glslang.exe" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --workspace --all-targets
       - name: Test
         run: cargo test --workspace
+      - name: Required Vulkan render and readback on lavapipe
+        if: runner.os == 'Linux'
+        env:
+          OCTARA_REQUIRE_GPU: "1"
+        run: cargo test --locked -p octara-render-vulkan
       - name: Check default Apple renderer dependencies
         if: runner.os == 'macOS'
         shell: bash
@@ -178,12 +236,13 @@ jobs:
           cargo run -q -p octara-cli -- skill export skills
           git diff --exit-code -- skills/octara
       - name: Native host first frame
-        if: runner.os != 'Linux'
+        if: runner.os == 'macOS'
         shell: bash
         env:
           OCTARA_EXIT_AFTER_FRAMES: "1"
         run: cargo run -p octara-host-native --example smoke
       - name: Capture a reference image with Inspect
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           set -o pipefail
@@ -191,7 +250,7 @@ jobs:
             cargo run -q -p octara-cli -- run --manifest-path examples/Cargo.toml --json > capture.jsonl
           python3 -c 'import json; result = json.load(open("capture.jsonl")); assert result["ok"] and result["progress"]["settled"]'
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && runner.os != 'Windows'
         with:
           name: capture-${{ matrix.os }}
           path: capture.jsonl

@@ -1,7 +1,9 @@
 //! Paint and presentation receipts, independent of how capture pixels are produced.
 
+mod picture;
+pub use picture::Picture;
+
 use crate::identity::{FrameStamp, NodeId};
-use crate::paint::Picture;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -35,7 +37,6 @@ pub enum PaintOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaintFallback {
-    ReferenceRenderer,
     UnsupportedProgram,
     /// The asynchronous renderer is still preparing the effect for presentation.
     Pending,
@@ -75,7 +76,7 @@ pub struct FrameReceipt {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptureSource {
-    /// Octara's composed drawing, with snapshots of native content when available.
+    /// The GPU-rendered Octara surface, including transparent native cutouts.
     #[default]
     Painted,
     /// The platform's capture of the currently displayed window.

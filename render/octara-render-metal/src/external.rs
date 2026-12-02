@@ -1,9 +1,11 @@
 //! Zero-copy Metal views of externally produced images.
 
-use crate::target::{Command, Device, Texture};
-use block2::RcBlock;
+use crate::{
+    submit::FrameEncoder,
+    target::{Command, Device, Texture},
+};
 use objc2::{rc::Retained, runtime::ProtocolObject};
-use objc2_core_foundation::CFRetained;
+use objc2_core_foundation::{CFRetained, CFString};
 use objc2_core_video::{
     CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetIOSurface,
     CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVReturn, kCVPixelFormatType_32BGRA as PIXEL_FORMAT_BGRA8,
@@ -11,7 +13,7 @@ use objc2_core_video::{
 };
 use objc2_io_surface::IOSurfaceRef;
 use objc2_metal::*;
-use octara_model::image::{ExternalTextureHandle, ExternalTextureKind};
+use octara_model::image::{ExternalTextureHandle, ExternalTextureKind, VideoColor, VideoPrimaries, VideoTransfer, YcbcrMatrix};
 use std::{
     num::NonZeroU64,
     ptr::{self, NonNull},
@@ -108,12 +110,7 @@ fn iosurface(device: &Device, surface: &IOSurfaceRef, format: MTLPixelFormat) ->
     // The surface supplies validated 2D dimensions and its compatible color format.
     let descriptor =
         unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, width, height, false) };
-    let storage = if cfg!(target_os = "macos") && !device.supportsFamily(MTLGPUFamily::Apple1) {
-        MTLStorageMode::Managed
-    } else {
-        MTLStorageMode::Shared
-    };
-    descriptor.setStorageMode(storage);
+    descriptor.setStorageMode(MTLStorageMode::Shared);
     descriptor.setUsage(MTLTextureUsage::ShaderRead);
     device
         .newTextureWithDescriptor_iosurface_plane(&descriptor, surface, 0)
@@ -150,6 +147,62 @@ impl MetalTextureCache {
         ready: MetalTextureFence,
     ) -> Result<ExternalTextureHandle, String> {
         self.import(pixel_buffer, format, Some(ready))
+    }
+
+    pub(crate) fn planes(&self, pixels: &CVPixelBuffer) -> Result<PlanarImage, String> {
+        use objc2_core_video::*;
+        #[allow(non_upper_case_globals)]
+        let (ten_bit, full_range) = match CVPixelBufferGetPixelFormatType(pixels) {
+            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange => (false, false),
+            kCVPixelFormatType_420YpCbCr8BiPlanarFullRange => (false, true),
+            kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange => (true, false),
+            kCVPixelFormatType_420YpCbCr10BiPlanarFullRange => (true, true),
+            format => return Err(format!("Unsupported Core Video plane format {format:#010x}")),
+        };
+        if CVPixelBufferGetPlaneCount(pixels) != 2 || CVPixelBufferGetIOSurface(Some(pixels)).is_none() {
+            return Err("Bi-planar Core Video frames require two IOSurface-backed planes".into());
+        }
+        let map = |index, format| {
+            let mut raw = ptr::null_mut();
+            let width = CVPixelBufferGetWidthOfPlane(pixels, index);
+            let height = CVPixelBufferGetHeightOfPlane(pixels, index);
+            if width == 0 || height == 0 {
+                return Err("The Core Video frame has an empty plane".into());
+            }
+            // SAFETY: This live bi-planar pixel buffer has the validated format and extent.
+            let status = unsafe {
+                CVMetalTextureCache::create_texture_from_image(
+                    None,
+                    &self.0,
+                    pixels,
+                    None,
+                    format,
+                    width,
+                    height,
+                    index,
+                    NonNull::from(&mut raw),
+                )
+            };
+            let mapped = created(status, raw, "video plane")?;
+            let texture = CVMetalTextureGetTexture(&mapped).ok_or("Core Video could not expose a Metal plane")?;
+            Ok::<_, String>((mapped, texture))
+        };
+        let (luma, chroma) = if ten_bit {
+            (MTLPixelFormat::R16Unorm, MTLPixelFormat::RG16Unorm)
+        } else {
+            (MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm)
+        };
+        let (y, luminance) = map(0, luma)?;
+        let (uv, chrominance) = map(1, chroma)?;
+        // SAFETY: The caller is borrowing a live CVPixelBuffer. Retain it until the plane views retire.
+        let backing = unsafe { CFRetained::retain(NonNull::from(pixels)) };
+        Ok(PlanarImage {
+            textures: [luminance, chrominance],
+            color: video_color(pixels, full_range),
+            ten_bit,
+            _mapped: [y, uv],
+            _pixels: backing,
+        })
     }
 
     fn import(
@@ -201,6 +254,47 @@ fn created<T: objc2_core_foundation::Type>(status: CVReturn, value: *mut T, name
     let value = NonNull::new(value).ok_or_else(|| format!("Core Video did not return an Octara Metal {name}"))?;
     // Both creation APIs transfer a +1 reference on success.
     Ok(unsafe { CFRetained::from_raw(value) })
+}
+
+fn video_color(pixels: &CVPixelBuffer, full_range: bool) -> VideoColor {
+    use objc2_core_video::*;
+
+    let attachment = |key: &CFString| {
+        // SAFETY: The buffer is live, and null requests no attachment mode output.
+        unsafe { pixels.attachment(key, ptr::null_mut()) }.and_then(|value| value.downcast::<CFString>().ok())
+    };
+    // SAFETY: Core Video exports these immutable CFString names for the process lifetime.
+    unsafe {
+        let matrix = attachment(kCVImageBufferYCbCrMatrixKey);
+        let matrix = match matrix.as_deref() {
+            Some(matrix) if matrix == kCVImageBufferYCbCrMatrix_ITU_R_601_4 => YcbcrMatrix::Bt601,
+            Some(matrix) if matrix == kCVImageBufferYCbCrMatrix_ITU_R_2020 => YcbcrMatrix::Bt2020,
+            _ => YcbcrMatrix::Bt709,
+        };
+        let transfer = attachment(kCVImageBufferTransferFunctionKey);
+        let transfer = match transfer.as_deref() {
+            Some(transfer) if transfer == kCVImageBufferTransferFunction_sRGB => VideoTransfer::Srgb,
+            Some(transfer) if transfer == kCVImageBufferTransferFunction_Linear => VideoTransfer::Linear,
+            Some(transfer) if transfer == kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ => VideoTransfer::Pq,
+            Some(transfer) if transfer == kCVImageBufferTransferFunction_ITU_R_2100_HLG => VideoTransfer::Hlg,
+            _ => VideoTransfer::Bt709,
+        };
+        let primaries = attachment(kCVImageBufferColorPrimariesKey);
+        let primaries = match primaries.as_deref() {
+            Some(primaries) if primaries == kCVImageBufferColorPrimaries_P3_D65 => VideoPrimaries::DisplayP3,
+            Some(primaries) if primaries == kCVImageBufferColorPrimaries_ITU_R_2020 => VideoPrimaries::Bt2020,
+            _ => VideoPrimaries::Srgb,
+        };
+        VideoColor { matrix, transfer, primaries, full_range }
+    }
+}
+
+pub(crate) struct PlanarImage {
+    pub(crate) textures: [Texture; 2],
+    pub(crate) color: VideoColor,
+    pub(crate) ten_bit: bool,
+    _mapped: [CFRetained<CVMetalTexture>; 2],
+    _pixels: CFRetained<CVPixelBuffer>,
 }
 
 struct SurfaceBacking(Retained<IOSurfaceRef>);
@@ -262,11 +356,6 @@ fn image(texture: Texture, video: Option<VideoBacking>, ready: Option<MetalTextu
     Ok(handle)
 }
 
-pub(crate) fn compatible(handle: &ExternalTextureHandle, device: &Device) -> bool {
-    handle.kind() == ExternalTextureKind::Metal
-        && handle.downcast_ref::<MetalImage>().is_some_and(|image| ptr::eq(&*image.texture.device(), device))
-}
-
 struct PublishedFrame {
     revision: NonZeroU64,
     ready: MetalTextureFence,
@@ -288,7 +377,7 @@ struct PublishedFrame {
 /// The returned waits cover the previous producer writes and every compositor
 /// command that acquired the previous pixels. Submit or discard each of those
 /// compositor commands so the next producer write can proceed. Reads on multiple
-/// queues are tracked independently. See [`crate::MetalRenderer::encode`] for
+/// queues are tracked independently. See [`crate::WindowGpuState::encode`] for
 /// the lifetime of an unsubmitted recording.
 pub fn publish_metal_texture_frame(
     textures: &[&ExternalTextureHandle],
@@ -346,12 +435,16 @@ fn add_wait(waits: &mut Vec<MetalTextureFence>, fence: MetalTextureFence) {
 
 #[derive(Default)]
 pub(crate) struct Frame {
+    _images: Vec<ExternalTextureHandle>,
     completion: Option<MetalTextureFence>,
-    revisions: Vec<Option<NonZeroU64>>,
 }
 
 impl Frame {
-    pub(crate) fn begin<'a>(command: &Command, external: impl IntoIterator<Item = &'a ExternalTextureHandle>) -> Result<Self, String> {
+    pub(crate) fn begin<'a>(
+        device: &Device,
+        frame: &impl FrameEncoder,
+        external: impl IntoIterator<Item = &'a ExternalTextureHandle>,
+    ) -> Result<Self, String> {
         let images: Vec<_> = external.into_iter().cloned().collect();
         if images.is_empty() {
             return Ok(Self::default());
@@ -360,13 +453,12 @@ impl Frame {
         let completion = if states.is_empty() {
             None
         } else {
-            let event = command.device().newSharedEvent().ok_or("Could not create an Octara Metal consumer event")?;
+            let event = device.newSharedEvent().ok_or("Could not create an Octara Metal consumer event")?;
             Some(MetalTextureFence::new(event, NonZeroU64::MIN))
         };
         let mut waits = Vec::new();
-        let revisions = {
+        {
             let mut states = lock_states(states);
-            let revisions = images.iter().map(ExternalTextureHandle::frame_revision).collect();
             if let Some(completion) = &completion {
                 for state in &mut states {
                     state.readers.retain(|reader| !reader.is_signaled());
@@ -374,38 +466,21 @@ impl Frame {
                     add_wait(&mut waits, state.ready.clone());
                 }
             }
-            revisions
         };
-        let in_flight = Mutex::new(Some(InFlight { _images: images, completion: completion.clone() }));
-        let completed = RcBlock::new(move |_: NonNull<Command>| {
-            drop(in_flight.lock().unwrap_or_else(|e| e.into_inner()).take());
-        });
-        // Metal copies the block and the captured owners can be released on any thread.
-        unsafe { command.addCompletedHandler(RcBlock::as_ptr(&completed)) };
         for wait in &waits {
-            wait.encode_wait(command);
+            frame.wait_event(wait.event(), wait.value().get());
         }
-        Ok(Self { completion, revisions })
+        Ok(Self { _images: images, completion })
     }
 
-    pub(crate) fn matches_revisions(&self, expected: &[Option<NonZeroU64>]) -> bool {
-        self.revisions == expected
-    }
-
-    pub(crate) fn finish(self, command: &Command) {
-        if let Some(completion) = self.completion {
-            completion.encode_signal(command);
+    pub(crate) fn finish(&self, frame: &impl FrameEncoder) {
+        if let Some(completion) = &self.completion {
+            frame.signal_event(completion.event(), completion.value().get());
         }
     }
 }
 
-struct InFlight {
-    // These owners pin IOSurface and Core Video pool storage throughout GPU sampling.
-    _images: Vec<ExternalTextureHandle>,
-    completion: Option<MetalTextureFence>,
-}
-
-impl Drop for InFlight {
+impl Drop for Frame {
     fn drop(&mut self) {
         // A failed command may skip the GPU signal. A discarded command never
         // executes it. Either way the GPU can no longer read from the textures.

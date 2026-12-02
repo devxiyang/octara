@@ -1,259 +1,334 @@
-//! Wayland and X11 surfaces and the transfer of acquired swapchain images.
-
-#[path = "surface/swapchain.rs"]
-mod swapchain;
-
-use crate::device::{Device, Instance, log_vk};
+use crate::{GpuContext, Probe, Submission, VulkanError, memory::image_view};
 use ash::{khr, vk};
 use octara_render::OutputColor;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
-use std::sync::{
-    Arc, Mutex, OnceLock,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
-use swapchain::Swapchain;
+#[derive(Clone)]
+pub struct Surface {
+    native: Arc<NativeSurface>,
+    current: Arc<Mutex<Option<Arc<Swapchain>>>>,
+}
 
-struct Handle {
-    instance: Arc<Instance>,
-    functions: khr::surface::Instance,
+struct NativeSurface {
+    probe: Arc<Probe>,
+    api: khr::surface::Instance,
     raw: vk::SurfaceKHR,
 }
 
-impl Drop for Handle {
+impl Drop for NativeSurface {
     fn drop(&mut self) {
-        // SAFETY: Every swapchain using the surface retains its handle.
-        unsafe { self.functions.destroy_surface(self.raw, None) };
-    }
-}
-
-pub struct Surface {
-    id: u64,
-    handle: Arc<Handle>,
-    swapchain: Mutex<Option<Arc<Swapchain>>>,
-}
-
-impl Instance {
-    /// Creates a swapchain surface on an existing Linux window.
-    ///
-    /// # Safety
-    ///
-    /// The display and window must be valid, match one another, and stay alive until all
-    /// clones of the surface and its acquired frames have been released.
-    pub unsafe fn create_surface(self: &Arc<Self>, display: RawDisplayHandle, window: RawWindowHandle) -> Result<Arc<Surface>, String> {
-        if !self.has_extension(khr::surface::NAME) {
-            return Err("Vulkan window surfaces are unavailable".into());
-        }
-        let raw = match (display, window) {
-            (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) if self.has_extension(khr::wayland_surface::NAME) => {
-                let functions = khr::wayland_surface::Instance::new(self.entry(), self.raw());
-                let info = vk::WaylandSurfaceCreateInfoKHR::default()
-                    .display(display.display.as_ptr().cast())
-                    .surface(window.surface.as_ptr().cast());
-                // SAFETY: The caller supplied a live, matching Wayland display and surface.
-                log_vk("create Wayland surface", unsafe { functions.create_wayland_surface(&info, None) })?
-            }
-            (RawDisplayHandle::Xcb(display), RawWindowHandle::Xcb(window)) if self.has_extension(khr::xcb_surface::NAME) => {
-                let functions = khr::xcb_surface::Instance::new(self.entry(), self.raw());
-                let connection = display.connection.ok_or("The XCB display has no connection")?;
-                let info = vk::XcbSurfaceCreateInfoKHR::default().connection(connection.as_ptr().cast()).window(window.window.get());
-                // SAFETY: The caller supplied a live XCB connection and window.
-                log_vk("create XCB surface", unsafe { functions.create_xcb_surface(&info, None) })?
-            }
-            (RawDisplayHandle::Xlib(display), RawWindowHandle::Xlib(window)) if self.has_extension(khr::xlib_surface::NAME) => {
-                let functions = khr::xlib_surface::Instance::new(self.entry(), self.raw());
-                let display = display.display.ok_or("The Xlib display has no connection")?;
-                let info = vk::XlibSurfaceCreateInfoKHR::default().dpy(display.as_ptr().cast()).window(window.window);
-                // SAFETY: The caller supplied a live Xlib display and window.
-                log_vk("create Xlib surface", unsafe { functions.create_xlib_surface(&info, None) })?
-            }
-            _ => return Err("The window handles require an available Vulkan Wayland, XCB, or Xlib surface".into()),
-        };
-        let functions = khr::surface::Instance::new(self.entry(), self.raw());
-        let handle = Arc::new(Handle { instance: self.clone(), functions, raw });
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id =
-            NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)).map_err(|_| "Vulkan surface IDs exhausted")?;
-        Ok(Arc::new(Surface { id, handle, swapchain: Mutex::new(None) }))
+        // SAFETY: All swapchains retain their surface and are destroyed first.
+        unsafe { self.api.destroy_surface(self.raw, None) };
     }
 }
 
 impl Surface {
-    pub fn id(&self) -> u64 {
-        self.id
+    /// Connects a native window to the shared Vulkan instance.
+    ///
+    /// # Safety
+    ///
+    /// Both handles must stay valid until this surface and all acquired images are dropped.
+    pub unsafe fn new(display: RawDisplayHandle, window: RawWindowHandle) -> Result<Self, VulkanError> {
+        let probe = Probe::shared()?;
+        // SAFETY: The native handle lifetime is guaranteed by the caller.
+        let raw = unsafe { create_surface(&probe, display, window) }?;
+        let api = khr::surface::Instance::load(probe.entry(), probe.instance());
+        Ok(Self { native: Arc::new(NativeSurface { probe, api, raw }), current: Arc::default() })
     }
 
-    pub fn instance(&self) -> &Arc<Instance> {
-        &self.handle.instance
+    pub(crate) fn probe(&self) -> &Arc<Probe> {
+        &self.native.probe
     }
 
-    pub(crate) fn supports(&self, device: vk::PhysicalDevice, family: u32) -> Result<bool, String> {
-        // SAFETY: The caller selected a physical device and queue family from this surface's instance.
-        log_vk("query surface presentation support", unsafe {
-            self.handle.functions.get_physical_device_surface_support(device, family, self.handle.raw)
-        })
+    pub(crate) fn supports(&self, physical: vk::PhysicalDevice, queue: u32) -> bool {
+        // SAFETY: The queried physical device and surface belong to the shared instance.
+        unsafe { self.native.api.get_physical_device_surface_support(physical, queue, self.native.raw) }.unwrap_or(false)
     }
 
-    pub fn configure(self: &Arc<Self>, device: &Arc<Device>, size: [u32; 2], transparent: bool) -> Result<OutputColor, String> {
-        if !Arc::ptr_eq(device.instance_arc(), self.instance()) || !self.supports(device.physical(), device.queue_family())? {
-            return Err("The Vulkan device cannot present on this surface".into());
-        }
-        let mut configured = self.swapchain.lock().expect("Vulkan surface state");
-        let previous = configured.take();
+    pub fn configure(&self, context: &Arc<GpuContext>, size: [u32; 2], transparent: bool) -> Result<OutputColor, VulkanError> {
         if size.contains(&0) {
-            return Ok(previous.as_ref().map_or(OutputColor::SrgbOpaque, |chain| chain.color));
+            return Err(VulkanError::OutOfDate);
         }
-        let previous = match previous {
-            Some(previous) if Arc::ptr_eq(device, &previous.device) => Some(previous),
-            Some(previous) => {
-                if Arc::strong_count(&previous) > 1 {
-                    *configured = Some(previous);
-                    return Err("The previous Vulkan device still owns an acquired image".into());
-                }
-                drop(previous);
-                None
-            }
-            None => None,
+        if !Arc::ptr_eq(self.probe(), &context.device.probe)
+            || !self.supports(context.device.adapter.physical_device, context.device.adapter.queue_family)
+        {
+            return Err(VulkanError::Invalid("the device queue cannot present this Vulkan surface"));
+        }
+        let mut current = self.current.lock().unwrap();
+        let swapchain = Swapchain::new(context.clone(), self.native.clone(), current.as_deref(), size, transparent)?;
+        *current = Some(Arc::new(swapchain));
+        Ok(if transparent { OutputColor::SrgbPremultiplied } else { OutputColor::SrgbOpaque })
+    }
+
+    pub fn acquire(&self) -> Result<Option<AcquiredImage>, VulkanError> {
+        let current = self.current.lock().unwrap();
+        let swapchain = current.as_ref().ok_or(VulkanError::OutOfDate)?;
+        let mut state = swapchain.state.lock().unwrap();
+        if state.invalidated {
+            return Err(VulkanError::OutOfDate);
+        }
+        if state.acquired || state.submission.as_ref().is_some_and(|previous| !previous.is_complete()) {
+            return Ok(None);
+        }
+        // SAFETY: The acquire semaphore has no pending signal or wait after the preceding timeline value retired.
+        let (index, suboptimal) = match unsafe { swapchain.api.acquire_next_image(swapchain.raw, 0, swapchain.acquire, vk::Fence::null()) }
+        {
+            Ok(image) => image,
+            Err(vk::Result::NOT_READY | vk::Result::TIMEOUT) => return Ok(None),
+            Err(error) => return Err(error.into()),
         };
-        // Keeping the old state locked serializes WSI operations while Vulkan retires that swapchain.
-        let old = previous.as_ref().map(|chain| {
-            let mut state = chain.state.lock().expect("Vulkan swapchain state");
-            state.stale = true;
-            (chain.raw, state)
-        });
-        let next = Swapchain::new(
-            device.clone(),
-            self.handle.clone(),
-            size,
-            transparent,
-            old.as_ref().map_or(vk::SwapchainKHR::null(), |(raw, _)| *raw),
-        )?;
-        let color = next.color;
-        *configured = Some(Arc::new(next));
-        Ok(color)
-    }
-
-    pub fn acquire(self: &Arc<Self>) -> Acquire {
-        let configured = self.swapchain.lock().expect("Vulkan surface state");
-        let Some(chain) = configured.as_ref() else { return Acquire::Suspended };
-        chain.acquire(self)
-    }
-
-    /// Last hardware presentation timestamp, in the timestamp domain of VK_GOOGLE_display_timing.
-    pub fn presentation_time_ns(&self) -> Result<Option<u64>, String> {
-        let configured = self.swapchain.lock().expect("Vulkan surface state");
-        let Some(chain) = configured.as_ref() else { return Ok(None) };
-        chain.presentation_time_ns()
+        state.acquired = true;
+        Ok(Some(AcquiredImage { swapchain: swapchain.clone(), index: index as usize, suboptimal, consumed: false, submitted: false }))
     }
 }
 
-pub enum Acquire {
-    Ready(Acquired),
-    Retry,
-    Reconfigure,
-    Lost,
-    Suspended,
+struct Slot {
+    image: vk::Image,
+    view: vk::ImageView,
+    render: vk::Semaphore,
 }
 
-pub struct Acquired {
-    surface: Arc<Surface>,
-    chain: Arc<Swapchain>,
-    image_index: u32,
-    fence_slot: usize,
-    ready: OnceLock<Result<(), String>>,
+#[derive(Default)]
+struct SwapchainState {
+    submission: Option<Submission>,
+    acquired: bool,
+    invalidated: bool,
+}
+
+struct Swapchain {
+    context: Arc<GpuContext>,
+    _surface: Arc<NativeSurface>,
+    api: khr::swapchain::Device,
+    raw: vk::SwapchainKHR,
+    extent: vk::Extent2D,
+    format: vk::Format,
+    acquire: vk::Semaphore,
+    slots: Vec<Slot>,
+    state: Mutex<SwapchainState>,
+}
+
+impl Swapchain {
+    fn new(
+        context: Arc<GpuContext>,
+        surface: Arc<NativeSurface>,
+        previous: Option<&Self>,
+        size: [u32; 2],
+        transparent: bool,
+    ) -> Result<Self, VulkanError> {
+        let physical = context.device.adapter.physical_device;
+        // SAFETY: The physical device and surface belong to the same live instance.
+        let caps = unsafe { surface.api.get_physical_device_surface_capabilities(physical, surface.raw) }?;
+        let formats = unsafe { surface.api.get_physical_device_surface_formats(physical, surface.raw) }?;
+        let preference = [vk::Format::B8G8R8A8_SRGB, vk::Format::R8G8B8A8_SRGB];
+        let format = preference
+            .into_iter()
+            .find_map(|format| {
+                formats
+                    .iter()
+                    .copied()
+                    .find(|candidate| {
+                        (candidate.format == format || candidate.format == vk::Format::UNDEFINED)
+                            && candidate.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR
+                    })
+                    .map(|candidate| candidate.format(format))
+            })
+            .ok_or(VulkanError::Invalid("the Vulkan surface has no compatible sRGB color format"))?;
+        let extent = if caps.current_extent.width == u32::MAX {
+            vk::Extent2D {
+                width: size[0].clamp(caps.min_image_extent.width, caps.max_image_extent.width),
+                height: size[1].clamp(caps.min_image_extent.height, caps.max_image_extent.height),
+            }
+        } else {
+            caps.current_extent
+        };
+        if extent.width == 0 || extent.height == 0 {
+            return Err(VulkanError::OutOfDate);
+        }
+        let alpha = if transparent { vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED } else { vk::CompositeAlphaFlagsKHR::OPAQUE };
+        if !caps.supported_composite_alpha.contains(alpha) {
+            return Err(VulkanError::Invalid("the Vulkan surface does not support the requested alpha compositing"));
+        }
+        let min_images = caps.min_image_count.saturating_add(1);
+        let count = if caps.max_image_count == 0 { min_images } else { min_images.min(caps.max_image_count) };
+        let info = vk::SwapchainCreateInfoKHR::default()
+            .surface(surface.raw)
+            .min_image_count(count)
+            .image_format(format.format)
+            .image_color_space(format.color_space)
+            .image_extent(extent)
+            .image_array_layers(1)
+            .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+            .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
+            .pre_transform(caps.current_transform)
+            .composite_alpha(alpha)
+            .present_mode(vk::PresentModeKHR::FIFO)
+            .clipped(true)
+            .old_swapchain(
+                previous
+                    .filter(|previous| Arc::ptr_eq(&previous.context, &context))
+                    .map_or(vk::SwapchainKHR::null(), |previous| previous.raw),
+            );
+        let api = khr::swapchain::Device::load(context.device.probe.instance(), &context.device.raw);
+        // SAFETY: Creation parameters are supported by the surface and the context enabled this extension.
+        let raw = unsafe { api.create_swapchain(&info, None) }?;
+        let mut result = Self {
+            context,
+            _surface: surface,
+            api,
+            raw,
+            extent,
+            format: format.format,
+            acquire: vk::Semaphore::null(),
+            slots: Vec::new(),
+            state: Mutex::default(),
+        };
+        let device = &result.context.device;
+        let semaphore = vk::SemaphoreCreateInfo::default();
+        // SAFETY: Swapchain and device live throughout initialization. The guard owns all partial resources.
+        result.acquire = unsafe { device.raw.create_semaphore(&semaphore, None) }?;
+        for image in unsafe { result.api.get_swapchain_images(raw) }? {
+            let view = image_view(device, image, format.format, vk::ImageAspectFlags::COLOR)?;
+            result.slots.push(Slot { image, view, render: vk::Semaphore::null() });
+            result.slots.last_mut().unwrap().render = unsafe { device.raw.create_semaphore(&semaphore, None) }?;
+        }
+        Ok(result)
+    }
+}
+
+impl Drop for Swapchain {
+    fn drop(&mut self) {
+        let _ = self.context.wait_idle();
+        let device = &self.context.device.raw;
+        // SAFETY: The graphics/present queue is quiescent before swapchain resources are destroyed.
+        unsafe {
+            for slot in &self.slots {
+                device.destroy_image_view(slot.view, None);
+                device.destroy_semaphore(slot.render, None);
+            }
+            device.destroy_semaphore(self.acquire, None);
+            self.api.destroy_swapchain(self.raw, None);
+        }
+    }
+}
+
+/// One acquired native image. Dropping it before presentation retires the swapchain
+/// so a later configure can release the unpresented image and its synchronization.
+pub struct AcquiredImage {
+    swapchain: Arc<Swapchain>,
+    index: usize,
     suboptimal: bool,
+    consumed: bool,
     submitted: bool,
-    presented: bool,
 }
 
-impl Acquired {
-    pub fn image(&self) -> vk::Image {
-        self.chain.images[self.image_index as usize].image
-    }
-
-    pub fn view(&self) -> vk::ImageView {
-        self.chain.images[self.image_index as usize].view
-    }
-
-    pub fn format(&self) -> vk::Format {
-        self.chain.format
-    }
-
-    pub fn color(&self) -> OutputColor {
-        self.chain.color
-    }
-
-    pub fn extent(&self) -> [u32; 2] {
-        [self.chain.extent.width, self.chain.extent.height]
-    }
-
-    pub fn usage(&self) -> vk::ImageUsageFlags {
-        self.chain.usage
-    }
-
-    pub fn surface_id(&self) -> u64 {
-        self.surface.id()
-    }
-
-    pub fn surface(&self) -> &Arc<Surface> {
-        &self.surface
-    }
-
-    pub fn device(&self) -> &Arc<Device> {
-        &self.chain.device
-    }
-
+impl AcquiredImage {
     pub fn suboptimal(&self) -> bool {
         self.suboptimal
     }
 
-    /// Wait for WSI to make the acquired image available and release its acquire fence slot.
-    pub fn wait_ready(&self) -> Result<(), String> {
-        self.ready
-            .get_or_init(|| {
-                let fence = self.chain.fences[self.fence_slot];
-                let device = &self.chain.device;
-                // SAFETY: This owns the fence slot until this wait and cannot race a reset.
-                let result = device.check("wait for swapchain image", unsafe { device.raw().wait_for_fences(&[fence], true, u64::MAX) });
-                let mut state = self.chain.state.lock().expect("Vulkan swapchain state");
-                state.fences_held[self.fence_slot] = false;
-                state.stale |= result.is_err();
-                result
-            })
-            .clone()
+    pub(crate) fn belongs_to(&self, surface: &Surface) -> bool {
+        surface.current.lock().expect("swapchain lock").as_ref().is_some_and(|current| Arc::ptr_eq(current, &self.swapchain))
     }
 
-    /// Binary semaphore to signal when rendering the acquired image is complete.
-    pub fn signal_semaphore(&self) -> vk::Semaphore {
-        self.chain.images[self.image_index as usize].rendered
+    pub(crate) fn context(&self) -> &Arc<GpuContext> {
+        &self.swapchain.context
     }
 
-    /// Marks that the graphics queue accepted a submission signaling the presentation semaphore.
-    ///
-    /// # Safety
-    ///
-    /// The image must be ready and a valid queue submission must have transitioned it
-    /// to the presentation layout and signaled its binary semaphore.
-    pub unsafe fn mark_submitted(&mut self) {
+    pub(crate) fn target(&self) -> (vk::Image, vk::ImageView, vk::Extent2D, vk::Format) {
+        let slot = &self.swapchain.slots[self.index];
+        (slot.image, slot.view, self.swapchain.extent, self.swapchain.format)
+    }
+
+    pub(crate) fn sync(&self) -> Result<(vk::Semaphore, vk::Semaphore), VulkanError> {
+        if self.submitted {
+            return Err(VulkanError::Invalid("the Vulkan drawable is already submitted"));
+        }
+        Ok((self.swapchain.acquire, self.swapchain.slots[self.index].render))
+    }
+
+    pub(crate) fn submitted(&mut self, submission: Submission) {
+        self.swapchain.state.lock().unwrap().submission = Some(submission);
         self.submitted = true;
     }
 
-    /// Returns whether WSI accepted this image. An out-of-date swapchain requires reconfiguration.
-    pub fn present(mut self) -> Result<bool, String> {
+    pub fn present(mut self) -> Result<(), VulkanError> {
         if !self.submitted {
-            return Err("The Vulkan drawable has no render submission".into());
+            return Err(VulkanError::Invalid("the Vulkan drawable must be rendered before presentation"));
         }
-        self.presented = self.chain.present(self.image_index)?;
-        Ok(self.presented)
+        let swapchain = &self.swapchain;
+        let slot = &swapchain.slots[self.index];
+        let waits = [slot.render];
+        let swapchains = [swapchain.raw];
+        let indices = [self.index as u32];
+        let info = vk::PresentInfoKHR::default().wait_semaphores(&waits).swapchains(&swapchains).image_indices(&indices);
+        let queue = swapchain.context.queue_lock.lock().unwrap();
+        // SAFETY: The queue is exclusively locked, and the draw signals the wait semaphore.
+        let result = unsafe { swapchain.api.queue_present(swapchain.context.queue, &info) };
+        drop(queue);
+        let mut state = swapchain.state.lock().unwrap();
+        state.acquired = false;
+        state.invalidated |= !matches!(result, Ok(false));
+        self.consumed = true;
+        match result {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(VulkanError::OutOfDate),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
-impl Drop for Acquired {
+impl Drop for AcquiredImage {
     fn drop(&mut self) {
-        let mut state = self.chain.state.lock().expect("Vulkan swapchain state");
-        state.checked_out -= 1;
-        // An abandoned image cannot be returned to WSI on the core swapchain API.
-        // Retire the generation on the next configure. It still owns any pending acquire fence.
-        state.stale |= !self.presented;
+        if !self.consumed {
+            let mut state = self.swapchain.state.lock().unwrap();
+            state.acquired = false;
+            state.invalidated = true;
+        }
     }
+}
+
+unsafe fn create_surface(probe: &Probe, display: RawDisplayHandle, window: RawWindowHandle) -> Result<vk::SurfaceKHR, VulkanError> {
+    let entry = probe.entry();
+    let instance = probe.instance();
+    // SAFETY: The caller guarantees that the matching platform handles stay alive.
+    let surface = unsafe {
+        match (display, window) {
+            #[cfg(target_os = "linux")]
+            (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) => khr::wayland_surface::Instance::load(entry, instance)
+                .create_wayland_surface(
+                    &vk::WaylandSurfaceCreateInfoKHR::default()
+                        .display(display.display.as_ptr().cast())
+                        .surface(window.surface.as_ptr().cast()),
+                    None,
+                ),
+            #[cfg(target_os = "linux")]
+            (RawDisplayHandle::Xlib(display), RawWindowHandle::Xlib(window)) => {
+                let display = display.display.ok_or(VulkanError::Invalid("the Xlib display handle is absent"))?;
+                khr::xlib_surface::Instance::load(entry, instance)
+                    .create_xlib_surface(&vk::XlibSurfaceCreateInfoKHR::default().dpy(display.as_ptr().cast()).window(window.window), None)
+            }
+            #[cfg(target_os = "linux")]
+            (RawDisplayHandle::Xcb(display), RawWindowHandle::Xcb(window)) => {
+                let connection = display.connection.ok_or(VulkanError::Invalid("the XCB connection handle is absent"))?;
+                khr::xcb_surface::Instance::load(entry, instance).create_xcb_surface(
+                    &vk::XcbSurfaceCreateInfoKHR::default().connection(connection.as_ptr().cast()).window(window.window.get()),
+                    None,
+                )
+            }
+            #[cfg(target_os = "windows")]
+            (RawDisplayHandle::Windows(_), RawWindowHandle::Win32(window)) => {
+                let instance_handle = window.hinstance.ok_or(VulkanError::Invalid("the Win32 instance handle is absent"))?;
+                khr::win32_surface::Instance::load(entry, instance).create_win32_surface(
+                    &vk::Win32SurfaceCreateInfoKHR::default().hwnd(window.hwnd.get()).hinstance(instance_handle.get()),
+                    None,
+                )
+            }
+            #[cfg(target_os = "android")]
+            (RawDisplayHandle::Android(_), RawWindowHandle::AndroidNdk(window)) => khr::android_surface::Instance::load(entry, instance)
+                .create_android_surface(&vk::AndroidSurfaceCreateInfoKHR::default().window(window.a_native_window.as_ptr().cast()), None),
+            _ => return Err(VulkanError::Invalid("these native handles do not identify a Vulkan surface")),
+        }
+    }?;
+    Ok(surface)
 }

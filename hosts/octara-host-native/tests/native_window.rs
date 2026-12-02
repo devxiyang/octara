@@ -1,8 +1,7 @@
 //! Run on a desktop session with `OCTARA_TEST_NATIVE_WINDOW=1`.
 
-use octara::model::capture::FrameReceipt;
 use octara::model::identity::NativeId;
-use octara::model::native::{NativePlacement, NativeSlot, NativeSnapshotRequest, TypedNativeProps};
+use octara::model::native::{NativePlacement, NativeSlot, TypedNativeProps};
 use octara::model::theme::{Color, ColorToken, Theme};
 use octara::module::{
     CallTicket, HostLifecycleEvent, HostSurface, HostSurfaceKind, ModuleCallCx, ModuleDispatcher, ModuleError, ModuleId, ModuleInstallCx,
@@ -10,7 +9,7 @@ use octara::module::{
 };
 use octara::prelude::*;
 use octara::runtime::WindowId;
-use octara_host_native::{ShellError, ShellHook, run_app_with_hook};
+use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -37,28 +36,24 @@ fn main() -> Result<(), ShellError> {
     let windows = AppDefinition::new()
         .with_module(ProbeModule(probe.clone()))
         .window(WindowDefinition::new(
-            WindowOptions { presentation: WindowPresentation { title: OPAQUE.into(), ..Default::default() }, ..Default::default() },
+            WindowOptions {
+                presentation: WindowPresentation { title: OPAQUE.into(), ..Default::default() },
+                position: Some(Point::new(32.0, 64.0)),
+                ..Default::default()
+            },
             |_| probe_view("Opaque"),
         ))
         .window(WindowDefinition::new(
             WindowOptions {
                 presentation: WindowPresentation { title: TRANSPARENT.into(), theme: transparent, ..Default::default() },
+                position: Some(Point::new(128.0, 96.0)),
                 ..Default::default()
             },
             |_| probe_view("Transparent"),
         ));
-    run_app_with_hook(
-        windows,
-        TestWindows {
-            started: Instant::now(),
-            observed_hidden: [false; 2],
-            observed_first: [false; 2],
-            commands_sent: false,
-            expected_scale,
-        },
-    )?;
+    run_app_with_hook(windows, TestWindows { started: Instant::now(), observed_first: [false; 2], commands_sent: false, expected_scale })?;
     probe.borrow().verify();
-    println!("Opaque and transparent native windows reached their first GPU-complete frames");
+    println!("Native cutouts in opaque and transparent themes reached their first GPU-complete frames");
     if let Some(scale) = expected_scale {
         println!("Both native windows presented at scale {scale}");
     }
@@ -174,8 +169,6 @@ impl NativeViewInstance for ProbeView {
             emitter.emit(PROBE_FINISHED, label, None).expect("send a native view event from the worker");
         }));
     }
-
-    fn snapshot(&mut self, _: NativeSnapshotRequest, _: ModuleDispatcher) {}
 }
 
 impl Drop for ProbeView {
@@ -189,14 +182,13 @@ impl Drop for ProbeView {
 
 struct TestWindows {
     started: Instant,
-    observed_hidden: [bool; 2],
     observed_first: [bool; 2],
     commands_sent: bool,
     expected_scale: Option<f32>,
 }
 
 impl ShellHook for TestWindows {
-    fn tick(&mut self, app: &mut App, presented: &dyn Fn(WindowId) -> Option<FrameReceipt>) -> Result<Option<Duration>, ShellError> {
+    fn tick(&mut self, app: &mut App, frames: &ShellFrames<'_>) -> Result<Option<Duration>, ShellError> {
         if self.commands_sent {
             return Err(ShellError("native view callbacks did not close both windows".into()));
         }
@@ -205,11 +197,12 @@ impl ShellHook for TestWindows {
         for (&id, window) in app.runtime().windows() {
             let title = window.presentation().title.as_ref();
             let index = usize::from(title == TRANSPARENT);
-            let receipt = presented(id);
-            if let Some((visible, opaque)) = appkit_window(title) {
-                assert_eq!(visible, receipt.is_some(), "{title}");
-                assert_eq!(opaque, index == 0, "{title}");
-                self.observed_hidden[index] |= !visible;
+            let receipt = frames.presented(id);
+            if receipt.is_some()
+                && let Some((visible, opaque)) = appkit_window(title)
+            {
+                assert!(visible, "{title}");
+                assert!(!opaque, "{title} displays a native cutout");
             }
             if let Some(receipt) = receipt {
                 if !self.observed_first[index] {
@@ -217,14 +210,11 @@ impl ShellHook for TestWindows {
                     self.observed_first[index] = true;
                 }
                 let scale_matches = self.expected_scale.is_none_or(|scale| window.options().viewport.scale == scale);
-                ready += usize::from(receipt.gpu_complete && scale_matches);
+                ready += usize::from(receipt.gpu_complete && receipt.presented_at_ns.is_some() && scale_matches);
             }
             finished.push(id);
         }
         if ready == 2 {
-            if cfg!(target_os = "macos") {
-                assert_eq!(self.observed_hidden, [true; 2]);
-            }
             for id in finished {
                 app.update_window(id, |write| assert!(write.send_typed_native_command(PROBE, (), None)))
                     .map_err(|error| ShellError(error.to_string()))?;

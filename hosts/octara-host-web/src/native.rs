@@ -97,7 +97,6 @@ impl NativeViews {
                 clip_radius: 0.0,
                 opacity: visual.opacity,
                 visible: tree.is_shown(node) && !rect.intersect(&clip).is_empty() && visual.opacity > 0.0,
-                covered: Vec::new(),
             };
             views.insert(id, ViewState { props_rev: native.props_rev, placement });
         }

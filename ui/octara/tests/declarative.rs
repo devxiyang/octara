@@ -20,8 +20,8 @@ impl HostEngine for TestHost {
         Ok(ProjectFeedback::default())
     }
 
-    fn commit(&mut self) -> CommitOutput {
-        CommitOutput { frame: Some(1), ..Default::default() }
+    fn commit(&mut self, _: &mut octara::tree::Tree, _: octara::WindowViewport, _: std::time::Duration) -> CommitOutput {
+        CommitOutput { frame: Some(1) }
     }
 
     fn rollback(&mut self) {}

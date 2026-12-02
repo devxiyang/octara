@@ -33,6 +33,7 @@ pub trait MediaCacheBackend: Send + Sync + 'static {
 /// The module provides this context during installation on supported hosts.
 #[derive(Clone, Copy)]
 pub struct VideoAdapter {
+    pub slot: octara_model::native::NativeSlot,
     pub kind: &'static str,
     pub props: fn(VideoSource) -> TypedNativeProps,
 }

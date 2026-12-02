@@ -43,12 +43,12 @@ impl Presentation {
         self.presented_size.is_some() && self.presented_size != self.surface_size
     }
 
-    pub fn needs_draw(&self, revision: u64, at: Duration) -> bool {
-        self.last_sample != Some((revision, at))
+    pub fn presented_revision(&self, revision: u64) -> bool {
+        self.sampled_at(revision).is_some()
     }
 
-    pub fn presented_revision(&self, revision: u64) -> bool {
-        self.last_sample.is_some_and(|(presented, _)| presented == revision)
+    pub fn sampled_at(&self, revision: u64) -> Option<Duration> {
+        self.last_sample.and_then(|(presented, at)| (presented == revision).then_some(at))
     }
 
     pub fn fence(&mut self, epoch: FencingEpoch) {
@@ -94,17 +94,13 @@ impl Presentation {
 /// Each window can have at most one frame in flight.
 pub(crate) struct PendingNativeViews<View> {
     prepared_rev: Option<(u64, FencingEpoch)>,
-    prepared: BTreeMap<NativeId, NativeViewChange>,
-    next: BTreeMap<NativeId, NativeViewChange>,
+    prepared: BTreeMap<NativeId, NativePlacement>,
+    next: BTreeMap<NativeId, NativePlacement>,
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+    displayed: BTreeMap<NativeId, NativePlacement>,
     prepared_removals: Vec<View>,
     retiring: Vec<View>,
     retiring_changes: BTreeMap<NativeId, RetiringView<View>>,
-}
-
-#[derive(Default)]
-pub(crate) struct NativeViewChange {
-    pub placement: Option<NativePlacement>,
-    pub snapshot_hidden: Option<bool>,
 }
 
 struct RetiringView<View> {
@@ -118,6 +114,8 @@ impl<View> Default for PendingNativeViews<View> {
             prepared_rev: None,
             prepared: BTreeMap::new(),
             next: BTreeMap::new(),
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+            displayed: BTreeMap::new(),
             prepared_removals: Vec::new(),
             retiring: Vec::new(),
             retiring_changes: BTreeMap::new(),
@@ -127,16 +125,34 @@ impl<View> Default for PendingNativeViews<View> {
 
 impl<View> PendingNativeViews<View> {
     pub fn insert(&mut self, placement: NativePlacement) {
-        let change = self.next.entry(placement.id).or_default();
-        change.placement = Some(placement);
+        self.next.insert(placement.id, placement);
     }
 
-    pub fn set_snapshot_visibility(&mut self, id: NativeId, hidden: bool) {
-        self.next.entry(id).or_default().snapshot_hidden = Some(hidden);
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+    pub fn place_for_cutouts(&mut self, cutouts: impl Iterator<Item = octara_pipeline::NativeCutoutGeometry>) {
+        for cutout in cutouts {
+            let Some(current) = self.next.get(&cutout.id).or_else(|| self.displayed.get(&cutout.id)) else { continue };
+            let placement = NativePlacement {
+                rect: cutout.rect,
+                radius: cutout.radius,
+                clip: cutout.clip,
+                clip_radius: cutout.clip_radii.into_iter().fold(0.0, f32::max),
+                opacity: cutout.opacity,
+                visible: !cutout.clip.intersect(&cutout.rect).is_empty() && cutout.opacity > 0.0,
+                ..*current
+            };
+            if self.displayed.get(&cutout.id) == Some(&placement) {
+                self.next.remove(&cutout.id);
+            } else {
+                self.next.insert(cutout.id, placement);
+            }
+        }
     }
 
     pub fn retire(&mut self, id: NativeId, view: View, placed: bool) {
         self.next.remove(&id);
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+        self.displayed.remove(&id);
         // The admitted frame may change this exact instance,
         // even if another view with the same id has since been created.
         if self.prepared.contains_key(&id)
@@ -169,19 +185,7 @@ impl<View> PendingNativeViews<View> {
     }
 
     fn merge_next(&mut self) {
-        if self.prepared.is_empty() {
-            self.prepared = std::mem::take(&mut self.next);
-            return;
-        }
-        for (id, next) in std::mem::take(&mut self.next) {
-            let prepared = self.prepared.entry(id).or_default();
-            if next.placement.is_some() {
-                prepared.placement = next.placement;
-            }
-            if next.snapshot_hidden.is_some() {
-                prepared.snapshot_hidden = next.snapshot_hidden;
-            }
-        }
+        self.prepared.append(&mut self.next);
     }
 
     fn discard_retired_changes(&mut self) {
@@ -193,7 +197,7 @@ impl<View> PendingNativeViews<View> {
         }
     }
 
-    pub fn commit(&mut self, revision: u64, epoch: FencingEpoch, mut apply: impl FnMut(NativeId, NativeViewChange, Option<&mut View>)) {
+    pub fn commit(&mut self, revision: u64, epoch: FencingEpoch, mut apply: impl FnMut(NativeId, NativePlacement, Option<&mut View>)) {
         if self.prepared_rev != Some((revision, epoch)) {
             return;
         }
@@ -204,6 +208,8 @@ impl<View> PendingNativeViews<View> {
                 apply(id, change, Some(&mut retired.view));
                 self.retiring.push(retired.view);
             } else {
+                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+                self.displayed.insert(id, change.clone());
                 apply(id, change, None);
             }
         }
@@ -234,12 +240,12 @@ mod tests {
 
         let id = NativeId(1);
         let mut views = PendingNativeViews::<()>::default();
-        views.set_snapshot_visibility(id, true);
+        views.insert(placement(1, 4.0));
         assert!(views.prepare(7, current));
-        views.commit(7, old, |_, _, _| panic!("expired airspace update"));
+        views.commit(7, old, |_, _, _| panic!("expired native placement"));
         views.commit(7, current, |accepted, change, _| {
             assert_eq!(accepted, id);
-            assert_eq!(change.snapshot_hidden, Some(true));
+            assert_eq!(change, placement(1, 4.0));
         });
         assert!(views.prepared.is_empty());
     }
@@ -260,7 +266,7 @@ mod tests {
         let frame = present.stamp(tree, 1, 5, Duration::from_millis(10));
         assert!(present.did_present(frame));
         assert!(!present.accepts(frame, tree, 1));
-        assert!(!present.needs_draw(5, Duration::from_millis(10)));
+        assert!(present.presented_revision(5));
         present.invalidate(true);
         present.configure([120, 160]);
         let frame = present.stamp(tree, 2, 6, Duration::from_millis(11));
@@ -295,7 +301,6 @@ mod tests {
             clip_radius: 0.0,
             opacity: 1.0,
             visible: true,
-            covered: Vec::new(),
         }
     }
 
@@ -312,12 +317,12 @@ mod tests {
         pending.insert(placement(1, 8.0));
         pending.insert(placement(3, 0.0));
         pending.insert(placement(1, 12.0));
-        pending.commit(12, FencingEpoch(12), |_, change, _| committed.push(change.placement.unwrap()));
+        pending.commit(12, FencingEpoch(12), |_, change, _| committed.push(change));
         assert!(committed.is_empty());
-        pending.commit(10, FencingEpoch(10), |_, change, _| committed.push(change.placement.unwrap()));
+        pending.commit(10, FencingEpoch(10), |_, change, _| committed.push(change));
         assert_eq!(std::mem::take(&mut committed), [placement(1, 4.0), placement(2, 2.0)]);
         assert!(pending.prepare(12, FencingEpoch(12)));
-        pending.commit(12, FencingEpoch(12), |_, change, _| committed.push(change.placement.unwrap()));
+        pending.commit(12, FencingEpoch(12), |_, change, _| committed.push(change));
         assert_eq!(committed, [placement(1, 12.0), placement(3, 0.0)]);
         assert!(!pending.prepare(13, FencingEpoch(13)));
     }
@@ -337,7 +342,7 @@ mod tests {
 
         pending.commit(10, FencingEpoch(10), |id, change, retired| {
             assert_eq!(retired.map(|view| **view), (id == NativeId(1)).then_some(id));
-            committed.push(change.placement.unwrap());
+            committed.push(change);
         });
         assert_eq!(committed, [placement(1, 4.0), placement(2, 52.0)]);
         assert!(lifetime.upgrade().is_some());
@@ -370,35 +375,9 @@ mod tests {
         assert!(pending.prepare(11, FencingEpoch(11)));
         assert!(displayed_lifetime.upgrade().is_some());
         let mut committed = Vec::new();
-        pending.commit(11, FencingEpoch(11), |_, change, _| committed.push(change.placement.unwrap()));
+        pending.commit(11, FencingEpoch(11), |_, change, _| committed.push(change));
         assert_eq!(committed, [placement(3, 6.0), placement(4, 8.0)]);
         assert!(displayed_lifetime.upgrade().is_none());
-    }
-
-    #[test]
-    fn snapshot_visibility_commits_with_its_draw_and_survives_a_rejected_draw() {
-        let mut pending = PendingNativeViews::<u32>::default();
-        let id = NativeId(1);
-        pending.set_snapshot_visibility(id, true);
-        assert!(pending.prepare(10, FencingEpoch(10)));
-        pending.set_snapshot_visibility(id, false);
-        pending.insert(placement(1, 20.0));
-        pending.commit(10, FencingEpoch(10), |key, change, _| {
-            assert_eq!(key, id);
-            assert_eq!(change.snapshot_hidden, Some(true));
-            assert_eq!(change.placement, None);
-        });
-        assert!(pending.prepare(11, FencingEpoch(11)));
-        pending.insert(placement(1, 24.0));
-        pending.abandon();
-        assert!(pending.prepare(12, FencingEpoch(12)));
-        pending.retire(id, 42, true);
-        pending.commit(12, FencingEpoch(12), |key, change, retired| {
-            assert_eq!(key, id);
-            assert_eq!(retired.copied(), Some(42));
-            assert_eq!(change.snapshot_hidden, Some(false));
-            assert_eq!(change.placement, Some(placement(1, 24.0)));
-        });
     }
 
     #[test]
@@ -410,11 +389,11 @@ mod tests {
         for frame in 1..=120 {
             let stamp = presentation.stamp(tree, 1, frame, Duration::from_millis(frame * 16));
             let requested = [640 + frame as u32 * 2, 480];
-            assert!(presentation.needs_draw(frame, stamp.sample.sampled_at));
+            assert!(!presentation.presented_revision(frame));
             assert!(!presentation.ready(requested));
             assert!(presentation.accepts(stamp, tree, 1));
             presentation.did_present(stamp);
-            assert!(!presentation.needs_draw(frame, stamp.sample.sampled_at));
+            assert!(presentation.presented_revision(frame));
             assert!(!presentation.size_changed_since_present());
             presentation.configure(requested);
             assert!(!presentation.accepts(stamp, tree, 1));

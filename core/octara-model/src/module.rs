@@ -68,17 +68,6 @@ impl fmt::Display for ModuleError {
 
 impl std::error::Error for ModuleError {}
 
-/// Controls how native views compose with Octara overlays.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AirspacePolicy {
-    /// Mount below transparent Octara pixels and route covered hits to Octara.
-    #[default]
-    UnderlayPreferred,
-    /// Use a snapshot while an Octara overlay covers the live native view.
-    SnapshotOnOcclude,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HostLifecycleEvent {

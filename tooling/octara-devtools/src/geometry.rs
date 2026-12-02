@@ -115,13 +115,13 @@ fn marks(receipt: &AgentReceipt, picked: Option<TargetRef>, layers: Layers) -> V
             marks.push(Mark { bounds, color, fill: None, dashed });
         }
     };
-    if layers.chunks {
+    if layers.pages {
         let hud = receipt.snapshot.as_ref().map_or_else(HashSet::new, hud_nodes);
-        for chunk in &snapshot.chunks {
-            if chunk.target.is_some_and(|node| hud.contains(&node)) {
+        for page in &snapshot.pages {
+            if page.target.is_some_and(|node| hud.contains(&node)) {
                 continue;
             }
-            wire(chunk.bounds, if chunk.reused { REUSED } else { REBUILT }, false);
+            wire(page.bounds, if page.reused { REUSED } else { REBUILT }, false);
         }
     }
     if let Some(node) = selected(receipt, picked) {

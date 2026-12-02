@@ -1,6 +1,5 @@
 use super::*;
-use crate::identity::{NativeId, NodeId, TreeId};
-use crate::paint::Picture;
+use crate::identity::{NodeId, TreeId};
 use serde::de::DeserializeOwned;
 
 fn round_trip<T: fmt::Debug + PartialEq + Serialize + DeserializeOwned>(value: T) {
@@ -35,10 +34,6 @@ fn all_channels_round_trip_with_versioned_targets() {
     assert_eq!(event.expected_rev(), 8);
     assert!(!format!("{event:?}").contains("漢字"));
     round_trip(event);
-    round_trip(HostReply::NativeSnapshot {
-        request: NativeSnapshotRequest { epoch: Default::default(), tree, id: NativeId::from(node), request: 9 },
-        snapshot: Ok(NativeSnapshot { picture: Picture::new(1, 1, vec![50, 100, 150, 255]).unwrap(), misses: vec![] }),
-    });
 }
 
 #[test]

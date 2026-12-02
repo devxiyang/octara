@@ -70,7 +70,7 @@ impl HostEngine for Headless {
             .collect();
         Ok(ProjectFeedback { updates, ..Default::default() })
     }
-    fn commit(&mut self) -> CommitOutput {
+    fn commit(&mut self, _: &mut octara::tree::Tree, _: octara::WindowViewport, _: std::time::Duration) -> CommitOutput {
         CommitOutput::default()
     }
     fn rollback(&mut self) {}

@@ -406,6 +406,7 @@ impl LineDocument {
                 }
             }
         }
+        out.glyph_count = out.glyphs.iter().map(|run| run.glyphs.len()).sum();
         out.lines = lines.into();
         out
     }

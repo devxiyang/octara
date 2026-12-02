@@ -59,7 +59,7 @@ flowchart TB
         S15["Stage 1.5 [Compute — On-Demand Text & Geometry Expansion]\nGPU Parallel Resize Word-Wrap (200 paragraphs / O(1) Monospace)\n4B-Cell Code Grids · Selection/Search/Caret Gen · Prefix-Sum Lists\nExtension Hook: GpuComputeExtension (PreCull)"]
         S2["Stage 2 [Compute — 64-Prim Page Culling, Compaction & ICB Encoding]\n1 Workgroup (64 lanes) = 1 PrimPage (Coalesced, Zero Tail Latency)\nAuto Opaque-Core Split · Order-Preserving Prefix Sum (Opaque F2B / Alpha B2F)\nMetal: GPU-Encoded ICB · Vulkan: RunDesc + Indirect · GPU Picking"]
         S3["Stage 3 [Compute / Micro-Pass — On-Demand Atlas & Media Prep]\nGPU Self-Rasterized Private R8Unorm Glyph Atlas (+ LRU Stamps)\nMipmaps · Premultiply · Display-P3 / XDR EDR Color Transforms\nExtension Hook: GpuComputeExtension (PreRender)"]
-        S4["Stage 4 [Hardware TBDR + Tile SRAM + Mesh Shaders]\nSingle executeCommandsInBuffer(icb)\nMemoryless Depth16 (0 DRAM) Early-Z / Hardware HSR\nSlim half4 PSOs · Analytic Erf Shadows · Slug Beziers · NativeCutout\n[[color(0)]] & imageblock Tile Shaders · Material/Mesh/Profiler Hooks"]
+        S4["Stage 4 [Hardware TBDR + Tile SRAM + Mesh Shaders]\nTwo GPU-generated indirect ranges in one render pass\nMemoryless Depth16 (0 DRAM) Early-Z / Hardware HSR\nSlim half4 PSOs · Analytic Erf Shadows · Slug Beziers · NativeCutout\n[[color(0)]] & imageblock Tile Shaders · Material/Mesh/Profiler Hooks"]
         Disp["Pull-Based Display Engine (Per-Window Clock)\nApple: CAMetalDisplayLink (<= 1 VSync, 0Hz Idle) + CATransaction Native Sync\nLinux: Wayland wp_presentation + wl_subsurface · IOSurface/DMABUF Direct"]
     end
 
@@ -128,7 +128,7 @@ pub struct SceneRoot {
     pub code_grids_ptr: u64,         // *const CodeGridDesc (4B-cell monospace grids)
     pub selections_ptr: u64,         // *const SelectionRange (GPU highlight/caret generation)
     pub world_spatial_ptr: u64,      // *mut WorldSpatial (active slot of double-buffered UMA table)
-    pub curve_bands_ptr: u64,        // *const CurveBand (global shared read-only font/SVG Beziers)
+    pub curve_bands_ptr: u64,        // *const CurveTable (shared bands, curves, and index streams)
     pub glyph_table_ptr: u64,        // *mut GlyphAtlasEntry (global shared, GPU-populated + LRU)
     pub bindless_textures_ptr: u64,  // Global shared argument buffer / descriptor heap root
     pub visible_opaque_ptr: u64,     // *mut u32 (Front-to-Back, Stage 2 output)
@@ -154,9 +154,23 @@ pub struct SceneRoot {
     pub selection_count: u32,
     pub max_spatial_depth: u32,
     pub flags: u32,                  // PICKING | EDR | HAS_NATIVE_CUTOUT | PROFILER_ACTIVE
+    pub code_grid_count: u32,
+    pub track_values_ptr: u64,       // *mut [f32; 4] (one sampled value per motion track)
+    pub prefix_lists_ptr: u64,       // *const PrefixListDesc (optional variable-size list layouts)
+    pub prefix_list_count: u32,
     pub _pad: u32,
+    pub backdrop_parameters_ptr: u64, // *const BackdropParameters
+    pub extension_parameters_ptr: u64, // *const [f32; 4]
+    pub spatial_extras_ptr: u64,     // *const SpatialExtra
+    pub primitive_tables_ptr: u64,   // Backend GPU remaps and dynamic primitive data
+    pub track_velocities_ptr: u64,   // *const [f32; 4], indexed alongside GpuMotionTrack
+    pub _tail: [u32; 2],
 }
 ```
+
+The first 256 bytes contain the fixed scene fields. The appended list,
+optical, extension, and spatial tables extend the root to 320 bytes. The push
+payload remains 8 bytes.
 
 ### 3.2 Double-Buffered UMA Readback (Zero GPU Stall)
 
@@ -173,7 +187,7 @@ pub struct WorldSpatial {
     pub clip_radii: [f32; 4],
     pub world_opacity: f32,
     pub flags: u32,                  // VISIBLE | CLIPPED_OUT | ANCHOR_FLIPPED
-    pub _pad: [u32; 2],
+    pub anchor_shift: [f32; 2],     // World-space correction applied to anchored nodes
 }
 
 #[repr(C)]
@@ -184,7 +198,9 @@ pub struct GpuFrameFeedback {
     pub visible_opaque_count: u32,
     pub visible_alpha_count: u32,
     pub glyph_miss_count: u32,       // > 0 triggers Stage 3 GPU glyph rasterization
-    pub _pad: [u32; 3],
+    pub scene_primitive_count: u32,
+    pub indirect_draw_count: u32,
+    pub _pad: u32,
 }
 ```
 
@@ -201,8 +217,9 @@ pub struct PrimPageDesc {
     pub segment_and_count: u32,      // bits 0..7: prim_count (1..=64), bits 8..15: segment_idx (0..15)
     pub page_in_segment: u32,        // Fixed-stride page slot (64 * 16B = 1 KB headers)
     pub payload_page_slot: u32,      // Fixed-stride payload slot (64 * 32B = 2 KB payloads)
-    pub z_base: u32,                 // Assigned monotonically in Stage 1 prefix sum
-    pub _pad: [u32; 2],
+    pub z_base: u32,                 // Monotonic painter-order prefix
+    pub flags: u32,                  // Dynamic geometry requires per-primitive culling
+    pub _pad: u32,
     pub local_bounds: [f32; 4],      // Logical AABB in owning SpatialNode coordinates
 }
 
@@ -220,7 +237,7 @@ pub struct ChunkBounds {
 pub struct SpatialNode {
     pub parent: u32,                 // u32::MAX for root
     pub depth: u16,                  // 0..max_spatial_depth (UI typically 4..12)
-    pub flags: u16,                  // HAS_CLIP | ROUNDED_CLIP | STICKY | TRANSFORM_2D | ANCHORED
+    pub flags: u16,                  // HAS_CLIP | ROUNDED_CLIP | STICKY | TRANSFORM_2D | ANCHORED | SCROLL
     pub track_offset_id: u32,        // MotionTrack index for scroll/spring translation
     pub track_opacity_id: u32,       // MotionTrack index for opacity fade
     pub local_origin: [f32; 2],
@@ -230,7 +247,7 @@ pub struct SpatialNode {
     pub sticky_limits: [f32; 4],     // [min_x, min_y, max_x, max_y] for GPU position: sticky
     pub base_opacity: f32,
     pub elevation_z: f32,            // Physical UI elevation for shadows / depth effects
-    pub _pad: [u32; 2],
+    pub local_scale: [f32; 2],       // Used when TRANSFORM_2D is set
 }
 
 #[repr(C)]
@@ -291,17 +308,21 @@ pub struct ParagraphDesc {
     pub alignment: u32,
     pub out_height_px: f32,          // Written back to UMA for layout feedback
     pub flags: u32,
+    pub origin: [f32; 2],           // Immutable inline start and first baseline
+    pub reveal_track_id: u32,       // MotionTrack for the UTF-8 reveal frontier
+    pub _pad: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct WordSpan {
-    pub glyph_start: u32,
+    pub glyph_start: u32,           // Page ID * 64 + first glyph lane
     pub glyph_count: u32,
     pub advance_px: f32,
     pub trailing_ws_px: f32,
-    pub flags: u32,                  // MANDATORY_BREAK | CJK_BREAKABLE | HYPHEN_OPPORTUNITY
-    pub _pad: [u32; 3],
+    pub flags: u32,                  // MANDATORY_BREAK | CJK_BREAKABLE | HYPHEN_OPPORTUNITY | CONTINUATION
+    pub source_end: u32,             // UTF-8 endpoint for reveal
+    pub origin: [f32; 2],           // Inline start and baseline from the original shaping
 }
 
 /// 4 bytes per character for monospace code views, logs, and terminals (10,000 chars = 40 KB).
@@ -309,6 +330,7 @@ pub struct WordSpan {
 #[derive(Clone, Copy)]
 pub struct CodeGridDesc {
     pub spatial_id: u32,
+    pub output_page_order: u32,     // First reserved page's index in PageOrder
     pub cells_ptr: u64,              // *const u32: (glyph_id:16 | fg_palette:8 | bg_palette:8)
     pub palette_ptr: u64,            // *const [f32; 4]
     pub cols: u32,
@@ -317,18 +339,49 @@ pub struct CodeGridDesc {
     pub origin_px: [f32; 2],
     pub font_id: u32,
     pub font_size_px: f32,
+    pub output_lane: u32,           // First reserved lane, with two primitive lanes per cell
+    pub _pad: u32,
 }
 
-/// Replaces CPU selection/search quad rebuilding: CPU writes an 8-byte range only.
+/// Retained selection paint and reserved output pages.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SelectionRange {
     pub paragraph_or_grid_id: u32,
     pub start_index: u32,
     pub end_index: u32,
-    pub kind_and_color: u32,         // Selection | SearchHit | SquigglyUnderline | Caret + packed RGBA8
+    pub color: u32,                  // Packed RGBA8
+    pub flags: u32,                  // Selection | SearchHit | SquigglyUnderline | Caret, plus code-grid bit
+    pub output_page_order: u32,     // First reserved page's index in PageOrder
+    pub output_lane: u32,
+    pub output_capacity: u32,
 }
 ```
+
+Output ranges address the painter-order table so reserved pages can use any
+allocator slot. A word that crosses a page boundary continues in a second span.
+Selection changes update the two 32-bit endpoints in the retained descriptor,
+then expansion updates the reserved highlight geometry before culling.
+
+```rust
+#[repr(C, align(16))]
+pub struct PrefixListDesc {
+    pub extents_ptr: u64,           // *const f32, one logical extent per row including its following gap
+    pub offsets_ptr: u64,           // *mut f32, row starts and the terminal end
+    pub block_totals_ptr: u64,      // *mut f32, one scratch value per 512 rows
+    pub row_count: u32,
+    pub block_count: u32,
+    pub origin: f32,
+    pub _pad: [u32; 3],
+}
+```
+
+`GpuScene.prefix_lists` registers variable row extents and a logical origin.
+Stage 1.5 scans the extents and writes one exclusive start per row plus a
+terminal end. An empty list has just the origin as its terminal end. GPU
+consumers can use the active output through `SceneRoot`. CPU consumers borrow
+offsets from the newest successfully completed list generation without waiting
+for an in-flight submission.
 
 ### 3.5 Compact Primitive Table (8 Built-In Kinds + 1 Generic Extension Kind)
 
@@ -370,7 +423,7 @@ pub struct PrimHeader {
 Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero and no `PreCull` extension is active:
 1. **Parallel Resize Word-Wrap**: One thread / SIMD-group per dirty `ParagraphDesc` wraps hundreds of paragraphs simultaneously (~20 us), updating `GlyphPrim` `(x, y)` positions in place and writing updated heights back to UMA; monospace grids use closed-form `O(1)` math (< 0.05 ms for 1M chars).
 2. **Selection / Search Highlight / Caret Generation**: Expands 8–16 byte `SelectionRange` inputs into merged multi-line rounded highlights, search hits, squiggly underlines, and carets directly on GPU.
-3. **Prefix-Sum List Layout**: Computes `Y[0..N]` positions for 100k-row regular/virtualized lists in a single GPU parallel prefix sum (~40 us).
+3. **Prefix-Sum List Layout**: Computes `Y[0..=N]` positions for variable-size regular or virtualized rows. Each 128-lane block scans 512 rows. A second dispatch scans the block totals, and a third adds the block offsets to the local results.
 4. **Extension Hook (`GpuComputeExtension::PreCull`)**: Invokes registered compute extensions with `(&SceneRoot, ComputeContext)` sharing the active compute encoder and residency set.
 
 ### Stage 2 [Compute]: 64-Prim Page Culling, Order-Preserving Compaction & GPU-Encoded ICB
@@ -382,7 +435,7 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
    - Intra-group `simd_ballot` + `simd_prefix_exclusive_sum` followed by a single-workgroup prefix sum over `GroupCounts[]` (~5 us for 65,536 primitives).
    - Scatters in one pass into both **exact Back-to-Front `VisibleAlpha[]`** and **exact Front-to-Back `VisibleOpaque[]`** (`total_opaque - 1 - out_idx`).
 3. **GPU Command Generation**:
-   - **Metal 3.2**: Detects contiguous runs of matching `PrimKind` / `MaterialId` via `simd_shuffle_down` and encodes `set_render_pipeline_state` + `draw_primitives` directly into **`MTLIndirectCommandBuffer` (ICB)** (command 0 draws all `VisibleOpaque[]` in one shot). The CPU executes the entire frame with **one call: `encoder.executeCommandsInBuffer(icb, range)`**.
+   - **Metal 3.2**: Detects contiguous runs of matching `PrimKind` / `MaterialId` via `simd_shuffle_down` and encodes `set_render_pipeline_state` + `draw_primitives` directly into an **`MTLIndirectCommandBuffer` (ICB)**. The GPU generates two ranges, one for opaque primitives and native cutouts and one for translucent primitives. The CPU executes both ranges in one render pass, setting the writable and read-only depth states on the render encoder between executions. This preserves the Apple7 hardware floor.
    - **Vulkan 1.3**: Emits compact `RunDesc[]` + `vkCmdDrawIndirectCount` (or GPU-generated commands where `VK_EXT_device_generated_commands` is available).
 4. **Asynchronous GPU Picking**: When enabled, visible primitives test `pointer_px` and `atomic_max` the top-most hit into `feedback.picked_node_packed`.
 
@@ -399,11 +452,12 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
    - `VisibleAlpha[]` (Back-to-Front) runs read-only depth testing (`DepthWrite = false, Compare = Less`) → text, shadows, quads, and blurs behind opaque cards incur **0 fragment invocations**.
 2. **Slim Specialized `half4` PSOs (2x Fragment Throughput)**:
    - Strict vertex output budgets: `SolidOpaque <= 24B`, `GlyphPrim <= 36B`, `RoundedQuad <= 48B`.
+   - Vertex shaders load the primitive and its spatial state once for each vertex. Fragment shaders use packed varyings and sample texture or curve data directly, with zero scene-root, primitive, or spatial lookups per pixel.
    - Geometry/SDF math stays `float`; color, opacity, coverage, texture sampling (`texture2d<half>`), and `fragment half4` outputs use native FP16.
    - `NativeCutout` writes `half4(0, 0, 0, 0)` + `Depth16`; cursor-tracking edge highlights evaluate `SceneRoot.pointer_px` directly in fragment shaders with zero CPU repaints.
 3. **On-Chip Tile SRAM Effects**:
    - `mix-blend-mode` and tint overlays use **`[[color(0)]]` Programmable Blending** (0 offscreen textures, 0 pass switches).
-   - Small-radius backdrop blur (`radius <= 12px`) uses **Tile Shaders + `imageblock<T>`** within 32x32 on-chip tiles.
+   - Small-radius backdrop blur (`radius <= 12px`) uses **Tile Shaders + `imageblock<T>`** within 32x32 on-chip tiles. Samples at a physical tile boundary clamp to that tile's edge.
    - Large-radius blur uses a single `MTLHeap` (`makeAliasable()`) + half/quarter-res `half4` Dual Kawase.
 4. **Render Extension Hooks**:
    - `GpuMaterialExtension` dispatches natively inside the Stage 2 ICB and shares `Depth16` and Tile SRAM within the same TBDR pass.
@@ -424,7 +478,7 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
    - `SPATIAL_ONLY` (scroll/transform/opacity with unchanged `layout_rev`) patches `SpatialNode` / `MotionTrack` in place (16B UMA write), skipping Layout and primitive emission.
    - `PAINT_ONLY` (e.g., button hover background/border color with unchanged `layout_rev`) patches the 4-byte `color: u32` inside its existing `PrimPage` in place (`< 5 us`), skipping Taffy and page reallocation.
 3. **Eliminate All Mirror Trees — Single Dense `NodeId::index()` & Direct Taffy on `NodeArena`**:
-   - **`octara-tree` In-Place Hot/Cold SoA (Absorbing `FlatTree`)**: Pack frame-hot columns (topology, layout rects, dirty bits, `spatial_id`, page handles) into contiguous 32B/64B arrays indexed by `NodeId::index()`; keep cold metadata (a11y labels, tooltips, rare styles) in sparse side tables. Delete `octara-pipeline/src/flat_tree/*` and all hot-path `HashMap` / `EntityMap` lookups.
+   - **`octara-tree` In-Place Hot/Cold SoA (Absorbing `FlatTree`)**: Pack frame-hot topology and layout geometry into 32B/64B arrays indexed by `NodeId::index()`. Use the same index for GPU spatial data and generation-indexed page ownership. The scene directory retains page handles through the draw fence. Keep cold metadata (a11y labels, tooltips, rare styles) in sparse side tables. Core layout columns and input geometry use direct node indexes.
    - **Direct Taffy on `NodeArena` (Deleting Mirrored `TaffyTree`)**: Implement Taffy's `LayoutPartialTree` / `TraversePartialTree` directly over `octara-tree`'s dense arrays, deleting the mirrored `TaffyTree` and `layout/kernel/sync.rs`.
    - **Single-Pass `DirtyBitmap` Emission**: Primitive emission iterates strictly over set bits in `DirtyBitmap` (never traversing clean subtrees).
 4. **Purge Dead CPU-Era Kernel Modules & Collapse `octara-gpu` Middleman**:
@@ -432,7 +486,7 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
    - Fold the thin surface/swapchain glue (~250 LOC) from `octara-gpu` directly into `octara-render-metal` and `octara-render-vulkan` (removing the redundant `octara-gpu` crate hop so `octara-host-native` talks directly to the native GPU backend).
 5. **Strict Layout Containment, P-Core Parallelism & E-Core QoS Isolation**:
    - Scroll containers, fixed-size cards, and virtual rows establish hard containment boundaries so streaming text or local edits never invalidate ancestor subtrees; independent dirty subtrees lay out in parallel across P-cores.
-   - P-core main thread maintains persistent resettable Frame Arenas (**0 steady-state `malloc`/`free`**); E-core workers (`QOS_CLASS_UTILITY`) handle font outline extraction, offscreen initial text shaping, image container decoding, and AccessKit projection.
+   - The P-core main thread reuses transaction and frame scratch. Warm scroll and retained paint/spatial patches make no heap calls. Taffy relayout and Parley shaping of fresh input may allocate within the `< 1 ms` CPU P99 budget. Utility QoS workers (`QOS_CLASS_UTILITY`) handle font outline extraction, scheduled offscreen text pre-shaping, image container decoding, and AccessKit projection.
 
 ### 5.2 Zero-Stall CPU Hit-Test & AccessKit Consistency
 - `WorldSpatial` and `GpuFrameFeedback` are double-buffered in UMA `StorageModeShared`.
@@ -479,15 +533,15 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
 #### Universal vs Platform-Specific Memory Abstraction
 To capture maximum VRAM efficiency across all targets without leaking platform concepts into `octara-render`:
 
-- **Universal Layer (`octara-render` — 100% shared across Apple, Linux, Windows, Android, and Web)**:
+- **Shared native layer (`octara-render` across Apple, Linux, Windows, and Android)**:
   - Power-of-two hot ABI strides (`16B`/`32B`/`64B`), descending field alignment, `f16` visual packing (keeping `f32` positions), and `SpatialNode` hot/cold splitting improve 64B/128B cache-line density and 128-bit vector loads on every modern GPU.
-  - Tiered `1:2` hardware-page-aligned 64-prim segments (`48 KB → 192 KB → 768 KB → 3 MB`, starting at `16 KB` headers + `32 KB` payloads = `1,024` prims) + epoch lock-free reclamation minimize small-window footprint everywhere (especially critical on mobile RAM and WASM linear memory).
-  - Packing glyphs and small icons/avatars into `texture_2d_array` atlases prevents per-texture OS page waste, avoids Vulkan `maxMemoryAllocationCount` limits, and preserves batching on WebGPU.
+  - Tiered `1:2` hardware-page-aligned 64-prim segments (`48 KB → 192 KB → 768 KB → 3 MB`, starting at `16 KB` headers + `32 KB` payloads = `1,024` prims) and epoch reclamation minimize the memory needed by small windows.
+  - Packing glyphs and small icons or avatars into shared allocations reduces per-texture OS page waste and Vulkan allocation counts.
 - **Platform-Specific Layer (confined inside each backend's thin memory strategy)**:
   - **Apple (Metal — UMA + TBDR)**: Direct UMA writes (zero CPU shadow copy), `MTLStorageMode::Memoryless` depth/tile attachments, lazy `MTLHeap` + `makeAliasable()`, `MTLPurgeableState::Volatile`, and hardware ASTC.
   - **Android (Vulkan 1.3 — UMA + TBDR)**: `VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT` + `TRANSIENT_ATTACHMENT` (0-RAM depth), direct UMA `HOST_VISIBLE | DEVICE_LOCAL` writes, `VkDeviceMemory` aliasing, hardware ASTC, and `onTrimMemory` transient eviction.
   - **Linux / Windows Desktop (Vulkan 1.3 — Discrete VRAM / ReBAR)**: Direct dirty-page writes when Resizable BAR (`DEVICE_LOCAL | HOST_VISIBLE`) is exposed, otherwise a tiny persistent dirty-page staging ring (3 KB per dirty page, never full-scene upload); large-block `VkDeviceMemory` suballocation (avoiding WDDM/driver allocation count caps) + `VkDeviceMemory` aliasing; hardware BC7/BC4 for large static images.
-  - **Web (WebGPU — Sandboxed IPC)**: Small tiered initial buffers (`48 KB`), `depth16unorm` with `storeOp: "discard"`, `texture_2d_array` small-asset packing, and releasing transient blur targets on `visibilitychange: hidden`.
+  - **Web (WebGPU — Sandboxed IPC)**: The browser host applies the same budgeting principles to its independent direct `web-sys` WebGPU renderer: small initial buffers (`48 KB`), discarded `depth16unorm` storage, packed small assets, and releasing transient textures on `visibilitychange: hidden`.
 
 ### 6.3 Pull-Based Display Engine
 - **Apple**: `CAMetalDisplayLink` (`preferredFrameLatency = 1.0`) is the sole frame clock. Pending scanout frames stay strictly `<= 1` (target Motion-to-Photon `<= 1 VSync`). When `feedback.any_track_active == 0` and no dirty commits arrive, the clock pauses immediately for **0 Hz zero-wakeup idle**.
@@ -523,5 +577,5 @@ All extension contracts are general-purpose, zero-copy public APIs designed for 
 | **Phase 1: Hardware Floor, `GpuScene` ABI, Bindless & `Memoryless Depth16`** | Enforce Apple7+ macOS 15.4+ / Vulkan 1.3 floor; reshape `octara-render` into `#[repr(C)]` ABI + Uniform 64-Prim Page Pool + generic extension contracts; implement shared `GpuContext` / per-window `WindowGpuState`, Bindless textures, `MTLResidencySet`, `Memoryless Depth16` Early-Z/HSR, analytic Erf shadows, `NativeCutout`, Pull-Based `CAMetalDisplayLink`; remove `CpuRenderer` | `octara-render/src/{cpu,plan,shape,paths,glyphs,optimizations,image_mips}.rs`, `airspace.rs`, 9-slice shadow cache, `CADisplayLink`/`CVDisplayLink`, Intel Mac / `StorageModeManaged` paths | Smooth-scroll GPU P50 `< 0.5 ms`; 100 distinct textures in 1 draw call; real-GPU offscreen parity 100% green |
 | **Phase 2: Autonomous Compute, Order-Preserving Compaction, ICB & Vulkan 1.3 Parity** | `octara-pipeline` writes dirty 64-prim pages directly; ship Metal 3.2 Stage 1 (double-buffered `WorldSpatial`, anchors, scrollbars, idle check), Stage 1.5 (parallel resize word-wrap, selections), and Stage 2 (64-thread page culling, compaction, GPU-encoded ICB); ship isomorphic Vulkan 1.3 backend + `lavapipe` CI | `octara_model::paint::{Item, PaintChunk, FrameScene}`, `PaintNode`/`PaintScene`, `scrollbars.rs`, legacy `octara-render-vulkan`, CPU per-frame streaming & occlusion splitting | CPU encode `< 0.1 ms` (`O(1)` across 1k vs 20k prims); 200-paragraph live resize wrap `< 0.1 ms`; Metal & Vulkan `lavapipe` parity green |
 | **Phase 3: GPU Self-Rasterized Text/Vectors & Tile Shader Optical Effects** | Ship Stage 3 GPU self-rasterized `R8Unorm` Glyph Atlas (+ LRU eviction), Slug quadratic Bezier curves for large text/SVG/paths, GPU mipmaps/P3 transforms; ship `[[color(0)]]` & `imageblock` Tile Shaders, `IOSurface`/`DMABUF` zero-copy import, and end-to-end tests for all 4 public GPU extension contracts | Render-path CPU `swash`/`zeno` rasterization, offscreen passes for tint/small-radius blur | Cold 10k-char CJK glyph generation `< 0.5 ms`; zero glyph upload hitches during resize/zoom; public extension examples verified |
-| **Phase 4: Layer 1 CPU Control-Plane Reduction** | In-place Hot/Cold SoA `octara-tree` absorbing `FlatTree`; strict Layout Containment + parallel independent subtree layout; move outline extraction, offscreen shaping, decoding, and AccessKit to E-core workers; full Frame Arena zero-alloc | `octara-pipeline/src/flat_tree/*`, hot-path `HashMap` lookups | Streaming Markdown token append & live resize CPU P99 `< 1 ms`; steady-state `0 malloc` end-to-end |
+| **Phase 4: Layer 1 CPU Control-Plane Reduction** | In-place Hot/Cold SoA `octara-tree` absorbing `FlatTree`; strict layout containment and parallel independent subtree layout; utility QoS for outline extraction, offscreen pre-shaping, decoding, and AccessKit; persistent transaction and frame scratch | `octara-pipeline/src/flat_tree/*`, hot-path `HashMap` lookups | Streaming token append and live resize CPU P99 `< 1 ms`; zero allocations on warmed scroll and retained paint/spatial patches |
 | **Phase 5: Metal 4 Primary Submission Shell (Metal 3.2 Baseline)** | Extract thin `SubmitBackend::{Metal4, Metal3}` (~250 LOC) inside `octara-render-metal`: `MTL4CommandQueue`, persistent `MTL4CommandAllocator`, `MTL4ArgumentTable`, unified `MTL4ComputeCommandEncoder` (Compute + Blit/Mipmap), `MTL4RenderCommandEncoder`, explicit `MTLSharedEvent` barriers — 100% shared `.metallib` and ABI | Manual `pin_scene` retention overhead & split Compute/Blit encoder churn on macOS 26+ / iOS 26+ | Bit-identical offscreen GPU parity across both `Metal4` and `Metal3` shells on macOS 26+; 0 driver heap allocs in `MTL4CommandAllocator` steady state |

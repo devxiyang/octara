@@ -1,14 +1,9 @@
-use octara_kernel::{
-    B32PrefixTree, BandAtlas, BitPattern, BitSearchIndex, BlockFlatTree, EntitySlot, FrameBump, Lca, ShadowRing128, TopoSignalSlab,
-    lazy_drop,
-};
+use octara_kernel::{B32PrefixTree, BitPattern, BitSearchIndex, EntitySlot, FrameBump, Lca, TopoSignalSlab};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 use std::hint::black_box;
-use std::num::NonZeroU64;
-use std::sync::mpsc;
 
 thread_local! {
     static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
@@ -86,40 +81,6 @@ fn warm_frames_use_no_heap_allocations() {
 }
 
 #[test]
-fn warm_queues_use_no_heap_allocations() {
-    const CAPACITY: usize = 256;
-    const BATCHES: usize = 400;
-    let (mut producer, mut consumer) = ShadowRing128::<_, CAPACITY>::new().split();
-    let (mut drop_queue, mut worker) = lazy_drop::<_, CAPACITY>();
-    let ring = count_allocations(|| {
-        for batch in 0..BATCHES {
-            for index in 0..CAPACITY {
-                producer.try_push(black_box(batch ^ index)).unwrap();
-                drop_queue.try_defer(black_box(batch ^ index)).unwrap();
-            }
-            assert_eq!(worker.drain(CAPACITY), CAPACITY);
-            for index in 0..CAPACITY {
-                assert_eq!(consumer.try_pop(), Some(batch ^ index));
-            }
-        }
-    });
-    let (sender, receiver) = mpsc::channel();
-    let unbounded = count_allocations(|| {
-        for batch in 0..BATCHES {
-            for index in 0..CAPACITY {
-                sender.send(black_box(batch ^ index)).unwrap();
-            }
-            for index in 0..CAPACITY {
-                assert_eq!(receiver.try_recv().unwrap(), batch ^ index);
-            }
-        }
-    });
-    assert_eq!(ring, 0);
-    assert!(unbounded > 0);
-    eprintln!("{BATCHES} message batches: {ring} ring and deferred-drop allocations, {unbounded} unbounded channel allocations");
-}
-
-#[test]
 fn warm_extent_reads_and_updates_use_no_heap_allocations() {
     const ROWS: usize = 100_000;
     let mut tree = B32PrefixTree::default();
@@ -132,26 +93,6 @@ fn warm_extent_reads_and_updates_use_no_heap_allocations() {
             tree.set(black_box(rank), 15.0);
             let offset = tree.prefix(rank);
             assert_eq!(tree.rank_at(black_box(offset)), rank);
-        }
-    });
-    assert_eq!(allocations, 0);
-}
-
-#[test]
-fn warm_glyph_band_pressure_uses_no_heap_allocations() {
-    const EDGE: u32 = 128;
-    const TILES: u64 = (EDGE as u64 / 16).pow(2);
-    let mut atlas = BandAtlas::new(EDGE);
-    for id in 1..=TILES {
-        assert!(atlas.allocate([16; 2], NonZeroU64::new(id).unwrap(), 1).is_some());
-    }
-    let allocations = count_allocations(|| {
-        for frame in 2..=1001 {
-            let id = NonZeroU64::new(TILES + frame).unwrap();
-            assert!(atlas.pin([0, 0], NonZeroU64::MIN, frame));
-            assert!(atlas.allocate([16; 2], id, frame).is_none());
-            assert_eq!(atlas.allocate_evicting([16; 2], id, frame).unwrap().victims().count(), 1);
-            black_box(&atlas);
         }
     });
     assert_eq!(allocations, 0);
@@ -210,39 +151,6 @@ fn warm_topological_propagation_uses_no_heap_allocations() {
     });
     assert_eq!(allocations, 0);
     assert!(collection_allocations >= 1000);
-}
-
-#[test]
-fn warm_block_edits_and_range_splits_use_no_heap_allocations() {
-    let mut tree = BlockFlatTree::default();
-    for value in 0..256 {
-        assert!(tree.insert_leaf(tree.len(), &[], value));
-    }
-    let edit = |tree: &mut BlockFlatTree<i32>| {
-        assert!(tree.insert_leaf(256, &[], 256));
-        assert_eq!(tree.chunks().count(), 2);
-        assert_eq!(tree.subtree_range(129), Some(129..130));
-        let (before, after) = tree.values_mut().split_at(129);
-        let (inserted, after) = after.split_at(1);
-        inserted.into_chunks().next().unwrap()[0] = black_box(400);
-        assert_eq!(before.into_chunks().map(|slice| slice.len()).sum::<usize>(), 129);
-        assert_eq!(after.into_chunks().map(|slice| slice.len()).sum::<usize>(), 127);
-        assert_eq!(tree.get(129), Some(&400));
-        for _ in 0..66 {
-            assert_eq!(tree.remove_subtree(128, &[]), Some(1));
-        }
-        assert_eq!(tree.chunks().count(), 1);
-        for value in 191..256 {
-            assert!(tree.insert_leaf(tree.len(), &[], value));
-        }
-    };
-    edit(&mut tree);
-    let allocations = count_allocations(|| {
-        for _ in 0..128 {
-            edit(&mut tree);
-        }
-    });
-    assert_eq!(allocations, 0);
 }
 
 #[test]

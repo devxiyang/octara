@@ -3,12 +3,13 @@ use super::{
     parser::{Class, Expr, Font, GridAlign, Limits},
 };
 use octara::prelude::*;
-use std::{collections::HashMap, sync::Arc};
-use swash::{
-    FontRef,
-    scale::{ScaleContext, Scaler},
-    zeno::{Command, PathData},
+use skrifa::{
+    FontRef, MetadataProvider,
+    instance::{LocationRef, Size as FontSize},
+    metrics::GlyphMetrics,
+    outline::{DrawSettings, pen::PathElement},
 };
+use std::{collections::HashMap, sync::Arc};
 
 const FONT: &[u8] = include_bytes!("../../fonts/STIXTwoMath-subset.otf");
 // Axis and rule thickness in em units, from STIX Two Math's MATH constants.
@@ -34,10 +35,12 @@ impl Geometry {
 }
 
 pub(super) fn layout(expr: &Expr, display: bool) -> Result<Geometry, MathError> {
-    let font = FontRef::from_index(FONT, 0).expect("bundled math font");
-    let mut scale = ScaleContext::new();
-    let scaler = scale.builder(font).build();
-    let mut typesetter = Typesetter { font, scaler, glyphs: HashMap::new() };
+    let font = FontRef::new(FONT).expect("bundled math font");
+    let size = FontSize::unscaled();
+    let location = LocationRef::default();
+    let scale = 1.0 / f32::from(font.metrics(size, location).units_per_em);
+    let advances = font.glyph_metrics(size, location);
+    let mut typesetter = Typesetter { font, advances, scale, glyphs: HashMap::new() };
     let style = Style { em: if display { 1.12 } else { 1.0 }, font: Font::Math, display };
     let node = typesetter.node(expr, style)?;
     let pad = 0.045;
@@ -49,7 +52,8 @@ pub(super) fn layout(expr: &Expr, display: bool) -> Result<Geometry, MathError> 
 
 struct Typesetter<'a> {
     font: FontRef<'a>,
-    scaler: Scaler<'a>,
+    advances: GlyphMetrics<'a>,
+    scale: f32,
     glyphs: HashMap<char, MathBox>,
 }
 
@@ -105,31 +109,27 @@ impl Typesetter<'_> {
             return Ok(glyph.clone().scale(style.em, style.em));
         }
         let map = self.font.charmap();
-        let mut id = map.map(styled);
-        if id == 0 {
-            id = map.map(ch);
-        }
-        if id == 0 {
-            return Err(MathError::new(format!("no math glyph for {ch:?}")));
-        }
-        let scale = 1.0 / f32::from(self.font.metrics(&[]).units_per_em);
-        let mut glyph = MathBox::space(self.font.glyph_metrics(&[]).advance_width(id) * scale);
-        if let Some(outline) = self.scaler.scale_outline(id)
-            && !outline.points().is_empty()
+        let id = map.map(styled).or_else(|| map.map(ch)).ok_or_else(|| MathError::new(format!("no math glyph for {ch:?}")))?;
+        let mut glyph = MathBox::space(self.advances.advance_width(id).unwrap_or_default() * self.scale);
+        let mut elements = Vec::new();
+        if let Some(outline) = self.font.outline_glyphs().get(id)
+            && outline.draw(DrawSettings::unhinted(FontSize::unscaled(), LocationRef::default()), &mut elements).is_ok()
         {
-            let bounds = outline.bounds();
-            let left = bounds.min.x.min(0.0);
-            let point = |p: swash::zeno::Point| Point::new((p.x - left) * scale, -p.y * scale);
-            glyph.width = glyph.width.max(bounds.max.x * scale) - left * scale;
-            glyph.ascent = bounds.max.y.max(0.0) * scale;
-            glyph.depth = -bounds.min.y.min(0.0) * scale;
-            glyph.path = Path::from_commands(outline.path().commands().map(|command| match command {
-                Command::MoveTo(p) => PathCmd::MoveTo(point(p)),
-                Command::LineTo(p) => PathCmd::LineTo(point(p)),
-                Command::QuadTo(a, p) => PathCmd::QuadTo(point(a), point(p)),
-                Command::CurveTo(a, b, p) => PathCmd::CurveTo(point(a), point(b), point(p)),
-                Command::Close => PathCmd::Close,
+            let point = |x: f32, y: f32| Point::new(x * self.scale, -y * self.scale);
+            let path = Path::from_commands(elements.into_iter().map(|element| match element {
+                PathElement::MoveTo { x, y } => PathCmd::MoveTo(point(x, y)),
+                PathElement::LineTo { x, y } => PathCmd::LineTo(point(x, y)),
+                PathElement::QuadTo { cx0, cy0, x, y } => PathCmd::QuadTo(point(cx0, cy0), point(x, y)),
+                PathElement::CurveTo { cx0, cy0, cx1, cy1, x, y } => PathCmd::CurveTo(point(cx0, cy0), point(cx1, cy1), point(x, y)),
+                PathElement::Close => PathCmd::Close,
             }));
+            if let Some(bounds) = path.bounds() {
+                let left = bounds.x.min(0.0);
+                glyph.width = glyph.width.max(bounds.right()) - left;
+                glyph.ascent = (-bounds.y).max(0.0);
+                glyph.depth = bounds.bottom().max(0.0);
+                glyph.path = path.transform(Transform::translate(-left, 0.0));
+            }
         }
         self.glyphs.insert(styled, glyph.clone());
         Ok(glyph.scale(style.em, style.em))

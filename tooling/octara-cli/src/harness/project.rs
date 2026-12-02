@@ -43,6 +43,8 @@ pub struct Target {
     pub octara: String,
     /// `octara-inspect` from the same source as the app's facade.
     pub inspect: String,
+    pub(super) metal: String,
+    pub(super) vulkan: String,
     pub(super) native: String,
     pub(super) web: String,
 }
@@ -198,6 +200,8 @@ impl Project {
             options,
             octara: dependency(dep, None),
             inspect: dependency(dep, Some("tooling/octara-inspect")),
+            metal: dependency(dep, Some("render/octara-render-metal")),
+            vulkan: dependency(dep, Some("render/octara-render-vulkan")),
             native: dependency(dep, Some("hosts/octara-host-native")),
             web: dependency(dep, Some("hosts/octara-host-web")),
         })

@@ -62,7 +62,7 @@ fn theme_and_layout_round_trip_over_the_inspection_wire_in_under_50_ms() {
     let model = data.nodes.iter().find(|model| model.target == target).unwrap();
     assert_eq!(model.border.w, 100.0);
     assert_eq!(model.contain, Contain::PAINT);
-    assert!(data.chunks.iter().any(|chunk| chunk.target == Some(target)));
+    assert!(data.pages.iter().any(|page| page.target == Some(target)));
     assert!(!after.telemetry.unwrap().frames.is_empty());
 }
 

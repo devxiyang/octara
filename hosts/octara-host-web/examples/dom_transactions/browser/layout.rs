@@ -13,6 +13,28 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlElement;
 
 #[wasm_bindgen]
+pub fn run_dom_calc_lengths() -> Result<(), JsValue> {
+    use octara::prelude::*;
+    use octara_host_web::WebApp;
+
+    let document = web_sys::window().unwrap().document().unwrap();
+    let surface = document.create_element("div")?.dyn_into::<HtmlElement>()?;
+    document.body().unwrap().append_child(&surface)?;
+    let app = WebApp::mount(surface.clone(), |_| {
+        col().w(240).h(160).child(el().w(Length::calc(1.0, -24.0)).h(calc(0.5, 8.0)).test_id("calculated-lengths"))
+    })?;
+
+    let child = element(&surface, "calculated-lengths");
+    assert_eq!(child.style().get_property_value("width")?, "calc(100% - 24px)");
+    assert_eq!(child.style().get_property_value("height")?, "calc(50% + 8px)");
+    let bounds = child.get_bounding_client_rect();
+    assert_eq!((bounds.width(), bounds.height()), (216.0, 88.0));
+    drop(app);
+    surface.remove();
+    Ok(())
+}
+
+#[wasm_bindgen]
 pub fn run_dom_paragraph_wrapping() -> Result<(), JsValue> {
     use octara::prelude::*;
     use octara_host_web::WebApp;
@@ -402,14 +424,14 @@ pub fn run_dom_measurements(clear_counts: &Function, reads: &Function) -> Result
 
     let delta = tree.apply_runtime(RuntimeOp::UpdateScroll { node: port, update: ScrollUpdate::Request { target: Vec2::new(0.0, 65.0) } });
     settle(&mut engine, &mut tree, delta);
-    assert_eq!(port_element.scroll_top(), 65);
+    assert_eq!(port_element.scroll_top() as f32, 65.0);
     let mut tx = tree.transaction();
     tx.change(filler_ref, style([StyleProp::Height(Length::Px(1.0)), StyleProp::Shrink(0.0)]));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, VIEWPORT, 0.0).unwrap();
-    assert!(port_element.scroll_top() < 65);
+    assert!((port_element.scroll_top() as f32) < 65.0);
     engine.rollback();
-    assert_eq!(port_element.scroll_top(), 65);
+    assert_eq!(port_element.scroll_top() as f32, 65.0);
     drop(engine);
     surface.remove();
     Ok(())

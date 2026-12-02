@@ -71,10 +71,10 @@ photo_library_usage_description = "Select a photo for the application."
     assert_eq!(
         read_json(&defaults, "apple-frameworks.json"),
         json!({
-            "ios": ["AVFAudio", "AVFoundation", "AVKit", "CoreLocation", "CoreMedia", "CoreVideo", "Foundation", "LocalAuthentication",
-                "Network", "PhotosUI", "Security", "UIKit", "UniformTypeIdentifiers", "UserNotifications", "WebKit"],
-            "macos": ["AVFAudio", "AVFoundation", "AVKit", "AppKit", "AudioToolbox", "Carbon", "CoreAudio", "CoreLocation", "CoreMedia",
-                "CoreVideo", "Foundation", "LocalAuthentication", "Network", "Security", "ServiceManagement", "UniformTypeIdentifiers",
+            "ios": ["AVFAudio", "AVFoundation", "CoreLocation", "CoreMedia", "CoreVideo", "Foundation", "LocalAuthentication",
+                "Network", "PhotosUI", "QuartzCore", "Security", "UIKit", "UniformTypeIdentifiers", "UserNotifications", "WebKit"],
+            "macos": ["AVFAudio", "AVFoundation", "AppKit", "AudioToolbox", "Carbon", "CoreAudio", "CoreLocation", "CoreMedia",
+                "CoreVideo", "Foundation", "LocalAuthentication", "Network", "QuartzCore", "Security", "ServiceManagement", "UniformTypeIdentifiers",
                 "UserNotifications", "WebKit"],
         })
     );

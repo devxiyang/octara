@@ -4,7 +4,6 @@ use super::AppRuntime;
 use crate::app::{AppCommand, HostCommand};
 use crate::module::{ModuleObservation, ModuleObservationKind};
 use octara_model::telemetry::CpuTimer;
-use octara_tree::TreeDelta;
 
 impl AppRuntime {
     pub(super) fn publish(&mut self, rounds: usize) {
@@ -16,15 +15,11 @@ impl AppRuntime {
             {
                 window.back = None;
             }
-            #[cfg(debug_assertions)]
-            if window.authoring.inspecting_paint {
-                window.authoring.previous_devtools_draw = window.last_commit.as_ref().and_then(|commit| commit.draw.clone());
-            }
-            window.last_commit = Some(window.engine.commit());
+            window.last_commit = Some(window.engine.commit(&mut window.tree, window.options.viewport, now));
             window.committed_at = Some(now);
             window.settled = Some(octara_model::identity::WindowRev { tree: window.tree.revision(), viewport: window.viewport_rev });
             window.observation_rev = window.observation_rev.checked_add(1).expect("observation revision exhausted");
-            window.staged = TreeDelta::default();
+            window.staged.clear();
             window.projection_open = false;
             if let Some(started) = started {
                 window.publish_frame_telemetry(self.frame_cycle, started, rounds);
@@ -107,8 +102,8 @@ impl AppRuntime {
         self.commands.queued.retain(|command| !matches!(command, AppCommand::TypedNativeCommand { .. }));
         for window in self.windows.values_mut().filter(|window| window.projection_open) {
             window.engine.rollback();
-            window.staged.merge(std::mem::take(&mut window.pending));
-            window.pending = std::mem::take(&mut window.staged);
+            window.staged.merge_from(&mut window.pending);
+            std::mem::swap(&mut window.pending, &mut window.staged);
             window.projection_open = false;
             window.force_project = true;
             window.settled = None;

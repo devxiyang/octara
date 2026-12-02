@@ -9,6 +9,31 @@ fn tree() -> Tree {
 }
 
 #[test]
+fn reusable_batches_keep_storage_and_invalidate_pending_handles_on_commit() {
+    let mut tree = tree();
+    let mut batch = tree.transaction();
+    let root = tree.node_ref(tree.root());
+    let first = batch.create(NodeSpec::new(NodeContent::Box));
+    batch.place(root, 0, first);
+    let spec_storage = batch.0.specs.as_ptr();
+    let operation_storage = batch.0.ops.as_ptr();
+    let mut delta = TreeDelta::default();
+
+    let receipt = tree.apply_builder(&mut batch, &mut delta).unwrap();
+    assert_eq!(delta.created, vec![receipt.node(first).unwrap()]);
+    let second = batch.create(NodeSpec::new(NodeContent::Box));
+    batch.place(root, 1, second);
+    assert_eq!(batch.0.specs.as_ptr(), spec_storage);
+    assert_eq!(batch.0.ops.as_ptr(), operation_storage);
+
+    let receipt = tree.apply_builder(&mut batch, &mut delta).unwrap();
+    assert_eq!(receipt.node(first), None);
+    assert_eq!(delta.created, vec![receipt.node(second).unwrap()]);
+    assert_eq!(receipt.revision, TreeRev(2));
+    assert!(batch.is_empty());
+}
+
+#[test]
 fn a_scroll_motion_sample_preserves_a_pending_request_until_resolution() {
     use octara_model::scroll::{ScrollActivity, ScrollPolicy, ScrollState};
     use octara_model::style::StyleProp;

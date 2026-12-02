@@ -1,13 +1,13 @@
 use super::{FrameTick, OsHost};
 use octara::module::HostLifecycleEvent;
 use octara::runtime::WindowId;
-use octara_gpu::DeviceNotice;
 use octara_model::geometry::Point;
-use octara_model::identity::TargetGuard;
+use octara_model::identity::{FrameStamp, TargetGuard};
 use octara_model::input::{Button, EditorEvent, HostReply, InteractionEvent, KeyEvent, Modifiers, PointerId, PointerKind};
 use octara_model::semantics::A11yAction;
 use octara_model::system::SystemEvent;
 use octara_model::theme::ColorScheme;
+use octara_render::device::DeviceNotice;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -76,6 +76,11 @@ pub enum PlatformEvent {
         window: WindowId,
         active: bool,
     },
+    #[cfg(target_os = "macos")]
+    WindowVisibility {
+        window: WindowId,
+        visible: bool,
+    },
     WindowRedrawRequested(WindowId),
     CursorMoved {
         window: WindowId,
@@ -126,6 +131,11 @@ pub enum PlatformEvent {
     HostReply {
         window: WindowId,
         reply: HostReply,
+    },
+    WindowScanout {
+        window: WindowId,
+        stamp: FrameStamp,
+        timestamp_ns: Option<u64>,
     },
     FrameClockTick {
         window: WindowId,

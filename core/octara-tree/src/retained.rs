@@ -44,7 +44,7 @@ impl Tree {
             NodeContent::Native { kind, slot } => {
                 self.nodes[node].flags.insert(NodeFlags::HAS_NATIVE);
                 self.nodes[node].present.insert(TableMask::NATIVES);
-                self.tables.natives.insert(node, NativeSlot { kind, slot, props: None, props_rev: 0, live: false });
+                self.tables.natives.insert(node, NativeSlot { kind, slot, props: None, props_rev: 0, live: false, frame: None });
                 self.native_index.insert(node);
             }
         }
@@ -64,6 +64,8 @@ impl Tree {
     pub(super) fn paint_changed(&mut self, node: NodeId, delta: &mut TreeDelta) {
         let rev = &mut self.nodes[node].paint_rev;
         *rev = rev.wrapping_add(1);
+        delta.paint_color.remove(node);
+        delta.spatial_only.remove(node);
         delta.paint_dirty.insert(node);
     }
 
@@ -123,12 +125,7 @@ impl Tree {
 
     pub(super) fn detach(&mut self, child: NodeId, delta: &mut TreeDelta) {
         let Some(parent) = self.nodes[child].parent.take() else { return };
-        let children = self.tables.children.get_mut(parent).expect("a placed node has a parent list");
-        children.retain(|&node| node != child);
-        if children.is_empty() {
-            self.nodes[parent].present.remove(TableMask::CHILDREN);
-            self.tables.children.remove(parent);
-        }
+        self.nodes.remove_child(parent, child);
         self.remove_row_index(parent, child);
         if self.nodes[child].style_bloom & !sensitivity::DEFAULT != 0 {
             self.refresh_style_bloom(parent);
@@ -142,15 +139,14 @@ impl Tree {
         self.forget_parked_owner(child);
         self.set_parked(child, self.is_parked(parent), delta);
         self.nodes[child].parent = Some(parent);
-        self.nodes[parent].present.insert(TableMask::CHILDREN);
-        let children = self.tables.children.entry(parent).expect("live parent key").or_default();
+        let children = self.nodes.children(parent);
         let candidates =
             children.iter().enumerate().filter(|&(_, &id)| id != self.overlay_root && !self.nodes[id].flags.contains(NodeFlags::EXITING));
         let index = candidates
             .map(|(index, _)| index)
             .nth(index)
             .unwrap_or_else(|| children.iter().position(|&id| id == self.overlay_root).unwrap_or(children.len()));
-        children.insert(index, child);
+        self.nodes.insert_child(parent, index, child);
         if let Some(key) = self.provenance(child).and_then(|p| p.row_key.clone()) {
             self.row_children.insert((parent, key), child);
         }
@@ -307,6 +303,7 @@ impl Tree {
             self.resolve_implicit_style(id, from, delta);
             self.nodes[id].present.insert(TableMask::LINKS);
             self.tables.links.insert(id, link);
+            self.nodes.set_inline_ordinal(id, links.len());
             links.push(id);
             delta.created.push(id);
             self.semantics_changed(id, delta);

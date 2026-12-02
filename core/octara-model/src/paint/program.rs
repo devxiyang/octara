@@ -1,5 +1,3 @@
-use super::Quad;
-use crate::identity::NodeId;
 use std::any::Any;
 use std::sync::{Arc, Weak};
 
@@ -88,34 +86,4 @@ impl PaintMount {
     pub fn downgrade(&self) -> Weak<()> {
         Arc::downgrade(&self.0)
     }
-}
-
-/// A paint program occupying the same drawing position and geometry as its fallback quad.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CustomPaint {
-    /// The styled box to draw when the renderer cannot run the program.
-    pub fallback: Quad,
-    pub program: PaintProgram,
-    pub mount: PaintMount,
-    /// The drawing belongs to a detached subtree finishing its exit.
-    pub exiting: bool,
-    pub input: PaintInput,
-    /// Opacity to apply to the program's output. The fallback colors already include it.
-    pub opacity: f32,
-}
-
-/// An opt-in region whose contents can be composed with the last accepted image of the region.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TransitionPaint {
-    pub source: NodeId,
-    /// The stable region, shared by its successive content revisions.
-    pub mount: PaintMount,
-    /// The current transition, kept alive by published drawings and captures. A settled region uses its mount.
-    pub run: PaintMount,
-    /// The region's content revision. A newly mounted region starts at zero.
-    pub revision: u64,
-    pub program: PaintProgram,
-    /// The window's sampled progress, with one denoting an ordinary, settled region.
-    pub progress: f32,
-    pub opacity: f32,
 }

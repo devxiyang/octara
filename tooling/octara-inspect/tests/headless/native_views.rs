@@ -12,7 +12,7 @@ use octara_inspect::{
 };
 use octara_model::{
     identity::NativeId,
-    native::{NativePlacement, NativeSnapshotRequest, TypedNativeProps},
+    native::{NativePlacement, TypedNativeProps},
 };
 use serde_json::json;
 use std::{any::Any, cell::RefCell, rc::Rc, time::Duration};
@@ -106,8 +106,6 @@ impl NativeViewInstance for GaugeView {
         self.state.borrow_mut().measured = true;
         Some(Size::new(75.0, 35.0))
     }
-
-    fn snapshot(&mut self, _: NativeSnapshotRequest, _: ModuleDispatcher) {}
 }
 
 impl Drop for GaugeView {

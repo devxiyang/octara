@@ -12,7 +12,6 @@ use octara_model::{
     geometry::LayoutBox,
     image::ImageSource,
     motion::Curve,
-    native::NativeSlot,
     paint::{Canvas, ObjectFit, PaintInput, PaintMount, PaintProgram},
     semantics::Role,
     style::{CompiledStyle, StyleProp, When},
@@ -186,7 +185,7 @@ pub(crate) fn build_el(
             let adapter = cx.build(|build| build.context::<VideoAdapter>());
             if let Some(adapter) = adapter {
                 rare.get_or_insert_with(Box::default).native_props = Some(Prop::Static((adapter.props)(source)));
-                allocate(cx, NodeContent::Native { kind: adapter.kind, slot: NativeSlot::Overlay })
+                allocate(cx, NodeContent::Native { kind: adapter.kind, slot: adapter.slot })
             } else if let Some(poster) = source.poster {
                 let resolver = cx.build(|build| build.context::<Arc<dyn MediaResolver>>());
                 let source = resolve_image_source(ImageSource::Uri(poster.into()), resolver.as_deref());

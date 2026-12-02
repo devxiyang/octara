@@ -180,7 +180,7 @@ Each phase is a **vertical, self-contained cut** that leaves the entire workspac
    - `stage1_motion_spatial.metal`: Parallel `MotionTrack` solver + `any_track_active` idle bit → `depth = 0..max_spatial_depth` propagation into `WorldSpatial[frame & 1]` → `AnchorKernel` auto-flip → `ScrollbarKernel` → coarse page culling & monotonic `z_base`.
    - `stage15_expand.metal`: On-demand GPU parallel resize word-wrap (`ParagraphDesc` + `WordSpan` → updated `GlyphPrim` positions & `out_height_px`), 4B-cell `CodeGridDesc` expansion, `SelectionRange` merged highlight/caret generation, 100k-row prefix-sum list positioning, and `GpuComputeExtension(PreCull)` dispatch.
    - `stage2_cull_icb.metal`: 1 64-thread workgroup per visible `PrimPage` (`2 x 32` SIMD-groups) → fine clip cull + automatic opaque-core splitting for large rounded cards + `glyph_table` LRU frame stamp + lock-free order-preserving prefix sum (`simd_ballot` + `simd_prefix_exclusive_sum`) producing Front-to-Back `VisibleOpaque[]` and Back-to-Front `VisibleAlpha[]` → `simd_shuffle_down` run-length detection writing `MTLIndirectCommandBuffer` directly on GPU + optional GPU Picking into `GpuFrameFeedback`.
-   - CPU render pass executes the entire window via **1 call: `encoder.executeCommandsInBuffer(icb, range)`**.
+   - The CPU executes two GPU-generated indirect command ranges in one render pass. It applies the writable depth state for opaque primitives and cutouts and the read-only depth state for translucent primitives. Apple7 inherits depth state from the render encoder.
 3. **`render/octara-render-vulkan/` (Isomorphic Vulkan 1.3 Modern Profile Engine)**:
    - Hardware floor verification (`Vulkan 1.3.0+`, `dynamicRendering`, `synchronization2`, `timelineSemaphore`, `bufferDeviceAddress`, full Bindless `descriptorIndexing` with `maxPerStageDescriptorSampledImages >= 16_384`, Subgroup `BASIC | BALLOT | ARITHMETIC | SHUFFLE`, `shaderFloat16`, `drawIndirectCount`, `scalarBlockLayout`, `maxComputeWorkGroupInvocations >= 256`, `subgroupSize >= 16`) — failing fast with `DiagnosticCode::UnsupportedGpuHardware`.
    - Zero-fork automatic upgrades when exposed by the driver: Vulkan 1.4 / `VK_KHR_dynamic_rendering_local_read` (on-chip TBDR single-pass blending on Android/modern GPUs), `VK_EXT_device_generated_commands`, and `VK_EXT_mesh_shader`.
@@ -228,6 +228,10 @@ Each phase is a **vertical, self-contained cut** that leaves the entire workspac
    - `imageblock<T>` Tile Shader for small-radius (`<= 12px`) backdrop blur; single `MTLHeap` (`makeAliasable()`) + half/quarter-res `half4` Dual Kawase for large-radius blur.
 6. **Public GPU Extension Contracts End-to-End**:
    - Wire `GPU_SCENE_ABI_VERSION` validation + `GpuComputeExtension`, `GpuMaterialExtension`, `GpuMeshExtension`, and `GpuProfilerHook` (`MTLCounterSampleBuffer` / `vkCmdWriteTimestamp` + `SlabStats`/`ResidencyStats`) cleanly in both Metal 3.2 and Vulkan 1.3.
+7. **Shared small-texture allocation and reclaimable caches**:
+   - Suballocate small icons and avatars up to `128×128` in a shared Metal heap or `2048×2048` texture array. Use shared Vulkan allocations to reduce pressure on `maxMemoryAllocationCount`.
+   - Allocate each window's Dual Kawase transient heap on its first large-radius blur.
+   - Transition rebuildable Metal glyph atlases, transient heaps, and thumbnail caches to `MTLPurgeableState::Volatile` when inactive or under memory pressure, after their GPU readers retire. Restore purged resources on the GPU in under `0.3 ms`.
 
 #### 3C. Phase 3 New Tests & Verification Gates
 - **Write new tests**:
@@ -243,7 +247,7 @@ Each phase is a **vertical, self-contained cut** that leaves the entire workspac
 
 ### Phase 4 — Deep Kernel-to-GPU Control-Plane Refactor (Eliminate Mirror Trees, `Mutex` Bridges, Dead `octara-kernel` Modules & `octara-gpu` Hop + VRAM Polish)
 
-**Goal**: Completely streamline the Layer 1 kernel-to-GPU spine while preserving `octara-runtime`'s public reactive authoring API (`El`, `Styled`, `App`, `octara-kit`, `octara-markdown`, deterministic replay). Streaming Markdown, live resize, hover, and 10,000-row lists sustain CPU P99 `< 1 ms` (hover/spatial hot patches `< 5 us`) with zero steady-state allocations and `< 1.5 MB` small-window VRAM.
+**Goal**: Completely streamline the Layer 1 kernel-to-GPU spine while preserving `octara-runtime`'s public reactive authoring API (`El`, `Styled`, `App`, `octara-kit`, `octara-markdown`, deterministic replay). Streaming Markdown, live resize, hover, and 10,000-row lists sustain CPU P99 `< 1 ms` (hover/spatial hot patches `< 5 us`). Require zero allocations on warmed scroll and retained color or spatial patches, and `< 1.5 MB` small-window VRAM.
 
 #### 4A. Delete First
 - **Delete from `render/octara-pipeline/src/`**:
@@ -257,10 +261,10 @@ Each phase is a **vertical, self-contained cut** that leaves the entire workspac
 
 #### 4B. Implement Clean Target Architecture
 1. **`core/octara-tree/` In-Place Hot/Cold SoA + Single Dense `NodeId::index()`**:
-   - Extend `NodeArena`'s dense index columns with cache-line-packed hot arrays (topology `parent/first_child/next_sibling`, layout rects, clip/scroll flags, dirty bitmap, `spatial_id`, `page_ids`); keep cold fields (a11y labels, tooltips, rare style details) in sparse side tables.
+   - Extend `NodeArena`'s dense index columns with cache-line-packed topology (`parent`, `first_child`, sibling ordinals), layout rects, and clip/scroll flags. Derive `spatial_id` from the retained node slot. The generation-indexed scene directory keeps page handles until the consuming draw fence completes, including when the authored node slot has been reused. Keep cold fields (a11y labels, tooltips, rare style details) in sparse side tables.
    - Replace every hot-path `HashMap` / `EntityMap` lookup across `octara-tree` and `octara-pipeline` with dense `u32` / `NodeId::index()` direct indexing.
 2. **Direct Taffy on `NodeArena` + Strict Layout Containment + Multi-Core P-Core Layout**:
-   - Implement Taffy 0.15 `LayoutPartialTree` / `TraversePartialTree` directly over `octara-tree`'s dense arrays (zero mirror `TaffyTree`, zero sync copy).
+   - Implement Taffy 0.16.1 `LayoutPartialTree` / `TraversePartialTree` directly over `octara-tree`'s dense arrays (zero mirror `TaffyTree`, zero sync copy).
    - Enforce hard containment boundaries on scroll containers, fixed-size cards, and virtualized list rows so streaming token appends or single-row edits stop dirty propagation at the nearest boundary; dispatch independent dirty subtrees in parallel across P-cores (`layout/parallel.rs`).
 3. **Zero-Cycle Physical Fast-Lane + Bitwise Dirty Short-Circuiting + Single-Pass `DirtyBitmap` Emission**:
    - Pure animation/momentum/caret ticks and non-crossing pointer moves bypass `octara-runtime` Cycle → `Tree` → `Layout` → `Pipeline`, updating only `SceneRoot` scalars.
@@ -268,17 +272,20 @@ Each phase is a **vertical, self-contained cut** that leaves the entire workspac
    - Primitive emission scans strictly set bits in `DirtyBitmap` (never traversing clean subtrees).
 4. **Explicit P-Core / E-Core QoS Offloading & End-to-End Frame Arena Zero-Alloc**:
    - Dedicated E-core worker pool (`QOS_CLASS_UTILITY` on Apple, low-priority worker pool on Linux) owns font outline extraction, offscreen initial Parley shaping, image container decoding, and AccessKit tree projection.
-   - Persistent resettable arenas across `octara-runtime` (`TxBuilder`, `TreeDelta`) and `octara-pipeline` achieve **0 `malloc` / 0 `free`** end-to-end on steady scroll, hover, typing, and streaming updates.
+   - Reuse persistent scratch across `octara-runtime` (`TxBuilder`, `TreeDelta`) and `octara-pipeline`. Retained scroll and paint/spatial patches require **0 `malloc` / 0 `free`** after warmup. Allow Taffy relayout and Parley shaping of new input to allocate within the latency budget.
 5. **GPU VRAM & Cache-Line Footprint Polish (P0/P1)**:
    - Switch `GpuScene` page segments to exact **`1:2` hardware-page-aligned tiered sizing** (single combined buffer sub-sliced at 16 KB boundaries: **Segment 0 = `48 KB` (`16 KB` headers + `32 KB` payloads, 1,024 prims)**, Segment 1 = `192 KB`, Segment 2 = `768 KB`, Segments 3..15 = `3 MB` each — eliminating 50% dead header space) and write directly into UMA `StorageModeShared` buffers on Apple Silicon (deleting duplicate CPU `PageSegment` shadow copies).
-   - Make per-window transient `MTLHeap` lazily allocated (0 MB until an offscreen effect is active).
    - Enforce power-of-two hot ABI strides (`16B` / `32B` / `64B` — zero 48B cache-line straddling), split `SpatialNode` into 64B hot + sparse `SpatialExtra` cold tables, and pack visual parameters (`radius`, `border`, `sigma`, `spread`, `opacity`) as `f16` inside the 32B `PrimPayload` while keeping all positions/dimensions `f32`.
    - Verify small-texture `MTLHeap`/2D-Array suballocation, `MTLPurgeableState::Volatile` recovery, and optional ASTC/BC7 support.
+6. **Minimal layout dependencies and calculated lengths**:
+   - Use Taffy 0.16.1 with default features disabled and `std`, `flexbox`, `grid`, `content_size`, and `calc` enabled. Use clap 4.6.10, aho-corasick 1.1.5, and sha2 0.11.3. Keep ICU Segmenter pinned to `~2.3.0`.
+   - Use Skrifa 0.49.0 for shared GPU outlines and Markdown math. Keep browser WebGPU directly on web-sys.
+   - Resolve authored calculated lengths through the native Taffy term arena and emit the same expressions as CSS in the Web host.
 
 #### 4C. Phase 4 New Tests & Verification Gates
 - **Write new tests**:
   - `core/octara-tree/tests/hot_cold_soa.rs`: Dense topology traversal, spatial containment queries, generation reuse, and zero hot-path allocations.
-  - `render/octara-pipeline/tests/containment_and_zero_alloc.rs`: Streaming Markdown token append dirties only the active block (never ancestor list); `SPATIAL_ONLY` and `PAINT_ONLY` short-circuits skip Taffy & page realloc (`< 5 us` hover patch); Zero-Cycle physical fast-lane skips `octara-runtime` Cycle; live resize & warm scroll achieve CPU P99 `< 1 ms` and `0` heap allocations end-to-end.
+  - `render/octara-pipeline/tests/containment_and_zero_alloc.rs`: Streaming token appends dirty only the active block. Measure streaming updates, live resize, and warm scroll at CPU P99 `< 1 ms`. Require zero allocations for warmed scroll and report relayout and shaping allocations. Verify the `SPATIAL_ONLY` and `PAINT_ONLY` short-circuits, the `< 5 us` hover patch, and physical ticks that bypass the runtime Cycle.
   - `render/octara-render/tests/vram_budget.rs`: Static assertions verifying power-of-two hot ABI strides (`16B`/`32B`/`64B`), zero internal padding holes, `< 1.5 MB` resident memory for an idle/small window (`48 KB` Segment 0), small-texture `MTLHeap` suballocation, and `MTLPurgeableState::Volatile` recovery.
 - **Mandatory Zero-Legacy `git grep` Audit Gate**:
   ```sh
@@ -321,7 +328,7 @@ Run and pass **all** of the following before completing any phase:
 3. `cargo fmt --all -- --check` — clean formatting.
 4. `cargo clippy --workspace --all-targets -- -D warnings` — zero warnings.
 5. `cargo test --workspace --locked` — all retained and rewritten tests pass with zero shims.
-6. `OCTARA_REQUIRE_GPU=1 cargo test -p octara-render -p octara-render-metal -p octara-gpu --locked` (macOS Apple Silicon) and Vulkan 1.3 `lavapipe` GPU test run (Linux CI).
+6. `OCTARA_REQUIRE_GPU=1 cargo test -p octara-render -p octara-render-metal --locked` on Apple Silicon and the required-GPU `octara-render-vulkan` suite on Linux lavapipe. Select 512-bit software vectors for the lavapipe Modern Profile gate.
 7. Cross-target checks:
    - `cargo check --target wasm32-unknown-unknown -p octara-markdown --all-features`
    - `cargo check --target wasm32-unknown-unknown -p octara-host-web`

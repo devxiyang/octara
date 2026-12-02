@@ -37,11 +37,10 @@ fn failed_projection_preserves_published_geometry_and_warm_caches() {
     let viewport = WindowViewport { size: Size::new(480.0, 16_000.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
     let mut engine = NativeEngine::new(Default::default());
     engine.register_font(Arc::from(&include_bytes!("../assets/fonts/Inter-Regular.ttf")[..]), &[*b"Latn"]);
-    let publication = engine.publication();
     engine.project(&tree, &delta, viewport, 0.0).unwrap();
-    engine.commit();
+    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
 
-    let published = publication.latest().unwrap();
+    let published = engine.latest().unwrap().number;
     let published_editor = engine.text_geometry(&tree, editor).unwrap();
     let published_layout = engine.geometry(editor).unwrap();
     let retained = engine.text_geometry(&tree, untouched).unwrap();
@@ -68,13 +67,13 @@ fn failed_projection_preserves_published_geometry_and_warm_caches() {
     assert_eq!(rolled_back, published_editor);
     assert!(Arc::ptr_eq(&rolled_back.lines, &published_editor.lines));
     assert_eq!(engine.geometry(editor), Some(published_layout));
-    assert!(Arc::ptr_eq(&publication.latest().unwrap(), &published));
+    assert_eq!(engine.latest().unwrap().number, published);
     assert_eq!(engine.text_work(), candidate_text);
     assert_eq!(engine.layout_work(), candidate_layout);
 
     engine.project(&tree, &edit, viewport, 0.2).unwrap();
-    engine.commit();
-    assert_eq!(publication.latest().unwrap().number, published.number + 1);
+    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.2));
+    assert_eq!(engine.latest().unwrap().number, published + 1);
     assert_eq!(engine.text_geometry(&tree, editor).unwrap(), candidate);
     assert!(Arc::ptr_eq(&engine.text_geometry(&tree, untouched).unwrap().lines, &retained.lines));
     let retried_text = engine.text_work();

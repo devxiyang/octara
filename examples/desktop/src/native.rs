@@ -23,8 +23,8 @@ pub fn run_named_app(app: AppDefinition, _entry: Option<&str>) -> Result<(), She
 #[cfg(unix)]
 mod unix {
     use super::*;
-    use octara::{CaptureSource, FrameReceipt, WindowRuntime};
-    use octara_host_native::{ShellHook, run_app_with_hook};
+    use octara::{CaptureSource, WindowRuntime};
+    use octara_host_native::{ShellFrames, ShellHook, run_app_with_hook};
     use octara_inspect::{
         AgentRequest, InspectHost, Inspector,
         driver::PaintedCapture,
@@ -41,7 +41,10 @@ mod unix {
         let inspector = Inspector::default();
         #[cfg(debug_assertions)]
         let inspector = if let Some(entry) = _entry { inspector.with_repro_app(entry) } else { inspector };
-        run_app_with_hook(app, Bridge { transport, build, inspector, paint: PaintedCapture::default() })
+        let paint = PaintedCapture::new(|scene, width, height, scale, time_s| {
+            octara_examples::capture::scene(scene, width, height, scale, time_s).map_err(|error| error.to_string())
+        });
+        run_app_with_hook(app, Bridge { transport, build, inspector, paint })
     }
 
     struct Bridge {
@@ -83,8 +86,8 @@ mod unix {
             7
         }
 
-        fn tick(&mut self, app: &mut App, presented: &dyn Fn(WindowId) -> Option<FrameReceipt>) -> Result<Option<Duration>, ShellError> {
-            let mut host = Observation { presented, paint: &mut self.paint };
+        fn tick(&mut self, app: &mut App, frames: &ShellFrames<'_>) -> Result<Option<Duration>, ShellError> {
+            let mut host = Observation { frames, paint: &mut self.paint };
             #[cfg(debug_assertions)]
             self.inspector.check_repro_triggers(app, &mut host);
             self.inspector.sample_live_events(app, &host);
@@ -100,7 +103,7 @@ mod unix {
     }
 
     struct Observation<'a> {
-        presented: &'a dyn Fn(WindowId) -> Option<FrameReceipt>,
+        frames: &'a ShellFrames<'a>,
         paint: &'a mut PaintedCapture,
     }
 
@@ -110,7 +113,11 @@ mod unix {
         }
 
         fn presented_frame(&self, window: WindowId) -> Option<u64> {
-            (self.presented)(window).map(|frame| frame.stamp.frame)
+            self.frames.presented(window).map(|frame| frame.stamp.native_rev)
+        }
+
+        fn supports_capture(&self, source: CaptureSource) -> bool {
+            self.paint.supports_capture(source)
         }
 
         fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {

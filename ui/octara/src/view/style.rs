@@ -20,6 +20,11 @@ pub const fn rel(n: f32) -> Length {
     Length::Pct(n)
 }
 
+/// A fraction of the parent size plus a signed offset in logical pixels.
+pub const fn calc(pct: f32, px: f32) -> Length {
+    Length::calc(pct, px)
+}
+
 /// A length in theme spacing steps.
 pub const fn sp(n: f32) -> Length {
     Length::Spacing(n)

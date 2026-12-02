@@ -1,0 +1,262 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+
+layout(local_size_x=64) in;
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Tracks { GpuMotionTrack item[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer TrackVelocities { vec4 item[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Anchors { AnchorConstraint item[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Scrollbars { ScrollbarDesc item[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) buffer Paragraphs { ParagraphDesc item[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Spans { WordSpan item[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Grids { CodeGridDesc item[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Selections { SelectionRange item[]; };
+
+float saturate(float v) { return clamp(v, 0.0, 1.0); }
+vec4 saturate(vec4 v) { return clamp(v, 0.0, 1.0); }
+
+vec2 time_parts(uvec2 bits) {
+    int exponent = int((bits.y >> 20u) & 2047u);
+    uint upper = (bits.y & 0xfffffu) | (exponent != 0 ? 0x100000u : 0u);
+    int shift = max(exponent, 1) - 1075;
+    vec2 parts = vec2(ldexp(float((upper << 3u) | (bits.x >> 29u)), shift + 29),
+                      ldexp(float(bits.x & 0x1fffffffu), shift));
+    return (bits.y >> 31u) == 0u ? parts : -parts;
+}
+float elapsed(uvec2 now, uvec2 start) {
+    vec2 interval = time_parts(now) - time_parts(start);
+    return interval.x + interval.y;
+}
+float max_abs(vec4 v) { vec4 a = abs(v); return max(max(a.x, a.y), max(a.z, a.w)); }
+float cubic(float t, float a, float b) {
+    float u = 1.0 - t;
+    return ((3.0 * a * u + 3.0 * b * t) * u + t * t) * t;
+}
+
+vec4 motion(GpuMotionTrack track, vec4 velocity, float time, out bool running) {
+    vec4 from = v4(track.from), goal = v4(track.to);
+    running = true;
+    if (time < 0.0) { return from; }
+    if (track.kind == MOTION_SPRING) {
+        float stiffness = max(track.stiffness, 1.e-6);
+        float damping = max(track.damping, 0.0) * 0.5;
+        float discriminant = stiffness - damping * damping;
+        vec4 displacement = from - goal;
+        if (discriminant > 1.e-5 * stiffness) {
+            float rate = sqrt(discriminant), wave = time * rate, falloff = exp(-damping * time);
+            vec4 coefficient = (velocity + damping * displacement) / rate;
+            vec4 oscillation = displacement * cos(wave) + coefficient * sin(wave);
+            velocity = falloff * ((coefficient * cos(wave) - displacement * sin(wave)) * rate - damping * oscillation);
+            displacement = falloff * oscillation;
+        } else if (discriminant < -1.e-5 * stiffness) {
+            float rate = sqrt(-discriminant), slow = -stiffness / (damping + rate), fast = -damping - rate;
+            vec4 weight = (velocity - fast * displacement) / (slow - fast);
+            vec4 a = weight * exp(time * slow), b = (displacement - weight) * exp(time * fast);
+            displacement = a + b;
+            velocity = slow * a + fast * b;
+        } else {
+            float falloff = exp(-damping * time);
+            vec4 coefficient = velocity + damping * displacement;
+            vec4 transient = displacement + coefficient * time;
+            displacement = transient * falloff;
+            velocity = (coefficient - damping * transient) * falloff;
+        }
+        float epsilon = max(track.rest_epsilon, 1.e-6);
+        running = max_abs(displacement) > epsilon || max_abs(velocity) > epsilon * sqrt(stiffness);
+        return running ? goal + displacement : goal;
+    }
+    if (track.kind == MOTION_MOMENTUM) {
+        vec4 distance = (from - goal) * exp(-max(track.stiffness, 1.e-6) * time);
+        running = max_abs(distance) > max(track.rest_epsilon, 1.e-6) && (track.duration_s <= 0.0 || time < track.duration_s);
+        return running ? goal + distance : goal;
+    }
+    if (track.kind == MOTION_CARET_BLINK) {
+        return fract(time / max(track.duration_s, 1.e-6)) < 0.5 ? from : goal;
+    }
+    float p = track.duration_s > 0.0 ? saturate(time / track.duration_s) : 1.0;
+    if (track.kind == MOTION_CUBIC_BEZIER && p > 0.0 && p < 1.0) {
+        float left = 0.0, right = 1.0;
+        for (uint i = 0; i < 14; ++i) {
+            float middle = (left + right) * 0.5;
+            if (cubic(middle, saturate(velocity.x), saturate(velocity.z)) < p) { left = middle; }
+            else { right = middle; }
+        }
+        p = cubic((left + right) * 0.5, velocity.y, velocity.w);
+    } else if (track.kind == MOTION_FOCUS_MORPH) {
+        p = p * p * p * (p * (p * 6.0 - 15.0) + 10.0);
+    }
+    running = time < track.duration_s;
+    return mix(from, goal, p);
+}
+
+void request_frame(SceneRoot root) { atomicOr(Feedback(root.frame_feedback_ptr).state.any_track_active, 1u); }
+void update_track(SceneRoot root, uint index) {
+    if (index >= root.active_track_count) { return; }
+    GpuMotionTrack track = Tracks(root.tracks_ptr).item[index];
+    vec4 velocity = TrackVelocities(root.track_velocities_ptr).item[index];
+    bool running;
+    Quads(root.track_values_ptr).item[index] = motion(track, velocity, elapsed(root.frame_time_s, track.start_time_s), running);
+    if (running) { request_frame(root); }
+}
+vec4 track_value(SceneRoot root, uint index, vec4 base) {
+    return index < root.active_track_count ? Quads(root.track_values_ptr).item[index] : base;
+}
+uint node_flags(SpatialNode node) { return node.depth_flags >> 16u; }
+vec2 scroll(SceneRoot root, SpatialNode node) { return v2(node.local_scroll) + track_value(root, node.track_offset_id, vec4(0)).xy; }
+
+void spatial(SceneRoot root, uint index, uint depth, bool anchors) {
+    Worlds worlds = Worlds(root.world_spatial_ptr);
+    if (root.spatial_node_count == 0u) {
+        if (index == 0u) { worlds.item[0] = identity_world(root); }
+        return;
+    }
+    if (index >= root.spatial_node_count) { return; }
+    SpatialNodes nodes = SpatialNodes(root.spatial_nodes_ptr);
+    SpatialNode node = nodes.item[index];
+    if ((node.depth_flags & 65535u) != depth) { return; }
+    uint flags = node_flags(node);
+    bool has_extra = node.extra_id != NO_SPATIAL_EXTRA;
+    SpatialExtra extra;
+    if (has_extra) { extra = SpatialExtras(root.spatial_extras_ptr).item[node.extra_id]; }
+    bool has_parent = node.parent < root.spatial_node_count;
+    WorldSpatial parent = has_parent ? worlds.item[node.parent] : identity_world(root);
+    vec2 scale = v2(parent.world_scale);
+    vec2 origin = v2(node.local_origin);
+    if ((flags & SPATIAL_SCROLL) == 0u) { origin += track_value(root, node.track_offset_id, vec4(0)).xy; }
+    if (has_parent && (node_flags(nodes.item[node.parent]) & SPATIAL_SCROLL) != 0u) {
+        origin -= scroll(root, nodes.item[node.parent]);
+    }
+    origin = v2(parent.world_origin) + origin * scale;
+    if (has_extra && (flags & SPATIAL_STICKY) != 0u) {
+        vec4 limits = v4(extra.sticky_limits);
+        origin = clamp(origin, limits.xy, limits.zw);
+    }
+    WorldSpatial next = identity_world(root);
+    next.flags = 0u;
+    if (anchors && (worlds.item[index].flags & WORLD_ANCHOR_ADJUSTED) != 0u) {
+        next.flags = worlds.item[index].flags & (WORLD_ANCHOR_ADJUSTED | WORLD_ANCHOR_FLIPPED);
+        next.anchor_shift = worlds.item[index].anchor_shift;
+        origin += v2(next.anchor_shift);
+    }
+    if (has_extra && (flags & SPATIAL_TRANSFORM_2D) != 0u) { scale *= v2(extra.local_scale); }
+    vec4 clip = v4(parent.world_clip);
+    vec4 radii = v4(parent.clip_radii);
+    set2(next.world_origin, origin);
+    set2(next.world_scale, scale);
+    if ((flags & SPATIAL_HAS_CLIP) != 0u) {
+        if (has_extra && (flags & SPATIAL_ROUNDED_CLIP) != 0u) {
+            vec4 local_radii = vec4(unpackHalf2x16(extra.clip_radii[0]), unpackHalf2x16(extra.clip_radii[1]));
+            radii = max(radii, local_radii * min(abs(scale.x), abs(scale.y)));
+        }
+        clip = intersect_rect(clip, world_rect(next, v4(node.local_clip)));
+    }
+    next.world_opacity = saturate(parent.world_opacity * unpackHalf2x16(node.opacity_elevation).x
+        * track_value(root, node.track_opacity_id, vec4(1)).x);
+    next.flags |= nonempty_rect(clip) && next.world_opacity > 0.0 ? WORLD_VISIBLE : WORLD_CLIPPED_OUT;
+    set4(next.world_clip, clip);
+    set4(next.clip_radii, radii);
+    worlds.item[index] = next;
+}
+
+vec2 anchor_position(uint side, vec4 target, vec2 size, float gap) {
+    vec2 center = (target.xy + target.zw - size) * 0.5;
+    if (side == 0u) { return vec2(center.x, target.y - size.y - gap); }
+    if (side == 1u) { return vec2(target.z + gap, center.y); }
+    if (side == 2u) { return vec2(center.x, target.w + gap); }
+    return vec2(target.x - size.x - gap, center.y);
+}
+float overflow_at(uint side, vec2 origin, vec2 size, vec2 boundary) {
+    vec4 values = vec4(-origin.y, origin.x + size.x - boundary.x, origin.y + size.y - boundary.y, -origin.x);
+    return max(values[side], 0.0);
+}
+void update_anchor(SceneRoot root, uint index) {
+    if (index >= root.anchor_count) { return; }
+    AnchorConstraint anchor = Anchors(root.anchors_ptr).item[index];
+    if (anchor.target_spatial_id >= root.spatial_node_count || anchor.anchor_spatial_id >= root.spatial_node_count) { return; }
+    Worlds worlds = Worlds(root.world_spatial_ptr);
+    WorldSpatial reference = worlds.item[anchor.anchor_spatial_id];
+    WorldSpatial floating = worlds.item[anchor.target_spatial_id];
+    vec4 target = world_rect(reference, v4(SpatialNodes(root.spatial_nodes_ptr).item[anchor.anchor_spatial_id].local_clip));
+    vec2 scale = max(abs(v2(floating.world_scale)), 1.e-6);
+    vec2 size = max(v2(anchor.floating_size), 0.0) * scale;
+    vec2 boundary = viewport(root).zw;
+    float margin = max(anchor.margin_px, 0.0);
+    uint side = anchor.preferred_side & 3u, opposite = side ^ 2u;
+    vec2 preferred = anchor_position(side, target, size, margin), reverse = anchor_position(opposite, target, size, margin);
+    bool flipped = (anchor.flags & ANCHOR_AUTO_FLIP) != 0u
+        && overflow_at(opposite, reverse, size, boundary) < overflow_at(side, preferred, size, boundary);
+    vec2 origin = flipped ? reverse : preferred;
+    if ((anchor.flags & ANCHOR_CLAMP_VIEWPORT) != 0u) { origin = clamp(origin, vec2(0), max(boundary - size, vec2(0))); }
+    set2(floating.anchor_shift, origin - v2(floating.world_origin));
+    floating.flags |= WORLD_ANCHOR_ADJUSTED | (flipped ? WORLD_ANCHOR_FLIPPED : 0u);
+    worlds.item[anchor.target_spatial_id] = floating;
+    uint output_ref = anchor.arrow_page_prim_ref;
+    if ((anchor.flags & ANCHOR_WRITE_ARROW_OFFSET) != 0u && output_ref != 0xffffffffu) {
+        Page page = primitive_page(root, output_ref);
+        PrimHeader header = header_at(page, output_ref);
+        vec4 rect = primitive_rect(payload_at(page, header));
+        vec2 dims = max(rect.zw - rect.xy, vec2(0));
+        vec2 local_size = size / scale;
+        vec2 center = ((target.xy + target.zw) * 0.5 - origin) / scale;
+        vec2 start = clamp(center - dims * 0.5, vec2(0), max(local_size - dims, vec2(0)));
+        uint direction = flipped ? opposite : side;
+        if ((direction & 1u) == 0u) { start.y = direction == ANCHOR_TOP ? local_size.y - 0.5 * dims.y : -0.5 * dims.y; }
+        else { start.x = direction == ANCHOR_LEFT ? local_size.x - 0.5 * dims.x : -0.5 * dims.x; }
+        set_rect(page, header, vec4(start, start + dims));
+        mark_dynamic(root, output_ref);
+    }
+}
+
+void update_scrollbar(SceneRoot root, uint index) {
+    if (index >= root.scrollbar_count) { return; }
+    ScrollbarDesc bar = Scrollbars(root.scrollbars_ptr).item[index];
+    uint reference = bar.target_page_prim_ref;
+    if (bar.scroll_spatial_id >= root.spatial_node_count || reference == 0xffffffffu) { return; }
+    SpatialNode port = SpatialNodes(root.spatial_nodes_ptr).item[bar.scroll_spatial_id];
+    vec4 inset = v4(bar.track_insets);
+    vec4 track = v4(port.local_clip) + vec4(inset.w, inset.x, -inset.y, -inset.z);
+    uint axis = bar.axis == SCROLLBAR_VERTICAL ? 1u : 0u, cross_axis = axis ^ 1u;
+    float length = max(track[axis + 2u] - track[axis], 0.0);
+    float overflow = max(bar.content_extent - bar.viewport_extent, 0.0);
+    float thumb = min(max(length * saturate(bar.viewport_extent / max(bar.content_extent, 1.e-6)), bar.min_thumb_px), length);
+    float fraction = saturate(scroll(root, port)[axis] / max(overflow, 1.e-6));
+    float fade = 1.0 - saturate((elapsed(root.frame_time_s, bar.last_active_time_s) - 0.45) / 0.25);
+    Page page = primitive_page(root, reference);
+    PrimHeader header = header_at(page, reference);
+    PrimPayload payload = payload_at(page, header);
+    if ((header.kind_and_flags & PRIM_SCROLLBAR_ALPHA_CACHED) == 0u) {
+        header.kind_and_flags |= PRIM_SCROLLBAR_ALPHA_CACHED | ((payload.words[4] >> 24u) << 8u);
+        page.headers.item[header_index(page, reference)] = header;
+    }
+    uint alpha = (header.kind_and_flags >> 8u) & 255u;
+    vec4 rect = primitive_rect(payload);
+    float thickness = max(rect[cross_axis + 2u] - rect[cross_axis], 0.0);
+    rect[cross_axis + 2u] = track[cross_axis + 2u];
+    rect[cross_axis] = rect[cross_axis + 2u] - thickness;
+    rect[axis] = track[axis] + (length - thumb) * fraction;
+    rect[axis + 2u] = rect[axis] + thumb;
+    set_rect(page, header, rect);
+    page.payloads.item[payload_index(page, header)].words[4] = (payload.words[4] & 0xffffffu)
+        | (uint(float(alpha) * (overflow > 0.0 ? fade : 0.0) + 0.5) << 24u);
+    mark_dynamic(root, reference);
+    if (overflow > 0.0 && fade > 0.0) { request_frame(root); }
+}
+
+#include "expand.glsl"
+
+void main() {
+    SceneRoot root = Root(push.scene_root_ptr).scene;
+    uint index = gl_GlobalInvocationID.x;
+    uint y = gl_WorkGroupID.y;
+    switch (gl_WorkGroupID.z) {
+        case 0u: update_track(root, index); break;
+        case 1u: spatial(root, index, y, false); break;
+        case 2u: update_anchor(root, index); break;
+        case 3u: spatial(root, index, y, true); break;
+        case 4u: update_scrollbar(root, index); break;
+        case 5u: wrap(root, index); break;
+        case 6u: expand_grid(root, index, y); break;
+        case 7u: expand_selection(root, index); break;
+        case 8u: reveal_paragraph(root, index); break;
+    }
+}

@@ -61,6 +61,17 @@ impl Tree {
         self.has_table(node, TableMask::ICONS).then_some(())?;
         self.tables.icons.get(node)
     }
+    /// Paint inputs that can embed images whose decoded pixels change asynchronously.
+    pub fn image_pixel_nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.tables
+            .images
+            .keys()
+            .chain(self.tables.canvases.keys())
+            .chain(self.tables.texts.iter().filter_map(|(node, text)| (!text.attachments.is_empty()).then_some(node)))
+            .chain(self.tables.editors.keys())
+            .filter(|&node| self.is_live(node))
+    }
+
     pub fn canvas(&self, node: NodeId) -> Option<&[octara_model::paint::CanvasOp]> {
         self.has_table(node, TableMask::CANVASES).then_some(())?;
         self.tables.canvases.get(node).map(AsRef::as_ref)
@@ -69,6 +80,10 @@ impl Tree {
         self.has_table(node, TableMask::NATIVES).then_some(())?;
         self.tables.natives.get(node)
     }
+    pub fn native_frame(&self, node: NodeId) -> Option<&octara_model::image::ExternalTextureHandle> {
+        self.native(node)?.frame.as_ref()
+    }
+
     pub fn paint(&self, node: NodeId) -> Option<&PaintSlot> {
         self.has_table(node, TableMask::PAINTS).then_some(())?;
         self.tables.paints.get(node)

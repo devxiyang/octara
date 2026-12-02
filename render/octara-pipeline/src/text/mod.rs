@@ -2,6 +2,8 @@
 
 mod ascii;
 mod balanced;
+mod band;
+pub(crate) use band::TextBand;
 mod document;
 mod editor_metrics;
 #[cfg(all(feature = "paint", any(unix, windows)))]
@@ -12,17 +14,18 @@ mod inline;
 mod layout;
 mod line_block;
 mod paint;
+#[cfg(feature = "paint")]
+pub(crate) use paint::TextSink;
 mod presentation;
 mod shape_cache;
 
 use self::document::{Document, TextCache, nonnegative};
 use self::font_registry::{FontFaces, FontRegistry};
 use self::shape_cache::{Shape, ShapeInput, ShapeWorker, Shaper, Span};
-use crate::icon::paint_icon;
 use crate::layout::LayoutKernel;
 use crate::projected::DenseProjected;
 use octara_model::geometry::{Align, Point, Rect, Size};
-use octara_model::paint::{CanvasText, FontData, FontFace, Glyph, GlyphRun, Item, Quad};
+use octara_model::paint::{CanvasText, FontData, FontFace, Glyph, GlyphRun};
 use octara_model::semantics::TextClip;
 use octara_model::telemetry::{CpuTimer, TextWork};
 use octara_model::text::{ClauseStyle, InlineContent, RichSpan, TextAlign, TextGeometry, TextLine, TextPreShaper, TextStyle, Wrap};
@@ -39,6 +42,8 @@ pub(crate) use font::map_font;
 struct Presentation {
     lines: Arc<[TextLine]>,
     glyphs: Vec<Run>,
+    line_runs: Vec<Range<usize>>,
+    glyph_count: usize,
     decorations: Vec<Decoration>,
     padding: Vec<SpanEdge>,
     attachments: Vec<(usize, Rect)>,
@@ -100,8 +105,8 @@ struct Run {
 }
 
 impl Run {
-    fn item(&self, source: NodeId, color: Color, origin: Point) -> Item {
-        Item::Glyphs(GlyphRun {
+    fn glyph_run(&self, source: NodeId, color: Color, origin: Point) -> GlyphRun {
+        GlyphRun {
             source,
             font: self.font.clone(),
             size: self.size,
@@ -112,7 +117,7 @@ impl Run {
             colors: None,
             origin: Point::new(origin.x + self.offset.x, origin.y + self.offset.y),
             glyphs: self.glyphs.clone(),
-        })
+        }
     }
 }
 
@@ -363,6 +368,15 @@ impl TextEngine {
         true
     }
 
+    pub(crate) fn can_reuse_projection(&self) -> bool {
+        !self.needs_projection && self.candidates.is_empty()
+    }
+
+    pub(crate) fn clear_project_changes(&mut self) {
+        self.changed.clear();
+        self.changed_links.clear();
+    }
+
     pub(crate) fn font_generation(&self) -> u64 {
         self.work.font_generation
     }
@@ -488,11 +502,6 @@ impl TextEngine {
         &self.changed
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn paint_key(&self, node: NodeId) -> Option<PaintKey> {
-        Some(self.projected.get(node)?.paint.clone())
-    }
-
     pub fn link_contains(&self, node: NodeId, layout: &LayoutKernel, pos: Point) -> bool {
         self.link_window_rects(node, layout).any(|rect| rect.contains(pos))
     }
@@ -533,6 +542,10 @@ fn leaf_origin(tree: &Tree, node: NodeId, content: Rect, text_height: f32) -> Po
 fn doc_selection(tree: &Tree, node: NodeId) -> Option<Range<usize>> {
     let region = tree.region_of(node)?;
     let selection = tree.doc_selection(region)?;
+    let [(anchor, start), (focus, end)] = selection;
+    if anchor == focus {
+        return (node == anchor && tree.valid_doc_selection(region, selection)).then_some(start.min(end)..start.max(end));
+    }
     tree.selected_text_ranges(region, selection)?.into_iter().find_map(|(selected, range)| (selected == node).then_some(range))
 }
 

@@ -17,7 +17,7 @@ pub(crate) fn upload(canvas: &HtmlCanvasElement, sample: Option<&Sample>) -> Res
     canvas.set_width(frame.filter(|frame| frame.height != 0).map_or(0, |frame| frame.width));
     canvas.set_height(frame.filter(|frame| frame.width != 0).map_or(0, |frame| frame.height));
     if let Some(data) = data {
-        context.put_image_data(&data, 0.0, 0.0)?;
+        context.put_image_data(&data, 0_i16.into(), 0_i16.into())?;
     }
     Ok(())
 }

@@ -34,11 +34,11 @@ impl HostEngine for ProbeEngine {
         Ok(ProjectFeedback::default())
     }
 
-    fn commit(&mut self) -> CommitOutput {
+    fn commit(&mut self, _: &mut octara::tree::Tree, _: octara::WindowViewport, _: std::time::Duration) -> CommitOutput {
         let mut probe = self.0.lock().unwrap();
         probe.commits += 1;
         let frame = probe.commits;
-        CommitOutput { frame: Some(frame as u64), ..Default::default() }
+        CommitOutput { frame: Some(frame as u64) }
     }
 
     fn rollback(&mut self) {

@@ -6,9 +6,9 @@ mod patch;
 
 pub(crate) use patch::apply;
 
-use crate::AgentReceipt;
 use crate::inspector::snapshot;
 use crate::protocol::devtools::{BoxModel, CausalCycle, DevtoolsSnapshot, ReactiveGraph, ReactiveKind, ReactiveNode};
+use crate::{AgentReceipt, InspectHost};
 use octara::runtime::arena::NodeKind;
 use octara::{App, WindowRuntime};
 use octara_model::geometry::{Edges, Rect};
@@ -21,7 +21,7 @@ pub(crate) struct Observations {
 }
 
 impl Observations {
-    pub(crate) fn observe(&mut self, app: &mut App, id: WindowId, picking: bool, receipt: &mut AgentReceipt) {
+    pub(crate) fn observe(&mut self, app: &mut App, _host: &impl InspectHost, id: WindowId, picking: bool, receipt: &mut AgentReceipt) {
         app.runtime_mut().enable_devtools_observation(id);
         let runtime = app.runtime();
         let window = runtime.window(id).expect("validated window");
@@ -66,7 +66,11 @@ impl Observations {
         let observation = {
             let mut observation = observation;
             self.painting.retain(|&id, _| runtime.window(id).is_some());
-            self.painting.entry(id).or_default().observe(window, &mut observation);
+            if let Some(engine) = window.host_engine::<octara_pipeline::NativeEngine>() {
+                engine.with_gpu_scene(|projection, revision| {
+                    self.painting.entry(id).or_default().observe(window, projection, revision, &mut observation);
+                });
+            }
             observation
         };
         receipt.snapshot = Some(snapshot(window, picking));

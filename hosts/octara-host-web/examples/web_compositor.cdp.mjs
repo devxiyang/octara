@@ -105,7 +105,7 @@ try {
     assert.deepEqual(await outcome("pass"), { outcome: "fallback", reason: "unsupported_program" });
     const requireWebgpu = new URL(fixture).searchParams.has("webgpu");
     if (requireWebgpu) {
-        for (const id of ["shader", "animated-shader"]) {
+        for (const id of ["shader", "animated-shader", "direct-pass"]) {
             for (let attempt = 0; (await outcome(id)).reason === "pending"; attempt++) {
                 assert(attempt < 200, `The WebGPU material did not settle: ${id}`);
                 await delay(50);
@@ -120,6 +120,14 @@ try {
             await delay(50);
         }
         assert.equal(colors.size, 2, "The animated material must sample the display clock");
+        near((await pixels([[270, 120]]))[0], [0, 255, 0]);
+        await evaluate("compositor.fixture.lose_gpu_device()");
+        for (let attempt = 0; ; attempt++) {
+            if (await evaluate("compositor.fixture.custom_gpu_ready()") && (await outcome("direct-pass")).outcome === "rendered") break;
+            assert(attempt < 200, "The custom pass did not recover after WebGPU device loss");
+            await delay(50);
+        }
+        near((await pixels([[270, 120]]))[0], [0, 255, 0]);
     } else {
         assert.deepEqual(await outcome("shader"), { outcome: "fallback", reason: "unsupported_program" });
         near((await pixels([[170, 220]]))[0], [208, 33, 113]);

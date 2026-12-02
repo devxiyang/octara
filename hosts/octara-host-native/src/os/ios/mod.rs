@@ -5,14 +5,14 @@ mod app;
 mod back;
 mod editor;
 mod gestures;
+mod metal_view;
 mod preferences;
 mod printing;
 mod scene;
 mod view;
 
-use super::apple_frame_clock::{DisplayClock, retry_on_clock};
+use super::apple_frame_clock::DisplayClock;
 use super::apple_media::encode_oriented_png;
-use super::apple_metal::set_transactional;
 use crate::os::{
     ActiveEditorView, Drawable, DrawableAcquisition, FrameClockActivity, HostWake, NativeSurfaceSession, OsHost, OsWindow, OsWindowContext,
     PlatformEvent, PlatformKey, PlatformSender, ServiceCleanup, ShellDriver, WindowAccessibility, WindowHostEvent, WindowPresentation,
@@ -32,9 +32,6 @@ use objc2_ui_kit::{
 use octara::WindowOptions;
 use octara::module::{HostSurface, HostSurfaceKind, RawNativeSurface};
 use octara::runtime::WindowId;
-#[cfg(not(feature = "wgpu"))]
-use octara_gpu::DrawableTarget;
-use octara_gpu::SurfaceSession;
 use octara_model::ask::{ClipboardItem, ClipboardKinds, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
 use octara_model::geometry::WindowViewport;
 use octara_model::identity::TargetGuard;
@@ -117,10 +114,6 @@ impl OsHost for IosHost {
         Some(scene::foreground())
     }
 
-    fn frame_thread_setup(&self) -> Option<fn()> {
-        Some(super::scheduling::interactive)
-    }
-
     fn background_thread_setup(&self) -> Option<fn()> {
         Some(super::scheduling::background)
     }
@@ -141,7 +134,7 @@ impl OsHost for IosHost {
 
     fn create_window(&mut self, id: WindowId, options: &WindowOptions, context: OsWindowContext<'_>) -> Result<Box<dyn OsWindow>, String> {
         let main = MainThreadMarker::new().ok_or("UIKit requires the application main thread")?;
-        let OsWindowContext { config, backend, sender, transparent } = context;
+        let OsWindowContext { config, sender, transparent } = context;
         let scene = scene::current().ok_or("The UIKit scene is disconnected")?;
         let window = NativeWindow::new(main, id, sender.clone(), &scene);
         let content = ContentView::new(main, window.bounds(), id, sender.clone());
@@ -171,9 +164,10 @@ impl OsHost for IosHost {
             sender.clone(),
         );
         let gestures = gestures::Recognizers::new(&plain_content, sender.clone(), id);
-        let clock = (backend.metal && !config.manual_clock).then(|| DisplayClock::new(&plain_content, id, sender.clone()));
+        let render = metal_view::MetalView::new(&content);
+        let layer = render.layer().downcast::<CAMetalLayer>().map_err(|_| "UIKit render view has no CAMetalLayer")?;
+        let clock = (!config.manual_clock).then(|| DisplayClock::new(&plain_content, &layer, id, sender.clone()));
         let accessibility = a11y::Bridge::new(plain_content, id, sender.clone());
-        let layer = content.layer().downcast::<CAMetalLayer>().map_err(|_| "UIKit content view has no CAMetalLayer")?;
         let mut host = IosWindow {
             accessibility,
             editor,
@@ -184,6 +178,7 @@ impl OsHost for IosHost {
             sender,
             id,
             content,
+            render,
             controller,
             window,
             suspended: !scene::active(),
@@ -221,6 +216,7 @@ struct IosWindow {
     sender: PlatformSender,
     id: WindowId,
     content: Retained<ContentView>,
+    render: Retained<metal_view::MetalView>,
     controller: Retained<Controller>,
     window: Retained<NativeWindow>,
     suspended: bool,
@@ -236,10 +232,6 @@ impl IosWindow {
         self.back.set_active(active);
     }
 
-    fn view_handle(&self) -> NonNull<std::ffi::c_void> {
-        NonNull::from(self.content.as_super()).cast()
-    }
-
     fn controller_handle(&self) -> NonNull<std::ffi::c_void> {
         NonNull::from(self.controller.as_super()).cast()
     }
@@ -249,13 +241,16 @@ impl IosWindow {
 // host window lifetime. Hiding the window leaves the native objects alive.
 unsafe impl OsWindow for IosWindow {
     fn raw_handles(&self) -> Result<(RawDisplayHandle, RawWindowHandle), String> {
-        let mut handle = UiKitWindowHandle::new(self.view_handle());
+        let mut handle = UiKitWindowHandle::new(NonNull::from(self.render.as_super()).cast());
         handle.ui_view_controller = Some(self.controller_handle());
         Ok((UiKitDisplayHandle::new().into(), handle.into()))
     }
 
     fn host_surface(&self) -> HostSurface<'_> {
-        let raw = RawNativeSurface::UiKit { ui_view: self.view_handle(), ui_view_controller: self.controller_handle() };
+        let raw = RawNativeSurface::UiKit {
+            ui_view: NonNull::from(self.content.native_container()).cast(),
+            ui_view_controller: self.controller_handle(),
+        };
         // SAFETY: These retained UIKit objects outlive the borrowed surface.
         unsafe { HostSurface::new(SURFACE_KIND, Some(self.id)).with_raw_native(raw) }
     }
@@ -316,6 +311,11 @@ unsafe impl OsWindow for IosWindow {
         }
     }
 
+    fn set_native_hit_test(&mut self, hit_test: crate::os::NativeHitTest) {
+        use objc2::DefinedClass;
+        self.content.ivars().native_hit_test.replace(Some(hit_test));
+    }
+
     fn close(&mut self) {
         self.window.hide();
         self.set_suspended(true);
@@ -364,12 +364,7 @@ unsafe impl OsWindow for IosWindow {
 
 impl WindowPresentation for IosWindow {
     fn externally_paced(&self) -> bool {
-        self.clock.as_ref().is_some_and(DisplayClock::externally_paced)
-    }
-
-    #[cfg(not(feature = "wgpu"))]
-    fn supports_immediate_present(&self) -> bool {
-        true
+        self.clock.is_some()
     }
 
     fn set_frame_clock_activity(&mut self, activity: FrameClockActivity) {
@@ -379,7 +374,10 @@ impl WindowPresentation for IosWindow {
     }
 
     fn surface_will_reconfigure(&mut self) -> bool {
-        set_transactional(&self.layer, false);
+        if let Some(clock) = &self.clock {
+            clock.discard_drawable();
+        }
+        self.layer.setPresentsWithTransaction(false);
         true
     }
 
@@ -387,21 +385,28 @@ impl WindowPresentation for IosWindow {
         self.transactional = transactional;
     }
 
-    fn try_acquire_drawable(&mut self, surface: &NativeSurfaceSession, color: OutputColor, from_clock: bool) -> DrawableAcquisition {
-        let externally_paced = self.externally_paced();
-        if externally_paced && !from_clock {
-            return DrawableAcquisition::WaitingForClock;
+    fn try_acquire_drawable(
+        &mut self,
+        surface: &NativeSurfaceSession,
+        color: OutputColor,
+        display_target: Option<std::time::Instant>,
+    ) -> DrawableAcquisition {
+        if let Some(clock) = &self.clock {
+            return display_target
+                .and_then(|target| clock.take_drawable(target))
+                .map_or(DrawableAcquisition::WaitingForClock, |drawable| {
+                    surface.acquire_display_update(drawable, color, self.transactional)
+                });
         }
-        set_transactional(&self.layer, self.transactional);
-        retry_on_clock(surface.acquire_with_transaction(color, self.transactional), externally_paced)
+        surface.acquire_with_transaction(color, self.transactional)
     }
 
     fn present_with_native_views(
         &mut self,
-        drawable: Box<Drawable>,
+        drawable: Drawable,
         _: u64,
         commit_native_views: &mut dyn FnMut(),
-    ) -> Result<octara_gpu::DrawablePresent, String> {
+    ) -> Result<octara_render::presentation::DrawablePresent, String> {
         if !self.transactional {
             return drawable.present();
         }
@@ -409,7 +414,7 @@ impl WindowPresentation for IosWindow {
         CATransaction::setDisableActions(true);
         let _transaction = std::mem::DropGuard::new((), |()| CATransaction::commit());
         let presented = drawable.present()?;
-        if presented == octara_gpu::DrawablePresent::Presented {
+        if presented == octara_render::presentation::DrawablePresent::Presented {
             commit_native_views();
         }
         Ok(presented)

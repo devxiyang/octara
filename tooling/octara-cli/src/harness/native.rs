@@ -1,10 +1,10 @@
 // Compiled in the generated runner against the app's native host and inspection protocol.
 
 use octara::{
-    CaptureSource, FrameReceipt, WindowRuntime,
+    CaptureSource, WindowRuntime,
     prelude::{App, AppDefinition, WindowId},
 };
-use octara_host_native::{ShellError, ShellHook, run_app_with_hook};
+use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
 use octara_inspect::{
     AgentRequest, InspectHost, Inspector,
     driver::PaintedCapture,
@@ -12,6 +12,11 @@ use octara_inspect::{
     transport::unix::UnixTransport,
 };
 use std::{process::ExitCode, time::Duration};
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use octara_render_metal::capture_picture;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+use octara_render_vulkan::capture_picture;
 
 pub fn run(startup: fn() -> AppDefinition, _entry: &str) -> ExitCode {
     let result = (|| {
@@ -23,7 +28,9 @@ pub fn run(startup: fn() -> AppDefinition, _entry: &str) -> ExitCode {
         let bridge = Bridge {
             transport: UnixTransport::bind(&socket)?,
             inspector,
-            painted: PaintedCapture::default(),
+            painted: PaintedCapture::new(|scene, width, height, scale, time_s| {
+                capture_picture(scene, width, height, scale, time_s).map_err(|error| error.to_string())
+            }),
             build: BuildIdentity { digest, pid: std::process::id() },
             #[cfg(feature = "dev-restart")]
             shutdown: false,
@@ -77,9 +84,9 @@ impl ShellHook for Bridge {
         }
     }
 
-    fn tick(&mut self, app: &mut App, presented: &dyn Fn(WindowId) -> Option<FrameReceipt>) -> Result<Option<Duration>, ShellError> {
+    fn tick(&mut self, app: &mut App, frames: &ShellFrames<'_>) -> Result<Option<Duration>, ShellError> {
         let mut host = NativeObservation {
-            presented,
+            frames,
             painted: &mut self.painted,
             #[cfg(feature = "dev-restart")]
             shutdown: &mut self.shutdown,
@@ -105,7 +112,7 @@ impl ShellHook for Bridge {
 }
 
 struct NativeObservation<'a> {
-    presented: &'a dyn Fn(WindowId) -> Option<FrameReceipt>,
+    frames: &'a ShellFrames<'a>,
     painted: &'a mut PaintedCapture,
     #[cfg(feature = "dev-restart")]
     shutdown: &'a mut bool,
@@ -129,7 +136,11 @@ impl InspectHost for NativeObservation<'_> {
     }
 
     fn presented_frame(&self, window: WindowId) -> Option<u64> {
-        (self.presented)(window).map(|frame| frame.stamp.native_rev)
+        self.frames.presented(window).map(|frame| frame.stamp.native_rev)
+    }
+
+    fn supports_capture(&self, source: CaptureSource) -> bool {
+        self.painted.supports_capture(source)
     }
 
     fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {

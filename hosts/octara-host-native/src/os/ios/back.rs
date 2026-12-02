@@ -5,7 +5,7 @@ use crate::os::{PlatformEvent, PlatformSender};
 use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, available, define_class, msg_send};
 use objc2_foundation::NSArray;
 use objc2_ui_kit::{
     NSObjectUIAccessibility, UIColor, UIGestureRecognizer, UIGestureRecognizerDelegate, UINavigationController,
@@ -350,11 +350,7 @@ impl BackNavigation {
 }
 
 fn content_pop(navigation: &UINavigationController) -> Option<Retained<UIGestureRecognizer>> {
-    if navigation.respondsToSelector(sel!(interactiveContentPopGestureRecognizer)) {
-        navigation.interactiveContentPopGestureRecognizer()
-    } else {
-        None
-    }
+    if available!(ios = 26.0) { navigation.interactiveContentPopGestureRecognizer() } else { None }
 }
 
 impl Drop for BackNavigation {

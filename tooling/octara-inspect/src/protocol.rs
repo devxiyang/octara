@@ -3,12 +3,11 @@
 use octara::runtime::RestartState;
 use octara_model::{
     audit::AuditFinding,
-    capture::{CaptureSource, PaintReceipt, PaintSample},
+    capture::{CaptureSource, PaintReceipt, PaintSample, Picture},
     diagnostics::{Code, Diagnostic},
     geometry::{LayoutBox, Point, SlotOrigin, Vec2, WindowViewport},
     identity::{EditorSessionId, TargetGuard, WindowId},
     input::{Button, EditorEvent, KeyEvent, Modifiers, PointerId, PointerKind},
-    paint::Picture,
     semantics::{A11yAction, Checked, Relations, Role},
     telemetry::FrameTelemetrySnapshot,
 };

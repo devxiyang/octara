@@ -1,8 +1,42 @@
 //! Projected geometry queries, link placement, and scroll reporting.
 
 use super::*;
+#[cfg(feature = "paint")]
+use smallvec::SmallVec;
 
 impl LayoutKernel {
+    #[cfg(feature = "paint")]
+    pub(in crate::layout) fn can_patch_scroll_frames(&self, tree: &Tree, nodes: &DirtyBitmap) -> bool {
+        nodes.is_empty()
+            || (self.anchors.targets.is_empty()
+                && self.pending_boundaries.is_empty()
+                && self.deferred_resize.is_empty()
+                && nodes.iter().all(|node| {
+                    tree.editor(node).is_none()
+                        && !follows_tail(tree, node)
+                        && self.scroll_anchor_delta(tree, node).is_none_or(|delta| delta == 0.0)
+                        && tree
+                            .scroll(node)
+                            .zip(self.scroll_range(node))
+                            .is_some_and(|(slot, range)| slot.requested.is_none() && range.clamp(slot.offset) == slot.offset)
+                }))
+    }
+
+    #[cfg(feature = "paint")]
+    pub(in crate::layout) fn patch_scroll_frames(&mut self, tree: &Tree, nodes: &DirtyBitmap) {
+        self.frames.begin_stage();
+        self.links.begin_stage();
+        self.scroll_anchors.begin();
+        for node in nodes.iter() {
+            let (Some(frame), Some(slot)) = (self.frames.get(node).copied(), tree.scroll(node)) else { continue };
+            let next = Frame { offset: slot.offset, overscroll: slot.overscroll, scroll_clamped: false, ..frame };
+            if self.frames.set(node, Some(next)) {
+                self.invalidate_clip_cache();
+            }
+        }
+        self.record_scroll_anchors(tree, nodes);
+    }
+
     pub(super) fn scroll_anchor_delta(&self, tree: &Tree, node: NodeId) -> Option<f32> {
         let anchor = self.scroll_anchors.get(node)?;
         if !tree.maintains_scroll_anchor(node) || tree.physical_parent(anchor.child) != Some(node) || !anchor_child(tree, anchor.child) {
@@ -143,8 +177,6 @@ impl LayoutKernel {
                         .map_or(PaintSpace::Window, |origin| PaintSpace::InSlot(Point::new(origin.x + rect.x, origin.y + rect.y))),
                     scroll_parent: parent.scroll_parent,
                     clip_parent: parent.child_context(parent_id, false).clip_parent,
-                    nearest_rounded_clip: parent.child_context(parent_id, false).nearest_rounded_clip,
-                    rounded_clip: false,
                     local_client: Rect::new(0.0, 0.0, bounds.w, bounds.h),
                     local_content: Rect::new(0.0, 0.0, bounds.w, bounds.h),
                     clip_axes: [false; 2],
@@ -160,6 +192,24 @@ impl LayoutKernel {
 
     fn projected_frame(&self, node: NodeId) -> Option<&Frame> {
         self.frames.get(node).or_else(|| self.links.get(node))
+    }
+
+    #[cfg(feature = "paint")]
+    pub(in crate::layout) fn accepted_node_geometry(
+        &self,
+        node: NodeId,
+    ) -> Option<(octara_tree::NodeGeometry, octara_tree::NodeGeometryContext)> {
+        let frame = self.projected_frame(node)?;
+        Some((
+            octara_tree::NodeGeometry { layout: self.geometry(node)?, bounds: frame.bounds },
+            octara_tree::NodeGeometryContext {
+                clip_parent: frame.clip_parent,
+                scroll_parent: frame.scroll_parent,
+                clip_axes: frame.clip_axes,
+                local_client: frame.local_client,
+                scroll_offset: frame.scroll.map(|_| frame.visual_scroll_offset()),
+            },
+        ))
     }
 
     pub fn geometry(&self, node: NodeId) -> Option<LayoutBox> {
@@ -181,7 +231,7 @@ impl LayoutKernel {
 
     #[cfg(feature = "paint")]
     pub(crate) fn scroll_aligned_y(&self, translation: f32) -> f32 {
-        // Match the cumulative vertical translation used by FrameScene.
+        // Align the cumulative vertical translation to the viewport pixel grid.
         let scale = self.viewport.map_or(1.0, |viewport| viewport.scale);
         (translation * scale).round() / scale
     }
@@ -207,19 +257,8 @@ impl LayoutKernel {
         Some(translated(local, Vec2::new(bounds.x, bounds.y)))
     }
 
-    /// Preserve the full rounded padding box even when an outer scissor intersects it.
-    #[cfg(feature = "paint")]
-    pub(crate) fn rounded_child_clip(&self, node: NodeId) -> Option<Rect> {
-        (self.clip_axes(node) == [true; 2]).then(|| self.world_client(node)).flatten()
-    }
-
     pub fn scroll_anchor(&self, node: NodeId) -> Option<NodeId> {
         self.scroll_anchors.get(node).map(|anchor| anchor.child)
-    }
-
-    #[cfg(feature = "paint")]
-    pub(crate) fn nearest_rounded_clip(&self, node: NodeId) -> Option<NodeId> {
-        self.projected_frame(node)?.nearest_rounded_clip
     }
 
     pub(crate) fn clip_ancestor(&self, node: NodeId) -> Option<NodeId> {
@@ -265,37 +304,31 @@ impl LayoutKernel {
     }
 
     #[cfg(feature = "paint")]
-    pub(crate) fn scene_bounds(&self, node: NodeId) -> Option<Rect> {
-        self.projected_frame(node).map(|frame| frame.scene_bounds())
-    }
-
-    #[cfg(feature = "paint")]
-    pub(crate) fn paint_slot_offset(&self, node: NodeId) -> Option<Vec2> {
-        self.projected_frame(node)?.paint_space.placement()
+    pub(crate) fn layout_motion_changes(&self) -> impl Iterator<Item = (NodeId, Rect, Rect)> {
+        self.frames.stage_changes().chain(self.links.stage_changes()).filter_map(|(node, previous)| {
+            let from = previous?.layout.rect;
+            let target = self.projected_frame(node)?.layout.rect;
+            (from != target).then_some((node, from, target))
+        })
     }
 
     #[cfg(feature = "paint")]
     pub(crate) fn paint_changes(&self) -> impl Iterator<Item = (NodeId, PaintChange)> {
         self.frames.stage_changes().chain(self.links.stage_changes()).map(|(node, previous)| {
             let current = self.projected_frame(node);
-            let placement = current.and_then(|frame| frame.paint_space.placement());
-            let placement_changed = placement != previous.and_then(|frame| frame.paint_space.placement());
-            let (local, scroll) = match (previous, current) {
+            let local = match (previous, current) {
                 (Some(old), Some(new)) => {
-                    let bounds = old.scene_bounds() != new.scene_bounds() || old.local_client != new.local_client;
-                    let local = bounds
+                    old.bounds.w != new.bounds.w
+                        || old.bounds.h != new.bounds.h
+                        || old.local_client != new.local_client
                         || old.layout.padding != new.layout.padding
                         || old.layout.border != new.layout.border
                         || old.clip_axes != new.clip_axes
-                        || old.clip_parent != new.clip_parent
-                        || old.scroll_parent != new.scroll_parent
-                        || old.scroll.is_some() != new.scroll.is_some();
-                    let scroll = old.scroll != new.scroll || (new.scroll.is_some() && bounds);
-                    (local, scroll)
+                        || old.scroll.is_some() != new.scroll.is_some()
                 }
-                _ => (previous != current, previous.and_then(|frame| frame.scroll) != current.and_then(|frame| frame.scroll)),
+                _ => previous != current,
             };
-            (node, PaintChange { local, scroll, placement_changed, placement })
+            (node, PaintChange { local })
         })
     }
 

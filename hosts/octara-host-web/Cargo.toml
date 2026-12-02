@@ -13,7 +13,23 @@ categories.workspace = true
 publish = true
 
 [features]
-webgpu = ["dep:octara-render", "octara-render/wgpu"]
+webgpu = [
+    "dep:bytemuck",
+    "web-sys/Gpu", "web-sys/GpuAdapter", "web-sys/GpuAutoLayoutMode",
+    "web-sys/GpuBindGroup", "web-sys/GpuBindGroupDescriptor", "web-sys/GpuBindGroupEntry", "web-sys/GpuBindGroupLayout",
+    "web-sys/GpuBuffer", "web-sys/GpuBufferBinding", "web-sys/GpuBufferDescriptor", "web-sys/gpu_buffer_usage",
+    "web-sys/GpuCanvasAlphaMode", "web-sys/GpuCanvasConfiguration", "web-sys/GpuCanvasContext",
+    "web-sys/GpuColorDict", "web-sys/GpuColorTargetState", "web-sys/GpuCommandBuffer",
+    "web-sys/GpuCommandEncoder", "web-sys/GpuCommandEncoderDescriptor",
+    "web-sys/GpuComputePassEncoder", "web-sys/GpuComputePipeline", "web-sys/GpuComputePipelineDescriptor",
+    "web-sys/GpuDevice", "web-sys/GpuDeviceDescriptor", "web-sys/GpuDeviceLostInfo",
+    "web-sys/GpuError", "web-sys/GpuErrorFilter", "web-sys/GpuExtent3dDict", "web-sys/GpuFragmentState", "web-sys/GpuLoadOp",
+    "web-sys/GpuProgrammableStage",
+    "web-sys/GpuQueue", "web-sys/GpuRenderPassColorAttachment", "web-sys/GpuRenderPassDescriptor", "web-sys/GpuRenderPassEncoder",
+    "web-sys/GpuRenderPipeline", "web-sys/GpuRenderPipelineDescriptor", "web-sys/GpuShaderModule", "web-sys/GpuShaderModuleDescriptor",
+    "web-sys/GpuStoreOp", "web-sys/GpuSupportedLimits", "web-sys/GpuTexture", "web-sys/GpuTextureDescriptor",
+    "web-sys/GpuTextureFormat", "web-sys/GpuTextureView", "web-sys/GpuVertexState", "web-sys/gpu_texture_usage",
+]
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
 octara-headless.workspace = true
@@ -21,7 +37,7 @@ octara-headless.workspace = true
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 octara = { workspace = true, features = ["preset-web-lite"] }
 octara-model.workspace = true
-octara-render = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
 js-sys = "0.3.107"
 rustc-hash.workspace = true
 serde_json.workspace = true

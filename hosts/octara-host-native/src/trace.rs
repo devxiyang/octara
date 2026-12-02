@@ -1,11 +1,14 @@
 //! CPU-side presentation receipts for a launch with tracing enabled.
 
 use crate::window::DisplayPulse;
-use octara_gpu::MetalFrameTimestamps;
 use octara_model::capture::FrameReceipt;
-use octara_model::identity::{FrameStamp, WindowId};
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use octara_model::identity::FrameStamp;
+use octara_model::identity::WindowId;
 use octara_model::input::InteractionEvent;
 use octara_model::telemetry::FrameInputWork;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use octara_render_metal::MetalFrameTimestamps;
 use std::time::Instant;
 
 pub(crate) fn display_tick(window: WindowId, pulse: DisplayPulse, started: Instant) {
@@ -33,18 +36,6 @@ pub(crate) fn frame_input(window: WindowId, packets: &[InteractionEvent], work: 
     eprintln!("{record}");
 }
 
-pub(crate) fn input_lead(window: WindowId, stamp: FrameStamp, received: Instant, started: Instant) {
-    let record = serde_json::json!({
-        "event": "input_lead",
-        "window": window,
-        "frame": stamp.frame,
-        "received_ns": received.saturating_duration_since(started).as_nanos(),
-        "enqueued_ns": started.elapsed().as_nanos(),
-        "sampled_ns": stamp.sample.sampled_at.as_nanos(),
-    });
-    eprintln!("{record}");
-}
-
 pub(crate) fn presented(window: WindowId, receipt: FrameReceipt) {
     let frame = receipt.stamp.frame;
     let record = serde_json::json!({
@@ -59,6 +50,7 @@ pub(crate) fn presented(window: WindowId, receipt: FrameReceipt) {
     eprintln!("{record}");
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn frame_stages(window: WindowId, stamp: FrameStamp, stages: MetalFrameTimestamps) {
     let media_time = |time: Instant| {
         stages.clock_media_s + time.saturating_duration_since(stages.clock_at).as_secs_f64()

@@ -13,6 +13,8 @@ pub use octara_model::geometry::{
     Align, Edges, LayoutBox, Placement, Point, Rect, Side, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport, point,
 };
 pub use octara_model::identity::LogicalGroupKey;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use octara_model::image::CoreVideoFrame;
 pub use octara_model::image::{
     AssetHandle, CachePolicy, ExternalTextureHandle, ExternalTextureKind, HttpMediaEntry, ImageSource, ImageState, VideoSource,
 };

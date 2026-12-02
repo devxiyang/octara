@@ -181,7 +181,7 @@ impl AppRuntime {
                 true
             }
             HostReply::AccessibilityAction { target, action } => self.route_a11y(id, target, action, routed),
-            reply @ (HostReply::NativeMeasurement { .. } | HostReply::NativeSnapshot { .. }) => {
+            reply @ HostReply::NativeMeasurement { .. } => {
                 let window = self.windows.get_mut(&id).expect("known window");
                 let accepted = window.engine.accept_native_reply(&reply);
                 window.force_project |= accepted;

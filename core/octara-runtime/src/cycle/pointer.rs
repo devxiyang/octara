@@ -110,7 +110,7 @@ impl AppRuntime {
                     }
                     _ => {}
                 }
-                let bounds = |node| window.engine.interaction_bounds(node);
+                let bounds = |node| window.engine.interaction_bounds(&window.tree, node);
                 let context = InteractionContext {
                     now,
                     keyboard_open: window.keyboard_open,
@@ -209,7 +209,7 @@ impl AppRuntime {
         }
         let window = &self.windows[&id];
         if let Some(handler) = intent.resolve(&window.tree) {
-            let local_pos = position.and_then(|pos| window.engine.interaction_local_point(intent.target.node()?, pos));
+            let local_pos = position.and_then(|pos| window.engine.interaction_local_point(&window.tree, intent.target.node()?, pos));
             return self.invoke(
                 id,
                 handler,
@@ -229,7 +229,7 @@ impl AppRuntime {
                     .find(|&node| window.tree.handler(node, HandlerKind::SecondaryPress).is_some() && window.tree.is_interactive(node));
                 if let Some(receiver) = receiver {
                     let target = window.tree.guard(receiver);
-                    let local_pos = position.and_then(|pos| window.engine.interaction_local_point(receiver, pos));
+                    let local_pos = position.and_then(|pos| window.engine.interaction_local_point(&window.tree, receiver, pos));
                     return self.invoke_node(
                         id,
                         receiver,
@@ -268,7 +268,7 @@ impl AppRuntime {
                 text: text.into(),
                 kind,
                 modifiers,
-                rect: window.engine.interaction_bounds(node).unwrap_or_default(),
+                rect: window.engine.interaction_bounds(&window.tree, node).unwrap_or_default(),
             };
             handlers.into_iter().any(|handler| self.invoke(id, handler, HandlerEvent::Link(&event)).consumed)
         };
@@ -308,7 +308,7 @@ impl AppRuntime {
         let rect = window
             .engine
             .selection_rect(tree, region.unwrap_or(target))
-            .or_else(|| window.engine.interaction_bounds(target))
+            .or_else(|| window.engine.interaction_bounds(&window.tree, target))
             .unwrap_or_default();
         let event = ContextMenuEvent { target, position, rect, items };
         self.invoke(id, handler, HandlerEvent::ContextMenu(&event)).consumed
@@ -386,5 +386,31 @@ impl AppRuntime {
             let tooltip = window.tooltip.update(modal, hovered, now);
             self.world.write(window.scope, Some(window.id)).set_if_changed(window.interaction.tooltip, tooltip);
         }
+    }
+}
+
+impl WindowRuntime {
+    /// Update the last pointer location for tooltip work while hover remains on the same branch.
+    pub(crate) fn move_pointer_within_hover(&mut self, pos: Point, at: Duration) -> bool {
+        if self.settled.is_none() || self.has_pending_work() || !pos.x.is_finite() || !pos.y.is_finite() {
+            return false;
+        }
+        let hit = self.engine.hit_test_at(&self.tree, pos, at).map(|target| target.hit);
+        if !self.arbiter.holds_hover(&self.tree, hit)
+            || self.engine.scrollbar_hit(&self.tree, pos).map(|hit| hit.key) != self.scrollbar_hovered
+        {
+            return false;
+        }
+        if self.scrollbar_hovered.is_none() {
+            self.tooltip.pointer_moved(pos, self.tree.front_modal());
+        }
+        true
+    }
+}
+
+impl AppRuntime {
+    /// A native move that stays on the current hover branch does not start a cycle.
+    pub fn move_pointer_within_hover(&mut self, window: WindowId, pos: Point, at: Duration) -> bool {
+        self.windows.get_mut(&window).is_some_and(|window| window.move_pointer_within_hover(pos, at))
     }
 }

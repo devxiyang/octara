@@ -1,24 +1,28 @@
-//! With the CJK subset installed, hanzi, kana and CJK punctuation render from it (no missing
-//! glyphs), in the right weight, next to Latin text in the theme's family.
+//! Bundle shaping coverage for hanzi, kana, CJK punctuation, and adjacent Latin text.
 
-use octara::model::paint::{FrameScene, GlyphRun};
 use octara::prelude::*;
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
+use octara_render::abi::{GlyphPayload, PrimKind};
 
 static BUNDLED_FACES: [&[u8]; 2] = [octara_fonts::cjk::REGULAR, octara_fonts::cjk::SEMIBOLD];
 
-fn runs(app: &App, id: &str) -> Vec<GlyphRun> {
+fn glyphs<T>(app: &App, id: &str, mut inspect: impl FnMut(GlyphPayload, &[u8]) -> T) -> Vec<T> {
     let window = app.runtime().windows().next().unwrap().1;
     let node = window.tree().test_ids(id)[0];
-    window.last_commit().unwrap().draw.as_ref().unwrap().glyph_runs().filter(|run| run.source == node).collect()
-}
-
-fn drawing(app: &App) -> &FrameScene {
-    app.runtime().windows().next().unwrap().1.last_commit().unwrap().draw.as_deref().unwrap()
-}
-
-fn is(run: &GlyphRun, font: &[u8]) -> bool {
-    run.font.data.as_ref() == font
+    window
+        .host_engine::<NativeEngine>()
+        .unwrap()
+        .with_gpu_scene(|projection, _| {
+            projection
+                .primitives()
+                .filter(|(source, header, _)| *source == Some(node) && header.kind() == Some(PrimKind::GlyphPrim))
+                .map(|(_, _, payload)| {
+                    let glyph = GlyphPayload::from(*payload);
+                    inspect(glyph, projection.scene.fonts[glyph.font_id as usize].face.data.as_ref())
+                })
+                .collect()
+        })
+        .unwrap()
 }
 
 #[ui]
@@ -46,28 +50,30 @@ fn configured_window(bundled: bool) -> App {
 #[test]
 fn cjk_falls_back_to_the_subset_on_the_first_frame() {
     let app = configured_window(false);
-    // Without it: missing glyphs (glyph 0) for every CJK character.
-    let missing = |app: &App, id: &str| runs(app, id).iter().flat_map(|r| r.glyphs.iter()).filter(|g| g.id == 0).count();
+    let missing = |app: &App, id: &str| glyphs(app, id, |glyph, _| glyph.glyph_id).into_iter().filter(|&glyph| glyph == 0).count();
     assert!(missing(&app, "mixed") > 0);
     let mut app = configured_window(true);
     for id in ["mixed", "bold", "field"] {
         assert_eq!(missing(&app, id), 0, "{id} has missing glyphs");
     }
-    let mixed = runs(&app, "mixed");
-    assert!(mixed.iter().any(|r| is(r, octara_fonts::cjk::REGULAR)), "hanzi come from Noto Sans SC");
-    assert!(mixed.iter().any(|r| r.font.data.as_ptr() == BUNDLED_FACES[0].as_ptr()), "embedded bytes are shared");
-    assert!(mixed.iter().any(|r| !is(r, octara_fonts::cjk::REGULAR)), "Latin stays in Inter");
-    assert!(runs(&app, "bold").iter().all(|r| is(r, octara_fonts::cjk::SEMIBOLD)), "600 uses the SemiBold face");
-    assert!(runs(&app, "field").iter().all(|r| is(r, octara_fonts::cjk::REGULAR)));
+    let mixed =
+        glyphs(&app, "mixed", |_, font| (font == octara_fonts::cjk::REGULAR, std::ptr::eq(font.as_ptr(), BUNDLED_FACES[0].as_ptr())));
+    assert!(mixed.iter().any(|&(regular, _)| regular), "hanzi use Noto Sans SC");
+    assert!(mixed.iter().any(|&(_, shared)| shared), "embedded bytes are shared");
+    assert!(mixed.iter().any(|&(regular, _)| !regular), "Latin uses Inter");
+    for (id, face) in [("bold", octara_fonts::cjk::SEMIBOLD), ("field", octara_fonts::cjk::REGULAR)] {
+        let matches = glyphs(&app, id, |_, font| font == face);
+        assert!(!matches.is_empty() && matches.into_iter().all(|matches| matches));
+    }
     assert!(app.runtime_mut().take_diagnostics().is_empty());
 }
 
 #[test]
-fn screenshots_are_deterministic_with_it() {
-    let shot = || {
-        let app = configured_window(true);
-        octara_render::CpuRenderer::new().render(drawing(&app), 2.0)
-    };
-    let (a, b) = (shot(), shot());
-    assert!(a == b, "the same pixels every time");
+fn shaping_is_deterministic_with_bundled_fonts() {
+    let first = configured_window(true);
+    let second = configured_window(true);
+    for id in ["mixed", "bold", "field"] {
+        let metrics = |app: &App| glyphs(app, id, |glyph, _| glyph);
+        assert_eq!(metrics(&first), metrics(&second));
+    }
 }

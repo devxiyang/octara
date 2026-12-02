@@ -1,10 +1,6 @@
 //! Launch an individual Octara example using the native host.
 
-#[cfg(feature = "wgpu")]
-use octara::Size;
 use octara_examples::{apps, design_gallery, failure, showcase, window_options};
-#[cfg(feature = "wgpu")]
-use octara_examples_desktop::gpu_lab;
 use octara_examples_desktop::native;
 use octara_host_native::ShellError;
 
@@ -13,39 +9,6 @@ fn main() -> Result<(), ShellError> {
     let name = args.next().unwrap_or_else(|| "showcase".into());
     if name == "counter" {
         return native::run_named_app(apps::counter_app(), Some("octara_examples::apps::counter_app"));
-    }
-    #[cfg(feature = "wgpu")]
-    if name == "gpu_lab" {
-        let mut options = gpu_lab::options();
-        return match args.next().as_deref() {
-            Some("input-pressure") => {
-                options.presentation.title = gpu_lab::input_pressure::TITLE.into();
-                options.viewport.size = Size::new(1440.0, 900.0);
-                native::run(options, gpu_lab::input_pressure::view)
-            }
-            Some("replay") => {
-                let rate = match args.next().as_deref() {
-                    None | Some("120") => 120,
-                    Some("60") => 60,
-                    _ => return Err(ShellError("Usage: window gpu_lab replay [60|120] [stress]".into())),
-                };
-                let stress = match args.next().as_deref() {
-                    None => false,
-                    Some("stress") => true,
-                    _ => return Err(ShellError("Usage: window gpu_lab replay [60|120] [stress]".into())),
-                };
-                let (width, height) = if stress { gpu_lab::replay::STRESS_SIZE } else { gpu_lab::replay::SIZE };
-                options.viewport.size = Size::new(width as f32, height as f32);
-                native::run(
-                    options,
-                    move |b| {
-                        if stress { gpu_lab::replay::stress_view(b, rate) } else { gpu_lab::replay::live_view(b, rate) }
-                    },
-                )
-            }
-            None => native::run(options, gpu_lab::view),
-            Some(mode) => Err(ShellError(format!("Unknown Shader Lab mode {mode:?}"))),
-        };
     }
     if name == "undo" {
         let (width, height) = apps::UNDO_DOCUMENT_SIZE;

@@ -179,18 +179,17 @@ mod browser {
 
     #[cfg(feature = "webgpu")]
     fn gpu_canvas() -> El {
-        use octara::{CustomPass, CustomPassMode, PaintInput};
-        use octara_render::gpu::WgpuPassEncoder;
-        use octara_render::wgpu;
+        use octara::{CustomPass, CustomPassMode, PaintFallback, PaintInput};
+        use octara_host_web::WebGpuPassEncoder;
+        use web_sys::{GpuColorDict, GpuLoadOp, GpuRenderPassColorAttachment, GpuRenderPassDescriptor, GpuStoreOp};
 
-        let encoder = WgpuPassEncoder::new(|frame| {
-            let target = [Some(wgpu::RenderPassColorAttachment {
-                view: frame.target,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::GREEN), store: wgpu::StoreOp::Store },
-            })];
-            frame.begin_render_pass("fixture canvas", &wgpu::RenderPassDescriptor { color_attachments: &target, ..Default::default() });
+        let encoder = WebGpuPassEncoder::try_new(|frame| {
+            let target = GpuRenderPassColorAttachment::new_with_gpu_texture_view(GpuLoadOp::Clear, GpuStoreOp::Store, frame.target);
+            target.set_clear_value_gpu_color_dict(&GpuColorDict::new(1.0, 0.0, 1.0, 0.0));
+            let desc = GpuRenderPassDescriptor::new(&[js_sys::JsNullable::wrap(target)]);
+            desc.set_label("fixture canvas");
+            frame.encoder.begin_render_pass(&desc).map_err(|_| PaintFallback::EncodingFailed)?.end();
+            Ok(())
         });
         let program = CustomPass::new(CustomPassMode::Retained).with_backend(encoder);
         el().w(96).h(48).test_id("gpu-canvas").paint(program, PaintInput::default())

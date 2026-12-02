@@ -2,7 +2,7 @@
 
 use crate::tables::{TableMask, ThemeScope};
 use crate::{DirtyBitmap, NodeFlags, NodeId, NodeKind, StyleInvalidation, Tree, TreeDelta};
-use octara_model::style::{Direction, Inherited, LayoutStyle, State};
+use octara_model::style::{Direction, Inherited, LayoutStyle, State, Visual};
 use octara_model::window::SystemPreferences;
 use smallvec::SmallVec;
 
@@ -397,13 +397,24 @@ impl Tree {
         let layout = old.layout != resolved.ids.layout
             || typography
             || (theme_changed && (invalidation.force || invalidation.theme & sensitivity::MONO_FONT != 0) && self.has_monospace_span(node));
-        let paint = self.resolve_pointer_events(node, visual.pointer_events, delta)
+        let pointer_events = self.resolve_pointer_events(node, visual.pointer_events, delta);
+        let paint = pointer_events
             || old.visual != resolved.ids.visual
             || typography
             || theme_changed
             || (invalidation.conditions & sensitivity::PREFERENCES != 0 && visual.material.is_some());
         self.report_missing_theme_tokens(node, resolved.missing, delta);
+        let pending_paint = delta.paint_dirty.contains(&node);
         self.style_outputs_changed(node, layout, paint, delta);
+        if paint && !layout && !pending_paint && !theme_changed && !pointer_events && prior_visual != visual {
+            if (Visual { background: visual.background, border: visual.border, ..prior_visual }) == visual {
+                delta.paint_color.insert(node);
+            } else if (Visual { opacity: visual.opacity, transform: visual.transform, translation: visual.translation, ..prior_visual })
+                == visual
+            {
+                delta.spatial_only.insert(node);
+            }
+        }
         if display || selection {
             self.semantics_changed(node, delta);
         }
@@ -468,7 +479,11 @@ impl Tree {
         }
         core.flags.set(NodeFlags::POINTER_EVENTS_NONE, excluded);
         // Web descendants reset CSS's inherited pointer-events at this boundary.
-        delta.paint_dirty.extend(self.children(node).iter().copied());
+        for &child in self.children(node) {
+            delta.paint_color.remove(child);
+            delta.spatial_only.remove(child);
+            delta.paint_dirty.insert(child);
+        }
         true
     }
 

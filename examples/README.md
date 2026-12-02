@@ -1,6 +1,6 @@
 # Examples and window verification
 
-Build and run from the repository root. `octara-examples` contains the example apps, headless tests, and CPU tools. `octara-examples-desktop` contains the native launcher shared by desktop and iOS, plus GPU tests.
+Build and run from the repository root. `octara-examples` contains the example apps, headless tests, and offscreen GPU capture. `octara-examples-desktop` contains the native launcher shared by desktop and iOS, plus GPU tests.
 
 | Feature | Command |
 | --- | --- |
@@ -13,22 +13,19 @@ Build and run from the repository root. `octara-examples` contains the example a
 | Multiple windows and per-window undo history | `cargo run -p octara-examples-desktop --bin window -- windows` or `undo` |
 | Virtualized row geometry and offscreen editors | `cargo run -p octara-examples-desktop --bin virtual_geometry` or `--bin virtual_interaction` |
 | System input methods and marked text | `cargo run -p octara-examples-desktop --bin ime`. [IME walkthrough](IME.md) |
-| Four author rendering tiers on native Metal | `cargo run -p octara-examples-desktop --example author_rendering` |
-| Interactive GPU materials, flow fields, and refraction | `cargo run -p octara-examples-desktop --features wgpu --bin window -- gpu_lab` |
-| CPU reference screenshots | `cargo run -p octara-examples --bin screenshot -- /tmp/octara-shots 2 --bundled` |
+| Offscreen GPU screenshots | `cargo run -p octara-examples --bin screenshot -- /tmp/octara-shots 2 --bundled` |
 | Interactive Kit Design Gallery | `cargo run -p octara-examples-desktop --bin window -- gallery` |
-| Design Gallery CPU screenshots | `cargo run -p octara-examples --bin screenshot -- /tmp/octara-gallery 1 --gallery` |
+| Design Gallery GPU screenshots | `cargo run -p octara-examples --bin screenshot -- /tmp/octara-gallery 1 --gallery` |
+| Metal scrolling benchmark | `cargo run --release -p octara-examples-desktop --example gpu_bench` |
 | CPU projection benchmark | `cargo run --release -p octara-examples --bin bench` |
 | Retained scroll, Markdown flings, and list switches | `cargo run --release -p octara-examples --bin scroll_bench -- 120` |
-| wgpu painting and cache benchmarks | `cargo run --release -p octara-examples-desktop --features wgpu --bin gpu_bench -- gpu` or `-- gpu-retain` |
 
-CPU screenshots use bundled fonts by default. To use system fonts, add the Cargo flag `--features system-fonts` and omit `--bundled`.
+Offscreen screenshots use bundled fonts by default. To use system fonts, add the Cargo flag `--features system-fonts` and omit `--bundled`.
 
-The Design Gallery has four tabs for buttons and feedback, inputs, collections, and overlays. Theme and density can be changed without resetting the examples. The screenshot matrix captures light, dark, and high-contrast themes at all three densities, plus each remaining tab in all themes with the glass popover open on Overlays. On macOS, run `OCTARA_REQUIRE_GPU=1 cargo test -p octara-examples-desktop --test design_gallery_metal` to compare Metal frames against the CPU reference.
+The Design Gallery has four tabs for buttons and feedback, inputs, collections, and overlays. Theme and density can be changed without resetting the examples. The screenshot matrix captures light, dark, and high-contrast themes at all three densities, plus each remaining tab in all themes with the glass popover open on Overlays. On macOS, run `OCTARA_REQUIRE_GPU=1 cargo test -p octara-examples-desktop --test design_gallery_metal` to check the captured Metal frames.
 
-Run `cargo test -p octara-examples` to verify headless app behavior and CPU rendering. Run `cargo test -p octara-examples-desktop` to verify GPU frame-planning budgets, shader fallbacks, and CPU/GPU pixel parity for rich text. Set `OCTARA_REQUIRE_GPU=1` to require a usable GPU adapter for the parity tests.
+Run `cargo test -p octara-examples` to verify headless layout and behavior. Run `cargo test -p octara-examples-desktop` for native GPU readback tests. Set `OCTARA_REQUIRE_GPU=1` to require a usable GPU.
 
-`gpu_lab replay 60` and `gpu_lab replay 120 stress` update shaders continuously using the app clock. For `gpu_lab input-pressure`, click **Start workload**, then use the system keyboard, clicks, and drags to interact with the controls. Set `OCTARA_GPU_LAB_TRANSITION=1` to show a local GPU transition in the glass panel.
 
 In the release workspace, filter builds by platform and click a table header to sort. Open a review and edit its notes, then navigate back and forward to see the draft the Navigator retained. Reorder the review queue by dragging or by using Space, the Up and Down arrows, and Enter. **Notify on move** uses the Headless Checkbox with custom styling. Right-click **Queue actions**, or focus the button and press Shift+F10, to reset the queue order.
 

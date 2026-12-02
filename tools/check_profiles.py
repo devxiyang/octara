@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-CORE = r"octara-host|octara-gpu|octara-render|octara-pipeline|octara-inspect|octara-devtools"
+CORE = r"octara-host|octara-render|octara-pipeline|octara-inspect|octara-devtools"
 GPU = r"wgpu|naga|metal|ash|vulkan"
 FONTS = r"octara-fonts|parley|fontique|swash|skrifa|harfrust|read-fonts|fontconfig|yeslogic-fontconfig-sys"
 OS = r"libc|rustix|getrandom|web-time|wasm-bindgen|objc2|windows|js-sys|web-sys|zbus|winit|wayland|x11rb"

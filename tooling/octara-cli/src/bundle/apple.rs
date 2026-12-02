@@ -18,7 +18,6 @@ use std::{
 };
 
 pub(crate) use deploy::run_ios;
-const CORE_LIBRARY: &str = "OctaraCore.metallib";
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -262,14 +261,10 @@ fn minimum_os(info: &Dictionary, platform: Platform) -> Result<&str, String> {
 }
 
 fn stage_libraries(cx: &Context<'_>, libraries: &[PathBuf], resources: &Path) -> Result<(), String> {
-    let generated = cx.work.join(CORE_LIBRARY);
-    if generated.is_file() {
-        copy_file(&generated, &resources.join(CORE_LIBRARY)).map_err(|error| path_error(&generated, error))?;
-    }
     for relative in libraries {
         let source = cx.path(relative)?;
         let name = relative.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        if !name.ends_with(".metallib") || name.eq_ignore_ascii_case(CORE_LIBRARY) {
+        if !name.ends_with(".metallib") {
             return Err(invalid(format!("{} must name a custom .metallib resource", relative.display())).to_string());
         }
         copy_file(&source, &resources.join(name)).map_err(|error| path_error(&source, error))?;

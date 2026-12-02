@@ -1,11 +1,9 @@
 use crate::protocol::RpcCall;
 use crate::{
     HostSurface, NavigationDecision, NavigationRequest, NavigationState, WebViewCommand, WebViewEvent, WebViewProfile, WebViewProps,
-    WebViewSource, emit, unavailable_snapshot, unsupported_command,
+    WebViewSource, emit, unsupported_command,
 };
-use octara::module::{
-    CallTicket, ModuleDispatcher, ModuleError, NativePlacement, NativeSnapshotRequest, NativeViewEmitter, NativeViewInstance,
-};
+use octara::module::{CallTicket, ModuleDispatcher, ModuleError, NativePlacement, NativeViewEmitter, NativeViewInstance};
 use std::any::Any;
 use std::sync::{Arc, Mutex};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
@@ -146,10 +144,6 @@ impl NativeViewInstance for Iframe {
                 }
             }
         }
-    }
-
-    fn snapshot(&mut self, request: NativeSnapshotRequest, _reply: ModuleDispatcher) {
-        unavailable_snapshot(&self.emitter, request, "Browser iframe snapshots are unavailable".into());
     }
 }
 

@@ -34,7 +34,7 @@ Platform verification currently prioritizes **macOS 15.4+**, **iOS 18.4+**, **We
 | --- | --- |
 | Editing, reordering, modals, and touch scrolling | [Headless regression tests](../tooling/octara-inspect/tests/headless.rs) |
 | Multiple windows, virtual clock, and replay | [Deterministic simulation](../tooling/octara-inspect/src/dst.rs) |
-| GPU queues, color, and readback | [Rendering tests](../render/octara-render/tests/integration/) · [Device executor](../render/octara-gpu/src/executor.rs) |
+| GPU queues, color, and readback | [Metal tests](../render/octara-render-metal/tests/) · [Vulkan tests](../render/octara-render-vulkan/tests/) |
 | First frame in a native macOS window | [Native host smoke example](../hosts/octara-host-native/examples/smoke.rs) |
 | Live DOM, selection, and rollback in Chromium | [Browser examples](../hosts/octara-host-web/examples/) |
 

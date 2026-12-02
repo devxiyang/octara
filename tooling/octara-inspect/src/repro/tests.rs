@@ -160,11 +160,12 @@ fn record() -> Archive {
 }
 
 #[test]
-fn archive_round_trips_and_repeatedly_verifies_layout_pixels_cycles_and_recorded_module_reply() {
+fn archive_round_trips_and_repeatedly_verifies_layout_cycles_and_recorded_module_reply() {
     let archive = record();
     let expected_window = &archive.reference.windows[0];
     assert_ne!(expected_window.layout, [0; 32]);
-    assert_ne!(expected_window.pixels, [0; 32]);
+    assert_ne!(expected_window.observation, [0; 32]);
+    assert_eq!(expected_window.pixels, None);
     assert_eq!(archive.initial.clock, Duration::from_millis(3));
     let mut expected_random = RandomState::from_seed(0x5e5e);
     expected_random.next_u64();
@@ -189,14 +190,14 @@ fn archive_round_trips_and_repeatedly_verifies_layout_pixels_cycles_and_recorded
     assert!(decoded.verify("fixture::other", definition(None)).is_err());
 
     let mut bad = decoded.clone();
-    bad.reference.windows[0].pixels[0] ^= 1;
-    assert!(matches!(verify(&bad), Err(ReproError::Divergence { component: "CPU reference pixels", index: 0 })));
+    bad.reference.windows[0].pixels = Some([1; 32]);
+    assert!(matches!(verify(&bad), Err(ReproError::Invalid("pixel verification requires an offscreen GPU readback provider"))));
     let mut bad = decoded.clone();
     bad.reference.windows[0].layout[0] ^= 1;
     assert!(matches!(verify(&bad), Err(ReproError::Divergence { component: "layout", index: 0 })));
     let mut bad = decoded.clone();
     bad.initial.restart.values.clear();
-    assert!(matches!(verify(&bad), Err(ReproError::Divergence { .. })));
+    assert!(matches!(verify(&bad), Err(ReproError::Divergence { component: "tree observation", index: 0 })));
     let mut bad = decoded;
     bad.cycles[0].rounds += 1;
     assert!(matches!(verify(&bad), Err(ReproError::Divergence { component: "cycle receipts", index: 0 })));

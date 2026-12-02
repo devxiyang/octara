@@ -24,12 +24,11 @@ mod macos {
     };
     use objc2_foundation::{NSArray, NSPoint, NSString, NSTimer};
     use objc2_quartz_core::CAMetalLayer;
-    use octara::model::capture::FrameReceipt;
     use octara::model::input::{InteractionEvent, Key, Modifiers, WheelPhase, WheelStage};
     use octara::model::semantics::Role;
     use octara::prelude::*;
     use octara::runtime::Input;
-    use octara_host_native::{ShellError, ShellHook, run_app_with_hook};
+    use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
     use std::cell::Cell;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
@@ -123,7 +122,7 @@ mod macos {
             }
         }
 
-        fn tick(&mut self, app: &mut App, presented: &dyn Fn(WindowId) -> Option<FrameReceipt>) -> Result<Option<Duration>, ShellError> {
+        fn tick(&mut self, app: &mut App, frames: &ShellFrames<'_>) -> Result<Option<Duration>, ShellError> {
             assert!(
                 self.started.elapsed() < Duration::from_secs(15),
                 "AppKit input stalled (scheduled {}, wheel {:?}, shortcut {}, text {}, AX press sent {}, pressed {})",
@@ -137,7 +136,7 @@ mod macos {
 
             let delay = Ok(Some(Duration::from_millis(16)));
             let Some((&window, _)) = app.runtime().windows().next() else { return delay };
-            if !presented(window).is_some_and(|frame| frame.gpu_complete) {
+            if !frames.presented(window).is_some_and(|frame| frame.gpu_complete) {
                 return delay;
             }
             let Some(native) = appkit_window() else { return delay };

@@ -1,27 +1,29 @@
-//! Asynchronously renders committed custom paint plans onto browser WebGPU canvases.
+//! Asynchronously renders committed custom paint onto browser WebGPU canvases.
+
+mod paint;
 
 use crate::dom::DomHandle;
 use octara::tree::tables::CustomPaintBinding;
 use octara_model::capture::{PaintFallback, PaintOutcome};
 use octara_model::geometry::{LayoutBox, Rect};
 use octara_model::identity::NodeId;
-use octara_model::paint::{CustomPaint, Quad};
-use octara_model::theme::Color;
-use octara_render::gpu::{DeviceLoss, ErrorScopes, SurfaceRendererFactory, local};
-use octara_render::wgpu::{self, CurrentSurfaceTexture, Surface};
+use paint::{DeviceLoss, ErrorScopes, Paint, Painter, error_message};
+pub use paint::{WebGpuPass, WebGpuPassEncoder, WebGpuRenderer, WebGpuRendererFactory};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
 use std::time::Duration;
-use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
-use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{HtmlCanvasElement, HtmlElement, MessageChannel, MessageEvent, MessagePort};
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{
+    GpuCanvasAlphaMode, GpuCanvasConfiguration, GpuCanvasContext, GpuDevice, GpuDeviceDescriptor, GpuQueue, GpuTextureFormat,
+    GpuTextureView, HtmlCanvasElement, HtmlElement,
+};
 
 pub(crate) struct Plan {
     element: HtmlElement,
-    frame: local::Frame,
+    frame: Paint,
     animated: bool,
 }
 
@@ -29,7 +31,6 @@ pub(crate) const HIDE_FALLBACK_DECLARATIONS: &str = "--octara-gpu-background:tra
 
 impl Plan {
     pub(crate) fn new(
-        node: NodeId,
         paint: &CustomPaintBinding,
         element: &HtmlElement,
         layout: LayoutBox,
@@ -47,17 +48,7 @@ impl Plan {
         if inner.is_empty() {
             return Err(PaintFallback::InvalidSize);
         }
-        let fallback =
-            Quad { source: node, rect: inner, radius, fill: None, gradient: None, border: [0.0; 4], border_color: Color::TRANSPARENT };
-        let paint = CustomPaint {
-            fallback,
-            program: paint.program.clone(),
-            mount: paint.mount.clone(),
-            exiting: false,
-            input: paint.input.clone(),
-            opacity: 1.0,
-        };
-        let frame = local::Frame::new(paint, scale, now).ok_or(PaintFallback::UnsupportedProgram)?;
+        let frame = Paint::new(paint, inner, radius, scale, now).ok_or(PaintFallback::UnsupportedProgram)?;
         let animated = frame.uses_time();
         Ok(Self { element: element.clone(), frame, animated })
     }
@@ -66,37 +57,7 @@ impl Plan {
 pub(crate) struct Canvases {
     dom: DomHandle,
     state: RefCell<State>,
-    messages: Option<WakeChannel>,
-    surface_renderer: Option<SurfaceRendererFactory>,
-}
-
-struct WakeChannel {
-    receiver: MessagePort,
-    sender: MessagePort,
-    _on_message: Closure<dyn FnMut(MessageEvent)>,
-}
-
-impl WakeChannel {
-    fn new(owner: Weak<Canvases>) -> Option<Self> {
-        let pair = MessageChannel::new().ok()?;
-        let receiver = pair.port1();
-        let sender = pair.port2();
-        let on_message = Closure::new(move |_: MessageEvent| {
-            if let Some(owner) = owner.upgrade() {
-                owner.schedule(false);
-            }
-        });
-        receiver.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
-        Some(Self { receiver, sender, _on_message: on_message })
-    }
-}
-
-impl Drop for WakeChannel {
-    fn drop(&mut self) {
-        self.receiver.set_onmessage(None);
-        self.receiver.close();
-        self.sender.close();
-    }
+    surface_renderer: Option<WebGpuRendererFactory>,
 }
 
 #[derive(Default)]
@@ -113,13 +74,13 @@ struct State {
 }
 
 impl Canvases {
-    pub(crate) fn new(surface_renderer: Option<SurfaceRendererFactory>, dom: DomHandle) -> Rc<Self> {
-        Rc::new_cyclic(|owner| Self { dom, state: RefCell::default(), messages: WakeChannel::new(owner.clone()), surface_renderer })
+    pub(crate) fn new(surface_renderer: Option<WebGpuRendererFactory>, dom: DomHandle) -> Rc<Self> {
+        Rc::new(Self { dom, state: RefCell::default(), surface_renderer })
     }
 
     pub(crate) fn set_memory_pressure(self: &Rc<Self>, pressure: octara::MemoryPressure) {
         self.state.borrow_mut().pressure = Some(pressure);
-        self.schedule(true);
+        self.schedule();
     }
 
     pub(crate) fn animating(&self) -> bool {
@@ -141,7 +102,7 @@ impl Canvases {
                 }
             }
         }
-        self.schedule(false);
+        self.schedule();
     }
 
     pub(crate) fn publish(self: &Rc<Self>, revision: u64, changes: impl IntoIterator<Item = (NodeId, Option<Plan>)>) {
@@ -210,13 +171,14 @@ impl Canvases {
             // Paint program destructors run outside the active runtime cycle.
             spawn_local(async move { drop((retired, replaced, device)) });
         }
-        self.schedule(prune);
+        self.schedule();
     }
 
-    fn schedule(self: &Rc<Self>, prune: bool) {
+    fn schedule(self: &Rc<Self>) {
         let mut state = self.state.borrow_mut();
         let lost = state.device.as_ref().is_some_and(Device::lost);
-        if state.running || state.unavailable || state.mounts.is_empty() || (state.pending.is_empty() && !lost && !prune) {
+        if state.running || state.unavailable || state.mounts.is_empty() || (state.pending.is_empty() && !lost && state.pressure.is_none())
+        {
             return;
         }
         state.running = true;
@@ -251,18 +213,8 @@ impl Canvases {
                     state.recovering = true;
                 }
                 if state.pending.is_empty() {
-                    drop(state);
-                    if let Some(device) = &mut device {
-                        device.renderer.prune();
-                    }
-                    {
-                        let mut state = host.state.borrow_mut();
-                        if !state.mounts.is_empty() {
-                            state.device = device.take();
-                        }
-                        state.running = false;
-                    }
-                    host.schedule(false);
+                    state.device = device.take();
+                    state.running = false;
                     return;
                 }
                 device.as_ref().map(|_| {
@@ -273,8 +225,7 @@ impl Canvases {
                 })
             };
             let Some((key, frame, revision, sampled_at)) = work else {
-                let sender = owner.upgrade().and_then(|host| host.messages.as_ref().map(|messages| messages.sender.clone()));
-                match Device::open(&owner, sender).await {
+                match Device::open(&owner).await {
                     Ok(gpu) => device = gpu,
                     Err(error) => {
                         if let Some(host) = owner.upgrade() {
@@ -312,20 +263,16 @@ impl Canvases {
         owner: &Weak<Self>,
         gpu: &mut Device,
         key: NodeId,
-        frame: &Rc<local::Frame>,
-        sample: &local::Frame,
+        frame: &Rc<Paint>,
+        sample: &Paint,
         revision: u64,
     ) -> Option<Result<(), (PaintFallback, String)>> {
-        let output = match sample.extent(gpu.device.limits().max_texture_dimension_2d) {
-            Some(size) => gpu
-                .renderer
-                .draw(&gpu.device, &gpu.queue, sample, size, revision)
-                .await
-                .map_err(|error| (PaintFallback::EncodingFailed, error)),
+        let output = match sample.extent(gpu.device.limits().max_texture_dimension_2d()) {
+            Some(size) => gpu.renderer.draw(&gpu.device, &gpu.queue, key, sample, size, revision).await.map(|view| (view, size)),
             None => Err((PaintFallback::InvalidSize, "the Canvas size exceeds this WebGPU device's texture limit".into())),
         };
         let report = match output {
-            Ok(view) => {
+            Ok((view, size)) => {
                 let receipt = owner.upgrade().and_then(|host| {
                     let mut state = host.state.borrow_mut();
                     let target = state.current(key, frame)?;
@@ -333,7 +280,7 @@ impl Canvases {
                         return None;
                     }
                     let scopes = ErrorScopes::new(&gpu.device);
-                    let presented = target.present(gpu, &view);
+                    let presented = target.present(gpu, &view, size);
                     Some((presented, scopes.pop()))
                 });
                 if let Some((published, validation)) = receipt {
@@ -358,7 +305,7 @@ fn pending_outcome(unavailable: bool) -> PaintOutcome {
 }
 
 impl State {
-    fn current(&mut self, key: NodeId, frame: &Rc<local::Frame>) -> Option<&mut Target> {
+    fn current(&mut self, key: NodeId, frame: &Rc<Paint>) -> Option<&mut Target> {
         self.mounts.get_mut(&key).filter(|target| Rc::ptr_eq(&target.frame, frame))
     }
 
@@ -390,13 +337,13 @@ impl State {
 struct Target {
     element: HtmlElement,
     canvas: HtmlCanvasElement,
-    frame: Rc<local::Frame>,
+    frame: Rc<Paint>,
     revision: u64,
-    surface: Option<Surface<'static>>,
+    surface: Option<GpuCanvasContext>,
 }
 
 impl Target {
-    fn new(element: HtmlElement, frame: local::Frame, revision: u64) -> Result<Self, JsValue> {
+    fn new(element: HtmlElement, frame: Paint, revision: u64) -> Result<Self, JsValue> {
         let document = element.owner_document().ok_or("the canvas mount must belong to a document")?;
         let canvas: HtmlCanvasElement = document.create_element("canvas")?.unchecked_into();
         canvas.set_attribute("aria-hidden", "true")?;
@@ -418,10 +365,8 @@ impl Target {
     }
 
     fn reset(&mut self) {
-        if self.surface.take().is_some()
-            && let Ok(Some(context)) = self.canvas.get_context("webgpu")
-        {
-            context.unchecked_ref::<GpuCanvasContext>().unconfigure();
+        if let Some(surface) = self.surface.take() {
+            surface.unconfigure();
         }
         self.show(false);
     }
@@ -448,85 +393,84 @@ impl Target {
         }
     }
 
-    fn present(&mut self, gpu: &mut Device, source: &wgpu::TextureView) -> Result<(), String> {
+    fn present(&mut self, gpu: &mut Device, source: &GpuTextureView, [width, height]: [u32; 2]) -> Result<(), String> {
+        if self.canvas.width() != width {
+            self.canvas.set_width(width);
+        }
+        if self.canvas.height() != height {
+            self.canvas.set_height(height);
+        }
         let surface = match &self.surface {
             Some(surface) => surface,
-            None => self
-                .surface
-                .insert(gpu.instance.create_surface(wgpu::SurfaceTarget::Canvas(self.canvas.clone())).map_err(|e| e.to_string())?),
+            None => {
+                let context = self
+                    .canvas
+                    .get_context("webgpu")
+                    .map_err(error_message)?
+                    .ok_or("could not open a WebGPU canvas context")?
+                    .dyn_into::<GpuCanvasContext>()
+                    .map_err(|_| "the canvas returned an unexpected WebGPU context")?;
+                let config = GpuCanvasConfiguration::new(&gpu.device, gpu.format);
+                config.set_alpha_mode(GpuCanvasAlphaMode::Premultiplied);
+                context.configure(&config).map_err(error_message)?;
+                self.surface.insert(context)
+            }
         };
-        let texture = source.texture();
-        let (width, height) = (texture.width(), texture.height());
-        if surface.get_configuration().is_none_or(|config| (config.width, config.height) != (width, height)) {
-            let mut config =
-                surface.get_default_config(&gpu.adapter, width, height).ok_or("the WebGPU device does not support this canvas")?;
-            config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
-            surface.configure(&gpu.device, &config);
-        }
-        let target = match surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(target) | CurrentSurfaceTexture::Suboptimal(target) => target,
-            _ => return Err("could not acquire the WebGPU canvas surface".into()),
-        };
-        let view = target.texture.create_view(&Default::default());
-        gpu.queue.submit([gpu.renderer.resolve(&gpu.device, source, &view)]);
-        gpu.queue.present(target);
+        let view = surface.get_current_texture().and_then(|target| target.create_view()).map_err(error_message)?;
+        let commands = gpu.renderer.resolve(&gpu.device, source, &view, gpu.format).map_err(error_message)?;
+        gpu.queue.submit(&[commands]);
         Ok(())
     }
 }
 
-#[wasm_bindgen]
-extern "C" {
-    type GpuCanvasContext;
-
-    #[wasm_bindgen(method)]
-    fn unconfigure(this: &GpuCanvasContext);
-}
-
 struct Device {
-    instance: wgpu::Instance,
-    adapter: wgpu::Adapter,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    renderer: local::Renderer,
-    loss: Arc<DeviceLoss>,
+    device: GpuDevice,
+    queue: GpuQueue,
+    format: GpuTextureFormat,
+    renderer: Painter,
+    loss: Rc<DeviceLoss>,
 }
 
 impl Device {
-    async fn open(owner: &Weak<Canvases>, sender: Option<MessagePort>) -> Result<Option<Self>, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::BROWSER_WEBGPU,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await.map_err(|error| error.to_string())?;
+    async fn open(owner: &Weak<Canvases>) -> Result<Option<Self>, String> {
+        let gpu = web_sys::window().ok_or("WebGPU requires a browser window")?.navigator().gpu();
+        if gpu.is_undefined() || gpu.is_null() {
+            return Err("the browser does not expose WebGPU".into());
+        }
+        let adapter =
+            gpu.request_adapter().await.map_err(error_message)?.into_option().ok_or("the browser did not provide a WebGPU adapter")?;
         if owner.upgrade().is_none_or(|host| host.state.borrow().mounts.is_empty()) {
             return Ok(None);
         }
-        let descriptor = wgpu::DeviceDescriptor { label: Some("Octara WebGPU"), ..Default::default() };
-        let (device, queue) = adapter.request_device(&descriptor).await.map_err(|error| error.to_string())?;
-        let loss = Arc::new(DeviceLoss::default());
-        let live = Arc::downgrade(&loss);
-        device.set_device_lost_callback(move |reason, message| {
+        let descriptor = GpuDeviceDescriptor::new();
+        descriptor.set_label("Octara WebGPU");
+        let device = adapter.request_device_with_descriptor(&descriptor).await.map_err(error_message)?;
+        let queue = device.queue();
+        let format = gpu.get_preferred_canvas_format();
+        let loss = Rc::new(DeviceLoss::default());
+        let live = Rc::downgrade(&loss);
+        let lost = device.lost();
+        let owner_ref = owner.clone();
+        spawn_local(async move {
+            let _ = lost.await;
             if let Some(loss) = live.upgrade()
-                && loss.record(reason, message)
-                && let Some(sender) = &sender
+                && loss.record()
+                && let Some(host) = owner_ref.upgrade()
             {
-                let _ = sender.post_message(&JsValue::UNDEFINED);
+                host.schedule();
             }
         });
         let factory = owner.upgrade().and_then(|host| host.surface_renderer.clone());
-        let renderer = factory.map_or_else(local::Renderer::default, |factory| local::Renderer::with_surface_renderer(factory(&device)));
-        Ok(Some(Self { instance, adapter, device, queue, renderer, loss }))
+        let renderer = Painter::new(factory.map(|factory| factory(&device)));
+        Ok(Some(Self { device, queue, format, renderer, loss }))
     }
 
     fn lost(&self) -> bool {
-        self.loss.get().is_some()
+        self.loss.is_lost()
     }
 
     async fn complete(&self) {
-        let done = js_sys::Promise::new(&mut |resolve, _| {
-            self.queue.on_submitted_work_done(move || drop(resolve.call0(&JsValue::UNDEFINED)));
-        });
-        let _ = JsFuture::from(done).await;
+        let _ = self.queue.on_submitted_work_done().await;
     }
 }
 

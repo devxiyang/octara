@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, Weak};
 
 use octara_model::identity::{NativeId, WindowId};
-use octara_model::native::{NativeSnapshot, NativeSnapshotRequest, TypedNativeEvent};
+use octara_model::native::TypedNativeEvent;
 use octara_model::system::SystemEvent;
 
 use super::{CallTicket, EventMetadata, HostLifecycleEvent, ModuleCall, ModuleError, ModuleEvent};
@@ -14,13 +14,15 @@ const CAPACITY: usize = 1024;
 
 pub(crate) type HostWake = Arc<dyn Fn() + Send + Sync>;
 
+type MediaFrame = Option<octara_model::image::ExternalTextureHandle>;
+
 pub(super) enum Message {
     Reply { ticket: CallTicket, call: Option<TypeId>, result: Result<Box<dyn Any + Send>, ModuleError> },
     Event { metadata: EventMetadata, payload: Box<dyn Any + Send>, system: Option<(Option<WindowId>, SystemEvent)> },
     Lifecycle(HostLifecycleEvent),
     System { preferred: Option<WindowId>, event: SystemEvent },
     NativeEvent { window: WindowId, id: NativeId, event: TypedNativeEvent, mount: Option<Weak<()>> },
-    NativeSnapshot { request: NativeSnapshotRequest, snapshot: NativeSnapshot },
+    MediaFrame { window: WindowId, id: NativeId, frame: MediaFrame, mount: Weak<()> },
 }
 
 #[derive(Default)]
@@ -99,8 +101,45 @@ impl ModuleDispatcher {
         self.push(Message::NativeEvent { window, id, event, mount: Some(mount) })
     }
 
-    pub fn resolve_native_snapshot(&self, request: NativeSnapshotRequest, snapshot: NativeSnapshot) -> Result<(), ModuleError> {
-        self.push(Message::NativeSnapshot { request, snapshot })
+    pub(super) fn publish_media_frame(
+        &self,
+        window: WindowId,
+        id: NativeId,
+        frame: MediaFrame,
+        mount: Weak<()>,
+    ) -> Result<(), ModuleError> {
+        if mount.strong_count() == 0 {
+            return Err(ModuleError::Cancelled);
+        }
+        let wake = {
+            let mut inbox = self.inbox.lock().expect("module inbox");
+            if inbox.closed {
+                return Err(ModuleError::Cancelled);
+            }
+            if let Some(previous) = inbox.pending.iter_mut().find_map(|message| match message {
+                Message::MediaFrame { window: old_window, id: old_id, frame, mount: old_mount }
+                    if *old_window == window && *old_id == id && old_mount.ptr_eq(&mount) =>
+                {
+                    Some(frame)
+                }
+                _ => None,
+            }) {
+                let replaced = std::mem::replace(previous, frame);
+                drop(inbox);
+                drop(replaced);
+                return Ok(());
+            }
+            if inbox.pending.len() == CAPACITY {
+                return Err(ModuleError::Busy);
+            }
+            let wake = inbox.pending.is_empty().then(|| inbox.wake.clone()).flatten();
+            inbox.pending.push_back(Message::MediaFrame { window, id, frame, mount });
+            wake
+        };
+        if let Some(wake) = wake {
+            wake();
+        }
+        Ok(())
     }
 
     fn push(&self, message: Message) -> Result<(), ModuleError> {

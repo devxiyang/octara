@@ -1,6 +1,9 @@
 use super::*;
-use octara::PaintItem;
 use octara_markdown::{BuiltinMathRenderer, MathError, MathLayout, MathRenderStyle, MathRenderer};
+use octara_render::{
+    abi::{CurvePayload, GlyphPayload, PrimKind},
+    curves::CurveBuf,
+};
 
 #[test]
 fn builtin_math_typesets_supported_tex_as_deterministic_paths() {
@@ -30,16 +33,21 @@ fn formula_node(mounted: &Mounted, row: &str) -> NodeId {
     descendant(mounted, block(mounted, row), |node| mounted.tree().text(node).is_some_and(|text| !text.attachments.is_empty()))
 }
 
-fn paint_color(mounted: &Mounted, node: NodeId) -> Color {
-    let display = mounted.window().last_commit().unwrap().draw.as_ref().unwrap();
-    display
-        .items()
-        .iter()
-        .find_map(|item| match item {
-            PaintItem::Path(path) if path.source == node => Some(path.color),
-            _ => None,
+fn paint_color(mounted: &Mounted, node: NodeId) -> [u8; 4] {
+    mounted
+        .driver
+        .native_engine(mounted.id)
+        .unwrap()
+        .with_gpu_scene(|projection, _| {
+            projection
+                .primitives()
+                .find_map(|(source, header, payload)| {
+                    (source == Some(node) && header.kind() == Some(PrimKind::AnalyticCurve))
+                        .then(|| CurvePayload::from(*payload).color.to_le_bytes())
+                })
+                .expect("formula uses an analytic curve")
         })
-        .expect("formula painted as a path")
+        .unwrap()
 }
 
 #[test]
@@ -63,9 +71,9 @@ fn inline_math_keeps_exact_source_and_updates_vector_color() {
     assert_eq!(slot.attachments[0].align, InlineAlign::Baseline);
     assert!(matches!(slot.attachments[0].content, InlineContent::Vector { .. }));
     let before = slot.attachments[0].clone();
-    assert_eq!(paint_color(&mounted, node), green);
+    assert_eq!(paint_color(&mounted, node), green.to_rgba8().to_u8_array());
     mounted.update(|w| w.set(color, red));
-    assert_eq!(paint_color(&mounted, node), red);
+    assert_eq!(paint_color(&mounted, node), red.to_rgba8().to_u8_array());
     assert_eq!(mounted.tree().text(node).unwrap().attachments[0], before);
     assert_copied(&mut mounted, TextPosition { node, offset: range.start }, TextPosition { node, offset: range.end }, formula);
 }
@@ -79,16 +87,25 @@ fn inline_math_baseline_aligns_with_surrounding_text() {
     let baseline = attachment.baseline.unwrap();
     assert!(attachment.size.height - baseline > 1.0, "the formula has an actual descent");
 
-    let frame = mounted.window().last_commit().unwrap().draw.as_ref().unwrap();
-    let (mut path_baseline, mut text_baseline) = (None, None);
-    for item in frame.items() {
-        match item {
-            PaintItem::Path(path) if path.source == node => path_baseline = Some(path.transform.y + baseline),
-            PaintItem::Glyphs(run) if run.source == node => text_baseline = run.placed().next().map(|glyph| glyph.y),
-            _ => {}
-        }
-    }
-    assert!((path_baseline.unwrap() - text_baseline.unwrap()).abs() < 0.5);
+    let InlineContent::Vector { ops } = &attachment.content else { panic!("math vector attachment") };
+    let [CanvasOp::Path { path, style, transform, .. }] = ops.as_ref() else { panic!("one mathematical path") };
+    let ink_top = CurveBuf::default().add_path(path, style, *transform).unwrap().bounds[1];
+    let (path_top, glyph_y) = mounted
+        .driver
+        .native_engine(mounted.id)
+        .unwrap()
+        .with_gpu_scene(|projection, _| {
+            let primitives = || projection.primitives().filter(|(source, _, _)| *source == Some(node));
+            let path_top = primitives().find_map(|(_, header, payload)| {
+                (header.kind() == Some(PrimKind::AnalyticCurve)).then(|| CurvePayload::from(*payload).rect[1])
+            });
+            let text_baseline = primitives().find_map(|(_, header, payload)| {
+                (header.kind() == Some(PrimKind::GlyphPrim)).then(|| GlyphPayload::from(*payload).rect[1])
+            });
+            (path_top.unwrap(), text_baseline.unwrap())
+        })
+        .unwrap();
+    assert!((path_top - ink_top + baseline - glyph_y).abs() < 0.5);
 }
 
 #[test]

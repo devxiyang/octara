@@ -1,6 +1,6 @@
 //! Project retained semantics and physical text into AccessKit's incremental protocol.
 
-use crate::flat_tree::InputProjection;
+use crate::interaction::InputProjection;
 use crate::layout::LayoutKernel;
 use crate::projected::DenseProjected;
 use crate::text::TextEngine;

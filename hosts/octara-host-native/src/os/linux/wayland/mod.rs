@@ -3,7 +3,10 @@
 mod data;
 mod ime;
 mod input;
+mod input_region;
 mod keyboard;
+mod presentation;
+mod underlay;
 mod window;
 
 use super::compose::KeySymbol;
@@ -34,12 +37,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::{GlobalList, registry_queue_init};
-use wayland_client::protocol::{wl_data_device_manager, wl_output, wl_shm, wl_surface};
+use wayland_client::protocol::{wl_data_device_manager, wl_output, wl_shm, wl_subcompositor, wl_surface};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols::wp::{
     cursor_shape::v1::client::wp_cursor_shape_manager_v1, fractional_scale::v1::client::wp_fractional_scale_manager_v1,
-    pointer_gestures::zv1::client::zwp_pointer_gestures_v1, text_input::zv3::client::zwp_text_input_manager_v3,
-    viewporter::client::wp_viewporter,
+    pointer_gestures::zv1::client::zwp_pointer_gestures_v1, presentation_time::client::wp_presentation,
+    text_input::zv3::client::zwp_text_input_manager_v3, viewporter::client::wp_viewporter,
 };
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
 use window::{WaylandWindow, WindowState};
@@ -68,6 +71,9 @@ struct Shared {
     queue: QueueHandle<Protocol>,
     compositor: CompositorState,
     shell: XdgShell,
+    scanout: wp_presentation::WpPresentation,
+    subcompositor: wl_subcompositor::WlSubcompositor,
+    scanout_clock: Cell<Option<rustix::time::ClockId>>,
     activation: Option<xdg_activation_v1::XdgActivationV1>,
     viewporter: Option<wp_viewporter::WpViewporter>,
     fractional: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
@@ -131,6 +137,9 @@ impl OsHost for WaylandHost {
             queue: handle.clone(),
             compositor: CompositorState::bind(&globals, &handle).map_err(|error| error.to_string())?,
             shell: XdgShell::bind(&globals, &handle).map_err(|error| error.to_string())?,
+            scanout: globals.bind(&handle, 1..=2, ()).map_err(|error| format!("Wayland requires wp_presentation: {error}"))?,
+            scanout_clock: Cell::default(),
+            subcompositor: globals.bind(&handle, 1..=1, ()).map_err(|error| format!("Wayland requires wl_subcompositor: {error}"))?,
             activation: optional_global(&globals, &handle, 1),
             viewporter: optional_global(&globals, &handle, 1),
             fractional: optional_global(&globals, &handle, 1),
@@ -335,3 +344,5 @@ delegate_noop!(Protocol: ignore wp_fractional_scale_manager_v1::WpFractionalScal
 delegate_noop!(Protocol: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 delegate_noop!(Protocol: ignore zwp_pointer_gestures_v1::ZwpPointerGesturesV1);
 delegate_noop!(Protocol: ignore wl_data_device_manager::WlDataDeviceManager);
+delegate_noop!(Protocol: ignore wl_subcompositor::WlSubcompositor);
+delegate_noop!(Protocol: ignore wayland_client::protocol::wl_subsurface::WlSubsurface);

@@ -109,8 +109,8 @@ fn paints_wrapped_pills_in_the_glyph_band_and_keeps_full_height_selection() {
         let geometry = text.geometry(label, &layout).unwrap();
         assert!(geometry.lines.len() > 1);
         let local_y = geometry.origin.y - layout.bounds(label).unwrap().y;
-        let items = text.items(&tree, label, true);
-        let pills = items.iter().filter_map(|item| if let Item::Quad(quad) = item { Some(quad.rect) } else { None });
+        let items = probe(&text, &tree, label);
+        let pills = items.quads.iter().copied();
         assert_eq!(pills.clone().count(), geometry.lines.len());
         for (pill, line) in pills.zip(&*geometry.lines) {
             assert_eq!(line.rect.h, 48.0);
@@ -197,15 +197,7 @@ fn projects_partially_visible_links_and_masks_editor_graphemes() {
     let geometry = text.geometry(editor, &layout).unwrap();
     let fragments = &geometry.lines[0].fragments;
     assert_eq!(fragments.iter().map(|fragment| fragment.range.clone()).collect::<Vec<_>>(), [0..2, 2..5]);
-    let glyphs: Vec<_> = text
-        .items(&tree, editor, true)
-        .iter()
-        .filter_map(|item| match item {
-            Item::Glyphs(run) => Some(run.glyphs.iter().map(|glyph| glyph.id)),
-            _ => None,
-        })
-        .flatten()
-        .collect();
+    let glyphs: Vec<_> = probe(&text, &tree, editor).runs.iter().flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id)).collect();
     assert_eq!(glyphs.len(), 2);
     assert_eq!(glyphs[0], glyphs[1]);
 }
@@ -266,7 +258,7 @@ fn worker_pre_shape_reuses_exact_width_through_native_projection() {
 
     let mut cold = NativeEngine::new(NativeEngineConfig::default());
     cold.project(&tree, &delta, viewport, 0.0).unwrap();
-    cold.commit();
+    cold.commit(&mut tree, viewport, std::time::Duration::ZERO);
     assert!(cold.text_work().shapes_built > 0);
     assert!(cold.text_work().line_breaks > 0);
 
@@ -274,7 +266,7 @@ fn worker_pre_shape_reuses_exact_width_through_native_projection() {
     let worker = warm.text_pre_shaper().unwrap();
     std::thread::spawn(move || worker.pre_shape(&request)).join().unwrap();
     warm.project(&tree, &delta, viewport, 0.0).unwrap();
-    warm.commit();
+    warm.commit(&mut tree, viewport, std::time::Duration::ZERO);
 
     let work = warm.text_work();
     assert_eq!(work.shapes_built, 0);

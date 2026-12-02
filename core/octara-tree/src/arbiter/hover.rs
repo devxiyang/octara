@@ -34,6 +34,18 @@ impl InteractionArbiter {
         self.hover.path.last().filter(|entry| self.pointer_hover_active() && tree.is_live(entry.node)).map(|entry| tree.guard(entry.node))
     }
 
+    /// A move within an unchanged branch can update the native pointer without routing input.
+    pub fn holds_hover(&self, tree: &Tree, hit: Option<TargetGuard>) -> bool {
+        let modal = tree.front_modal();
+        self.active
+            && self.contact.is_none()
+            && self.scrollbar.is_none()
+            && self.window_drag_press.is_none()
+            && !self.hover.pruned
+            && self.hover.stamp == Some(path_stamp(tree))
+            && self.hover.path.last().map(|entry| entry.node) == self.hover_target(tree, hit, modal)
+    }
+
     fn hover_target(&self, tree: &Tree, hit: Option<TargetGuard>, modal: Option<NodeId>) -> Option<NodeId> {
         hit.and_then(|target| guarded_node(tree, target, modal)).filter(|_| self.pointer_hover_active())
     }

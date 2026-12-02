@@ -1,39 +1,42 @@
-//! Compare GPU output with the headless rich-text fixtures.
+#![cfg(target_os = "macos")]
 
-#[path = "../../tests/support/rich_text.rs"]
-mod fixture;
+#[path = "support/metal.rs"]
+mod metal;
 
-use octara::model::paint::{FrameScene, Picture};
-use octara_render::WgpuRenderer;
-
-#[test]
-fn rich_span_pill_has_cpu_gpu_parity() {
-    fixture::rich_span_pill(compare_gpu());
-}
+use octara::prelude::*;
+use octara_examples::{capture, window_options};
+use octara_inspect::HeadlessDriver;
 
 #[test]
-fn inline_pill_has_cpu_gpu_parity() {
-    fixture::inline_pill(compare_gpu());
-}
-
-#[test]
-fn marked_clauses_have_cpu_gpu_parity() {
-    fixture::marked_clauses(compare_gpu());
-}
-
-fn compare_gpu() -> impl FnMut(&FrameScene, &Picture, f32) {
-    let mut gpu = WgpuRenderer::new();
-    if let Some(gpu) = &gpu {
-        eprintln!("Rich text CPU/GPU parity on {:?}", gpu.device().adapter_info().backend);
-    } else {
-        assert!(std::env::var_os("OCTARA_REQUIRE_GPU").is_none(), "a GPU adapter is required");
+fn metal_readback_contains_the_span_background_and_foreground_glyphs() {
+    if !metal::available() {
+        return;
     }
-    move |drawing, expected, scale| {
-        if let Some(gpu) = &mut gpu {
-            let actual = gpu.render(drawing, scale);
-            assert_eq!((actual.width(), actual.height()), (expected.width(), expected.height()));
-            let worst = expected.rgba().iter().zip(actual.rgba()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
-            assert!(worst <= 2, "largest CPU/GPU channel difference at {scale}x is {worst}");
-        }
+    let mut driver = HeadlessDriver::default();
+    let window = driver
+        .app_mut()
+        .open_window(window_options("Rich paint", 240.0, 64.0), |_| {
+            col().p(8).child(text(
+                rich()
+                    .text("Before ")
+                    .span(
+                        "badge",
+                        Span {
+                            color: Some(rgb(0xff0000).into()),
+                            background: Some(rgb(0x00ff00).into()),
+                            radius: Some(4.0),
+                            padding_x: Some(8.0),
+                            ..Default::default()
+                        },
+                    )
+                    .text(" after"),
+            ))
+        })
+        .unwrap();
+    for scale in [1.0, 2.0] {
+        let pixels = capture::window(driver.app().runtime().window(window).unwrap(), scale, driver.app().runtime().now()).unwrap();
+        let rgba = pixels.rgba().as_chunks::<4>().0;
+        assert!(rgba.iter().any(|&[r, g, b, a]| g > 240 && r < 16 && b < 16 && a == 255));
+        assert!(rgba.iter().any(|&[r, g, b, a]| r > 200 && g < 72 && b < 16 && a == 255));
     }
 }

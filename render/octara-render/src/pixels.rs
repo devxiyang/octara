@@ -1,7 +1,7 @@
 //! Checked dimensions shared by the capture renderers.
 
 /// Captures preserve the existing one-pixel minimum, including an empty logical viewport.
-pub(crate) fn dimensions(size: (f32, f32), scale: f32) -> Result<(u32, u32), String> {
+pub fn dimensions(size: (f32, f32), scale: f32) -> Result<(u32, u32), String> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err("capture scale must be finite and positive".into());
     }
@@ -16,7 +16,7 @@ pub(crate) fn dimensions(size: (f32, f32), scale: f32) -> Result<(u32, u32), Str
     Ok((width as u32, height as u32))
 }
 
-pub(crate) fn count(width: u32, height: u32) -> Option<usize> {
+pub fn count(width: u32, height: u32) -> Option<usize> {
     (width as usize).checked_mul(height as usize)
 }
 
@@ -49,4 +49,19 @@ mod tests {
         }
         assert!(dimensions((f32::MAX, 1.0), 2.0).is_err());
     }
+}
+
+/// Color encoding of a GPU presentation or capture target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OutputColor {
+    /// Linear-light premultiplied RGBA.
+    Linear,
+    /// sRGB display color with alpha ignored by the compositor.
+    SrgbOpaque,
+    /// Straight-alpha sRGB.
+    SrgbStraight,
+    /// sRGB display color with premultiplied alpha.
+    SrgbPremultiplied,
+    /// Extended linear Display P3 with premultiplied alpha.
+    DisplayP3Extended,
 }

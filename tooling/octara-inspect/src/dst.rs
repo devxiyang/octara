@@ -219,7 +219,7 @@ fn run(config: SimConfig, trace: &mut Vec<String>) -> Result<SimReport, String> 
     let mut rng = Rng(crate::repro::RandomState::from_seed(config.seed));
     let mut driver = HeadlessDriver::with_namespace(
         [0x4473_7400, config.seed],
-        NativeEngineConfig { check_paint_cache: true, check_a11y_cache: true, ..NativeEngineConfig::default() },
+        NativeEngineConfig { check_a11y_cache: true, ..NativeEngineConfig::default() },
     );
     let app_nodes = driver.app().runtime().world().live_nodes();
     let mut windows = (0..config.windows).map(|_| open(&mut driver)).collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;

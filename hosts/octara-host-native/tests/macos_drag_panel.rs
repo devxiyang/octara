@@ -124,12 +124,7 @@ mod macos {
             let mut window = os.create_window(
                 WindowId::default(),
                 &options,
-                OsWindowContext {
-                    backend: Default::default(),
-                    config: &ShellConfig::from_env(),
-                    sender: self.sender.clone().unwrap(),
-                    transparent: false,
-                },
+                OsWindowContext { config: &ShellConfig::from_env(), sender: self.sender.clone().unwrap(), transparent: false },
             )?;
             window.apply_presentation(TITLE, ColorScheme::Light, WindowMaterial::Opaque, StatusBarStyle::Auto, WindowLevel::Floating);
             window.show();

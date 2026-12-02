@@ -1,6 +1,5 @@
 //! Direct AppKit ownership, native window services, and Metal presentation.
 
-mod acquisition;
 mod application;
 mod asks;
 mod chrome;
@@ -13,11 +12,9 @@ mod preferences;
 mod printing;
 mod services;
 mod view;
-#[cfg(feature = "wgpu")]
-mod wgpu_drawable;
 mod window;
 
-use super::apple_frame_clock::{DisplayClock, retry_on_clock};
+use super::apple_frame_clock::DisplayClock;
 use super::{
     Drawable, DrawableAcquisition, FrameClockActivity, HostWake, NativeSurfaceSession, OsHost, OsWindow, OsWindowContext, PlatformEvent,
     PlatformSender, ServiceCleanup, ShellDriver, WindowAccessibility, WindowAsks, WindowPresentation, WindowTextInput, reply,
@@ -27,17 +24,13 @@ use objc2::rc::Retained;
 use objc2::{ClassType, MainThreadMarker};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSColor,
-    NSRequestUserAttentionType, NSView, NSVisualEffectView, NSWindow, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
-    NSWorkspace,
+    NSRequestUserAttentionType, NSVisualEffectView, NSWindow, NSWindowOrderingMode, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
-use objc2_quartz_core::CATransaction;
+use objc2_foundation::{NSPoint, NSRect, NSString, NSURL};
+use objc2_quartz_core::{CAMetalLayer, CATransaction};
 use octara::module::{HostSurface, HostSurfaceKind, RawNativeSurface};
 use octara::runtime::WindowId;
 use octara::{StatusBarStyle, WindowChrome, WindowGeometry, WindowGeometryRequest, WindowMaterial, WindowOptions};
-#[cfg(not(feature = "wgpu"))]
-use octara_gpu::DrawableTarget;
-use octara_gpu::SurfaceSession;
 use octara_model::ask::{Ask, AskId, ClipboardItem, ClipboardKinds, Menu, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
 use octara_model::geometry::WindowViewport;
 use octara_model::input::{CursorStyle, DragItem, HostReply, InteractionEvent, PasteEvent};
@@ -131,7 +124,7 @@ impl OsHost for MacHost {
 
     fn create_window(&mut self, id: WindowId, options: &WindowOptions, context: OsWindowContext<'_>) -> Result<Box<dyn OsWindow>, String> {
         let mtm = MainThreadMarker::new().ok_or("AppKit windows must be created on the main thread")?;
-        let OsWindowContext { backend, config, sender, transparent } = context;
+        let OsWindowContext { config, sender, transparent } = context;
         let window = window::create(mtm, options);
         let content_size = window.contentRectForFrameRect(window.frame()).size;
         let application = self.application.clone();
@@ -150,9 +143,8 @@ impl OsHost for MacHost {
         let accessibility = view::Accessibility::new(&view, sender.clone());
         let fullscreen = Rc::default();
         let closed = Rc::default();
-        let metal = backend.metal;
-        let clock = (metal && !config.manual_clock && config.metal_acquire_delay.is_zero())
-            .then(|| Rc::new(DisplayClock::new(&view.clone().into_super(), id, sender.clone())));
+        let layer = view.layer().and_then(|layer| layer.downcast::<CAMetalLayer>().ok()).ok_or("AppKit render view has no CAMetalLayer")?;
+        let clock = (!config.manual_clock).then(|| Rc::new(DisplayClock::new(&view.clone().into_super(), &layer, id, sender.clone())));
         let delegate = window::Delegate::install(
             &window,
             window::DelegateState {
@@ -167,12 +159,6 @@ impl OsHost for MacHost {
         );
         let chrome = chrome::Chrome::new(window.clone(), fullscreen);
         self.routing.borrow_mut().insert(NonNull::from(&*window), id);
-        let acquisition = metal.then(|| {
-            let frame_sender = sender.clone();
-            acquisition::Acquisition::new(config.metal_acquire_delay, move |target| {
-                frame_sender.send_event(PlatformEvent::Frame { window: id, target });
-            })
-        });
         let mut window = MacWindow {
             routing: self.routing.clone(),
             id,
@@ -188,7 +174,6 @@ impl OsHost for MacHost {
             vibrancy: None,
             asks: Rc::default(),
             clock,
-            acquisition,
             transactional: false,
             activate_on_show: !options.non_activating_panel && std::mem::take(&mut self.activate_on_first_regular_window),
         };
@@ -234,10 +219,6 @@ impl OsHost for MacHost {
         services::write_image(image);
     }
 
-    fn frame_thread_setup(&self) -> Option<fn()> {
-        Some(super::scheduling::interactive)
-    }
-
     fn background_thread_setup(&self) -> Option<fn()> {
         Some(super::scheduling::background)
     }
@@ -248,7 +229,7 @@ struct MacWindow {
     id: WindowId,
     sender: PlatformSender,
     window: Retained<NSWindow>,
-    container: Retained<NSView>,
+    container: Retained<window::ContentView>,
     view: Retained<view::OctaraView>,
     _delegate: Retained<window::Delegate>,
     closed: Rc<Cell<bool>>,
@@ -258,7 +239,6 @@ struct MacWindow {
     vibrancy: Option<Retained<NSVisualEffectView>>,
     asks: Rc<asks::Shown>,
     clock: Option<Rc<DisplayClock>>,
-    acquisition: Option<acquisition::Acquisition>,
     transactional: bool,
     activate_on_show: bool,
 }
@@ -300,8 +280,10 @@ unsafe impl OsWindow for MacWindow {
 
     fn host_surface(&self) -> HostSurface<'_> {
         let surface = HostSurface::new(SURFACE_KIND, Some(self.id));
-        let raw =
-            RawNativeSurface::AppKit { ns_window: NonNull::from(&*self.window).cast(), ns_view: NonNull::from(&*self.container).cast() };
+        let raw = RawNativeSurface::AppKit {
+            ns_window: NonNull::from(&*self.window).cast(),
+            ns_view: NonNull::from(self.container.native_container()).cast(),
+        };
         // SAFETY: The window and native view container are retained for the surface's borrow.
         unsafe { surface.with_raw_native(raw) }
     }
@@ -327,6 +309,10 @@ unsafe impl OsWindow for MacWindow {
         self.window.setOpaque(!transparent);
         let background = if transparent { NSColor::clearColor() } else { NSColor::windowBackgroundColor() };
         self.window.setBackgroundColor(Some(&background));
+    }
+
+    fn set_native_hit_test(&mut self, hit_test: crate::os::NativeHitTest) {
+        self.container.set_native_hit_test(hit_test);
     }
 
     fn is_focused(&self) -> bool {
@@ -452,9 +438,6 @@ unsafe impl OsWindow for MacWindow {
             self.focus();
         }
         self.chrome.did_show();
-        if let Some(acquisition) = &mut self.acquisition {
-            acquisition.did_show();
-        }
         if let Some(clock) = &self.clock {
             clock.did_show();
         }
@@ -484,12 +467,7 @@ impl WindowAsks for MacWindow {
 
 impl WindowPresentation for MacWindow {
     fn externally_paced(&self) -> bool {
-        self.clock.as_deref().is_some_and(DisplayClock::externally_paced)
-    }
-
-    #[cfg(not(feature = "wgpu"))]
-    fn supports_immediate_present(&self) -> bool {
-        self.acquisition.as_ref().is_some_and(acquisition::Acquisition::can_present_immediately)
+        self.clock.is_some()
     }
 
     fn set_frame_clock_activity(&mut self, activity: FrameClockActivity) {
@@ -499,44 +477,38 @@ impl WindowPresentation for MacWindow {
     }
 
     fn surface_will_reconfigure(&mut self) -> bool {
-        self.acquisition.as_mut().is_none_or(acquisition::Acquisition::reset)
+        if let Some(clock) = &self.clock {
+            clock.discard_drawable();
+        }
+        true
     }
 
-    fn drawable_extent(&self, viewport: [u32; 2], previous: [u32; 2], ending_resize: bool) -> [u32; 2] {
-        if !self.externally_paced() || viewport.contains(&0) {
-            return viewport;
-        }
-        let live = self.window.inLiveResize();
-        let extent =
-            self.acquisition.as_ref().map_or(viewport, |acquisition| acquisition.drawable_extent(viewport, previous, live, ending_resize));
-        if let Some(layer) = self.view.layer() {
-            acquisition::align_contents(&layer, live || extent != viewport, self.window.backingScaleFactor());
-        }
-        extent
+    fn set_transactional_presentation(&mut self, _native_rev: u64, transactional: bool, _resizing: bool) {
+        self.transactional = transactional;
     }
 
-    fn set_transactional_presentation(&mut self, _native_rev: u64, transactional: bool, resizing: bool) {
-        self.transactional = transactional || resizing || self.window.inLiveResize();
-    }
-
-    fn try_acquire_drawable(&mut self, surface: &NativeSurfaceSession, color: OutputColor, from_clock: bool) -> DrawableAcquisition {
-        let externally_paced = self.externally_paced();
-        let visible = self.window.occlusionState().contains(NSWindowOcclusionState::Visible);
-        // On an occluded window, Metal can wait for a drawable with no display cycle to retire it.
-        if externally_paced && (!from_clock || !visible) {
-            return DrawableAcquisition::WaitingForClock;
+    fn try_acquire_drawable(
+        &mut self,
+        surface: &NativeSurfaceSession,
+        color: OutputColor,
+        display_target: Option<std::time::Instant>,
+    ) -> DrawableAcquisition {
+        if let Some(clock) = &self.clock {
+            return display_target
+                .and_then(|target| clock.take_drawable(target))
+                .map_or(DrawableAcquisition::WaitingForClock, |drawable| {
+                    surface.acquire_display_update(drawable, color, self.transactional)
+                });
         }
-        let Some(acquisition) = &mut self.acquisition else { return surface.acquire_with_transaction(color, self.transactional) };
-        let acquired = acquisition.acquire(surface, color, externally_paced, self.transactional);
-        retry_on_clock(acquired, externally_paced)
+        surface.acquire_with_transaction(color, self.transactional)
     }
 
     fn present_with_native_views(
         &mut self,
-        drawable: Box<Drawable>,
+        drawable: Drawable,
         _native_rev: u64,
         commit_native_views: &mut dyn FnMut(),
-    ) -> Result<octara_gpu::DrawablePresent, String> {
+    ) -> Result<octara_render::presentation::DrawablePresent, String> {
         if !self.transactional {
             return drawable.present();
         }
@@ -544,17 +516,8 @@ impl WindowPresentation for MacWindow {
         CATransaction::setDisableActions(true);
         let _transaction = std::mem::DropGuard::new((), |()| CATransaction::commit());
         let presented = drawable.present()?;
-        if presented != octara_gpu::DrawablePresent::Presented {
+        if presented != octara_render::presentation::DrawablePresent::Presented {
             return Ok(presented);
-        }
-        if !self.window.inLiveResize()
-            && let Some(layer) = self.view.layer().and_then(|layer| layer.downcast::<objc2_quartz_core::CAMetalLayer>().ok())
-            && layer.drawableSize() == {
-                let [width, height] = self.physical_size();
-                NSSize::new(f64::from(width), f64::from(height))
-            }
-        {
-            acquisition::align_contents(&layer, false, self.window.backingScaleFactor());
         }
         commit_native_views();
         Ok(presented)

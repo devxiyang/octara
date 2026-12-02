@@ -27,7 +27,7 @@ impl AppRuntime {
                 .engine
                 .project(&window.tree, &window.pending, window.options.viewport, time.now.as_secs_f64())
                 .map_err(|error| AppError::Project { window: window.id, error })?;
-            window.staged.merge(std::mem::take(&mut window.pending));
+            window.staged.merge_from(&mut window.pending);
             window.force_project = false;
             window.next_deadline = feedback.next_deadline;
             for update in feedback.updates {

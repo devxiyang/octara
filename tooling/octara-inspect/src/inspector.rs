@@ -2,12 +2,13 @@
 
 mod control;
 mod events;
+mod host;
 #[cfg(all(debug_assertions, feature = "native", not(target_arch = "wasm32")))]
 mod recording;
 
 use crate::protocol::{
-    AgentAction, AgentCommand, AgentReceipt, AgentRequest, Capture, EditorSnapshot, NodeSnapshot, PROTOCOL, Progress, TargetRef,
-    TreeSnapshot, WindowInfo, WindowRef,
+    AgentAction, AgentCommand, AgentReceipt, AgentRequest, EditorSnapshot, NodeSnapshot, PROTOCOL, Progress, TargetRef, TreeSnapshot,
+    WindowInfo, WindowRef,
 };
 use crate::{AuditRule, InspectTransport, JsonLines, TraceRecorder, audit, replay};
 use octara::{
@@ -20,7 +21,6 @@ use octara::{
     tree::{NodeKind, editor::EditorSession, tables::HandlerKind},
 };
 use octara_model::{
-    capture::CaptureSource,
     diagnostics::{Code, codes},
     geometry::{Point, Rect},
     identity::WindowId,
@@ -29,41 +29,7 @@ use octara_model::{
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
 
-/// The presentation observations and capture sources supplied by an inspection host.
-pub trait InspectHost {
-    fn presented_frame(&self, _window: WindowId) -> Option<u64> {
-        None
-    }
-
-    fn set_picking(&mut self, _window: WindowId, _enabled: bool) {}
-
-    fn supports_restart_state(&self) -> bool {
-        false
-    }
-
-    fn supports_devtools(&self) -> bool {
-        false
-    }
-
-    fn request_shutdown(&mut self) -> bool {
-        false
-    }
-
-    fn advance_clock(&mut self, app: &mut App, elapsed: Duration) -> Result<(), AppError> {
-        app.advance_to(app.runtime().now().saturating_add(elapsed))?;
-        self.synchronize(app)
-    }
-
-    fn synchronize(&mut self, _app: &mut App) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn capture(&mut self, _window: &WindowRuntime, _source: CaptureSource, _now: Duration) -> Result<Capture, String> {
-        Err("the host does not offer this capture source".into())
-    }
-}
-
-impl InspectHost for () {}
+pub use host::InspectHost;
 
 pub struct Inspector {
     transport: Box<dyn InspectTransport>,
@@ -256,7 +222,7 @@ impl InspectionState {
                 AgentCommand::InspectDevtools => {
                     receipt.event_sequence = Some(self.events.snapshot_cursor(app, host));
                     #[cfg(debug_assertions)]
-                    self.devtools.observe(app, id, self.picking.get(&id).copied().unwrap_or(false), &mut receipt);
+                    self.devtools.observe(app, host, id, self.picking.get(&id).copied().unwrap_or(false), &mut receipt);
                 }
                 AgentCommand::LivePatch { patch } => {
                     #[cfg(debug_assertions)]

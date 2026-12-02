@@ -1,6 +1,6 @@
 use super::{Shell, frame_input, trace, tracing};
 use crate::os::{FileDropPhase, OsHost, PlatformKey, PointerPhase};
-use crate::window::{DrawTrigger, FileDrop, HostWindow};
+use crate::window::{FileDrop, HostWindow};
 use octara::runtime::cycle::AppError;
 use octara::runtime::{Input, WindowId, WindowRuntime};
 use octara::tree::editor::EditorSession;
@@ -68,14 +68,29 @@ impl Shell {
     fn hit(&self, id: WindowId, at: Point, time: Duration) -> Option<ContactTarget> {
         let runtime = self.app.runtime().window(id)?;
         let host = self.windows.get(&id)?;
-        let epoch = host.publication.epoch();
-        let projected = host.publication.latest().is_some_and(|frame| frame.epoch == epoch) && !host.resize_pending();
-        let hit = projected.then(|| runtime.hit_test_at(at, time)).flatten().filter(|_| host.publication.epoch() == epoch);
+        let engine = runtime.host_engine::<octara_pipeline::NativeEngine>()?;
+        let epoch = engine.epoch();
+        let projected = engine.latest().is_some_and(|frame| frame.epoch == epoch) && !host.resize_pending();
+        let hit = projected.then(|| runtime.hit_test_at(at, time)).flatten().filter(|_| engine.epoch() == epoch);
         Some(hit.unwrap_or_else(|| {
             let tree = runtime.tree();
             let hit = if runtime.has_scroll_tracks() { tree.guard(tree.root()) } else { TargetGuard::for_window(tree.id()) };
             ContactTarget { hit, action: None }
         }))
+    }
+
+    fn move_physical_pointer(&mut self, id: WindowId, pos: Point, mods: Modifiers, at: Duration) -> bool {
+        if !self.ready_for_physical_event(id, at)
+            || !self.windows.get(&id).is_some_and(|host| host.pointer.is_some() && host.pointer_modifiers == mods)
+            || !self.app.runtime_mut().move_pointer_within_hover(id, pos, at)
+        {
+            return false;
+        }
+        let host = self.windows.get_mut(&id).expect("checked window");
+        host.pointer = Some(pos);
+        host.request_frame();
+        self.physical_event = true;
+        true
     }
 
     pub(super) fn pointer(
@@ -105,6 +120,9 @@ impl Shell {
                     self.drain_commands(os)?;
                 }
                 return Ok(handled);
+            }
+            if kind == PointerKind::Mouse && self.move_physical_pointer(id, pos, mods, event_time) {
+                return Ok(false);
             }
             let cursor = (kind == PointerKind::Mouse).then_some((pos, mods));
             return self.queue_frame_input(os, id, event, cursor);
@@ -198,6 +216,10 @@ impl Shell {
         if let Some(at) = at {
             let previous = self.queued_cursor(id).or_else(|| host.pointer.map(|pos| (pos, host.pointer_modifiers)));
             if previous != Some((at, modifiers)) {
+                let time = self.input_time().unwrap_or_else(|| self.app.runtime().now());
+                if self.move_physical_pointer(id, at, modifiers, time) {
+                    return Ok(false);
+                }
                 return self.queue_frame_input(os, id, frame_input::cursor(at, modifiers), Some((at, modifiers)));
             }
             return Ok(false);
@@ -217,14 +239,13 @@ impl Shell {
         if frame_input::continuous(event) {
             return self.queue_frame_input(os, id, event, None);
         }
-        let received_at = Instant::now();
         let lead = matches!(
             event,
             InteractionEvent::Wheel { phase: WheelPhase::Direct(WheelStage::Start) | WheelPhase::Momentum(WheelStage::Start), .. }
         ) && self.windows.get_mut(&id).is_some_and(HostWindow::begin_frame_input);
         let handled = self.dispatch(id, Input::Interaction(event))?;
         if lead {
-            self.submit_lead_frame(os, id, received_at)?;
+            self.drain_commands(os)?;
         }
         Ok(handled)
     }
@@ -281,17 +302,11 @@ impl Shell {
         self.frame_input
             .push_at(event, event_time, |pos| self.app.runtime().window(id).is_some_and(|runtime| runtime.can_coalesce_wheel(pos)));
         if lead {
-            let received_at = Instant::now();
             let handled = self.flush_frame_input(None)?.unwrap_or(false);
-            self.submit_lead_frame(os, id, received_at)?;
+            self.drain_commands(os)?;
             return Ok(handled);
         }
         Ok(false)
-    }
-
-    fn submit_lead_frame(&mut self, os: &mut dyn OsHost, id: WindowId, received_at: Instant) -> Result<(), String> {
-        self.drain_commands(os)?;
-        self.draw(id, DrawTrigger::Lead { target: Instant::now(), received_at })
     }
 
     pub(super) fn flush_frame_input(&mut self, display_target: Option<Instant>) -> Result<Option<bool>, String> {

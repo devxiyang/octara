@@ -11,7 +11,3 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 publish = true
-
-[features]
-default = ["vm-arena"]
-vm-arena = []

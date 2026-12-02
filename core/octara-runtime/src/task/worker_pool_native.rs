@@ -1,7 +1,8 @@
 use super::{WorkerJob, WorkerQos, WorkerWaiter};
-use octara_kernel::{CachePadded, DropWorker, LazyDrop, ShadowConsumer, ShadowProducer, ShadowRing128, lazy_drop};
+use octara_kernel::CachePadded;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::Waker;
 use std::thread::{self, Thread};
@@ -11,10 +12,10 @@ const DROP_CAPACITY: usize = 64;
 const DROP_BATCH: usize = 8;
 
 type DeferredValue = Box<dyn Send>;
-type DropReceiver = DropWorker<DeferredValue, DROP_CAPACITY>;
+type DropReceiver = Receiver<DeferredValue>;
 
 struct Worker {
-    producer: CachePadded<Mutex<ShadowProducer<WorkerJob, JOBS_PER_WORKER>>>,
+    producer: CachePadded<SyncSender<WorkerJob>>,
     thread: Thread,
     stopped: Arc<AtomicBool>,
 }
@@ -42,7 +43,7 @@ impl Lane {
         let waiters = Arc::new(Mutex::new(Vec::new()));
         let workers = (0..count)
             .map(|index| {
-                let (send, receive) = ShadowRing128::new().split();
+                let (send, receive) = sync_channel(JOBS_PER_WORKER);
                 let drops = drops.take();
                 let notify = waiters.clone();
                 let stopped = Arc::new(AtomicBool::new(false));
@@ -59,7 +60,7 @@ impl Lane {
                         run(receive, drops, &notify, &stop);
                     })
                     .expect("Octara worker could not start");
-                Worker { producer: CachePadded::new(Mutex::new(send)), thread: worker.thread().clone(), stopped }
+                Worker { producer: CachePadded::new(send), thread: worker.thread().clone(), stopped }
             })
             .collect();
         Self { workers, next: CachePadded::default(), waiters }
@@ -73,13 +74,12 @@ impl Lane {
         let start = self.next.fetch_add(1, Ordering::Relaxed);
         for index in 0..self.workers.len() {
             let worker = &self.workers[(start.wrapping_add(index)) & (self.workers.len() - 1)];
-            let submission = worker.producer.lock().expect("worker queue").try_push(job);
-            match submission {
+            match worker.producer.try_send(job) {
                 Ok(()) => {
                     worker.thread.unpark();
                     return Ok(());
                 }
-                Err(returned) => job = returned,
+                Err(TrySendError::Full(returned) | TrySendError::Disconnected(returned)) => job = returned,
             }
         }
         Err(job)
@@ -114,15 +114,15 @@ impl Lane {
     }
 }
 
-fn run(
-    mut receive: ShadowConsumer<WorkerJob, JOBS_PER_WORKER>,
-    mut drops: Option<DropReceiver>,
-    waiters: &Mutex<Vec<Admission>>,
-    stopped: &AtomicBool,
-) {
+fn run(receive: Receiver<WorkerJob>, drops: Option<DropReceiver>, waiters: &Mutex<Vec<Admission>>, stopped: &AtomicBool) {
     while !stopped.load(Ordering::Acquire) {
-        let dropped = drops.as_mut().map_or(0, |drops| catch_unwind(AssertUnwindSafe(|| drops.drain(DROP_BATCH))).unwrap_or(1));
-        if let Some(job) = receive.try_pop() {
+        let dropped = drops.as_ref().map_or(0, |drops| {
+            drops.try_iter().take(DROP_BATCH).fold(0, |count, value| {
+                let _ = catch_unwind(AssertUnwindSafe(|| drop(value)));
+                count + 1
+            })
+        });
+        if let Ok(job) = receive.try_recv() {
             let ready = std::mem::take(&mut *waiters.lock().expect("worker admission waiters"));
             for Admission { owner, wake } in ready {
                 if owner.strong_count() != 0 {
@@ -146,7 +146,7 @@ pub(super) struct NativePool {
 
 struct BackgroundLane {
     jobs: Lane,
-    drops: CachePadded<Mutex<LazyDrop<DeferredValue, DROP_CAPACITY>>>,
+    drops: CachePadded<SyncSender<DeferredValue>>,
 }
 
 impl NativePool {
@@ -160,14 +160,16 @@ impl NativePool {
 
     fn background(&self) -> &BackgroundLane {
         self.background.get_or_init(|| {
-            let (send, receive) = lazy_drop();
-            BackgroundLane { jobs: Lane::new(WorkerQos::Background, 1, Some(receive)), drops: CachePadded::new(Mutex::new(send)) }
+            let (send, receive) = sync_channel(DROP_CAPACITY);
+            BackgroundLane { jobs: Lane::new(WorkerQos::Background, 1, Some(receive)), drops: CachePadded::new(send) }
         })
     }
 
     pub(super) fn try_defer_drop(&self, value: DeferredValue) -> Result<(), DeferredValue> {
         let background = self.background();
-        background.drops.lock().expect("worker drop queue").try_defer(value)?;
+        background.drops.try_send(value).map_err(|error| match error {
+            TrySendError::Full(value) | TrySendError::Disconnected(value) => value,
+        })?;
         background.jobs.workers[0].thread.unpark();
         Ok(())
     }

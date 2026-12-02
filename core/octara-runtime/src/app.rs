@@ -534,21 +534,29 @@ impl AppRuntime {
         self.run_cycle(None)
     }
 
+    /// Whether a native display update needs a logical cycle.
+    pub fn has_host_work_at(&self, now: Duration) -> bool {
+        self.next_deadline().is_some_and(|deadline| deadline <= now) || self.has_ready_host_work()
+    }
+
+    fn has_ready_host_work(&self) -> bool {
+        self.tasks.has_ready()
+            || self.has_module_messages()
+            || self.has_module_requests()
+            || self.world.has_pending_work()
+            || self.text_stream_deadline.is_none() && self.world.has_pending_text_stream()
+            || !self.commands.queued.is_empty()
+            || !self.staged_host.is_empty()
+            || self.windows.values().any(WindowRuntime::has_pending_work)
+    }
+
     /// Advance the native host clock, entering a cycle only when runtime work is ready.
     pub fn advance_host_to(&mut self, now: Duration) -> Result<CycleReceipt, AppError> {
         self.require_active()?;
         let needs_cycle = self.guarded(|app| {
             let deadline_due = app.next_deadline().is_some_and(|deadline| deadline <= now);
             app.tasks.advance_to(now);
-            deadline_due
-                || app.tasks.has_ready()
-                || app.has_module_messages()
-                || app.has_module_requests()
-                || app.world.has_pending_work()
-                || app.text_stream_deadline.is_none() && app.world.has_pending_text_stream()
-                || !app.commands.queued.is_empty()
-                || !app.staged_host.is_empty()
-                || app.windows.values().any(WindowRuntime::has_pending_work)
+            deadline_due || app.has_ready_host_work()
         });
         if needs_cycle { self.run_cycle(None) } else { Ok(CycleReceipt::default()) }
     }

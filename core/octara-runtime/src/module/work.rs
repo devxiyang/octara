@@ -9,7 +9,6 @@ use std::task::Poll;
 
 use octara_model::diagnostics::{Diagnostic, codes};
 use octara_model::identity::WindowId;
-use octara_model::input::HostReply;
 use octara_model::system::{SystemEvent, UrlPayload};
 
 use super::dispatch::Message;
@@ -409,15 +408,16 @@ impl AppRuntime {
                 }
                 Message::Lifecycle(event) => self.deliver_lifecycle(&event),
                 Message::System { preferred, event } => self.queue_module_system_event(preferred, event, None),
+                Message::MediaFrame { window, id, frame, mount } => {
+                    if mount.strong_count() != 0
+                        && let Some(runtime) = self.windows.get_mut(&window)
+                    {
+                        runtime.apply(octara_tree::RuntimeOp::SetNativeFrame { node: id.node(), frame });
+                    }
+                }
                 Message::NativeEvent { window, id, event, mount } => {
                     if mount.is_none_or(|mount| mount.strong_count() != 0) {
                         self.route_typed_native_event(window, id, event);
-                    }
-                }
-                Message::NativeSnapshot { request, snapshot } => {
-                    if let Some(window) = self.windows.values_mut().find(|window| window.tree.id() == request.tree) {
-                        window.force_project |=
-                            window.engine.accept_native_reply(&HostReply::NativeSnapshot { request, snapshot: Ok(snapshot) });
                     }
                 }
             }

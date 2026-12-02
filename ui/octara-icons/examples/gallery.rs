@@ -1,4 +1,4 @@
-//! Renders icons to a PNG with the reference renderer:
+//! Renders icons to a PNG with the native GPU renderer:
 //!
 //! ```text
 //! cargo run -p octara-icons --example gallery -- gallery.png [query]
@@ -85,6 +85,11 @@ fn sample() -> View {
         .into()
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use octara_render_metal::capture_picture;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+use octara_render_vulkan::capture_picture;
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let out = args.next().unwrap_or_else(|| "gallery.png".into());
@@ -112,8 +117,19 @@ fn main() {
                 None => sample(),
             })
             .unwrap();
-        let draw = app.runtime().window(window).unwrap().last_commit().unwrap().draw.as_deref().unwrap();
-        shots.push(octara_render::CpuRenderer::new().paint(draw, 2.0).unwrap());
+        let shot = app
+            .runtime()
+            .window(window)
+            .unwrap()
+            .host_engine::<NativeEngine>()
+            .unwrap()
+            .with_gpu_scene(|projection, _| {
+                let size = projection.viewport.size;
+                let (width, height) = octara_render::pixels::dimensions((size.width, size.height), 2.0).unwrap();
+                capture_picture(&projection.scene, width, height, 2.0, app.runtime().now().as_secs_f64()).unwrap()
+            })
+            .unwrap();
+        shots.push(shot);
     }
     // Light above dark.
     let mut writer = std::io::BufWriter::new(std::fs::File::create(&out).unwrap());

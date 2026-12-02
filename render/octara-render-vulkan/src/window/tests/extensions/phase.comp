@@ -1,0 +1,17 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "gpu_scene_abi.glsl"
+
+layout(local_size_x=1) in;
+layout(push_constant) uniform RootPush { SceneRootPush push; };
+layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Root { SceneRoot scene; };
+layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Feedback { GpuFrameFeedback state; };
+layout(set=0,binding=0,std430) buffer Output { uint values[2]; } output_data;
+
+void main() {
+    SceneRoot root = Root(push.scene_root_ptr).scene;
+    uint visible = Feedback(root.frame_feedback_ptr).state.visible_alpha_count;
+    output_data.values[visible == 0u ? 0u : 1u] = visible + 1u;
+}

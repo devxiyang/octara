@@ -66,6 +66,10 @@ pub enum RuntimeOp {
         state: ImageState,
         asset: Option<MediaAsset>,
     },
+    SetNativeFrame {
+        node: NodeId,
+        frame: Option<octara_model::image::ExternalTextureHandle>,
+    },
     SetNativeLive {
         node: NodeId,
         live: bool,
@@ -239,6 +243,16 @@ impl Tree {
                     }
                 }
             }
+            RuntimeOp::SetNativeFrame { node, frame } => {
+                if self.is_live(node)
+                    && let Some(provider) = self.tables.natives.get_mut(node)
+                    && provider.slot == octara_model::native::NativeSlot::Media
+                    && provider.frame != frame
+                {
+                    provider.frame = frame;
+                    delta.paint_dirty.insert(node);
+                }
+            }
             RuntimeOp::SetNativeLive { node, live } => {
                 if self.is_live(node)
                     && let Some(native) = self.tables.natives.get_mut(node)
@@ -288,6 +302,7 @@ impl Tree {
         if disabled_changed || !delta.layout_dirty.is_empty() || !delta.overlay_dirty.is_empty() {
             self.logical_ancestry.interaction_changed();
         }
+        self.rebuild_child_orders(&mut delta);
         delta
     }
 

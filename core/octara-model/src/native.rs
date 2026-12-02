@@ -1,9 +1,8 @@
 //! Values exchanged with a host that mounts native views.
 
 use crate::geometry::{Rect, WindowViewport};
-use crate::identity::{MeasureTicket, NativeId, NodeId, TreeId};
+use crate::identity::{MeasureTicket, NativeId, NodeId};
 use crate::module::CallTicket;
-use crate::paint::Picture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::any::Any;
@@ -66,12 +65,16 @@ impl PartialEq for TypedNativeProps {
     }
 }
 
-/// The stacking slot of a native view relative to the framework's surface.
+/// The requested placement slot exposed to the host's native view factory.
+///
+/// GPU hosts composite interactive views below the framework surface at their paint positions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NativeSlot {
     Overlay,
     Underlay,
+    /// A native producer drawn as a GPU image at the node’s paint position.
+    Media,
 }
 
 /// Where a native view goes in logical window coordinates.
@@ -85,9 +88,6 @@ pub struct NativePlacement {
     pub clip_radius: f32,
     pub opacity: f32,
     pub visible: bool,
-    /// Covered parts of an underlay route pointer input to the framework.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub covered: Vec<Rect>,
 }
 
 /// A native view's state changes for a committed frame.
@@ -169,24 +169,6 @@ pub struct NativeMeasureRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub props: Option<TypedNativeProps>,
     pub viewport: WindowViewport,
-}
-
-/// The request identity that a host echoes when it completes a native snapshot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct NativeSnapshotRequest {
-    #[serde(default, skip_serializing_if = "crate::identity::FencingEpoch::is_initial")]
-    pub epoch: crate::identity::FencingEpoch,
-    pub tree: TreeId,
-    pub id: NativeId,
-    pub request: u64,
-}
-
-/// A native view's captured pixels and any content the platform could not capture.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NativeSnapshot {
-    pub picture: Picture,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub misses: Vec<String>,
 }
 
 #[cfg(test)]

@@ -2,11 +2,14 @@
 
 use octara::prelude::*;
 use octara::{
-    CancellationToken, Input, InteractionEvent, LoadedMedia, MediaFuture, MediaLoader, MediaProgress, MediaRequest, PaintItem, PointerId,
-    PointerKind,
+    CancellationToken, Input, InteractionEvent, LoadedMedia, MediaFuture, MediaLoader, MediaProgress, MediaRequest, PointerId, PointerKind,
 };
 use octara_inspect::HeadlessDriver;
 use octara_markdown::{LinkPillContent, MarkdownConfig, markdown, markdown_with};
+use octara_render::{
+    abi::{PrimKind, QuadPayload, SolidPayload},
+    pages::SceneTexture,
+};
 use std::future::{pending, ready};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -206,8 +209,34 @@ fn decoded_inline_image_paints_inside_its_attachment_and_retains_alt_text() {
     assert_eq!(index, 1);
     assert_eq!(loads.load(Ordering::Relaxed), 1);
     assert_eq!(slot.state, ImageState::Ready { natural_size: (2, 1) });
-    assert_eq!(&*window.tree().text(owner).unwrap().text, "The link and chart explain it.");
-    let draw = window.last_commit().unwrap().draw.as_ref().unwrap();
-    assert!(draw.items().iter().any(|item| matches!(item, PaintItem::Image(paint)
-        if paint.source == owner && paint.image.source() == &pixels && paint.bounds.w == 24.0 && paint.bounds.h == 20.0)));
+    let text = window.tree().text(owner).unwrap();
+    assert_eq!(&*text.text, "The link and chart explain it.");
+    assert_eq!(text.attachments[index].size, Size::new(24.0, 20.0));
+    let engine = driver.native_engine(id).unwrap();
+    assert!(
+        engine
+            .with_gpu_scene(|projection, _| {
+                projection.primitives().any(|(source, header, payload)| {
+                    if source != Some(owner) {
+                        return false;
+                    }
+                    let (texture, rect) = match header.kind() {
+                        Some(PrimKind::RoundedQuad) => {
+                            let quad = QuadPayload::from(*payload);
+                            (quad.texture, quad.rect)
+                        }
+                        Some(PrimKind::SolidOpaque) => {
+                            let solid = SolidPayload::from(*payload);
+                            (solid.texture, solid.rect)
+                        }
+                        _ => return false,
+                    };
+                    let texture = projection.scene.textures.get(texture as usize);
+                    matches!(texture, Some(SceneTexture::Pixels(sample)) if sample.source() == &pixels)
+                        && (rect[2] - rect[0] - 24.0).abs() < 0.01
+                        && (rect[3] - rect[1] - 12.0).abs() < 0.01
+                })
+            })
+            .unwrap()
+    );
 }

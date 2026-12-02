@@ -76,7 +76,7 @@ pub fn run_dom_scrolling() -> Result<(), JsValue> {
     assert_eq!(browser.get_computed_style(&port)?.unwrap().get_property_value("overflow-anchor")?, "auto");
     assert_eq!(browser.get_computed_style(&follow_port)?.unwrap().get_property_value("scrollbar-width")?, "thin");
     assert_eq!(browser.get_computed_style(&follow_port)?.unwrap().get_property_value("overflow-anchor")?, "none");
-    assert_eq!(follow_port.scroll_top(), 100);
+    assert_eq!(follow_port.scroll_top() as f32, 100.0);
 
     let previous = anchor.get_bounding_client_rect().y();
     let mut tx = tree.transaction();
@@ -90,13 +90,13 @@ pub fn run_dom_scrolling() -> Result<(), JsValue> {
     );
     settle(&mut engine, &mut tree, delta);
     assert_eq!(anchor.get_bounding_client_rect().y(), previous);
-    assert_eq!(port.scroll_top(), 130);
-    assert_eq!(follow_port.scroll_top(), 100);
+    assert_eq!(port.scroll_top() as f32, 130.0);
+    assert_eq!(follow_port.scroll_top() as f32, 100.0);
     assert_eq!(browser.get_computed_style(&follow_port)?.unwrap().get_property_value("overflow-anchor")?, "auto");
 
     let delta = tree.apply_runtime(RuntimeOp::SetFocus { node: Some(focus), visible: true });
     settle(&mut engine, &mut tree, delta);
-    assert_eq!(port.scroll_top(), 155);
+    assert_eq!(port.scroll_top() as f32, 155.0);
     assert_eq!(document.active_element().as_ref(), Some(element(&surface, "end-row").as_ref()));
     surface.remove();
     Ok(())
@@ -168,7 +168,7 @@ pub fn run_dom_virtual_slots() -> Result<(), JsValue> {
     let row_element = element(&surface, "virtual-row");
     let sibling_element = element(&surface, "virtual-sibling");
     let sizer = port_element.query_selector("[data-octara-virtual-extent]")?.unwrap();
-    let scroll = || (port_element.scroll_left(), port_element.scroll_top());
+    let scroll = || (port_element.scroll_left() as f32, port_element.scroll_top() as f32);
     let scroll_size = || (port_element.scroll_width(), port_element.scroll_height());
     let position = || {
         let rect = row_element.get_bounding_client_rect();
@@ -183,8 +183,8 @@ pub fn run_dom_virtual_slots() -> Result<(), JsValue> {
     assert_eq!(scroll_size(), (600, 900));
     assert_eq!(tree.children(port).len(), 2);
 
-    port_element.set_scroll_left(100);
-    port_element.set_scroll_top(250);
+    port_element.set_scroll_left(100_i16.into());
+    port_element.set_scroll_top(250_i16.into());
     let mut delta = TreeDelta::default();
     delta.geometry_demands.insert(GeometryDemand::Scrollport(port));
     settle(&mut engine, &mut tree, delta);
@@ -200,7 +200,7 @@ pub fn run_dom_virtual_slots() -> Result<(), JsValue> {
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     let feedback = engine.project(&tree, &delta, VIEWPORT, 0.0).unwrap();
     assert!(feedback.updates.is_empty());
-    assert_eq!(scroll(), (130, 290));
+    assert_eq!(scroll(), (130.0, 290.0));
     assert_eq!(scroll_size(), (630, 940));
     assert_eq!(position(), (17.0, 31.0, 60.0, 30.0));
     assert_eq!(engine.geometry(row).unwrap().rect, Rect::new(0.0, 0.0, 30.0, 20.0));
@@ -208,7 +208,7 @@ pub fn run_dom_virtual_slots() -> Result<(), JsValue> {
     assert!(sibling_element.is_same_node(Some(&element(&surface, "virtual-sibling"))));
     assert!(sizer.is_same_node(Some(&port_element.query_selector("[data-octara-virtual-extent]")?.unwrap())));
     engine.rollback();
-    assert_eq!(scroll(), (100, 250));
+    assert_eq!(scroll(), (100.0, 250.0));
     assert_eq!(scroll_size(), (600, 900));
     assert_eq!(position(), (17.0, 31.0, 60.0, 30.0));
     assert_eq!(engine.geometry(row).unwrap().rect, Rect::new(0.0, 0.0, 30.0, 20.0));
@@ -232,9 +232,9 @@ pub fn run_dom_virtual_slots() -> Result<(), JsValue> {
     tx.change(port_ref, extent(220.0, 180.0));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, VIEWPORT, 0.0).unwrap();
-    assert_eq!(scroll(), (60, 90));
+    assert_eq!(scroll(), (60.0, 90.0));
     engine.rollback();
-    assert_eq!(scroll(), (130, 290));
+    assert_eq!(scroll(), (130.0, 290.0));
     assert_eq!(scroll_size(), (630, 940));
     let mut tx = tree.transaction();
     tx.change(port_ref, extent(630.0, 940.0));

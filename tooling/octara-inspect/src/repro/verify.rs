@@ -1,5 +1,5 @@
 use super::{Archive, Initial, InitialWindow, ReproError};
-use crate::{HeadlessDriver, replay::Event};
+use crate::{HeadlessDriver, driver::PaintedCapture, replay::Event};
 use octara::{
     App, AppDefinition,
     module::{ModuleCall, ModuleError, ModuleObservation, ModuleObservationKind},
@@ -28,12 +28,27 @@ impl Archive {
         self.verify_with(app, definition, |_, _, _| Ok(()))
     }
 
+    /// Replay with an offscreen GPU readback provider to verify recorded pixels.
+    pub fn verify_with_capture(&self, app: &str, definition: AppDefinition, capture: PaintedCapture) -> Result<Verification, ReproError> {
+        self.verify_configured(app, definition, Some(capture), |_, _, _| Ok(()))
+    }
+
     /// Reconstruct the application using the recorded initial state and run the trace.
     /// A fixture can install typed module mocks before the application mounts.
     pub fn verify_with(
         &self,
         app: &str,
         definition: AppDefinition,
+        configure: impl FnOnce(&mut App, &Initial, &RecordedMocks<'_>) -> Result<(), ReproError>,
+    ) -> Result<Verification, ReproError> {
+        self.verify_configured(app, definition, None, configure)
+    }
+
+    fn verify_configured(
+        &self,
+        app: &str,
+        definition: AppDefinition,
+        capture: Option<PaintedCapture>,
         configure: impl FnOnce(&mut App, &Initial, &RecordedMocks<'_>) -> Result<(), ReproError>,
     ) -> Result<Verification, ReproError> {
         self.validate()?;
@@ -58,6 +73,11 @@ impl Archive {
             })
             .collect::<Vec<_>>();
         let mut driver = self.initial.driver()?;
+        if let Some(capture) = capture {
+            driver = driver.with_capture(capture);
+        } else if self.reference.windows.iter().any(|window| window.pixels.is_some()) {
+            return Err(ReproError::Invalid("pixel verification requires an offscreen GPU readback provider"));
+        }
         configure(driver.app_mut(), &self.initial, &RecordedMocks(&expected_modules))?;
 
         let actual_modules = Rc::new(RefCell::new(Vec::new()));
@@ -112,7 +132,8 @@ impl Archive {
             for (matches, component) in [
                 (expected.id == actual.id, "final windows"),
                 (expected.layout == actual.layout, "layout"),
-                (expected.pixels == actual.pixels, "CPU reference pixels"),
+                (expected.observation == actual.observation, "tree observation"),
+                (expected.pixels.is_none() || expected.pixels == actual.pixels, "GPU reference pixels"),
             ] {
                 if !matches {
                     return Err(ReproError::Divergence { component, index });

@@ -11,6 +11,7 @@ use octara_model::input::HostReply;
 use octara_model::motion::Curve;
 use octara_model::style::{Display, FlexDirection, Length, Position, StyleProp};
 use octara_model::theme::Theme;
+use std::time::Duration;
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlElement;
@@ -103,7 +104,7 @@ pub async fn run_dom_exits(reduced: bool) -> Result<(), JsValue> {
     check_instant(&feedback, usize::from(!reduced));
     let performance = browser.performance().unwrap();
     let start = performance.now();
-    engine.commit();
+    engine.commit(&mut tree, VIEWPORT, Duration::ZERO);
     let native = animations.call0(fade)?.dyn_into::<Array>()?;
     if reduced {
         assert!(feedback.next_deadline.is_none());
@@ -122,7 +123,7 @@ pub async fn run_dom_exits(reduced: bool) -> Result<(), JsValue> {
         assert!(early.replies.is_empty());
         assert!(early.next_deadline.unwrap().as_secs_f64() > beyond_prediction);
         assert!(fade.is_connected());
-        engine.commit();
+        engine.commit(&mut tree, VIEWPORT, Duration::from_secs_f64(beyond_prediction));
         JsFuture::from(Reflect::get(&animation, &"finished".into())?.dyn_into::<Promise>()?).await?;
         assert!(performance.now() - start >= 250.0);
         assert_eq!(opacity(), 0.0);
@@ -180,7 +181,7 @@ fn nested_exit_and_reopen(reduced: bool) -> Result<(), JsValue> {
     let [parent_exit, child_exit] = [parent, child].map(|node| tree.pending_exit(node).unwrap());
     let expected = [HostReply::ExitFinished(parent_exit), HostReply::ExitFinished(child_exit)];
     let feedback = engine.project(&tree, &closing, VIEWPORT, 0.0).unwrap();
-    engine.commit();
+    engine.commit(&mut tree, VIEWPORT, Duration::ZERO);
     assert!(!tree.contains_target(tree.guard(child)));
     if reduced {
         assert_eq!(feedback.replies, expected);
@@ -202,7 +203,7 @@ fn nested_exit_and_reopen(reduced: bool) -> Result<(), JsValue> {
         finish.call0(&parent_animation)?;
         Reflect::set(&child_animation, &"currentTime".into(), &JsValue::from_f64(150.0))?;
         let feedback = engine.project(&tree, &TreeDelta::default(), VIEWPORT, 0.15).unwrap();
-        engine.commit();
+        engine.commit(&mut tree, VIEWPORT, Duration::from_secs_f64(0.15));
         assert_eq!(feedback.replies, [HostReply::ExitFinished(parent_exit)]);
         assert!(tree.apply_runtime(RuntimeOp::FinishExit(parent_exit)).is_empty());
         assert!(old.is_connected() && inner.is_connected());
@@ -220,7 +221,7 @@ fn nested_exit_and_reopen(reduced: bool) -> Result<(), JsValue> {
     assert!(tree.apply_runtime(RuntimeOp::FinishExit(parent_exit)).is_empty());
     assert!(tree.apply_runtime(RuntimeOp::FinishExit(child_exit)).is_empty());
     let feedback = engine.project(&tree, &reopened, VIEWPORT, 0.16).unwrap();
-    engine.commit();
+    engine.commit(&mut tree, VIEWPORT, Duration::from_secs_f64(0.16));
     assert!(feedback.replies.is_empty());
     assert!(feedback.next_deadline.is_none());
     assert!(!old.is_connected() && !inner.is_connected());

@@ -1,6 +1,7 @@
 //! Per-window tree, staging queues and callback lifetimes.
 
 mod mount_state;
+mod transaction;
 #[doc(hidden)]
 pub use mount_state::NodeHandle;
 use mount_state::PendingHandle;
@@ -32,7 +33,7 @@ use octara_tree::delta::RetiredNode;
 use octara_tree::editor::{EditorProposal, EditorRichText, EditorState};
 use octara_tree::selection::DocSelection;
 use octara_tree::tables::{CommandSlot, HandlerId, HandlerKind};
-use octara_tree::transaction::{PendingNode, RejectedTransaction, RetirementCache};
+use octara_tree::transaction::{PendingNode, RetirementCache};
 use octara_tree::{NodeChange, NodeId, NodeRef, NodeSpec, Retirement, RuntimeOp, TargetGuard, Tree, TreeDelta, TreeReceipt, TxBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -657,6 +658,7 @@ pub struct WindowRuntime {
     pub(crate) shortcut_modifier: Modifiers,
     pub(crate) root: Option<WindowRoot>,
     pub(crate) tx: TxBuilder,
+    transaction_delta: TreeDelta,
     pub(crate) work: MountWork,
     pub(crate) arbiter: InteractionArbiter,
     pub(crate) tooltip: HoverTooltip,
@@ -753,6 +755,7 @@ impl WindowRuntime {
             options,
             scope,
             tx: tree.transaction(),
+            transaction_delta: TreeDelta::default(),
             tree,
             shortcut_modifier: engine.shortcut_modifier(),
             frame_telemetry: None,
@@ -1272,122 +1275,6 @@ impl WindowRuntime {
         self.virtual_viewports = live;
     }
 
-    pub(crate) fn commit_tree(&mut self, world: &mut ReactiveWorld) -> Result<(), RejectedTransaction> {
-        let edit = self.edit.take();
-        let mut editor_update = None;
-        if let Some(PendingEdit { node, mut proposal, staged, mut rich }) = edit {
-            let accepted = match staged.as_deref() {
-                Some(value) => proposal.matches_value(value),
-                None => self.tree.editor(node).is_some_and(|editor| proposal.matches_retained(editor)),
-            };
-            if accepted && let Some(rich) = rich.take() {
-                proposal.set_rich_text(*rich);
-            }
-            editor_update = Some((node, proposal.into_update(accepted)));
-            if !accepted && !self.is_retiring(self.tree.node_ref(node)) {
-                if let Some(value) = staged {
-                    self.tx.change(self.tree.node_ref(node), NodeChange::EditorValue(value));
-                }
-                if let Some(rich) = rich {
-                    self.tx.change(self.tree.node_ref(node), NodeChange::EditorRichText(rich));
-                }
-            }
-        }
-        for (parent, index, child) in std::mem::take(&mut self.work.places) {
-            if !self.work.parked.contains(&child) && !self.is_retiring(child) {
-                self.tx.place(parent, index, child);
-            }
-        }
-        let parked = std::mem::take(&mut self.work.parked);
-        for node in parked {
-            if !self.is_retiring(node) {
-                self.tx.park(node);
-            }
-        }
-        for (node, (shift, follow_tail)) in std::mem::take(&mut self.work.virtual_scroll_shifts) {
-            if !self.is_retiring(node) {
-                self.tx.change(node, NodeChange::AdjustVirtualScroll { shift, follow_tail });
-            }
-        }
-        for (node, slot) in std::mem::take(&mut self.work.commands) {
-            if !self.is_retiring(node) {
-                self.tx.change(node, NodeChange::Commands(Box::new(slot)));
-            }
-        }
-        self.work.parents.clear();
-        self.work.portal_owners.clear();
-        self.work.retire_nodes.clear();
-        self.work.retirement_cache.get_mut().clear();
-        self.work.place_by_child.clear();
-
-        if !self.tx.is_empty() {
-            let tx = std::mem::replace(&mut self.tx, self.tree.transaction()).finish();
-            let result = self.tree.apply(tx);
-            self.resolve_mount_state(world, result.as_ref().ok().map(|(receipt, _)| receipt));
-            let (receipt, delta) = result?;
-            self.transaction_count = self.transaction_count.checked_add(1).expect("transaction count exhausted");
-            self.tx = self.tree.transaction();
-            self.invalidate_node_handles(world, &delta);
-            self.merge_delta(delta);
-            self.activate(receipt);
-        } else {
-            self.resolve_mount_state(world, None);
-        }
-        if let Some((node, update)) = editor_update {
-            self.apply(RuntimeOp::EditorApply { node, update });
-        }
-        Ok(())
-    }
-
-    fn activate(&mut self, receipt: TreeReceipt) {
-        for (scope, pending) in self.work.created.drain(..) {
-            if let Some(node) = receipt.node(pending) {
-                self.node_scopes.insert(node, scope);
-            }
-        }
-        let resolve = |node: &mut NodeRef| {
-            if let NodeRef::Pending(pending) = *node
-                && let Some(id) = receipt.node(pending)
-            {
-                *node = self.tree.node_ref(id);
-            }
-        };
-        self.handlers.retain(|&id, handler| {
-            resolve(&mut handler.node);
-            matches!(handler.node, NodeRef::Existing { id: node, .. } if (self.tree.is_live(node) || self.tree.is_parked(node)) && if handler.kind == HandlerKind::Command {
-                self.tree.commands(node).is_some_and(|slot| slot.commands.iter().any(|entry| entry.1 == id))
-            } else {
-                self.tree.handler(node, handler.kind) == Some(id)
-            })
-        });
-        for binding in self.bindings.values_mut() {
-            resolve(&mut binding.node);
-        }
-        for (_, node) in &mut self.virtual_viewports {
-            resolve(node);
-        }
-        self.feedback.retain_mut(|feedback| {
-            resolve(&mut feedback.node);
-            matches!(feedback.signal, FeedbackSignal::Editor(_))
-                || matches!(feedback.node, NodeRef::Existing { id, .. } if self.tree.is_live(id) || self.tree.is_parked(id))
-        });
-        self.reveal.retain_mut(|reveal| {
-            resolve(&mut reveal.node);
-            matches!(reveal.node, NodeRef::Existing { id, .. } if self.tree.is_live(id) || self.tree.is_parked(id))
-        });
-        self.copy_rows.retain_mut(|copy| {
-            resolve(&mut copy.node);
-            matches!(copy.node, NodeRef::Existing { id, .. } if self.tree.is_live(id) || self.tree.is_parked(id))
-        });
-        self.copy_formats.retain_mut(|copy| {
-            resolve(&mut copy.node);
-            matches!(copy.node, NodeRef::Existing { id, .. } if self.tree.is_live(id) || self.tree.is_parked(id))
-        });
-        for callback in self.work.after.drain(..) {
-            callback(&receipt);
-        }
-    }
-
     pub(crate) fn has_pending_work(&self) -> bool {
         self.force_project
             || self.projection_open
@@ -1420,14 +1307,17 @@ impl WindowRuntime {
     }
 
     fn merge_delta(&mut self, mut delta: TreeDelta) {
+        self.merge_delta_from(&mut delta);
+    }
+
+    fn merge_delta_from(&mut self, delta: &mut TreeDelta) {
         for retired in &delta.retired {
             if let RetiredNode::Destroyed(node) = retired {
                 self.node_scopes.remove(node);
             }
         }
-        drop(delta.take_retired_assets());
-        drop(delta.take_retired_native_props());
-        self.pending.merge(delta);
+        delta.release_retired_values();
+        self.pending.merge_from(delta);
     }
 
     fn next_handler(&mut self) -> HandlerId {

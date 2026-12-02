@@ -22,7 +22,7 @@ impl HostEngine for TestHost {
         Ok(ProjectFeedback { updates, ..ProjectFeedback::default() })
     }
 
-    fn commit(&mut self) -> CommitOutput {
+    fn commit(&mut self, _: &mut octara::tree::Tree, _: octara::WindowViewport, _: std::time::Duration) -> CommitOutput {
         CommitOutput::default()
     }
 

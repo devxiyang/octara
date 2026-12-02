@@ -1,5 +1,10 @@
 //! Image sources, immutable pixel samples, and external render resources.
 
+mod video;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use video::CoreVideoFrame;
+pub use video::{VideoColor, VideoPrimaries, VideoTransfer, YcbcrMatrix};
+
 use crate::CacheLine;
 use crate::geometry::{Rect, Size};
 use std::any::Any;
@@ -23,7 +28,7 @@ pub enum CachePolicy {
 pub enum ExternalTextureKind {
     Metal,
     Vulkan,
-    Wgpu,
+    CoreVideo,
     WebCanvas,
 }
 

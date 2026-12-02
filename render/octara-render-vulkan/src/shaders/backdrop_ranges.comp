@@ -1,0 +1,64 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "stream.glsl"
+
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer SplitInput {
+    uvec2 references;
+    uvec2 roots;
+    uvec2 arguments;
+    uint count;
+    uint pad;
+} input_data;
+layout(buffer_reference,std430,buffer_reference_align=16) buffer SplitRoots { SceneRoot item[]; };
+
+uint z_order(SceneRoot scene,uint reference) {
+    reference &= ~inner_core;
+    return Pages(scene.page_descs_ptr).item[reference >> 6u].z_base + (reference & 63u);
+}
+uint boundary(SceneRoot scene,Words ids,uint start,uint count,uint z,bool ascending) {
+    uint first=0u, last=count;
+    while(first<last) {
+        uint mid=(first+last)/2u;
+        uint current=z_order(scene,ids.item[start+mid]);
+        if(ascending?current<z:current>=z) { first=mid+1u; } else { last=mid; }
+    }
+    return first;
+}
+uvec2 advance(uvec2 address,uint words) {
+    uint bytes=words*4u;
+    uint lo=address.x+bytes;
+    return uvec2(lo,address.y+uint(lo<address.x));
+}
+void main() {
+    uint segment=gl_GlobalInvocationID.x;
+    if(segment>input_data.count) { return; }
+    SceneRoot scene=Root(push.scene_root_ptr).scene;
+    Words checkpoints=Words(input_data.references);
+    uint lo=segment==0u ? 0u : z_order(scene,checkpoints.item[segment-1u])+1u;
+    uint hi=segment==input_data.count ? Feedback(scene.frame_feedback_ptr).state.scene_primitive_count
+        : z_order(scene,checkpoints.item[segment]);
+    Words op=Words(scene.visible_opaque_ptr), al=Words(scene.visible_alpha_ptr);
+    uint capacity=scene.page_order_count*64u;
+    for(uint mode=0u;mode<3u;++mode) {
+        bool ascending=mode==2u;
+        uint original_count=op.item[3u*capacity+scene.page_order_count*8u+5u*mode+1u];
+        uint stream=mode==1u ? capacity : 0u;
+        Words source=ascending?al:op;
+        uint from=boundary(scene,source,stream,original_count,ascending?lo:hi,ascending);
+        uint to=boundary(scene,source,stream,original_count,ascending?hi:lo,ascending);
+        uint index=segment*3u+mode;
+        uint base=index*5u;
+        Words args=Words(input_data.arguments);
+        args.item[base]=mode==0u ? 6u : 54u;
+        args.item[base+1u]=max(to,from)-from;
+        args.item[base+2u]=0u;
+        args.item[base+3u]=0u;
+        args.item[base+4u]=uint(to>from);
+        SceneRoot local=scene;
+        if(ascending) { local.visible_alpha_ptr=advance(scene.visible_alpha_ptr,from); }
+        else { local.visible_opaque_ptr=advance(scene.visible_opaque_ptr,from); }
+        SplitRoots(input_data.roots).item[index]=local;
+    }
+}

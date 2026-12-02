@@ -138,7 +138,7 @@ pub(crate) fn style(
     {
         let axes = scroll_axes(tree, node);
         let border_px = |length| match length {
-            LayoutLength::Px(px) => px.max(0.0),
+            LayoutLength::Px(px) | LayoutLength::Calc { px, .. } => px.max(0.0),
             LayoutLength::Pct(_) => 0.0,
         };
         // The extent starts at the padding edge, so only the borders add to its preferred size.
@@ -156,13 +156,22 @@ pub(crate) fn style(
         ("padding-right", l.padding.right),
         ("padding-bottom", l.padding.bottom),
         ("padding-left", l.padding.left),
+        ("column-gap", l.gap.width),
+        ("row-gap", l.gap.height),
+    ] {
+        let _ = write!(css, "{name}:{};", length(value));
+    }
+    for (name, value) in [
         ("border-top-width", l.border.top),
         ("border-right-width", l.border.right),
         ("border-bottom-width", l.border.bottom),
         ("border-left-width", l.border.left),
-        ("column-gap", l.gap.width),
-        ("row-gap", l.gap.height),
     ] {
+        // CSS border widths take absolute lengths.
+        let value = match value {
+            LayoutLength::Calc { px, .. } => LayoutLength::Px(px.max(0.0)),
+            value => value,
+        };
         let _ = write!(css, "{name}:{};", length(value));
     }
     for (name, value) in [

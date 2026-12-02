@@ -238,10 +238,7 @@ impl Feed {
 
     #[cfg(any(
         all(test, not(target_arch = "wasm32")),
-        all(
-            feature = "platform",
-            any(target_os = "macos", target_os = "ios", target_os = "linux", all(target_arch = "wasm32", target_os = "unknown"))
-        )
+        all(feature = "platform", any(target_os = "linux", all(target_arch = "wasm32", target_os = "unknown")))
     ))]
     fn rgba(&self, id: PreviewId, width: u32, height: u32, pixels: impl Into<Arc<[u8]>>) -> Result<(), ModuleError> {
         self.replace_frame(id, |previous| {

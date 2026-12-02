@@ -5,6 +5,7 @@ use accesskit as ak;
 use octara_model::identity::{EntityMap, TargetGuard, TreeId};
 use octara_model::input::HostReply;
 use octara_model::semantics::{A11yAction, TextPosition};
+use octara_render::abi::{WORLD_CLIPPED_OUT, WORLD_VISIBLE, WorldSpatial};
 use octara_runtime::engine::AccessibilityConsumer;
 use octara_tree::semantics::SemanticScope;
 use octara_tree::{DirtyBitmap, NodeId, Tree};
@@ -52,6 +53,48 @@ impl AccessPublication {
         if !published.active() {
             published.clear_tree();
         }
+    }
+
+    pub(crate) fn update_world(&self, native_revision: u64, rendered_frame: u64, world: &[WorldSpatial]) -> bool {
+        let mut published = self.0.lock().expect("accessibility publication");
+        let Some(focus) = published.focus.filter(|_| published.active()) else { return false };
+        if published.last_completed_frame >= rendered_frame {
+            return false;
+        }
+        published.last_completed_frame = rendered_frame;
+        let root_scale = ak::Affine::scale(f64::from(published.scale));
+        let mut nodes = Vec::new();
+        for (id, entry) in published.entries.iter_mut() {
+            let Some(spatial) = world.get(id.index() as usize) else { continue };
+            let Some(transform) = spatial_transform(spatial) else { continue };
+            let local_transform = if let Some(parent) = entry.parent {
+                let Some(parent) = world.get(parent.index() as usize).and_then(spatial_transform) else { continue };
+                parent.inverse() * transform
+            } else {
+                root_scale * transform
+            };
+            let bounds = spatial_bounds(spatial, transform, entry.geometry.logical_size());
+            if entry.node.bounds() != Some(bounds) || entry.node.transform().copied() != Some(local_transform) {
+                entry.node.set_bounds(bounds);
+                entry.node.set_transform(local_transform);
+                nodes.push((node_identity(id), entry.node.clone()));
+            }
+            for run in &mut entry.runs {
+                let transform = run.node.transform().copied().unwrap_or(ak::Affine::IDENTITY);
+                let visible = transform.inverse().transform_rect_bbox(bounds);
+                let bounds = if visible.is_empty() { ak::Rect::ZERO } else { run.settled_bounds.intersect(visible) };
+                if run.node.bounds() != Some(bounds) {
+                    run.node.set_bounds(bounds);
+                    nodes.push((run.id, run.node.clone()));
+                }
+            }
+        }
+        if nodes.is_empty() {
+            return false;
+        }
+        let update = Arc::new(ak::TreeUpdate { nodes, tree: None, tree_id: ak::TreeId::ROOT, focus: node_identity(focus) });
+        published.record_platform_update(native_revision, &update);
+        true
     }
 
     pub(crate) fn has_tree(&self) -> bool {
@@ -148,6 +191,7 @@ pub(super) struct Published {
     platform_active: bool,
     inspector_active: bool,
     platform_updates: Option<Vec<AccessibilityCommit>>,
+    last_completed_frame: u64,
     pub work: AccessibilityWork,
     pub tree_id: Option<TreeId>,
     pub root: Option<NodeId>,
@@ -332,6 +376,23 @@ impl Published {
 }
 
 type Dependents = FxHashSet<NodeId>;
+
+fn spatial_transform(spatial: &WorldSpatial) -> Option<ak::Affine> {
+    let [x, y] = spatial.world_origin.map(f64::from);
+    let [sx, sy] = spatial.world_scale.map(f64::from);
+    ([x, y, sx, sy].into_iter().all(f64::is_finite) && sx.abs() > f64::EPSILON && sy.abs() > f64::EPSILON)
+        .then(|| ak::Affine::translate((x, y)) * ak::Affine::scale_non_uniform(sx, sy))
+}
+
+fn spatial_bounds(spatial: &WorldSpatial, transform: ak::Affine, size: [f32; 2]) -> ak::Rect {
+    if spatial.flags & WORLD_VISIBLE == 0 || spatial.flags & WORLD_CLIPPED_OUT != 0 || spatial.world_opacity <= 0.0 {
+        return ak::Rect::ZERO;
+    }
+    let [left, top, right, bottom] = spatial.world_clip.map(f64::from);
+    let clip = transform.inverse().transform_rect_bbox(ak::Rect::new(left, top, right, bottom));
+    let [width, height] = size.map(f64::from);
+    ak::Rect::new(0.0, 0.0, width, height).intersect(clip)
+}
 
 fn remove_dependent(others: &mut Dependents, id: NodeId) -> bool {
     others.remove(&id);

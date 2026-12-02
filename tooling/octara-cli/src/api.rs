@@ -31,7 +31,7 @@ pub const CRATES: &[&str] = &[
     "octara-pipeline",
     "octara-render",
     "octara-render-metal",
-    "octara-gpu",
+    "octara-render-vulkan",
     "octara-release",
     "octara-icons",
     "octara-fonts",

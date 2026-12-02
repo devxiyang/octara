@@ -1,6 +1,8 @@
 //! Incremental native layout and projected window geometry.
 
 mod anchor;
+mod calc;
+mod column;
 mod compute;
 #[cfg(all(debug_assertions, feature = "paint"))]
 mod devtools;

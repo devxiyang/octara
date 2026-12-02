@@ -20,7 +20,7 @@ Rates are in Hz. The gap is the median positive-presentation interval in millise
 
 On the built-in panel, the interactive and default cases ran at roughly 60 Hz with a 16.666 ms median presentation gap on both visits. NSScreen's low range ran at 30 Hz. On the external panel, the AppKit links reported an approximately 6.945 ms target-minus-timestamp interval even as callbacks arrived at 60 Hz. Actual presentations there commonly took two or three external refreshes, which explains the shorter median gap relative to the mean implied by 60 Hz.
 
-Core Video and Metal both reached the panel's native cadence. The current host uses Core Video for interactive frames because it supplies the measured native cadence to the existing drawable acquisition path. The fixed-range Metal link had the cleanest standalone presentation run. Its callback supplies a drawable and a deadline to call `present`, which would require the renderer to take ownership of that drawable. The NSView link continues to handle the low-rate and idle states. Every Core Video drawable submitted in the measurement windows reported a positive presentation timestamp. One late Core Video callback after the move was logged without acquiring a drawable. The figures are observations from this configuration and workload.
+Core Video and Metal both reached the panel's native cadence. The host revision in the archive used Core Video for interactive frames and the NSView link for low-rate and idle states. The fixed-range Metal link had the cleanest standalone presentation run. Its callback supplies a drawable and a deadline to call `present`. The native GPU-driven host now passes this drawable directly to the Metal renderer. Every Core Video drawable submitted in the measurement windows reported a positive presentation timestamp. One late Core Video callback after the move was logged without acquiring a drawable. The figures are observations from this configuration and workload.
 
 ## Octara host verification
 
@@ -93,18 +93,17 @@ continued throughout the sweep with 2–4 cancellations.
 
 The allocation probe builds an isolated source snapshot with its own Cargo
 output directory. Its allocator counts Rust allocation and reallocation
-calls from drawable admission through host queue submission, and across
-the Metal worker's draw call. The summary samples 1.5 seconds of the paint
+calls from drawable admission through native command encoding on the host
+thread. The summary samples 1.5 seconds of the paint
 transition after a 250 ms warm-up. Native driver allocations and completion
 callbacks on other threads are outside these measurements.
 
 ```sh
-python3 tools/macos-display-clock/probe_allocations.py --revision 65a8b956 --stack-frame 45
+python3 tools/macos-display-clock/probe_allocations.py --stack-frame 45
 python3 tools/macos-display-clock/probe_allocations.py
 ```
 
-The first command records the Wave 1 baseline and symbolized stacks for frame
-45 of each measured section. The second measures the current working tree with
+The first command records symbolized stacks for frame 45. The second measures the current working tree with
 stack capture disabled. Use `--expect-zero` to enforce zero Rust allocations
 throughout the steady sampling interval. Each run reports the directory that
 holds its executable, markers, and raw allocation trace.
