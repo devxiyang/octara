@@ -122,6 +122,7 @@ pub struct VirtualSlotResidency {
 
 /// CPU preparation and resource work for a single render attempt.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RenderWork {
     pub prepare: Duration,
     pub retained_prepare: bool,
@@ -134,6 +135,8 @@ pub struct RenderWork {
     pub atlas_upload_bytes: u64,
     pub instance_upload_bytes: u64,
     pub spatial_upload_bytes: u64,
+    pub scheduled_chunks_reused: u32,
+    pub scheduled_chunks_built: u32,
 }
 
 /// Work performed during the cycle and renderer admission.

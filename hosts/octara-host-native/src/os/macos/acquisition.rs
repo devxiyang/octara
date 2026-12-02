@@ -226,11 +226,7 @@ pub(super) fn align_contents(layer: &CALayer, live_resize: bool, scale: f64) {
     // live-resize headroom upward into the titlebar.
     // SAFETY: Core Animation exports these gravity constants for the process lifetime.
     let gravity = unsafe {
-        if live_resize {
-            if layer.isGeometryFlipped() { kCAGravityBottomLeft } else { kCAGravityTopLeft }
-        } else {
-            kCAGravityResize
-        }
+        if live_resize { if layer.isGeometryFlipped() { kCAGravityBottomLeft } else { kCAGravityTopLeft } } else { kCAGravityResize }
     };
     if &*layer.contentsGravity() != gravity || layer.contentsScale() != scale || !layer.masksToBounds() {
         CATransaction::begin();

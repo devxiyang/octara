@@ -40,9 +40,7 @@ fn sample() -> View {
         icons::X,
         icons::CHECK,
     ];
-    let row_of = |size: fn(El) -> El, weight: IconWeight| {
-        row().gap(sp(4.0)).children(sample.map(|entry| size(icon(entry.weight(weight)))))
-    };
+    let row_of = |size: fn(El) -> El, weight: IconWeight| row().gap(sp(4.0)).children(sample.map(|entry| size(icon(entry.weight(weight)))));
     let button = |label: &'static str, i: icons::PhosphorIcon, primary: bool| {
         let b = row()
             .gap(sp(2.0))
@@ -59,7 +57,9 @@ fn sample() -> View {
         .p(sp(6.0))
         .gap(sp(4.0))
         .bg(ColorToken::Background)
-        .child(text("Phosphor Regular · 12 px · 16 px · 20 px · 24 px · 32 px").text_size(FontSizeToken::Sm).text_color(ColorToken::TextMuted))
+        .child(
+            text("Phosphor Regular · 12 px · 16 px · 20 px · 24 px · 32 px").text_size(FontSizeToken::Sm).text_color(ColorToken::TextMuted),
+        )
         .child(row_of(|e| e.size(sp(3.0)), IconWeight::Regular))
         .child(row_of(|e| e.size(sp(4.0)), IconWeight::Regular))
         .child(row_of(|e| e.size(sp(5.0)), IconWeight::Regular))

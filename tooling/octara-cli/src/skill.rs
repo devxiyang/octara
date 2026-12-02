@@ -23,10 +23,7 @@ Use whenever code uses `octara` crates (`use octara::prelude::*`), touches Octar
 /// The skill's files, relative to its directory; with `api`, its reference under
 /// `references/api/` (generated where the skill is installed, for the version the project uses).
 pub fn files(api: Option<&Api>) -> Vec<(String, String)> {
-    let skill = format!(
-        "---\nname: {NAME}\ndescription: {}\nlicense: MIT OR Apache-2.0\n---\n\n{BODY}",
-        yaml_string(DESCRIPTION),
-    );
+    let skill = format!("---\nname: {NAME}\ndescription: {}\nlicense: MIT OR Apache-2.0\n---\n\n{BODY}", yaml_string(DESCRIPTION),);
     let mut out = vec![("SKILL.md".to_string(), skill), ("references/start-here.md".to_string(), for_readers(START_HERE))];
     if let Some(api) = api {
         out.extend(crate::reference::files(api).into_iter().map(|(p, t)| (format!("references/api/{p}"), t)));

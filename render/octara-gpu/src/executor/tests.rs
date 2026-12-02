@@ -89,7 +89,9 @@ fn warm_draw_reply_and_progress_slots_do_not_allocate() {
         complete.complete(Some(Duration::from_millis(1)));
         assert_eq!(submitted.completion().unwrap().gpu, Some(Duration::from_millis(1)));
         if let Some(previous) = previous[frame as usize % 2].replace(submitted) {
-            assert_eq!(previous.receipt(None).stamp.frame, frame - 2);
+            let receipt = previous.receipt(None);
+            assert_eq!(receipt.stamp.frame, frame - 2);
+            assert!(receipt.presented_at_ns.is_some_and(|ns| ns > 0));
             assert!(previous.gpu_complete());
         }
     }

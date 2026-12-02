@@ -25,7 +25,7 @@ pub(super) struct SpanKey {
     scale: u32,
     limit: u32,
     clip_bounds: Option<[u32; 4]>,
-    clip_chain: SmallVec<[[u32; 12]; 4]>,
+    clip_chain: SmallVec<[[u32; 12]; 8]>,
 }
 
 #[cfg(test)]
@@ -74,7 +74,7 @@ impl RetainedSpan {
         // Keep exact clip content in the key since sibling edits can change the
         // clip at the same index. Deep clip chains are scheduled in the arena.
         let mut head = clip.head;
-        let mut chain = SmallVec::<[[u32; 12]; 4]>::new();
+        let mut chain = SmallVec::<[[u32; 12]; 8]>::new();
         while head != 0 {
             if chain.len() == chain.inline_size() {
                 return None;

@@ -209,11 +209,14 @@ impl HostWindow {
         };
         if let (Some((telemetry, ticket)), Some(profile)) = (telemetry, frame.profile.as_ref()) {
             telemetry.record_encode(ticket, profile.encode);
+            let reused = u32::try_from(profile.scheduled_chunks_reused).unwrap_or(u32::MAX);
+            let built = u32::try_from(profile.scheduled_chunks_built).unwrap_or(u32::MAX);
+            let incremental_retained = reused > 0 && reused >= built;
             telemetry.record_render_work(
                 ticket,
                 RenderWork {
                     prepare: profile.prepare,
-                    retained_prepare: profile.retained_prepare,
+                    retained_prepare: profile.retained_prepare || incremental_retained,
                     draw_batches: profile.draw_batches,
                     render_passes: profile.render_passes,
                     atlas_bytes: profile.atlas_bytes,
@@ -221,6 +224,8 @@ impl HostWindow {
                     atlas_upload_bytes: profile.atlas_upload_bytes,
                     instance_upload_bytes: profile.instance_upload_bytes,
                     spatial_upload_bytes: profile.spatial_upload_bytes,
+                    scheduled_chunks_reused: reused,
+                    scheduled_chunks_built: built,
                 },
             );
         }

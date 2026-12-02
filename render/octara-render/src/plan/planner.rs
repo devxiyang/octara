@@ -346,7 +346,16 @@ fn plan_frame_into(
                 let opacity = passes[layer].opacity;
                 // Regular layers apply their clips inside. Transition regions apply their
                 // outer clips here so snapshots can be composed through them exactly once.
-                let outer = if projections.last().is_some_and(|&(index, _, _)| index == layer) {
+                let is_projected = projections.last().is_some_and(|&(index, _, _)| index == layer);
+                let is_transition = passes[layer].transition.is_some();
+                if !is_projected && !is_transition && layer + 1 == passes.len() && fold_leaf_opacity_pass(passes, parent, layer, resources)
+                {
+                    if let Some(empty) = passes.pop() {
+                        spare_passes.push(empty);
+                    }
+                    continue;
+                }
+                let outer = if is_projected {
                     let (_, state, scope) = projections.pop().expect("open projection");
                     clips.leave_scope(scope);
                     state
@@ -387,4 +396,127 @@ fn native_backdrop(
     let index = requests.backdrops.len();
     requests.backdrops.push(BackdropRequest { content: BackdropContent::Filter(filter), fallback, receipt, target });
     Draw::Backdrop(index)
+}
+
+/// Folds a plain opacity pass into `parent` when it contains a single
+/// non-overlapping leaf primitive or a single non-overlapping glyph run.
+fn fold_leaf_opacity_pass(passes: &mut [Pass], parent: usize, layer: usize, resources: &mut ResourcePlan) -> bool {
+    let opacity = passes[layer].opacity.clamp(0.0, 1.0);
+    if passes[layer].paints.is_empty() || passes[layer].retained.iter().any(|span| span.is_cached()) {
+        return false;
+    }
+    let can_fold = if passes[layer].paints.len() == 1 {
+        let paint = &passes[layer].paints[0];
+        let draw = &passes[layer].batches[0].draw;
+        is_foldable_leaf(paint, draw, resources)
+    } else {
+        passes[layer].batches.iter().all(|batch| match batch.draw {
+            Draw::Sample(sample) => matches!(resources.samples.get(sample), Some(DrawSample::Glyph(glyph)) if !glyph.image.color),
+            _ => false,
+        })
+    };
+    if !can_fold {
+        return false;
+    }
+    let paints = std::mem::take(&mut passes[layer].paints);
+    let batches = std::mem::take(&mut passes[layer].batches);
+    for batch in batches {
+        for mut paint in paints[batch.instances.clone()].iter().copied() {
+            paint.primitive = 0;
+            apply_opacity(&mut paint, &batch.draw, opacity, resources);
+            passes[parent].push(paint, batch.draw.clone());
+        }
+    }
+    true
+}
+
+fn is_foldable_leaf(paint: &Paint, draw: &Draw, resources: &ResourcePlan) -> bool {
+    match draw {
+        Draw::Quad => matches!(paint.shape, Shape::Quad { gradient: None, .. }),
+        Draw::Shadow => matches!(paint.shape, Shape::Shadow { .. }),
+        Draw::External(_) => matches!(paint.shape, Shape::Image { .. }),
+        Draw::RequestedMaterial(_) | Draw::Material(_) => matches!(paint.shape, Shape::Material { .. }),
+        Draw::CustomPass(_) => matches!(paint.shape, Shape::CustomPass { .. }),
+        Draw::Sample(sample) => match resources.samples.get(*sample) {
+            Some(DrawSample::Glyph(glyph)) => !glyph.image.color,
+            Some(DrawSample::Image(_)) => matches!(paint.shape, Shape::Image { .. }),
+            Some(DrawSample::Path(..)) => matches!(paint.shape, Shape::Path { gradient: None, .. }),
+            None => false,
+        },
+        Draw::Image(_) | Draw::Glyph(_) | Draw::Cutout | Draw::Layer(_) | Draw::Backdrop(_) => false,
+    }
+}
+
+fn apply_opacity(paint: &mut Paint, draw: &Draw, opacity: f32, resources: &mut ResourcePlan) {
+    match &mut paint.shape {
+        Shape::Quad { fill, border_color, .. } => {
+            if let Some(fill) = fill {
+                *fill = fill.with_alpha(fill.components[3] * opacity);
+            }
+            *border_color = border_color.with_alpha(border_color.components[3] * opacity);
+        }
+        Shape::Shadow { color, .. } | Shape::Path { color, .. } => {
+            *color = color.with_alpha(color.components[3] * opacity);
+        }
+        Shape::Image { opacity: alpha, .. } | Shape::CustomPass { opacity: alpha } | Shape::Material { opacity: alpha, .. } => {
+            *alpha *= opacity;
+        }
+        Shape::Glyph(_) => {
+            if let Draw::Sample(sample) = *draw
+                && let Some(DrawSample::Glyph(glyph)) = resources.samples.get_mut(sample)
+            {
+                let [r, g, b, a] = glyph.color.to_le_bytes();
+                let a = (f32::from(a) * opacity).round().clamp(0.0, 255.0) as u8;
+                glyph.color = u32::from_le_bytes([r, g, b, a]);
+            }
+        }
+        Shape::Layer { .. } => {}
+    }
+}
+
+#[cfg(test)]
+mod opacity_fold_tests {
+    use super::*;
+    use octara_model::{
+        geometry::Size,
+        identity::NodeId,
+        paint::{FrameScene, Part, Quad},
+        theme::Color,
+    };
+
+    fn plan_items(items: Vec<Part>) -> usize {
+        let mut planner = PlannerScratch::default();
+        let mut glyphs = GlyphCache::default();
+        let mut chunks = ChunkPlanCache::default();
+        let scene = FrameScene::new(Size::new(200.0, 200.0), Color::WHITE, items);
+        let target = TargetInfo { extent: [200, 200], scale: 1.0, max_texture_dimension: 4096, encode_output: false, copyable: true };
+        planner.prepare(&scene, target, None, &mut glyphs, &mut chunks, |_| true).passes.len()
+    }
+
+    #[test]
+    fn single_leaf_opacity_folds_without_offscreen_pass() {
+        let quad = Quad {
+            source: NodeId::default(),
+            rect: Rect::new(10.0, 10.0, 80.0, 40.0),
+            radius: [0.0; 4],
+            fill: Some(Color::new([1.0, 0.0, 0.0, 1.0])),
+            gradient: None,
+            border: [0.0; 4],
+            border_color: Color::TRANSPARENT,
+        };
+        let passes = plan_items(vec![
+            Part::item(Item::PushLayer { source: NodeId::default(), opacity: 0.5 }),
+            Part::item(Item::Quad(quad)),
+            Part::item(Item::PopLayer),
+        ]);
+        assert_eq!(passes, 1);
+
+        let group_passes = plan_items(vec![
+            Part::item(Item::PushLayer { source: NodeId::default(), opacity: 0.5 }),
+            Part::item(Item::Quad(quad)),
+            Part::item(Item::Quad(Quad { rect: Rect::new(30.0, 20.0, 80.0, 40.0), ..quad })),
+            Part::item(Item::PopLayer),
+        ]);
+        assert_eq!(group_passes, 2);
+    }
 }

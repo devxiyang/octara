@@ -8,10 +8,10 @@ use octara_model::paint::FrameScene;
 use octara_model::paint::SnapshotPool;
 use octara_render::plan::{FrameProfile, GpuTimings};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, mpsc};
 #[cfg(any(target_os = "macos", target_os = "ios", test))]
 use std::sync::{Condvar, Mutex};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -119,10 +119,16 @@ impl<T, P> DrawnFrame<T, P> {
     }
 }
 
+#[derive(Default)]
+pub(super) struct ProgressState {
+    completion: OnceLock<FrameCompletion>,
+    presented_at_ns: AtomicU64,
+}
+
 #[derive(Clone)]
 pub struct FrameProgress {
     stamp: FrameStamp,
-    completion: Arc<OnceLock<FrameCompletion>>,
+    state: Arc<ProgressState>,
 }
 
 #[derive(Clone, Copy)]
@@ -134,29 +140,59 @@ pub struct FrameCompletion {
 impl FrameProgress {
     #[cfg(any(feature = "wgpu", not(any(target_os = "macos", target_os = "ios"))))]
     pub(super) fn new(stamp: FrameStamp) -> Self {
-        Self { stamp, completion: Arc::new(OnceLock::new()) }
+        Self { stamp, state: Arc::new(ProgressState::default()) }
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios", test))]
-    pub(super) fn recycled(stamp: FrameStamp, pool: &mut SnapshotPool<OnceLock<FrameCompletion>>) -> Self {
-        Self { stamp, completion: pool.store(OnceLock::new()) }
+    pub(super) fn recycled(stamp: FrameStamp, pool: &mut SnapshotPool<ProgressState>) -> Self {
+        Self { stamp, state: pool.store(ProgressState::default()) }
     }
 
     pub(super) fn complete(&self, gpu: Option<std::time::Duration>) {
-        let _ = self.completion.set(FrameCompletion { at: Instant::now(), gpu });
+        let _ = self.state.completion.set(FrameCompletion { at: Instant::now(), gpu });
+        let _ = self.state.presented_at_ns.compare_exchange(0, monotonic_now_ns(), Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios", test))]
+    pub(super) fn record_presented_at_ns(&self, presented_at_ns: u64) {
+        if presented_at_ns > 0 {
+            self.state.presented_at_ns.store(presented_at_ns, Ordering::Release);
+        }
+    }
+
+    pub fn presented_at_ns(&self) -> Option<u64> {
+        let value = self.state.presented_at_ns.load(Ordering::Acquire);
+        (value > 0).then_some(value)
     }
 
     pub fn completion(&self) -> Option<FrameCompletion> {
-        self.completion.get().copied()
+        self.state.completion.get().copied()
     }
 
     pub fn gpu_complete(&self) -> bool {
-        self.completion.get().is_some()
+        self.state.completion.get().is_some()
     }
 
     pub fn receipt(&self, presented_at_ns: Option<u64>) -> FrameReceipt {
-        FrameReceipt { stamp: self.stamp, gpu_complete: self.gpu_complete(), presented_at_ns }
+        FrameReceipt {
+            stamp: self.stamp,
+            gpu_complete: self.gpu_complete(),
+            presented_at_ns: presented_at_ns.or_else(|| self.presented_at_ns()),
+        }
     }
+}
+
+fn monotonic_now_ns() -> u64 {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        let seconds = objc2_quartz_core::CACurrentMediaTime();
+        if seconds.is_finite() && seconds > 0.0 {
+            return ((seconds * 1_000_000_000.0).round() as u64).max(1);
+        }
+    }
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    let elapsed = ORIGIN.get_or_init(Instant::now).elapsed().as_nanos();
+    u64::try_from(elapsed).unwrap_or(u64::MAX).max(1)
 }
 
 #[must_use = "keep the task alive to receive the GPU result"]

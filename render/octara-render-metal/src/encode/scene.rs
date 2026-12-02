@@ -3,7 +3,7 @@
 use super::*;
 use crate::{external::MetalImage, prepare::ShadowCut};
 use octara_kernel::ScanRect;
-use octara_render::plan::PlannedBatch;
+use octara_render::plan::{ArrayId, PlannedBatch};
 use std::{cell::Cell, ops::Range};
 
 pub(super) struct SceneEncoder<'a, 'frame> {
@@ -17,6 +17,9 @@ pub(super) struct SceneEncoder<'a, 'frame> {
     pub(super) globals: usize,
     pub(super) ranks: [u32; 2],
     pub(super) mesh_batches: &'a Cell<u32>,
+    pub(super) bound_pipeline: Cell<usize>,
+    pub(super) bound_atlas: Cell<Option<ArrayId>>,
+    pub(super) sampler_bound: Cell<bool>,
 }
 
 impl<'a> SceneEncoder<'a, '_> {
@@ -230,7 +233,11 @@ impl<'a> SceneEncoder<'a, '_> {
                 _ => renderer.pipelines.state(pipeline(renderer.frame, &renderer.targets.blur, draw, core), self.format, self.depth),
             }
         };
-        encoder.setRenderPipelineState(state);
+        let state_addr = std::ptr::from_ref(state).addr();
+        if self.bound_pipeline.get() != state_addr {
+            encoder.setRenderPipelineState(state);
+            self.bound_pipeline.set(state_addr);
+        }
         let DrawBuffers { draws, quads, shadows, images, glyphs, glyph_draws, glyph_clips, gradients, materials, .. } = self.buffers;
         let payload = match *draw {
             Draw::Quad | Draw::Cutout => quads,
@@ -251,7 +258,10 @@ impl<'a> SceneEncoder<'a, '_> {
                 encoder.setFragmentBufferOffset_atIndex(*glyph_clips, 7);
             }
             // Glyph lookups use the array and slice assigned by atlas preparation.
-            renderer.atlases.bind(encoder, id);
+            if self.bound_atlas.get() != Some(id) {
+                renderer.atlases.bind(encoder, id);
+                self.bound_atlas.set(Some(id));
+            }
         } else {
             // Indices and payload layouts are fixed by the frame-plan and Metal shader ABI.
             unsafe {
@@ -261,10 +271,16 @@ impl<'a> SceneEncoder<'a, '_> {
                 encoder.setFragmentBufferOffset_atIndex(*gradients, 7);
                 match *draw {
                     Draw::Image(id) => {
-                        renderer.atlases.bind(encoder, id);
-                        encoder.setFragmentSamplerState_atIndex(Some(&renderer.pipelines.sampler), 3);
+                        if self.bound_atlas.get() != Some(id) {
+                            renderer.atlases.bind(encoder, id);
+                            self.bound_atlas.set(Some(id));
+                        }
+                        if !self.sampler_bound.replace(true) {
+                            encoder.setFragmentSamplerState_atIndex(Some(&renderer.pipelines.sampler), 3);
+                        }
                     }
                     Draw::Layer(index) => {
+                        self.bound_atlas.set(None);
                         encoder.setFragmentTexture_atIndex(renderer.targets.composite(index).map(|texture| &**texture), 4);
                         let pass = &renderer.frame.passes[index];
                         if let Some(matrix) = pass.transform {
@@ -276,19 +292,28 @@ impl<'a> SceneEncoder<'a, '_> {
                             let transform = CompositorSlot::projection(matrix, bounds.rect());
                             let bytes = octara_render::plan::bytemuck::bytes_of(&transform);
                             encoder.setVertexBytes_length_atIndex(std::ptr::NonNull::from(bytes).cast(), bytes.len(), 9);
-                            encoder.setFragmentSamplerState_atIndex(Some(&renderer.pipelines.sampler), 3);
+                            if !self.sampler_bound.replace(true) {
+                                encoder.setFragmentSamplerState_atIndex(Some(&renderer.pipelines.sampler), 3);
+                            }
                         }
                     }
                     Draw::External(index) => {
+                        self.bound_atlas.set(None);
                         encoder.setFragmentTexture_atIndex(Some(&self.external(index).texture), 4);
-                        encoder.setFragmentSamplerState_atIndex(Some(&renderer.pipelines.sampler), 3);
+                        if !self.sampler_bound.replace(true) {
+                            encoder.setFragmentSamplerState_atIndex(Some(&renderer.pipelines.sampler), 3);
+                        }
                     }
                     Draw::CustomPass(index) => {
+                        self.bound_atlas.set(None);
                         let texture = renderer.frame.custom_passes.textures[index].as_deref().expect("recorded custom pass output");
                         encoder.setFragmentTexture_atIndex(Some(texture), 4);
-                        encoder.setFragmentSamplerState_atIndex(Some(&renderer.pipelines.sampler), 3);
+                        if !self.sampler_bound.replace(true) {
+                            encoder.setFragmentSamplerState_atIndex(Some(&renderer.pipelines.sampler), 3);
+                        }
                     }
                     Draw::Backdrop(index) => {
+                        self.bound_atlas.set(None);
                         if let Some(shader) = &renderer.frame.shader_backdrops[index] {
                             shader.bind(encoder);
                         } else {

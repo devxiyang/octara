@@ -84,20 +84,20 @@ impl EmptyState {
         if let Some(icon) = self.icon {
             empty = empty.child(el().text_muted().a11y_hidden().style_patch(&self.icon_style).child(icon));
         }
-        empty = empty
-            .child(
-                self.title
-                    .role(Role::Heading)
-                    .level(3)
-                    .text_base()
-                    .text_weight(600)
-                    .text_align(TextAlign::Center)
-                    .style_patch(&self.title_style),
-            )
-            .child(
-                self.description
-                    .map(|description| description.text_sm().text_muted().text_align(TextAlign::Center).style_patch(&self.description_style)),
-            );
+        empty =
+            empty
+                .child(
+                    self.title
+                        .role(Role::Heading)
+                        .level(3)
+                        .text_base()
+                        .text_weight(600)
+                        .text_align(TextAlign::Center)
+                        .style_patch(&self.title_style),
+                )
+                .child(self.description.map(|description| {
+                    description.text_sm().text_muted().text_align(TextAlign::Center).style_patch(&self.description_style)
+                }));
         if let Some(actions) = self.actions {
             empty = empty.child(
                 row()

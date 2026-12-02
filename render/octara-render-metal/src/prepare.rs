@@ -421,7 +421,7 @@ impl PreparedFrame {
     }
 
     pub(crate) fn can_reuse_packets(&self) -> bool {
-        self.passes.len() == 1
+        !self.active_transition
             && self.receipts.is_empty()
             && self.skipped_transitions.is_empty()
             && !self.packets.is_empty()

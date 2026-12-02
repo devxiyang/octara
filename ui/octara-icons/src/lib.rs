@@ -66,10 +66,7 @@ impl PhosphorIcon {
             IconWeight::Regular => (self.name, self.regular),
             IconWeight::Fill => (self.fill_name, self.fill),
         };
-        let shape = IconShape {
-            path: Path::from_commands(commands.iter().copied()),
-            style: PathStyle::Fill(FillRule::NonZero),
-        };
+        let shape = IconShape { path: Path::from_commands(commands.iter().copied()), style: PathStyle::Fill(FillRule::NonZero) };
         Icon::new(name, Rect::new(0.0, 0.0, 256.0, 256.0), vec![shape])
     }
 }

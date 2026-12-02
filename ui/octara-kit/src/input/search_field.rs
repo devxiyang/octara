@@ -58,7 +58,14 @@ impl SearchField {
         );
         self.root.apply(
             editor_group()
-                .child(icon(icons::MAGNIFYING_GLASS.into()).ms(sp(1.0)).shrink_0().text_color(ColorToken::TextMuted).size(sp(4.0)).a11y_hidden())
+                .child(
+                    icon(icons::MAGNIFYING_GLASS.into())
+                        .ms(sp(1.0))
+                        .shrink_0()
+                        .text_color(ColorToken::TextMuted)
+                        .size(sp(4.0))
+                        .a11y_hidden(),
+                )
                 .child(editor)
                 .child(clear),
         )

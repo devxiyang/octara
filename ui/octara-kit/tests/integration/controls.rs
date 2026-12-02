@@ -350,13 +350,7 @@ fn icon_button_supports_independent_icon_size_and_kit_style_slots() {
     let mounted = Mounted::new(driver, move |build| {
         let palette = CommandPaletteState::new(build, open, commands, |_, _| {});
         col()
-            .child(
-                icon_button(octara_icons::PLUS)
-                    .label("New")
-                    .size(px(28.0))
-                    .icon_size(px(14.0))
-                    .test_id("compact-btn"),
-            )
+            .child(icon_button(octara_icons::PLUS).label("New").size(px(28.0)).icon_size(px(14.0)).test_id("compact-btn"))
             .child(
                 switch(enabled.into())
                     .label("Notifications")

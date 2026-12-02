@@ -50,11 +50,7 @@ impl IntoView for Breadcrumb {
             for (index, crumb) in self.crumbs.into_iter().enumerate() {
                 if index > 0 {
                     navigation = navigation.child(
-                        icon(octara_icons::CARET_RIGHT.into())
-                            .size(sp(3.0))
-                            .text_muted()
-                            .a11y_hidden()
-                            .style_patch(&self.separator_style),
+                        icon(octara_icons::CARET_RIGHT.into()).size(sp(3.0)).text_muted().a11y_hidden().style_patch(&self.separator_style),
                     );
                 }
                 navigation = navigation.child(crumb);

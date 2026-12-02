@@ -8,11 +8,12 @@
 - Reactive runtime, keyed list derivation, `#[ui]` static subtree hoisting, `octara-headless` + `octara-kit`, streaming `octara-markdown` (`math` + `composer`), and 14 optional `octara::module` packages.
 - Full `octara` CLI toolchain (`vocab`, `explain`, `check`, `audit`, `inspect`, `launch`, `run`, `dev`, `bundle`, `modules merge`, `replay`, `web`, `release`, `skill`).
 
-### `0.1.6` – `0.1.11` — Single-Track Retained Pipeline, Low-Latency Apple Presentation, Phosphor Icons & Kit Polish
+### `0.1.6` – `0.1.12` — Single-Track Retained Pipeline, Low-Latency Apple Presentation, Phosphor Icons & 120 Hz Metal Scroll Upgrades
 - **Unified Retained Pipeline & Zero-Alloc Worker (`0.1.6`–`0.1.7`)**: Eliminated legacy display-list abstractions in favor of a single-track `FrameScene` planner and unified `FrameGraph`, reaching **0 Rust allocator calls/frame** end-to-end across Host and Metal worker.
 - **Unified Apple `CADisplayLink` + Direct Metal Presentation (`0.1.8`–`0.1.9`)**: Unified macOS and iOS onto pure `CADisplayLink` + `CAMetalLayer::nextDrawable()` with `framebufferOnly = true` (direct scanout), 3-drawable non-blocking swapchain pacing, and immediate `DrawTrigger::Wake` on discrete updates.
 - **Phosphor Icons, Kit Slots & Built-In Theme Polish (`0.1.10`)**: Replaced Lucide with MIT-licensed **Phosphor Icons** (`@phosphor-icons/core@2.1.1`, 1,512 icons in `Regular` and `Fill`), added `IconButton::icon_size`, `Switch` / `EmptyState` / `CommandPalette` style slots & shortcuts, intrinsic-width `Segmented`, sans-serif `Kbd`, WCAG AA 4.5:1 built-in Light/Dark theme refinements, and a CLI-first `octara` agent skill.
 - **macOS Synchronous Live Resize & Transparent Color Motion (`0.1.11`)**: Fixed flipped `CAMetalLayer` top-left anchoring (`kCAGravityBottomLeft` + `masksToBounds` + exact `viewport` convergence on `windowDidEndLiveResize:`), added synchronous transactional layout & Metal present during macOS live resize (`GpuTask::wait_ready`), fixed `ColorTrack` alpha-only interpolation for `Color::TRANSPARENT`, and made `IconButton` tooltips opt-in (decoupled from accessible `.label(...)`).
+- **120 Hz Long-List Scrolling & Metal Rendering Upgrades (`0.1.12`)**: Added single-leaf & glyph-run `opacity` folding without offscreen render targets, widened `RetainedSpan` clip-chain caching (`4 → 8`) + `RenderWork` per-chunk reuse counters (`scheduled_chunks_reused` / `scheduled_chunks_built`), `SceneEncoder` PSO/atlas/sampler state deduplication and 25% shadow-cut thresholding, Retina 2-phase glyph quantization + `GlyphCache::prewarm_ascii`, and zero-alloc `FrameProgress` `presented_at_ns` reporting from `MTLDrawable::presentedTime()` with monotonic fallback.
 
 ---
 

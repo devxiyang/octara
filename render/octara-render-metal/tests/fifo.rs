@@ -104,6 +104,7 @@ fn scene() -> FrameScene {
     let parts = [
         Part::item(Item::PushLayer { source, opacity: 0.5 }),
         Part::item(quad(Rect::new(8.0, 8.0, 48.0, 40.0), rgb(0xff0000))),
+        Part::item(quad(Rect::new(12.0, 12.0, 40.0, 32.0), rgb(0xff0000))),
         Part::item(Item::PopLayer),
         Part::item(Item::PushClip { source, rect: Rect::new(20.0, 12.0, 5.0, 13.0), radius: [0.0; 4] }),
         Part::Chunk(ChunkRef::new([Part::item(quad(Rect::new(21.0, 19.0, 2.0, 2.0), rgb(0x0000ff)))].into()).attached(1, source)),

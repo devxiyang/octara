@@ -138,6 +138,23 @@ impl GlyphCache {
             .as_ref()
     }
 
+    /// Pre-rasterizes printable ASCII glyphs (`'!'..='~'`) at phase 0 so cold code/text
+    /// blocks do not trigger burst rasterization spikes during interactive scrolling.
+    pub fn prewarm_ascii(&mut self, font: &FontFace, size: f32, embolden: bool, coords: &[i16]) -> usize {
+        let Some(face) = FontRef::from_index(&font.data, font.index as usize) else {
+            return 0;
+        };
+        let charmap = face.charmap();
+        let mut warmed = 0;
+        for ch in '!'..='~' {
+            let glyph = u32::from(charmap.map(ch));
+            if glyph != 0 && self.get(font, glyph, size, 0, embolden, coords).is_some() {
+                warmed += 1;
+            }
+        }
+        warmed
+    }
+
     /// Use exact pen positions for vector glyphs and retain the existing quarter-pixel
     /// horizontal phases and snapped baselines for body text.
     pub(crate) fn place(&mut self, run: &GlyphRun, glyph: Glyph, scale: f32, use_outline: bool) -> Option<GlyphPlacement<'_>> {
@@ -156,7 +173,10 @@ impl GlyphCache {
                 return Some(GlyphPlacement { key, image, rect, vector_scale: factor, outline_size: *outline_size });
             }
         }
-        let phase = (((x - x.floor()) * SUBPIXEL_STEPS).floor() as u8).min(SUBPIXEL_STEPS as u8 - 1);
+        // At >=2x Retina density, 2 device-pixel phases already give quarter-logical-pixel
+        // precision while halving glyph atlas upload churn during fast scrolling.
+        let raw_phase = (((x - x.floor()) * SUBPIXEL_STEPS).floor() as u8).min(SUBPIXEL_STEPS as u8 - 1);
+        let phase = if scale >= 2.0 { raw_phase & !1 } else { raw_phase };
         let key = GlyphKey::new(run, glyph.id, size, phase);
         let image = self.rasterize(&run.font, key.clone())?;
         let rect = [x.floor() + image.left as f32, y.round() - image.top as f32, image.width as f32, image.height as f32];

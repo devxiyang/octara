@@ -1,7 +1,7 @@
 use super::{panel, subheading};
 use crate::showcase::menus::action;
 use octara::prelude::*;
-use octara_icons::{CHECK, DOTS_THREE, DOTS_SIX_VERTICAL};
+use octara_icons::{CHECK, DOTS_SIX_VERTICAL, DOTS_THREE};
 use octara_kit::{ContextMenuState, MenuState, ToastOptions, ToastQueue, context_menu, headless, icon_button};
 
 const CHECKS: [(&str, &str); 3] = [("smoke", "Run smoke tests"), ("notes", "Review release notes"), ("sign-off", "Collect sign-off")];

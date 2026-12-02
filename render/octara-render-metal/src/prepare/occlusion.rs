@@ -50,7 +50,11 @@ pub(super) fn occlude<'a>(chunks: impl DoubleEndedIterator<Item = &'a mut ChunkD
                 }
                 scanner.uncovered(bounds, &occluders, &mut strips);
                 if strips.as_slice() != [bounds] {
-                    culled += full_area - strips.iter().copied().map(area).sum::<u64>();
+                    let saved = full_area.saturating_sub(strips.iter().copied().map(area).sum::<u64>());
+                    if !strips.is_empty() && saved.saturating_mul(4) < full_area {
+                        continue;
+                    }
+                    culled += saved;
                     let mut hits = occluders.iter().map(|&core| bounds.intersection(core)).filter(|core| !core.is_empty());
                     let hole = hits.next().filter(|_| !strips.is_empty() && hits.next().is_none()).map(|core| {
                         let [x, y, w, h] = DamageRect::from_scan_rect(core).pixels_rect();

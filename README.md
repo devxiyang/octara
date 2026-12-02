@@ -1,8 +1,8 @@
-# Octara 0.1.11
+# Octara 0.1.12
 
 Build native and Web interfaces in Rust. Explicit capability contexts let you compose views and update state. Direct AppKit, UIKit, Wayland, and X11 hosts render on the GPU. The Web host projects views into the DOM. Use the same target and editor session protocol to test interactions, track frame progress, and replay failures.
 
-Octara 0.1.11 fixes macOS live-resize top-left anchoring (`kCAGravityBottomLeft` on flipped `CAMetalLayer` + exact viewport convergence on `windowDidEndLiveResize:`), adds synchronous transactional layout & Metal present during macOS live resize (`GpuTask::wait_ready`), eliminates transparent-to-hover black-flash color interpolation in `ColorTrack`, and makes `IconButton` tooltips strictly opt-in (decoupled from accessible `.label(...)`). [Release roadmap](docs/ROADMAP.md)
+Octara 0.1.12 introduces 120 Hz long-list scrolling and Metal rendering upgrades: single-leaf and glyph-run `opacity` folding without offscreen render passes, deeper `RetainedSpan` clip-chain caching (`4 → 8`) with per-chunk reuse telemetry (`scheduled_chunks_reused` / `scheduled_chunks_built` in `RenderWork`), `SceneEncoder` PSO/atlas/sampler state deduplication and 25% shadow-cut thresholding, Retina 2-phase glyph quantization + `GlyphCache::prewarm_ascii`, and zero-alloc `FrameProgress` `presented_at_ns` hardware/monotonic timestamp reporting across all Metal frames. [Release roadmap](docs/ROADMAP.md)
 
 - Start with the [Getting Started guide](docs/start-here.md).
 - Use themed controls from `octara-kit`, or compose behavior from `octara_kit::headless` with styles from `octara_kit::theme::parts`.
@@ -41,7 +41,7 @@ On a Mac with the iOS Simulator SDK and the matching Rust target, check the nati
 IPHONEOS_DEPLOYMENT_TARGET=18.4 cargo check --target aarch64-apple-ios-sim -p octara-host-native
 ```
 
-Preflight all 39 publishable Octara 0.1.11 crates together. Cargo resolves internal dependencies in the release batch and builds from the unpacked archives.
+Preflight all 39 publishable Octara 0.1.12 crates together. Cargo resolves internal dependencies in the release batch and builds from the unpacked archives.
 
 ```sh
 cargo publish --workspace --dry-run --locked

@@ -5,8 +5,8 @@ use crate::executor::{Reply, ReplyPool, check_frame_fence};
 use crate::generation::{DeviceEvents, DeviceNotice, ReadbackLease};
 use crate::schedule::{Lane, PressureQueue, Schedule};
 use crate::{
-    BackendCapabilities, CapturePixels, DeviceDrawnFrame, DeviceGeneration, DeviceOptions, DrawWork, DrawnFrame, FrameCompletion,
-    FrameProgress, GpuDevice, GpuError, GpuTask, MetalDrawableTarget,
+    BackendCapabilities, CapturePixels, DeviceDrawnFrame, DeviceGeneration, DeviceOptions, DrawWork, DrawnFrame, FrameProgress, GpuDevice,
+    GpuError, GpuTask, MetalDrawableTarget,
 };
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
@@ -411,7 +411,7 @@ struct Worker {
     generation: Arc<DeviceGeneration>,
     last_command: Option<Retained<Command>>,
     pacer: SubmissionPacer,
-    progress: SnapshotPool<OnceLock<FrameCompletion>>,
+    progress: SnapshotPool<crate::executor::ProgressState>,
     profile: bool,
 }
 
@@ -476,8 +476,8 @@ impl Worker {
         self.renderer.set_backpressure(Default::default());
         let mut frame = frame.map_err(GpuError::Recording)?;
         let current = live(reply);
-        let stages = current.is_ok().then(|| target.record_presentation(&command)).flatten();
         let progress = FrameProgress::recycled(stamp, &mut self.progress);
+        let stages = current.is_ok().then(|| target.record_presentation(&command, &progress)).flatten();
         let complete = progress.clone();
         let report = report.filter(|_| current.is_ok());
         let measured = self.profile || measure_profile || report.is_some();

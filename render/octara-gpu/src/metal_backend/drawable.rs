@@ -1,6 +1,6 @@
 //! Ownership transfer and presentation of a Core Animation drawable.
 
-use crate::{DrawableTarget, MetalFrameReport, MetalFrameTimestamps};
+use crate::{DrawableTarget, FrameProgress, MetalFrameReport, MetalFrameTimestamps};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
@@ -78,11 +78,11 @@ impl MetalDrawableTarget {
     }
 
     /// Record presentation on the rendering buffer, or transfer it to the host transaction.
-    pub(super) fn record_presentation(&mut self, command: &Retained<Command>) -> Option<Arc<StageProbe>> {
+    pub(super) fn record_presentation(&mut self, command: &Retained<Command>, progress: &FrameProgress) -> Option<Arc<StageProbe>> {
         let DrawableState::Acquired(drawable) = std::mem::replace(&mut self.state, DrawableState::Submitted) else {
             unreachable!("only an acquired drawable can be submitted");
         };
-        let stages = self.stages.take().map(|request| StageProbe::attach(request, &drawable));
+        let stages = self.stages.take().map(|request| StageProbe::attach(request, &drawable, progress.clone()));
         if self.transactional {
             self.state = DrawableState::Transaction(drawable, command.clone());
         } else {
@@ -165,7 +165,7 @@ impl Presentation {
 }
 
 impl StageProbe {
-    fn attach(request: StageRequest, drawable: &Drawable) -> Arc<Self> {
+    fn attach(request: StageRequest, drawable: &Drawable, progress: FrameProgress) -> Arc<Self> {
         let encode_done_at = Instant::now();
         let clock_media_s = CACurrentMediaTime();
         let clock_at = encode_done_at + encode_done_at.elapsed() / 2;
@@ -186,7 +186,11 @@ impl StageProbe {
         let callback = RcBlock::new(move |drawable: NonNull<ProtocolObject<dyn MTLDrawable>>| {
             // SAFETY: Metal keeps its drawable alive through the presented callback.
             let drawable = unsafe { drawable.as_ref() };
-            on_presented.record(|state| state.presented = Some(Presentation::from_timestamp(drawable.presentedTime())));
+            let presented = Presentation::from_timestamp(drawable.presentedTime());
+            if let Presentation::Scanout(time) = presented {
+                progress.record_presented_at_ns(((time * 1_000_000_000.0).round() as u64).max(1));
+            }
+            on_presented.record(|state| state.presented = Some(presented));
         });
         // SAFETY: Metal copies the block. It captures only thread-safe timing state.
         unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&callback)) };

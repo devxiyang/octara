@@ -312,6 +312,9 @@ impl Render<'_> {
                         globals,
                         ranks: [0; 2],
                         mesh_batches: &mesh_batches,
+                        bound_pipeline: std::cell::Cell::new(0),
+                        bound_atlas: std::cell::Cell::new(None),
+                        sampler_bound: std::cell::Cell::new(false),
                     };
                     let packets = segment.map_or(&[][..], |range| &self.frame.packets[range.clone()]);
                     let visible = |packet: &&DrawPacket| packet.visible(damage);
@@ -388,6 +391,9 @@ impl Render<'_> {
                             globals,
                             ranks: [0; 2],
                             mesh_batches: &mesh_batches,
+                            bound_pipeline: std::cell::Cell::new(0),
+                            bound_atlas: std::cell::Cell::new(None),
+                            sampler_bound: std::cell::Cell::new(false),
                         };
                         draws.use_packet(packet);
                         draws.depth_stage(false);
