@@ -1,6 +1,5 @@
-use crate::{VulkanError, context::Device};
+use crate::{VulkanError, context::Device, dgc};
 use ash::vk;
-use ash::vk::TaggedStructure;
 use bytemuck::{Pod, cast_slice};
 use std::{ptr::NonNull, sync::Arc};
 
@@ -35,9 +34,9 @@ impl Buffer {
     }
 
     pub(crate) fn preprocess(device: &Arc<Device>, size: u64, memory_types: u32) -> Result<Self, VulkanError> {
-        let mut usage = vk::BufferUsageFlags2CreateInfo::default()
-            .usage(vk::BufferUsageFlags2::PREPROCESS_BUFFER_EXT | vk::BufferUsageFlags2::SHADER_DEVICE_ADDRESS);
-        let create = buffer_info(size, vk::BufferUsageFlags::empty()).push(&mut usage);
+        let mut usage = vk::BufferUsageFlags2CreateInfoKHR::default()
+            .usage(dgc::PREPROCESS_BUFFER_USAGE | vk::BufferUsageFlags2KHR::SHADER_DEVICE_ADDRESS);
+        let create = buffer_info(size, vk::BufferUsageFlags::empty()).push_next(&mut usage);
         Self::allocate(device, &create, Placement::Preprocess, memory_types)
     }
 
@@ -82,7 +81,8 @@ impl Buffer {
             }
         };
         let mut flags = vk::MemoryAllocateFlagsInfo::default().flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
-        let allocate = vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type).push(&mut flags);
+        let allocate =
+            vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type).push_next(&mut flags);
         // SAFETY: The memory type is compatible with the buffer and declared usage.
         result.memory = unsafe { device.raw.allocate_memory(&allocate, None) }?;
         unsafe { device.raw.bind_buffer_memory(raw, result.memory, 0) }?;
@@ -204,7 +204,7 @@ impl Image {
         let raw = unsafe { device.raw.create_image(&create, None) }?;
         let mut result = Self::unbound(device, raw, levels);
         let mut dedicated = vk::MemoryDedicatedRequirements::default();
-        let mut requirements = vk::MemoryRequirements2::default().push(&mut dedicated);
+        let mut requirements = vk::MemoryRequirements2::default().push_next(&mut dedicated);
         let query = vk::ImageMemoryRequirementsInfo2::default().image(raw);
         // SAFETY: The image belongs to the device and the chained outputs are writable.
         unsafe { device.raw.get_image_memory_requirements2(&query, &mut requirements) };
@@ -223,7 +223,7 @@ impl Image {
             let memory_type = lazy.map_or_else(|| device.memory_type(requirements.memory_type_bits, local), Ok)?;
             let mut info = vk::MemoryDedicatedAllocateInfo::default().image(raw);
             let allocate =
-                vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type).push(&mut info);
+                vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type).push_next(&mut info);
             // SAFETY: The allocation type is permitted for this image.
             result.memory = unsafe { device.raw.allocate_memory(&allocate, None) }?;
             (result.memory, 0)

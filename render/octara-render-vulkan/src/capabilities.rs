@@ -1,5 +1,5 @@
+use crate::dgc;
 use crate::glyphs::ATLAS_LAYERS;
-use ash::vk::TaggedStructure;
 use ash::{Entry, Instance, khr, vk};
 use octara_model::diagnostics::Diagnostic;
 use octara_render::capabilities::{UnsupportedGpuHardware, VulkanCapabilities};
@@ -34,7 +34,7 @@ impl Probe {
         if version < vk::API_VERSION_1_3 {
             return Err(unsupported("the Vulkan loader does not support Vulkan 1.3"));
         }
-        let api_version = version.min(vk::API_VERSION_1_4);
+        let api_version = version.min(dgc::API_VERSION_1_4);
         let application = vk::ApplicationInfo::default().application_name(c"Octara").api_version(api_version);
         // SAFETY: No layer is enabled and the loaded library is alive.
         let available = unsafe { entry.enumerate_instance_extension_properties(None) }
@@ -114,7 +114,7 @@ impl Probe {
     ) -> Result<Adapter, String> {
         let mut subgroup = vk::PhysicalDeviceSubgroupProperties::default();
         let mut descriptors = vk::PhysicalDeviceDescriptorIndexingProperties::default();
-        let mut properties = vk::PhysicalDeviceProperties2::default().push(&mut subgroup).push(&mut descriptors);
+        let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut subgroup).push_next(&mut descriptors);
         // SAFETY: The instance owns the physical device, and the output chain remains live during this call.
         unsafe { self.instance.get_physical_device_properties2(physical_device, &mut properties) };
         let properties = properties.properties;
@@ -126,7 +126,7 @@ impl Probe {
 
         let mut v12 = vk::PhysicalDeviceVulkan12Features::default();
         let mut v13 = vk::PhysicalDeviceVulkan13Features::default();
-        let mut features = vk::PhysicalDeviceFeatures2::default().push(&mut v12).push(&mut v13);
+        let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut v12).push_next(&mut v13);
         // SAFETY: Vulkan 1.3 devices provide both Vulkan core feature structs.
         unsafe { self.instance.get_physical_device_features2(physical_device, &mut features) };
         let caps = VulkanCapabilities {

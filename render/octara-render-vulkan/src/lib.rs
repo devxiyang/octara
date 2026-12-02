@@ -6,6 +6,7 @@
 mod assets;
 mod capabilities;
 mod context;
+mod dgc;
 #[cfg(target_os = "linux")]
 mod dma_buf;
 mod extensions;

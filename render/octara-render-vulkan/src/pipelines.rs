@@ -1,5 +1,4 @@
 use crate::{VulkanError, context::Device, glyphs::ATLAS_LAYERS};
-use ash::vk::TaggedStructure;
 use ash::{util, vk};
 use octara_render::capabilities::VULKAN_BINDLESS_SAMPLED_IMAGES;
 use std::{
@@ -64,7 +63,7 @@ impl Pipelines {
         let descriptor = vk::DescriptorSetLayoutCreateInfo::default()
             .flags(vk::DescriptorSetLayoutCreateFlags::UPDATE_AFTER_BIND_POOL)
             .bindings(&bindings)
-            .push(&mut binding_flags);
+            .push_next(&mut binding_flags);
         let raw = &result.device.raw;
         // SAFETY: The chosen features and descriptor counts fit this device.
         result.textures = unsafe { raw.create_descriptor_set_layout(&descriptor, None) }?;
@@ -75,7 +74,7 @@ impl Pipelines {
             .stage_flags(stage)];
         let glyph_flags = [vk::DescriptorBindingFlags::PARTIALLY_BOUND];
         let mut glyph_binding_flags = vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&glyph_flags);
-        let descriptor = vk::DescriptorSetLayoutCreateInfo::default().bindings(&glyph_bindings).push(&mut glyph_binding_flags);
+        let descriptor = vk::DescriptorSetLayoutCreateInfo::default().bindings(&glyph_bindings).push_next(&mut glyph_binding_flags);
         // SAFETY: The atlas consumes a bounded number of sampled images on the same device.
         result.glyph_atlas = unsafe { raw.create_descriptor_set_layout(&descriptor, None) }?;
         let layouts = [result.textures, result.glyph_atlas];
@@ -153,7 +152,7 @@ impl Pipelines {
             .color_blend_state(&blend)
             .dynamic_state(&dynamic)
             .layout(self.layout)
-            .push(&mut rendering);
+            .push_next(&mut rendering);
         // SAFETY: This pipeline uses a single native R8 color attachment and no depth attachment.
         match unsafe { self.device.raw.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) } {
             Ok(handles) => Ok(handles[0]),
@@ -243,7 +242,7 @@ impl Pipelines {
             .color_blend_state(&blend)
             .dynamic_state(&dynamic)
             .layout(self.layout)
-            .push(&mut rendering);
+            .push_next(&mut rendering);
         // SAFETY: Shader stages use this layout and Vulkan 1.3 dynamic rendering is enabled.
         match unsafe { self.device.raw.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) } {
             Ok(handles) => Ok(handles[0]),

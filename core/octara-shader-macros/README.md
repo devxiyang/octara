@@ -34,8 +34,8 @@ cropped background texture. The background is premultiplied linear RGBA and both
 callables return straight linear RGBA.
 
 Metal consumes MSL and caches its pipeline states in binary archives. The macro
-emits SPIR-V on Linux and Android, HLSL on Windows, and WGSL on WebAssembly. The
-current portable wgpu renderer consumes WGSL artifacts. An unsupported artifact or
+emits SPIR-V on Linux, Windows, and Android, and WGSL on WebAssembly, where the
+browser host executes WGSL directly via WebGPU (`web-sys`). An unsupported artifact or
 a backdrop that would have to sample the DOM uses the styled fallback and reports
 that outcome.
 

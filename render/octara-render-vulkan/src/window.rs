@@ -376,8 +376,8 @@ impl WindowGpuState {
             let mut draw_access =
                 vk::AccessFlags2::INDIRECT_COMMAND_READ | vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::HOST_READ;
             if generated {
-                draw_stages |= vk::PipelineStageFlags2::COMMAND_PREPROCESS_EXT;
-                draw_access |= vk::AccessFlags2::COMMAND_PREPROCESS_READ_EXT;
+                draw_stages |= crate::dgc::COMMAND_PREPROCESS_STAGE;
+                draw_access |= crate::dgc::COMMAND_PREPROCESS_READ;
             }
             barrier(
                 raw,

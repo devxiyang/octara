@@ -1,5 +1,4 @@
 use crate::{VulkanError, context::Device, pipelines::DEPTH_FORMAT};
-use ash::vk::TaggedStructure;
 use ash::{util, vk};
 use std::{
     io::Cursor,
@@ -158,7 +157,7 @@ impl BackdropPipelines {
             .color_blend_state(&blend)
             .dynamic_state(&dynamic)
             .layout(if local { self.local_layout } else { self.draw_layout })
-            .push(&mut rendering);
+            .push_next(&mut rendering);
         if local {
             info = info.depth_stencil_state(&depth);
         }

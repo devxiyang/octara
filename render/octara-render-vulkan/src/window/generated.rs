@@ -1,7 +1,7 @@
 //! Generated execution of the same cull-produced draw records used by indirect rendering.
 
-use crate::{VulkanError, context::Device, memory::Buffer};
-use ash::vk::{self, TaggedStructure};
+use crate::{VulkanError, context::Device, dgc, memory::Buffer};
+use ash::vk;
 use std::{ptr, sync::Arc};
 
 const STAGES: vk::ShaderStageFlags =
@@ -10,7 +10,7 @@ const RECORD_BYTES: u64 = size_of::<vk::DrawIndirectCommand>() as u64;
 
 pub(super) struct GeneratedDraws {
     device: Arc<Device>,
-    layout: vk::IndirectCommandsLayoutEXT,
+    layout: dgc::IndirectCommandsLayoutEXT,
     pipelines: [vk::Pipeline; 3],
     scratch: [Option<Preprocess>; 3],
 }
@@ -22,14 +22,12 @@ struct Preprocess {
 
 impl GeneratedDraws {
     pub(super) fn new(device: Arc<Device>, pipelines: [vk::Pipeline; 3]) -> Result<Self, VulkanError> {
-        let token = [vk::IndirectCommandsLayoutTokenEXT::default().ty(vk::IndirectCommandsTokenTypeEXT::DRAW).offset(0)];
-        let create =
-            vk::IndirectCommandsLayoutCreateInfoEXT::default().shader_stages(STAGES).indirect_stride(RECORD_BYTES as u32).tokens(&token);
+        let token = [dgc::IndirectCommandsLayoutTokenEXT::draw(0)];
+        let create = dgc::IndirectCommandsLayoutCreateInfoEXT::new(STAGES, RECORD_BYTES as u32, &token);
         let generated = device.generated_commands.as_ref().expect("enabled generated commands");
-        let mut layout = vk::IndirectCommandsLayoutEXT::null();
+        let mut layout = dgc::IndirectCommandsLayoutEXT::null();
         // SAFETY: The layout's single DRAW token describes one native indirect record and needs no pipeline layout.
-        let result =
-            unsafe { (generated.fp().create_indirect_commands_layout_ext)(device.raw.handle(), &create, ptr::null(), &mut layout) };
+        let result = unsafe { (generated.create_indirect_commands_layout_ext)(device.raw.handle(), &create, ptr::null(), &mut layout) };
         if result != vk::Result::SUCCESS {
             return Err(result.into());
         }
@@ -42,15 +40,12 @@ impl GeneratedDraws {
     }
 
     fn allocate_preprocess(&self, pipeline: vk::Pipeline) -> Result<Option<Preprocess>, VulkanError> {
-        let mut pipeline = vk::GeneratedCommandsPipelineInfoEXT::default().pipeline(pipeline);
-        let request = vk::GeneratedCommandsMemoryRequirementsInfoEXT::default()
-            .indirect_commands_layout(self.layout)
-            .max_sequence_count(1)
-            .push(&mut pipeline);
+        let mut pipeline = dgc::GeneratedCommandsPipelineInfoEXT::new(pipeline);
+        let request = dgc::GeneratedCommandsMemoryRequirementsInfoEXT::new(self.layout, 1, &mut pipeline);
         let mut requirements = vk::MemoryRequirements2::default();
         let generated = self.device.generated_commands.as_ref().expect("enabled generated commands");
         // SAFETY: The pipeline and token layout belong to this device and use the same graphics stages.
-        unsafe { (generated.fp().get_generated_commands_memory_requirements_ext)(self.device.raw.handle(), &request, &mut requirements) };
+        unsafe { (generated.get_generated_commands_memory_requirements_ext)(self.device.raw.handle(), &request, &mut requirements) };
         let request = requirements.memory_requirements;
         if request.size == 0 {
             return Ok(None);
@@ -66,22 +61,23 @@ impl GeneratedDraws {
     }
 
     pub(super) fn record(&self, command: vk::CommandBuffer, mode: usize, indirect: &Buffer, offset: u64) {
-        let mut pipeline = vk::GeneratedCommandsPipelineInfoEXT::default().pipeline(self.pipelines[mode]);
+        let mut pipeline = dgc::GeneratedCommandsPipelineInfoEXT::new(self.pipelines[mode]);
         let (preprocess_address, preprocess_size) = self.scratch[mode].as_ref().map_or((0, 0), |scratch| (scratch.address, scratch.size));
-        let execution = vk::GeneratedCommandsInfoEXT::default()
-            .shader_stages(STAGES)
-            .indirect_commands_layout(self.layout)
-            .indirect_address(indirect.address + offset)
-            .indirect_address_size(RECORD_BYTES)
-            .preprocess_address(preprocess_address)
-            .preprocess_size(preprocess_size)
-            .max_sequence_count(1)
-            .sequence_count_address(indirect.address + offset + RECORD_BYTES)
-            .push(&mut pipeline);
+        let execution = dgc::GeneratedCommandsInfoEXT::new(
+            STAGES,
+            self.layout,
+            indirect.address + offset,
+            RECORD_BYTES,
+            preprocess_address,
+            preprocess_size,
+            1,
+            indirect.address + offset + RECORD_BYTES,
+            &mut pipeline,
+        );
         let generated = self.device.generated_commands.as_ref().expect("enabled generated commands");
         // SAFETY: The draw loop has bound the matching graphics pipeline and resources. This frame owns
         // independent preprocess storage per mode, including through timeline completion.
-        unsafe { (generated.fp().cmd_execute_generated_commands_ext)(command, vk::FALSE, &execution) };
+        unsafe { (generated.cmd_execute_generated_commands_ext)(command, vk::FALSE, &execution) };
     }
 }
 
@@ -89,6 +85,6 @@ impl Drop for GeneratedDraws {
     fn drop(&mut self) {
         let generated = self.device.generated_commands.as_ref().expect("enabled generated commands");
         // SAFETY: The window retires its previous submission before replacing or dropping the generated draws.
-        unsafe { (generated.fp().destroy_indirect_commands_layout_ext)(self.device.raw.handle(), self.layout, ptr::null()) };
+        unsafe { (generated.destroy_indirect_commands_layout_ext)(self.device.raw.handle(), self.layout, ptr::null()) };
     }
 }

@@ -81,7 +81,7 @@ impl BackdropFrame {
         let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
         let color_layout = if local_count > 0 {
             usage |= vk::ImageUsageFlags::INPUT_ATTACHMENT;
-            vk::ImageLayout::RENDERING_LOCAL_READ
+            vk::ImageLayout::RENDERING_LOCAL_READ_KHR
         } else {
             vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
         };
@@ -213,7 +213,7 @@ impl BackdropFrame {
             vk::AccessFlags2::COLOR_ATTACHMENT_READ | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
         );
         let mut working = (self.color_layout, color_dst.1, color_dst.2);
-        if self.color_layout == vk::ImageLayout::RENDERING_LOCAL_READ {
+        if self.color_layout == vk::ImageLayout::RENDERING_LOCAL_READ_KHR {
             working.1 |= vk::PipelineStageFlags2::FRAGMENT_SHADER;
             working.2 |= vk::AccessFlags2::INPUT_ATTACHMENT_READ;
         }

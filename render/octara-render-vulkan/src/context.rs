@@ -1,5 +1,4 @@
-use crate::{Adapter, Probe, VulkanError, assets::Assets, glyphs::GlyphAssets, pipelines::Pipelines, surface::Surface};
-use ash::vk::TaggedStructure;
+use crate::{Adapter, Probe, VulkanError, assets::Assets, dgc, glyphs::GlyphAssets, pipelines::Pipelines, surface::Surface};
 use ash::{ext, khr, vk};
 use octara_render::capabilities::UnsupportedGpuHardware;
 use std::sync::{
@@ -15,7 +14,7 @@ pub(crate) struct Device {
     pub(crate) mesh_shader: Option<ext::mesh_shader::Device>,
     pub(crate) task_shader: bool,
     pub(crate) local_read: bool,
-    pub(crate) generated_commands: Option<ext::device_generated_commands::Device>,
+    pub(crate) generated_commands: Option<dgc::Device>,
     memory: vk::PhysicalDeviceMemoryProperties,
     #[cfg(target_os = "linux")]
     pub(crate) dma_buf: bool,
@@ -105,18 +104,18 @@ impl GpuContext {
         if mesh_enabled {
             extensions.push(ext::mesh_shader::NAME.as_ptr());
         }
-        let core_14 = adapter.api_version >= vk::API_VERSION_1_4;
+        let core_14 = adapter.api_version >= dgc::API_VERSION_1_4;
         let can_local_read = core_14 || advertised(khr::dynamic_rendering_local_read::NAME);
-        let can_generate = advertised(ext::device_generated_commands::NAME) && (core_14 || advertised(khr::maintenance5::NAME));
-        let mut local_read_feature = vk::PhysicalDeviceDynamicRenderingLocalReadFeatures::default();
-        let mut generated_feature = vk::PhysicalDeviceDeviceGeneratedCommandsFeaturesEXT::default();
-        let mut maintenance5 = vk::PhysicalDeviceMaintenance5Features::default();
+        let can_generate = advertised(dgc::EXTENSION_NAME) && (core_14 || advertised(khr::maintenance5::NAME));
+        let mut local_read_feature = vk::PhysicalDeviceDynamicRenderingLocalReadFeaturesKHR::default();
+        let mut generated_feature = dgc::PhysicalDeviceDeviceGeneratedCommandsFeaturesEXT::default();
+        let mut maintenance5 = vk::PhysicalDeviceMaintenance5FeaturesKHR::default();
         let mut features = vk::PhysicalDeviceFeatures2::default();
         if can_local_read {
-            features = features.push(&mut local_read_feature);
+            features = features.push_next(&mut local_read_feature);
         }
         if can_generate {
-            features = features.push(&mut maintenance5).push(&mut generated_feature);
+            features = features.push_next(&mut maintenance5).push_next(&mut generated_feature);
         }
         // SAFETY: Only advertised optional features are in this writable query chain.
         unsafe { instance.get_physical_device_features2(adapter.physical_device, &mut features) };
@@ -133,7 +132,7 @@ impl GpuContext {
             && supports_generated_draws(instance, adapter.physical_device);
         if generated_enabled {
             generated_feature.dynamic_generated_pipeline_layout = vk::FALSE;
-            extensions.push(ext::device_generated_commands::NAME.as_ptr());
+            extensions.push(dgc::EXTENSION_NAME.as_ptr());
             if !core_14 {
                 extensions.push(khr::maintenance5::NAME.as_ptr());
             }
@@ -166,24 +165,27 @@ impl GpuContext {
             .scalar_block_layout(true)
             .timeline_semaphore(true);
         let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true).maintenance4(true);
-        let mut create =
-            vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&extensions).push(&mut v12).push(&mut v13);
+        let mut create = vk::DeviceCreateInfo::default()
+            .queue_create_infos(&queues)
+            .enabled_extension_names(&extensions)
+            .push_next(&mut v12)
+            .push_next(&mut v13);
         if mesh_enabled {
-            create = create.push(&mut mesh);
+            create = create.push_next(&mut mesh);
         }
         if local_read {
-            create = create.push(&mut local_read_feature);
+            create = create.push_next(&mut local_read_feature);
         }
         if generated_enabled {
-            create = create.push(&mut maintenance5).push(&mut generated_feature);
+            create = create.push_next(&mut maintenance5).push_next(&mut generated_feature);
         }
         // SAFETY: The adapter probe verified every requested core feature and queue.
         let raw = unsafe { instance.create_device(adapter.physical_device, &create, None) }?;
         let memory = unsafe { instance.get_physical_device_memory_properties(adapter.physical_device) };
         let limits = unsafe { instance.get_physical_device_properties(adapter.physical_device) }.limits;
         let queue = unsafe { raw.get_device_queue(adapter.queue_family, 0) };
-        let mesh_shader = mesh_enabled.then(|| ext::mesh_shader::Device::load(instance, &raw));
-        let generated_commands = generated_enabled.then(|| ext::device_generated_commands::Device::load(instance, &raw));
+        let mesh_shader = mesh_enabled.then(|| ext::mesh_shader::Device::new(instance, &raw));
+        let generated_commands = generated_enabled.then(|| dgc::Device::load(instance, &raw)).flatten();
         let device = Arc::new(Device {
             raw,
             mesh_shader,
@@ -202,7 +204,7 @@ impl GpuContext {
         let pipelines = Pipelines::new(device.clone())?;
         let backdrop = crate::window::backdrop::BackdropPipelines::new(device.clone())?;
         let mut semaphore_type = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
-        let create = vk::SemaphoreCreateInfo::default().push(&mut semaphore_type);
+        let create = vk::SemaphoreCreateInfo::default().push_next(&mut semaphore_type);
         // SAFETY: Timeline semaphores were enabled at device creation.
         let timeline = unsafe { device.raw.create_semaphore(&create, None) }?;
         Ok(Self {
@@ -281,8 +283,8 @@ impl GpuContext {
 }
 
 fn supports_generated_draws(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
-    let mut generated = vk::PhysicalDeviceDeviceGeneratedCommandsPropertiesEXT::default();
-    let mut properties = vk::PhysicalDeviceProperties2::default().push(&mut generated);
+    let mut generated = dgc::PhysicalDeviceDeviceGeneratedCommandsPropertiesEXT::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut generated);
     // SAFETY: The device advertised EXT device-generated commands.
     unsafe { instance.get_physical_device_properties2(device, &mut properties) };
     let stages = vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT;
