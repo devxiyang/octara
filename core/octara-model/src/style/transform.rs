@@ -138,11 +138,7 @@ impl TransformOrigin {
 
     /// Resolves the pivot to world coordinates in logical pixels.
     pub fn resolve(self, rect: Rect) -> [f32; 3] {
-        let length = |value, basis| match value {
-            LayoutLength::Px(px) => px,
-            LayoutLength::Pct(fraction) => fraction * basis,
-        };
-        [rect.x + length(self.x, rect.w), rect.y + length(self.y, rect.h), self.z]
+        [rect.x + self.x.resolve(rect.w), rect.y + self.y.resolve(rect.h), self.z]
     }
 }
 

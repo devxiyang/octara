@@ -1,5 +1,6 @@
 //! Converts Octara's resolved layout declarations into native engine input.
 
+use super::calc::CalcArena;
 use octara_model::style::{
     AlignItems, Contain, Display, FlexDirection, FlexWrap, GridPos, GridRange, JustifyContent, LayoutLength, LayoutStyle, Overflow,
     Position,
@@ -13,21 +14,6 @@ fn size<T, U>(value: Size<T>, map: impl Fn(T) -> U) -> taffy::Size<U> {
 
 fn edges<T, U>(value: Edges<T>, map: impl Fn(T) -> U) -> taffy::Rect<U> {
     taffy::Rect { top: map(value.top), right: map(value.right), bottom: map(value.bottom), left: map(value.left) }
-}
-
-fn length(value: LayoutLength) -> taffy::LengthPercentage {
-    match value {
-        LayoutLength::Px(px) => taffy::LengthPercentage::length(px),
-        LayoutLength::Pct(fraction) => taffy::LengthPercentage::percent(fraction),
-    }
-}
-
-fn length_or_auto(value: Option<LayoutLength>) -> taffy::LengthPercentageAuto {
-    value.map_or(taffy::LengthPercentageAuto::auto(), |value| length(value).into())
-}
-
-fn dimension(value: Option<LayoutLength>) -> taffy::Dimension {
-    length_or_auto(value).into()
 }
 
 fn align_items(value: AlignItems) -> taffy::AlignItems {
@@ -96,16 +82,37 @@ impl StyleOverride {
 #[derive(Clone, Copy)]
 pub(super) struct OctaraStyleRef<'a> {
     layout: &'a LayoutStyle,
+    calc: &'a CalcArena,
     values: StyleOverride,
 }
 
 impl<'a> OctaraStyleRef<'a> {
-    pub(super) fn new(layout: &'a LayoutStyle, values: StyleOverride) -> Self {
-        Self { layout, values }
+    pub(super) fn new(layout: &'a LayoutStyle, values: StyleOverride, calc: &'a CalcArena) -> Self {
+        Self { layout, values, calc }
+    }
+
+    pub(super) fn resolve_calc(&self, value: taffy::CalcHandle, basis: f32) -> f32 {
+        self.calc.resolve(value, basis)
+    }
+
+    fn length(&self, value: LayoutLength) -> taffy::LengthPercentage {
+        match value {
+            LayoutLength::Px(px) => taffy::LengthPercentage::length(px),
+            LayoutLength::Pct(fraction) => taffy::LengthPercentage::percent(fraction),
+            LayoutLength::Calc { pct, px } => self.calc.length(pct, px),
+        }
+    }
+
+    fn length_or_auto(&self, value: Option<LayoutLength>) -> taffy::LengthPercentageAuto {
+        value.map_or_else(taffy::LengthPercentageAuto::auto, |value| self.length(value).into())
+    }
+
+    fn dimension(&self, value: Option<LayoutLength>) -> taffy::Dimension {
+        self.length_or_auto(value).into()
     }
 
     fn gap(&self) -> taffy::Size<taffy::LengthPercentage> {
-        size(self.layout.gap, length)
+        size(self.layout.gap, |value| self.length(value))
     }
 
     fn alignment(&self) -> Option<taffy::AlignItems> {
@@ -161,19 +168,19 @@ impl taffy::CoreStyle for OctaraStyleRef<'_> {
     }
 
     fn size(&self) -> taffy::Size<taffy::Dimension> {
-        size(self.values.size, dimension)
+        size(self.values.size, |value| self.dimension(value))
     }
 
     fn min_size(&self) -> taffy::Size<taffy::LengthPercentageAuto> {
-        size(self.values.min_size, length_or_auto)
+        size(self.values.min_size, |value| self.length_or_auto(value))
     }
 
     fn max_size(&self) -> taffy::Size<taffy::LengthPercentageAuto> {
-        size(self.values.max_size, length_or_auto)
+        size(self.values.max_size, |value| self.length_or_auto(value))
     }
 
     fn inset(&self) -> taffy::Rect<taffy::LengthPercentageAuto> {
-        edges(self.values.inset, length_or_auto)
+        edges(self.values.inset, |value| self.length_or_auto(value))
     }
 
     fn aspect_ratio(&self) -> Option<f32> {
@@ -182,15 +189,19 @@ impl taffy::CoreStyle for OctaraStyleRef<'_> {
 
     fn margin(&self) -> taffy::Rect<taffy::LengthPercentageAuto> {
         let margin = if self.values.virtual_slot { Edges::default() } else { self.layout.margin };
-        edges(margin, length_or_auto)
+        edges(margin, |value| self.length_or_auto(value))
     }
 
     fn padding(&self) -> taffy::Rect<taffy::LengthPercentage> {
-        edges(self.layout.padding, length)
+        edges(self.layout.padding, |value| self.length(value))
     }
 
     fn border(&self) -> taffy::Rect<taffy::LengthPercentage> {
-        edges(self.layout.border, length)
+        edges(self.layout.border, |length| match length {
+            // CSS border widths accept absolute lengths.
+            LayoutLength::Calc { px, .. } => taffy::LengthPercentage::length(px.max(0.0)),
+            length => self.length(length),
+        })
     }
 
     fn contain(&self) -> taffy::Contain {
@@ -240,7 +251,7 @@ impl taffy::FlexboxContainerStyle for OctaraStyleRef<'_> {
 
 impl taffy::FlexboxItemStyle for OctaraStyleRef<'_> {
     fn flex_basis(&self) -> taffy::Dimension {
-        dimension(self.layout.flex_basis)
+        self.dimension(self.layout.flex_basis)
     }
 
     fn flex_grow(&self) -> f32 {

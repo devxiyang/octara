@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use octara_model::paint::{FontFace, FontId};
 use octara_render::{
     GpuScene,
-    abi::{GlyphPayload, PRIMS_PER_PAGE, PrimHeader, PrimKind, SpatialNode},
+    abi::{GlyphPayload, PRIMS_PER_PAGE, PrimHeader, PrimKind, SpatialExtra, SpatialNode},
 };
 use octara_render_metal::{GpuContext, WindowGpuState, capture};
 use skrifa::{FontRef, MetadataProvider};
@@ -93,7 +93,8 @@ fn large_and_transformed_glyphs_draw_curves_without_atlas_raster() {
     let mut scene = glyph_scene(0x464f_4c4c, font, &ids, 8, 8, 12.0);
     let base = capture(gpu.clone(), &scene, 96, 16, 1.0, 0.0).unwrap();
     assert_eq!(base.feedback.glyph_miss_count, 8);
-    scene.spatial_nodes[0].local_scale = [5.0; 2];
+    scene.spatial_nodes[0].extra_id = 0;
+    scene.spatial_extras.push(SpatialExtra { local_scale: [5.0; 2], ..SpatialExtra::default() });
     scene.spatial_nodes[0].flags |= octara_render::abi::SPATIAL_TRANSFORM_2D;
     scene.mark_descriptors_changed();
     let zoom = capture(gpu.clone(), &scene, 480, 72, 1.0, 0.1).unwrap();

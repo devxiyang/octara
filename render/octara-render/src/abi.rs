@@ -1,15 +1,15 @@
 //! Memory layout shared by native GPU engines.
 
+mod motion;
 mod primitives;
 
+pub use motion::MotionTrack;
 pub use primitives::*;
 
 use bytemuck::{Pod, Zeroable};
 
 pub const PRIMS_PER_PAGE: usize = 64;
-pub const SEGMENT_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SEGMENTS: usize = 16;
-pub const PAGES_PER_SEGMENT: usize = SEGMENT_BYTES / (PRIMS_PER_PAGE * size_of::<PrimPayload>());
 
 pub const PRIM_LINEAR_GRADIENT: u32 = 1 << 4;
 pub const PRIM_SQUIGGLY_UNDERLINE: u32 = 1 << 6;
@@ -23,6 +23,7 @@ pub const GRADIENT_STOP_MASK: u32 = 1023;
 
 pub const NO_TEXTURE: u32 = u32::MAX;
 pub const NO_SPATIAL_NODE: u32 = u32::MAX;
+pub const NO_SPATIAL_EXTRA: u32 = u32::MAX;
 pub const NO_TRACK: u32 = u32::MAX;
 
 pub const SCENE_PICKING: u32 = 1;
@@ -150,6 +151,10 @@ pub struct SceneRoot {
     pub _pad: u32,
     pub backdrop_parameters_ptr: u64,
     pub extension_parameters_ptr: u64,
+    pub spatial_extras_ptr: u64,
+    pub primitive_tables_ptr: u64,
+    pub track_velocities_ptr: u64,
+    pub _tail: [u32; 2],
 }
 
 /// Double-buffered in StorageModeShared (UMA) / Host-Visible Coherent memory.
@@ -195,6 +200,7 @@ pub struct PrimPageDesc {
     pub flags: u32,
     pub _pad: u32,
     pub local_bounds: [f32; 4],
+    pub _tail: [u32; 4],
 }
 
 #[repr(C, align(16))]
@@ -217,12 +223,10 @@ pub struct SpatialNode {
     pub local_origin: [f32; 2],
     pub local_scroll: [f32; 2],
     pub local_clip: [f32; 4],
-    pub clip_radii: [f32; 4],
-    pub sticky_limits: [f32; 4],
-    pub base_opacity: f32,
-    pub elevation_z: f32,
-    /// Parent-relative scale when `SPATIAL_TRANSFORM_2D` is set.
-    pub local_scale: [f32; 2],
+    /// Base opacity and elevation as two half values, in that order.
+    pub opacity_elevation: u32,
+    pub extra_id: u32,
+    pub _pad: [u32; 2],
 }
 
 impl Default for SpatialNode {
@@ -231,16 +235,56 @@ impl Default for SpatialNode {
             parent: NO_SPATIAL_NODE,
             track_offset_id: NO_TRACK,
             track_opacity_id: NO_TRACK,
-            base_opacity: 1.0,
-            local_scale: [1.0; 2],
+            opacity_elevation: 0x3c00,
+            extra_id: NO_SPATIAL_EXTRA,
             ..Self::zeroed()
         }
     }
 }
 
+impl SpatialNode {
+    pub fn base_opacity(self) -> f32 {
+        unpack_half2(self.opacity_elevation)[0]
+    }
+}
+
+/// Infrequently used spatial attributes reached through a hot node's extra index.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct SpatialExtra {
+    pub sticky_limits: [f32; 4],
+    pub local_scale: [f32; 2],
+    pub clip_radii: [u32; 2],
+}
+
+impl Default for SpatialExtra {
+    fn default() -> Self {
+        Self { sticky_limits: [0.0; 4], local_scale: [1.0; 2], clip_radii: [0; 2] }
+    }
+}
+
+pub fn pack_half2(values: [f32; 2]) -> u32 {
+    let [first, second] = values.map(|value| u32::from(half::f16::from_f32(value).to_bits()));
+    first | (second << 16)
+}
+
+pub fn unpack_half2(value: u32) -> [f32; 2] {
+    [value as u16, (value >> 16) as u16].map(|bits| half::f16::from_bits(bits).to_f32())
+}
+
+pub fn pack_half4([a, b, c, d]: [f32; 4]) -> [u32; 2] {
+    [pack_half2([a, b]), pack_half2([c, d])]
+}
+
+pub fn unpack_half4([first, second]: [u32; 2]) -> [f32; 4] {
+    let [a, b] = unpack_half2(first);
+    let [c, d] = unpack_half2(second);
+    [a, b, c, d]
+}
+
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct MotionTrack {
+pub struct GpuMotionTrack {
     pub kind: u32,
     pub flags: u32,
     pub start_time_s: f64,
@@ -250,7 +294,6 @@ pub struct MotionTrack {
     pub rest_epsilon: f32,
     pub from: [f32; 4],
     pub to: [f32; 4],
-    pub velocity: [f32; 4],
 }
 
 /// Replaces per-scroll CPU anchor relayout: 120Hz pixel-locked popovers and tooltips at 0 CPU cost.
@@ -278,6 +321,7 @@ pub struct ScrollbarDesc {
     pub viewport_extent: f32,
     pub last_active_time_s: f64,
     pub track_insets: [f32; 4],
+    pub _tail: [u32; 4],
 }
 
 /// Shaped once on E-core/CPU; re-wrapped in parallel on GPU during live resize (~20us for 200 paragraphs).
@@ -296,6 +340,7 @@ pub struct ParagraphDesc {
     pub origin: [f32; 2],
     pub reveal_track_id: u32,
     pub _pad: u32,
+    pub _tail: [u32; 4],
 }
 
 impl Default for ParagraphDesc {
@@ -366,6 +411,7 @@ pub struct PrefixListDesc {
     pub block_count: u32,
     pub origin: f32,
     pub _pad: [u32; 3],
+    pub _tail: [u32; 4],
 }
 
 /// 16-byte cache-line-friendly header (4 headers per 64B cache line; 64 headers = 1 KB per PrimPage).

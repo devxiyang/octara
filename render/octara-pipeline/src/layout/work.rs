@@ -8,15 +8,7 @@ use super::slots::SlotConstraints;
 use super::text::LayoutText;
 #[cfg(feature = "text")]
 use crate::text::{LayoutTextResult, LayoutTextSource, TextEngine};
-#[cfg(feature = "text")]
-use octara_kernel::{BlockFlatTree, BlockRangeMut};
-#[cfg(feature = "text")]
-use octara_model::identity::EntityMap;
 use octara_tree::{NodeId, Tree};
-#[cfg(feature = "text")]
-use smallvec::SmallVec;
-#[cfg(feature = "text")]
-use std::ops::Range;
 use std::time::Duration;
 
 #[cfg(feature = "text")]
@@ -44,35 +36,24 @@ struct WorkRow {
 }
 
 #[cfg(feature = "text")]
-struct SubtreeBatch {
-    ranks: Range<usize>,
+#[derive(Default)]
+pub(super) struct WorkerJournal {
+    rows: Vec<WorkRow>,
     scratch: LayoutKernel,
+}
+
+#[cfg(feature = "text")]
+struct SubtreeBatch {
+    journal: WorkerJournal,
     text: LayoutTextResult,
 }
 
-// Algorithm caches and ancillary results move back by entity ID. Final
-// geometry travels in the worker's exclusive block range.
+// Each worker owns an output journal keyed by the retained node ID.
 #[cfg(feature = "text")]
 macro_rules! layout_tables {
     ($action:ident) => {
         $action!(meta, caches, boundary_states, boundary_probes, hoisted_oof, hoisted_by, grid_info);
     };
-}
-
-#[cfg(feature = "text")]
-fn copy_node<T: Clone>(source: &EntityMap<T>, destination: &mut EntityMap<T>, node: NodeId) {
-    if let Some(value) = source.get(node) {
-        destination.insert(node, value.clone());
-    }
-}
-
-#[cfg(feature = "text")]
-fn merge_node<T>(target: &mut EntityMap<T>, scratch: &mut EntityMap<T>, node: NodeId) {
-    if let Some(value) = scratch.remove(node) {
-        target.insert(node, value);
-    } else {
-        target.remove(node);
-    }
 }
 
 impl LayoutKernel {
@@ -116,10 +97,11 @@ impl LayoutKernel {
     }
 
     pub(super) fn finish_subtrees(&mut self, tree: &Tree, text: &mut impl LayoutText, projection: &mut Projection) {
+        let mut jobs = std::mem::take(&mut projection.active_subtrees);
         while !projection.subtrees.is_empty() {
-            let jobs = std::mem::take(&mut projection.subtrees);
+            std::mem::swap(&mut jobs, &mut projection.subtrees);
             for work in &jobs {
-                self.pending_boundaries.remove(&work.node);
+                self.pending_boundaries.remove(work.node);
                 self.clear_deferred_resize(work.node);
                 if let SubtreeInput::Slot(constraints) = work.input
                     && self.virtual_slots.insert(work.node, constraints) != Some(constraints)
@@ -137,13 +119,15 @@ impl LayoutKernel {
                 for work in &jobs {
                     compute.independent(work.node, work.input);
                 }
+                drop(compute);
                 self.split_boundaries = split_boundaries;
             }
-            for work in jobs {
+            for work in jobs.drain(..) {
                 projection.awaiting_subtrees.remove(work.node);
                 self.collect_frames(tree, text, work.node, projection);
             }
         }
+        projection.active_subtrees = jobs;
     }
 
     #[cfg(feature = "text")]
@@ -156,101 +140,53 @@ impl LayoutKernel {
             return false;
         }
 
-        let mut forest = self.worker_forest(tree, jobs);
-        let mut end = 0;
-        let mut job_end = 0;
-        let ends: SmallVec<[(usize, usize); 8]> = (0..parts)
-            .map(|part| {
-                let count = jobs.len() / parts + usize::from(part < jobs.len() % parts);
-                for _ in 0..count {
-                    end = forest.subtree_range(end).expect("independent layout root").end;
-                }
-                job_end += count;
-                (end, job_end)
-            })
-            .collect();
-
-        let source = text.layout_source();
-        let mut rest = Some(forest.values_mut());
         let mut start = 0;
-        let mut job_start = 0;
-        let batches = ends.into_iter().map(move |(end, job_end)| {
-            let (rows, tail) = rest.take().expect("layout partitions").split_at(end - start);
-            rest = Some(tail);
-            let ranks = start..end;
-            let work = &jobs[job_start..job_end];
+        let work = (0..parts).map(|part| {
+            let end = start + jobs.len() / parts + usize::from(part < jobs.len() % parts);
+            let batch = &jobs[start..end];
             start = end;
-            job_start = job_end;
-            (ranks, rows, work)
+            batch
         });
-        let results = parallel::map(batches, |(ranks, rows, work)| self.compute_batch(tree, source, ranks, rows, work));
+        let source = text.layout_source();
+        let mut journals = std::mem::take(&mut self.worker_journals);
+        journals.resize_with(journals.len().max(parts), WorkerJournal::default);
+        let results = parallel::map(work.zip(journals.drain(..parts)), |(work, journal)| self.compute_batch(tree, source, work, journal));
         #[cfg(test)]
         {
             self.parallel_batches += 1;
         }
         for result in results {
-            self.merge_batch(text, &forest, result);
+            journals.push(self.merge_batch(text, result));
         }
+        self.worker_journals = journals;
         true
     }
 
     #[cfg(feature = "text")]
-    fn worker_forest(&self, tree: &Tree, jobs: &[SubtreeWork]) -> BlockFlatTree<WorkRow> {
-        let mut jobs = jobs.iter();
-        let mut pending = SmallVec::<[(NodeId, u32); 16]>::new();
-        BlockFlatTree::from_preorder(std::iter::from_fn(|| {
-            loop {
-                let (node, depth) = pending.pop().or_else(|| jobs.next().map(|work| (work.node, 0)))?;
-                let include = self.meta.contains_key(node);
-                debug_assert!(depth != 0 || include, "scheduled layout root has metadata");
-                pending.extend(tree.children(node).iter().rev().map(|&child| (child, depth + u32::from(include))));
-                if include {
-                    return Some((depth, WorkRow { node, layout: None, deferred: false, touched: false }));
-                }
-            }
-        }))
-        .expect("independent layout preorder")
-    }
-
-    #[cfg(feature = "text")]
-    fn compute_batch(
-        &self,
-        tree: &Tree,
-        source: LayoutTextSource<'_>,
-        ranks: Range<usize>,
-        mut rows: BlockRangeMut<'_, WorkRow>,
-        work: &[SubtreeWork],
-    ) -> SubtreeBatch {
-        let mut scratch = self.worker_scratch();
+    fn compute_batch(&self, tree: &Tree, source: LayoutTextSource<'_>, work: &[SubtreeWork], mut journal: WorkerJournal) -> SubtreeBatch {
+        let WorkerJournal { rows, scratch } = &mut journal;
+        scratch.reset_worker_scratch(self);
         let mut text = source.fork();
-        let mut work = work.iter().peekable();
-        let mut root: Option<&SubtreeWork> = None;
-        for row in rows.chunks_mut().flatten() {
-            let node = row.node;
-            if work.peek().is_some_and(|next| next.node == node)
-                && let Some(previous) = std::mem::replace(&mut root, work.next())
-            {
-                Compute::new(&mut scratch, tree, &mut text).independent(previous.node, previous.input);
+        for root in work {
+            for node in tree.subtree(root.node).filter(|&node| self.meta.contains_key(node)) {
+                macro_rules! copy {
+                    ($($field:ident),*) => {
+                        $(if let Some(value) = self.$field.get(node).cloned() {
+                            scratch.$field.insert(node, value);
+                        })*
+                    };
+                }
+                layout_tables!(copy);
+                copy!(layouts, fits, native_sizes);
+                if self.deferred_resize.contains(&node) || self.pending_boundaries.contains_key(node) {
+                    scratch.deferred_resize.insert(node);
+                }
+                source.copy_node(node, &mut text);
+                rows.push(WorkRow { node, layout: None, deferred: false, touched: false });
             }
-            macro_rules! copy {
-                ($($field:ident),*) => { $(copy_node(&self.$field, &mut scratch.$field, node);)* };
-            }
-            layout_tables!(copy);
-            copy_node(&self.layouts, &mut scratch.layouts, node);
-            copy_node(&self.excluded_children, &mut scratch.excluded_children, node);
-            copy_node(&self.virtual_ports, &mut scratch.virtual_ports, node);
-            copy_node(&self.fits, &mut scratch.fits, node);
-            copy_node(&self.native_sizes, &mut scratch.native_sizes, node);
-            if self.deferred_resize.contains(&node) || self.pending_boundaries.contains_key(&node) {
-                scratch.deferred_resize.insert(node);
-            }
-            source.copy_node(node, &mut text);
+            Compute::new(scratch, tree, &mut text).independent(root.node, root.input);
         }
-        debug_assert!(work.next().is_none(), "all scheduled roots have worker rows");
-        if let Some(root) = root {
-            Compute::new(&mut scratch, tree, &mut text).independent(root.node, root.input);
-        }
-        for row in rows.into_chunks().flatten() {
+        for row in rows {
             let node = row.node;
             row.deferred = scratch.deferred_resize.contains(&node);
             row.touched = scratch.layout_was_touched(node);
@@ -265,17 +201,18 @@ impl LayoutKernel {
                 text.warm_layout_presentation(tree, node, content);
             }
         }
-        SubtreeBatch { ranks, scratch, text: source.collect(&text) }
+        SubtreeBatch { journal, text: source.collect(&text) }
     }
 
     #[cfg(feature = "text")]
-    fn merge_batch(&mut self, text: &mut TextEngine, forest: &BlockFlatTree<WorkRow>, batch: SubtreeBatch) {
-        let SubtreeBatch { ranks, mut scratch, text: result } = batch;
-        for (_, row) in forest.preorder(ranks) {
+    fn merge_batch(&mut self, text: &mut TextEngine, batch: SubtreeBatch) -> WorkerJournal {
+        let SubtreeBatch { mut journal, text: result } = batch;
+        let WorkerJournal { rows, scratch } = &mut journal;
+        for row in rows.drain(..) {
             let node = row.node;
             if !row.deferred {
                 self.clear_deferred_resize(node);
-                self.pending_boundaries.remove(&node);
+                self.pending_boundaries.remove(node);
             }
             if row.touched {
                 self.stamp(node);
@@ -286,11 +223,18 @@ impl LayoutKernel {
                 self.layouts.remove(node);
             }
             macro_rules! merge {
-                ($($field:ident),*) => { $(merge_node(&mut self.$field, &mut scratch.$field, node);)* };
+                ($($field:ident),*) => {
+                    $(if let Some(value) = scratch.$field.remove(node) {
+                        self.$field.insert(node, value);
+                    } else {
+                        self.$field.remove(node);
+                    })*
+                };
             }
             layout_tables!(merge);
         }
         self.work.computes += scratch.work.computes;
         text.merge_layout_result(result);
+        journal
     }
 }

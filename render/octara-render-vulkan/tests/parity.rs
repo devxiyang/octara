@@ -56,7 +56,7 @@ fn gpu_depth_and_alpha_preserve_cutouts_and_order() {
         &[
             fill(all, [255, 0, 0, 255]),
             quad([4., 2., 17., 7.], [0, 0, 255, 128]),
-            primitive(PrimKind::NativeCutout, CutoutPayload { rect: [8., 0., 17., 12.], radii: [2.; 4] }),
+            primitive(PrimKind::NativeCutout, CutoutPayload { rect: [8., 0., 17., 12.], radii: pack_half4([2.; 4]), ..Default::default() }),
             quad([11., 2., 22., 7.], [0, 255, 0, 128]),
             fill([18., 2., 24., 8.], [255, 255, 0, 255]),
         ],
@@ -116,7 +116,6 @@ fn gpu_world_sampling_retires_tracks_and_pick_uses_transformed_geometry() {
             track_offset_id: 0,
             track_opacity_id: NO_TRACK,
             local_clip: [0., 0., 48., 16.],
-            base_opacity: 1.0,
             ..Default::default()
         },
         SpatialNode {
@@ -125,7 +124,6 @@ fn gpu_world_sampling_retires_tracks_and_pick_uses_transformed_geometry() {
             track_offset_id: NO_TRACK,
             track_opacity_id: NO_TRACK,
             local_origin: [32.0, 4.0],
-            base_opacity: 1.0,
             ..Default::default()
         },
     ]);
@@ -196,13 +194,7 @@ fn gpu_prefix_lists_compute_all_row_offsets_and_extent() {
 fn gpu_anchors_flip_and_procedural_scrollbars_follow_sampled_offsets() {
     let Some(context) = device() else { return };
     let mut scene = GpuScene::new();
-    let fixed = SpatialNode {
-        parent: NO_SPATIAL_NODE,
-        track_offset_id: NO_TRACK,
-        track_opacity_id: NO_TRACK,
-        base_opacity: 1.0,
-        ..Default::default()
-    };
+    let fixed = SpatialNode { parent: NO_SPATIAL_NODE, track_offset_id: NO_TRACK, track_opacity_id: NO_TRACK, ..Default::default() };
     scene.spatial_nodes.extend([
         SpatialNode { local_origin: [15., 1.], local_clip: [0., 0., 8., 4.], ..fixed },
         fixed,
@@ -238,6 +230,7 @@ fn gpu_anchors_flip_and_procedural_scrollbars_follow_sampled_offsets() {
         viewport_extent: 20.0,
         last_active_time_s: 0.1,
         track_insets: [1.; 4],
+        ..Default::default()
     });
     let readback = capture_frame(context, &scene, 40, 25, FrameParameters { frame_time_s: 0.2, ..Default::default() }).unwrap();
     assert_eq!(readback.world_spatial[1].world_origin, [14.0, 6.0]);
@@ -416,7 +409,12 @@ fn vulkan_backdrops_filter_only_the_painter_prefix_inside_their_bounds() {
             SolidPayload { rect: [0., 0., 20., 20.], color: u32::from_le_bytes([0, 0, 0, 255]), ..Default::default() },
         ),
         primitive(PrimKind::SolidOpaque, SolidPayload { rect: [20., 0., 40., 20.], color: u32::MAX, ..Default::default() }),
-        primitive(PrimKind::BackdropEffect, BackdropPayload { rect: [8., 0., 32., 20.], radius: 8.0, ..Default::default() }),
+        primitive(PrimKind::BackdropEffect, BackdropPayload { rect: bounds, ..Default::default() }),
+        primitive(
+            PrimKind::BackdropEffect,
+            BackdropPayload { rect: [8., 0., 32., 20.], radius: pack_half2([8.0, 0.0]), ..Default::default() },
+        ),
+        primitive(PrimKind::BackdropEffect, BackdropPayload { rect: bounds, ..Default::default() }),
     ];
     blur.alloc_page(NO_SPATIAL_NODE, 0, bounds, &primitives).unwrap();
     let frame = capture(context, &blur, 40, 20, 1.0).unwrap();

@@ -14,6 +14,7 @@ mod media;
 mod readback;
 mod residency;
 mod scene;
+mod surface;
 mod target;
 mod window;
 
@@ -23,6 +24,7 @@ pub use external::{
     external_texture_from_metal, external_texture_from_metal_with_fence, publish_metal_texture_frame,
 };
 pub use readback::{Readback, capture};
+pub use surface::{MetalDrawableTarget, MetalFrameReport, MetalFrameTimestamps, MetalSurface, capture_picture};
 pub use window::{FrameParameters, FrameStats, WindowGpuState};
 
 use octara_model::diagnostics::{Diagnostic, codes};

@@ -1,5 +1,5 @@
-use octara_render::abi::{PAGES_PER_SEGMENT, PRIMS_PER_PAGE, PrimHeader, PrimKind, PrimPayload};
-use octara_render::pages::{EpochReclaimer, GpuScene, PageError};
+use octara_render::abi::{PRIMS_PER_PAGE, PrimHeader, PrimKind, PrimPayload};
+use octara_render::pages::{EpochReclaimer, GpuScene, PageError, SegmentLayout};
 
 const SINGLE: [(PrimHeader, PrimPayload); 1] = [(PrimHeader::new(PrimKind::RoundedQuad, 0, 2, 0), PrimPayload { words: [0; 8] })];
 
@@ -71,7 +71,7 @@ fn growing_and_trimming_segments_preserves_existing_storage_and_gpu_epochs() {
     scene.alloc_page(0, 0, [0.0; 4], &SINGLE).unwrap();
     let headers = scene.segment(0).unwrap().headers().as_ptr();
     let payloads = scene.segment(0).unwrap().payloads().as_ptr();
-    for _ in 1..PAGES_PER_SEGMENT {
+    for _ in 1..SegmentLayout::for_index(0).unwrap().pages {
         scene.alloc_page(0, 0, [0.0; 4], &SINGLE).unwrap();
     }
     let extra = scene.alloc_page(5, 2, [0.0; 4], &SINGLE).unwrap();

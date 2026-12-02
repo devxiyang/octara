@@ -61,7 +61,6 @@ macro_rules! cold_tables {
 }
 
 cold_tables! {
-    children: Vec<NodeId> => CHILDREN = 0,
     styles: StyleSlot => STYLES = 1,
     theme_patches: ThemePatch => THEME_PATCHES = 2,
     theme_scopes: ThemeScope => THEME_SCOPES = 3,

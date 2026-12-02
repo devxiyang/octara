@@ -21,7 +21,7 @@ This specification inverts the engine paradigm:
 | Target | Mandatory Hardware / API Floor | Representative Devices | Eliminated Legacy Complexity |
 | :--- | :--- | :--- | :--- |
 | **Apple (macOS / iOS / iPadOS)** | **Apple Silicon only (`MTLGPUFamilyApple7+`: M1+ / A14+)** — **Metal 4 primary** on **macOS 26+ / iOS 26+** with **Metal 3.2 baseline** on **macOS 15.4+ / iOS 18.4+** (100% shared ABI & `.metallib`, thin submission shell only) | All Apple Silicon Macs and iPhone 12+ | No Intel Macs, no `StorageModeManaged`, no `CVDisplayLink` / `CADisplayLink`, no non-UMA or non-TBDR code paths, no dual shaders or planners |
-| **Linux / Windows / Android** | **Vulkan 1.3** + **Bindless (`descriptorIndexing`, `runtimeDescriptorArray`, `partiallyBound`)** + **64-bit BDA (`bufferDeviceAddress`)** + **Subgroup Arithmetic & Ballot** + **Native FP16 (`shaderFloat16`)** + **Dynamic Rendering** + **`drawIndirectCount`** + **Timeline Semaphores** | Mainstream GPUs since 2019–2020 (RTX 20+, RDNA2+, Intel Xe+, Snapdragon 8 Gen 1+, Immortalis) | No OpenGL, no Vulkan 1.0–1.2, no legacy `VkRenderPass`, no per-draw descriptor rebinding, no `octara-render::plan`, no production CPU raster fallback |
+| **Linux / Windows / Android** | **Vulkan 1.3 Modern Profile** (`dynamicRendering`, `synchronization2`, `timelineSemaphore`, `bufferDeviceAddress`, full Bindless `descriptorIndexing` with `>= 16,384` sampled-image slots, Subgroup `BASIC \| BALLOT \| ARITHMETIC \| SHUFFLE`, `shaderFloat16`, `drawIndirectCount`, `scalarBlockLayout`, `maxComputeWorkGroupInvocations >= 256`, `subgroupSize >= 16`) + zero-fork auto-upgrades for **Vulkan 1.4** (`dynamic_rendering_local_read`), `VK_EXT_device_generated_commands`, and `VK_EXT_mesh_shader` | Mainstream GPUs since 2019–2020 (RTX 20+, RDNA+, Intel Xe+, Snapdragon 8 Gen 1+, Mali Immortalis, Mesa 24+ / `lavapipe`) | No OpenGL, no Vulkan 1.0–1.2, no legacy `VkRenderPass`, no per-draw descriptor rebinding, no `octara-render::plan`, no production CPU raster fallback |
 | **Web** | `octara-host-web` evolves independently on DOM (+ opt-in WebGPU Compute/Indirect subset) | Modern browsers | Native Metal 3.2 / Vulkan 1.3 architecture is never constrained by WebGPU feature gaps |
 
 - **Unsupported hardware**: Fails fast at initialization with a structured `octara-model` diagnostic (`DiagnosticCode::UnsupportedGpuHardware`).
@@ -161,12 +161,16 @@ pub struct SceneRoot {
     pub _pad: u32,
     pub backdrop_parameters_ptr: u64, // *const BackdropParameters
     pub extension_parameters_ptr: u64, // *const [f32; 4]
+    pub spatial_extras_ptr: u64,     // *const SpatialExtra
+    pub primitive_tables_ptr: u64,   // Backend GPU remaps and dynamic primitive data
+    pub track_velocities_ptr: u64,   // *const [f32; 4], indexed alongside GpuMotionTrack
+    pub _tail: [u32; 2],
 }
 ```
 
-The first 256 bytes contain the fixed scene fields. The optional list fields
-extend the root to 272 bytes. The optical and extension tables extend it to
-288 bytes. The push payload remains 8 bytes.
+The first 256 bytes contain the fixed scene fields. The appended list,
+optical, extension, and spatial tables extend the root to 320 bytes. The push
+payload remains 8 bytes.
 
 ### 3.2 Double-Buffered UMA Readback (Zero GPU Stall)
 
@@ -465,10 +469,24 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
 
 ## 5. Layer 1 CPU Control Plane, Input Consistency & Native View Airspace
 
-### 5.1 CPU Control Plane & P/E-Core Topology
-1. **`octara-tree` In-Place Hot/Cold SoA (Absorbing `FlatTree`)**: Built directly on `NodeArena`'s dense index table, packing frame-hot columns (topology, layout rects, dirty bits, `spatial_id`, page handles) into contiguous 32B/64B arrays while keeping cold metadata (a11y labels, tooltips, rare style details) in sparse side tables. Eliminates hot-path `HashMap` lookups and deletes `octara-pipeline/src/flat_tree/*`.
-2. **Strict Layout Containment & Virtualization**: Scroll containers, fixed-size cards, and virtual rows establish hard layout boundaries so streaming text or local edits never invalidate ancestor Taffy trees; independent subtrees lay out in parallel across P-cores.
-3. **Explicit P-Core / E-Core QoS Isolation**: P-core main thread executes deterministic control work with persistent Frame Arenas (**0 steady-state `malloc`/`free`**); E-core workers (`QOS_CLASS_UTILITY`) handle font outline extraction, offscreen initial text shaping, image container decoding, and AccessKit projection.
+### 5.1 Kernel-to-GPU Control Plane & P/E-Core Topology (Zero Mirror Trees, Zero Thread-Bridge Mutexes)
+1. **Direct Single-Thread Scene Publication & Zero-Cycle Physical Fast-Lane**:
+   - Abolish `NativePublication`'s `Arc<Mutex<NativePublicationState>>`, `StagedFrame`, and `Arc<NativeFrame>` middleman (left over from deleted background Metal worker threads). `NativeEngine` writes directly into the window's `GpuScene` on the main thread.
+   - Pure physical ticks (momentum scroll, spring motion, `TextReveal`, caret blink) and non-crossing pointer moves (with no `on_pointer_move` handler) bypass `octara-runtime` Cycle → `Tree` → `Layout` → `Pipeline` completely, updating only `SceneRoot.frame_time_s` or `SceneRoot.pointer_px` (only waking a light Cycle when crossing virtualized prefetch margins or firing `on_scroll`).
+2. **Bitwise Dirty Short-Circuiting (`SPATIAL_ONLY` & `PAINT_ONLY` In-Place Hot Patching)**:
+   - `TreeDelta` aggregates a global 4-bit dirty mask (`STRUCTURE | LAYOUT | SPATIAL_ONLY | PAINT_ONLY`) from `NodeCore`'s revision counters (`layout_rev`, `paint_rev`, `style_rev`).
+   - `SPATIAL_ONLY` (scroll/transform/opacity with unchanged `layout_rev`) patches `SpatialNode` / `MotionTrack` in place (16B UMA write), skipping Layout and primitive emission.
+   - `PAINT_ONLY` (e.g., button hover background/border color with unchanged `layout_rev`) patches the 4-byte `color: u32` inside its existing `PrimPage` in place (`< 5 us`), skipping Taffy and page reallocation.
+3. **Eliminate All Mirror Trees — Single Dense `NodeId::index()` & Direct Taffy on `NodeArena`**:
+   - **`octara-tree` In-Place Hot/Cold SoA (Absorbing `FlatTree`)**: Pack frame-hot topology and layout geometry into 32B/64B arrays indexed by `NodeId::index()`. Use the same index for GPU spatial data and generation-indexed page ownership. The scene directory retains page handles through the draw fence. Keep cold metadata (a11y labels, tooltips, rare styles) in sparse side tables. Core layout columns and input geometry use direct node indexes.
+   - **Direct Taffy on `NodeArena` (Deleting Mirrored `TaffyTree`)**: Implement Taffy's `LayoutPartialTree` / `TraversePartialTree` directly over `octara-tree`'s dense arrays, deleting the mirrored `TaffyTree` and `layout/kernel/sync.rs`.
+   - **Single-Pass `DirtyBitmap` Emission**: Primitive emission iterates strictly over set bits in `DirtyBitmap` (never traversing clean subtrees).
+4. **Purge Dead CPU-Era Kernel Modules & Collapse `octara-gpu` Middleman**:
+   - Delete superseded CPU-rendering modules from `octara-kernel` (`band_atlas.rs`, `scanline.rs`, `vm_arena.rs`, `tile_mask.rs`, `ring.rs`, `block_tree.rs`).
+   - Fold the thin surface/swapchain glue (~250 LOC) from `octara-gpu` directly into `octara-render-metal` and `octara-render-vulkan` (removing the redundant `octara-gpu` crate hop so `octara-host-native` talks directly to the native GPU backend).
+5. **Strict Layout Containment, P-Core Parallelism & E-Core QoS Isolation**:
+   - Scroll containers, fixed-size cards, and virtual rows establish hard containment boundaries so streaming text or local edits never invalidate ancestor subtrees; independent dirty subtrees lay out in parallel across P-cores.
+   - The P-core main thread reuses transaction and frame scratch. Warm scroll and retained paint/spatial patches make no heap calls. Taffy relayout and Parley shaping of fresh input may allocate within the `< 1 ms` CPU P99 budget. Utility QoS workers (`QOS_CLASS_UTILITY`) handle font outline extraction, scheduled offscreen text pre-shaping, image container decoding, and AccessKit projection.
 
 ### 5.2 Zero-Stall CPU Hit-Test & AccessKit Consistency
 - `WorldSpatial` and `GpuFrameFeedback` are double-buffered in UMA `StorageModeShared`.
@@ -559,5 +577,5 @@ All extension contracts are general-purpose, zero-copy public APIs designed for 
 | **Phase 1: Hardware Floor, `GpuScene` ABI, Bindless & `Memoryless Depth16`** | Enforce Apple7+ macOS 15.4+ / Vulkan 1.3 floor; reshape `octara-render` into `#[repr(C)]` ABI + Uniform 64-Prim Page Pool + generic extension contracts; implement shared `GpuContext` / per-window `WindowGpuState`, Bindless textures, `MTLResidencySet`, `Memoryless Depth16` Early-Z/HSR, analytic Erf shadows, `NativeCutout`, Pull-Based `CAMetalDisplayLink`; remove `CpuRenderer` | `octara-render/src/{cpu,plan,shape,paths,glyphs,optimizations,image_mips}.rs`, `airspace.rs`, 9-slice shadow cache, `CADisplayLink`/`CVDisplayLink`, Intel Mac / `StorageModeManaged` paths | Smooth-scroll GPU P50 `< 0.5 ms`; 100 distinct textures in 1 draw call; real-GPU offscreen parity 100% green |
 | **Phase 2: Autonomous Compute, Order-Preserving Compaction, ICB & Vulkan 1.3 Parity** | `octara-pipeline` writes dirty 64-prim pages directly; ship Metal 3.2 Stage 1 (double-buffered `WorldSpatial`, anchors, scrollbars, idle check), Stage 1.5 (parallel resize word-wrap, selections), and Stage 2 (64-thread page culling, compaction, GPU-encoded ICB); ship isomorphic Vulkan 1.3 backend + `lavapipe` CI | `octara_model::paint::{Item, PaintChunk, FrameScene}`, `PaintNode`/`PaintScene`, `scrollbars.rs`, legacy `octara-render-vulkan`, CPU per-frame streaming & occlusion splitting | CPU encode `< 0.1 ms` (`O(1)` across 1k vs 20k prims); 200-paragraph live resize wrap `< 0.1 ms`; Metal & Vulkan `lavapipe` parity green |
 | **Phase 3: GPU Self-Rasterized Text/Vectors & Tile Shader Optical Effects** | Ship Stage 3 GPU self-rasterized `R8Unorm` Glyph Atlas (+ LRU eviction), Slug quadratic Bezier curves for large text/SVG/paths, GPU mipmaps/P3 transforms; ship `[[color(0)]]` & `imageblock` Tile Shaders, `IOSurface`/`DMABUF` zero-copy import, and end-to-end tests for all 4 public GPU extension contracts | Render-path CPU `swash`/`zeno` rasterization, offscreen passes for tint/small-radius blur | Cold 10k-char CJK glyph generation `< 0.5 ms`; zero glyph upload hitches during resize/zoom; public extension examples verified |
-| **Phase 4: Layer 1 CPU Control-Plane Reduction** | In-place Hot/Cold SoA `octara-tree` absorbing `FlatTree`; strict Layout Containment + parallel independent subtree layout; move outline extraction, offscreen shaping, decoding, and AccessKit to E-core workers; full Frame Arena zero-alloc | `octara-pipeline/src/flat_tree/*`, hot-path `HashMap` lookups | Streaming Markdown token append & live resize CPU P99 `< 1 ms`; steady-state `0 malloc` end-to-end |
+| **Phase 4: Layer 1 CPU Control-Plane Reduction** | In-place Hot/Cold SoA `octara-tree` absorbing `FlatTree`; strict layout containment and parallel independent subtree layout; utility QoS for outline extraction, offscreen pre-shaping, decoding, and AccessKit; persistent transaction and frame scratch | `octara-pipeline/src/flat_tree/*`, hot-path `HashMap` lookups | Streaming token append and live resize CPU P99 `< 1 ms`; zero allocations on warmed scroll and retained paint/spatial patches |
 | **Phase 5: Metal 4 Primary Submission Shell (Metal 3.2 Baseline)** | Extract thin `SubmitBackend::{Metal4, Metal3}` (~250 LOC) inside `octara-render-metal`: `MTL4CommandQueue`, persistent `MTL4CommandAllocator`, `MTL4ArgumentTable`, unified `MTL4ComputeCommandEncoder` (Compute + Blit/Mipmap), `MTL4RenderCommandEncoder`, explicit `MTLSharedEvent` barriers — 100% shared `.metallib` and ABI | Manual `pin_scene` retention overhead & split Compute/Blit encoder churn on macOS 26+ / iOS 26+ | Bit-identical offscreen GPU parity across both `Metal4` and `Metal3` shells on macOS 26+; 0 driver heap allocs in `MTL4CommandAllocator` steady state |

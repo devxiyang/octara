@@ -20,7 +20,7 @@ CRATE_DOMAINS = {
         "octara-icons", "octara-fonts", "octara-svg",
     },
     "render": {
-        "octara-pipeline", "octara-render", "octara-render-metal", "octara-render-vulkan", "octara-gpu",
+        "octara-pipeline", "octara-render", "octara-render-metal", "octara-render-vulkan",
     },
     "hosts": {"octara-host-native", "octara-host-web"},
     "tooling": {"octara-devtools", "octara-inspect", "octara-release", "octara-cli"},
@@ -61,9 +61,8 @@ ALLOWED = {
     "octara-render": {"octara-kernel", "octara-model"},
     "octara-render-metal": {"octara-kernel", "octara-model", "octara-render"},
     "octara-render-vulkan": {"octara-kernel", "octara-model", "octara-render"},
-    "octara-gpu": {"octara-model", "octara-render", "octara-render-metal", "octara-render-vulkan"},
     "octara-host-native": {
-        "octara", "octara-model", "octara-pipeline", "octara-render", "octara-gpu",
+        "octara", "octara-model", "octara-pipeline", "octara-render", "octara-render-metal", "octara-render-vulkan",
     },
     "octara-host-web": {"octara", "octara-model"},
     "octara-inspect": {"octara", "octara-kernel", "octara-model", "octara-pipeline", "octara-render", "octara-shader-compiler"},
@@ -73,11 +72,11 @@ ALLOWED = {
     "octara-chat-desktop": {"octara", "octara-chat", "octara-host-native"},
     "octara-examples": {
         "octara", "octara-fonts", "octara-icons",
-        "octara-kit", "octara-markdown", "octara-pipeline", "octara-render", "octara-inspect", "octara-gpu",
+        "octara-kit", "octara-markdown", "octara-pipeline", "octara-render", "octara-inspect", "octara-render-metal", "octara-render-vulkan",
     },
     "octara-examples-desktop": {
         "octara", "octara-devtools", "octara-examples", "octara-host-native", "octara-icons",
-        "octara-inspect", "octara-kit", "octara-pipeline", "octara-render", "octara-release", "octara-gpu",
+        "octara-inspect", "octara-kit", "octara-pipeline", "octara-render", "octara-release",
     },
 }
 

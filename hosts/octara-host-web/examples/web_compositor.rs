@@ -16,8 +16,14 @@ mod browser {
     use octara_model::style::LayoutLength;
     use std::cell::Cell;
     use std::rc::Rc;
+    use std::time::Duration;
     use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
     use web_sys::{HtmlCanvasElement, HtmlElement};
+
+    #[cfg(feature = "webgpu")]
+    thread_local! {
+        static CUSTOM_DEVICE: std::cell::RefCell<Option<web_sys::GpuDevice>> = const { std::cell::RefCell::new(None) };
+    }
 
     #[wasm_bindgen]
     pub struct CompositorFixture {
@@ -44,6 +50,18 @@ mod browser {
 
         pub fn unmount(&mut self) {
             self.app = None;
+            #[cfg(feature = "webgpu")]
+            CUSTOM_DEVICE.with_borrow_mut(|device| *device = None);
+        }
+
+        #[cfg(feature = "webgpu")]
+        pub fn lose_gpu_device(&self) {
+            CUSTOM_DEVICE.with_borrow_mut(|device| device.take().expect("the custom pass has rendered").destroy());
+        }
+
+        #[cfg(feature = "webgpu")]
+        pub fn custom_gpu_ready(&self) -> bool {
+            CUSTOM_DEVICE.with_borrow(Option::is_some)
         }
 
         pub fn paint_outcome(&self, test_id: &str) -> String {
@@ -112,7 +130,10 @@ mod browser {
                     .w(80)
                     .h(40)
                     .transform_3d(transform.rotate_y(42.0));
-                el().position(Position::Relative).w_full().h_full().child((card, sibling, local_canvas, effects())).portal_part(
+                let surface = el().position(Position::Relative).w_full().h_full().child((card, sibling, local_canvas, effects()));
+                #[cfg(feature = "webgpu")]
+                let surface = surface.child(direct_pass());
+                surface.portal_part(
                     move |read| read.get(popup),
                     |_| el().test_id("popup").position(Position::Absolute).left(108).top(92).w(42).h(40).bg(rgb(0xff00ff)),
                 )
@@ -120,6 +141,53 @@ mod browser {
         })?;
         let (visible, angle, popup) = signals.get().unwrap();
         Ok(CompositorFixture { app: Some(app), registration: Some(registration), visible, angle, popup })
+    }
+
+    #[cfg(feature = "webgpu")]
+    fn direct_pass() -> El {
+        use octara_host_web::WebGpuPassEncoder;
+        use octara_model::custom::CustomComputePass;
+        use web_sys::{
+            GpuAutoLayoutMode, GpuBindGroupDescriptor, GpuBindGroupEntry, GpuComputePipelineDescriptor, GpuProgrammableStage,
+            GpuShaderModuleDescriptor,
+        };
+
+        let size = [56_u32, 42_u32];
+        let dispatch = CustomComputePass::new([size[0].div_ceil(8), size[1].div_ceil(8), 1]).unwrap();
+        let painter = WebGpuPassEncoder::try_new(|frame| {
+            CUSTOM_DEVICE.with_borrow_mut(|device| *device = Some(frame.device.clone()));
+            let shader = frame.device.create_shader_module(&GpuShaderModuleDescriptor::new(
+                r"
+                @group(0) @binding(0) var destination_image: texture_storage_2d<rgba16float, write>;
+                @compute @workgroup_size(8, 8)
+                fn paint(@builtin(global_invocation_id) invocation: vec3u) {
+                    if all(invocation.xy < textureDimensions(destination_image)) {
+                        textureStore(destination_image, invocation.xy, vec4f(0.0, 1.0, 0.0, 1.0));
+                    }
+                }",
+            ));
+            let stage = GpuProgrammableStage::new(&shader);
+            let desc = GpuComputePipelineDescriptor::new_with_gpu_auto_layout_mode(GpuAutoLayoutMode::Auto, &stage);
+            let pipeline = frame.device.create_compute_pipeline(&desc);
+            let entry = GpuBindGroupEntry::new_with_gpu_texture_view(0, frame.target);
+            let bind = frame.device.create_bind_group(&GpuBindGroupDescriptor::new(&[entry], &pipeline.get_bind_group_layout(0)));
+            let [x, y, z] = frame.compute.ok_or(PaintFallback::EncodingFailed)?.workgroups();
+            let pass = frame.encoder.begin_compute_pass();
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, Some(&bind));
+            pass.dispatch_workgroups_with_workgroup_count_y_and_workgroup_count_z(x, y, z);
+            pass.end();
+            Ok(())
+        });
+        let program = CustomPass::new(CustomPassMode::Retained).with_backend(painter).with_compute(dispatch);
+        el().test_id("direct-pass")
+            .position(Position::Absolute)
+            .left(248)
+            .top(100)
+            .w(size[0] as f32)
+            .h(size[1] as f32)
+            .bg(rgb(0xff00ff))
+            .paint(program, PaintInput::default())
     }
 
     fn effects() -> El {
@@ -180,7 +248,7 @@ mod browser {
         initial.merge(mounted);
         engine.project(&tree, &initial, viewport, 0.0).unwrap();
         assert!(engine.paint_receipts().is_empty());
-        engine.commit();
+        engine.commit(&mut tree, viewport, Duration::ZERO);
         let initial = [PaintReceipt { source, outcome: PaintOutcome::Rendered }];
         assert_eq!(engine.paint_receipts(), initial);
         let element = surface.query_selector("[data-octara-id=rollback-paint]")?.unwrap();
@@ -198,7 +266,7 @@ mod browser {
         assert_eq!(element.get_attribute("style").unwrap(), initial_style);
 
         engine.project(&tree, &changed, viewport, 1.0).unwrap();
-        engine.commit();
+        engine.commit(&mut tree, viewport, Duration::from_secs(1));
         assert_eq!(
             engine.paint_receipts(),
             [PaintReceipt { source, outcome: PaintOutcome::Fallback { reason: PaintFallback::UnsupportedProgram } }]
@@ -207,7 +275,7 @@ mod browser {
         tx.retire(tree.node_ref(source), Retirement::Destroy);
         let (_, retired) = tree.apply(tx.finish()).unwrap();
         engine.project(&tree, &retired, viewport, 2.0).unwrap();
-        engine.commit();
+        engine.commit(&mut tree, viewport, Duration::from_secs(2));
         assert!(engine.paint_receipts().is_empty());
         Ok(())
     }
@@ -267,7 +335,7 @@ mod browser {
         engine.rollback();
         assert!(sources.iter().all(|source| !source.is_connected()));
         engine.project(&tree, &initial, viewport, 0.0).unwrap();
-        engine.commit();
+        engine.commit(&mut tree, viewport, Duration::ZERO);
 
         let containers = sources.each_ref().map(|source| source.parent_node().unwrap());
         let placements = containers.each_ref().map(|container| container.parent_node().unwrap());
@@ -290,7 +358,7 @@ mod browser {
         engine.rollback();
         assert_swapped(false);
         engine.project(&tree, &swapped, viewport, 0.0).unwrap();
-        engine.commit();
+        engine.commit(&mut tree, viewport, Duration::ZERO);
         assert_swapped(true);
 
         let transformed = placements[1].unchecked_ref::<HtmlElement>();
@@ -319,7 +387,7 @@ mod browser {
         assert_swapped(true);
         assert!(sources[0].is_connected());
         engine.project(&tree, &retired, viewport, 0.0).unwrap();
-        engine.commit();
+        engine.commit(&mut tree, viewport, Duration::ZERO);
         assert!(containers[0].parent_node().is_none());
         assert!(!sources[0].is_connected());
         Ok(())

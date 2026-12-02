@@ -10,7 +10,7 @@ use octara_model::{
 };
 use octara_pipeline::NativeEngine;
 use octara_render::{
-    abi::{BackdropParameters, BackdropPayload, EXTENSION_MESH, EXTENSION_TILE, ExtensionPayload, PrimKind},
+    abi::{BackdropParameters, BackdropPayload, EXTENSION_MESH, EXTENSION_TILE, ExtensionPayload, PrimKind, pack_half4, unpack_half2},
     extensions::{MaterialBinding, MaterialId, MeshBinding, MeshPipelineId},
 };
 use octara_runtime::HostEngine;
@@ -71,9 +71,8 @@ fn backdrop_carries_optical_parameters_and_paints_before_the_border() {
     delta.merge(tree.initial_delta());
 
     let mut native = NativeEngine::new(Default::default());
-    let publication = native.publication();
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
-    native.commit();
+    native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
 
     let inspect = |projection: &octara_pipeline::GpuProjection| {
         let mut primitives = projection.primitives().filter(|(source, _, _)| *source == Some(node));
@@ -83,25 +82,24 @@ fn backdrop_carries_optical_parameters_and_paints_before_the_border() {
         assert_eq!(effect.rect, [0.0, 0.0, 48.0, 48.0]);
         assert_eq!(effect.operation, BackdropBlendMode::Overlay as u32);
         assert_eq!(effect.color, u32::MAX);
-        assert_eq!(effect.radius, 11.0);
+        assert_eq!(unpack_half2(effect.radius)[0], 11.0);
         assert_eq!(primitives.next().unwrap().1.kind(), Some(PrimKind::RoundedQuad));
         assert!(primitives.next().is_none());
         let page = projection.scene.page_order().iter().copied().find(|&page| projection.page_source(page, 0) == Some(node)).unwrap();
         let parameters = projection.scene.backdrop_parameters[(effect.flags - 1) as usize];
         (page, projection.scene.page_revision(page), effect.flags, parameters)
     };
-    let initial = publication.with_gpu_scene(|projection, _| inspect(projection)).unwrap();
+    let initial = native.with_gpu_scene(|projection, _| inspect(projection)).unwrap();
     assert_eq!(
         initial.3,
         BackdropParameters {
-            radii: [2.0, 4.0, 6.0, 8.0],
+            radii: pack_half4([2.0, 4.0, 6.0, 8.0]),
             saturation: filter.saturation,
             contrast: filter.contrast,
             vibrancy: filter.vibrancy,
             grain: filter.grain,
             highlight: filter.highlight,
             chromatic: filter.chromatic,
-            ..BackdropParameters::default()
         },
     );
 
@@ -110,10 +108,10 @@ fn backdrop_carries_optical_parameters_and_paints_before_the_border() {
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     native.project(&tree, &delta, viewport(), 0.01).unwrap();
     native.rollback();
-    assert_eq!(publication.with_gpu_scene(|projection, _| inspect(projection)).unwrap(), initial);
+    assert_eq!(native.with_gpu_scene(|projection, _| inspect(projection)).unwrap(), initial);
     native.project(&tree, &delta, viewport(), 0.02).unwrap();
-    native.commit();
-    let updated = publication.with_gpu_scene(|projection, _| inspect(projection)).unwrap();
+    native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.02));
+    let updated = native.with_gpu_scene(|projection, _| inspect(projection)).unwrap();
     assert_eq!(updated, (initial.0, initial.1, initial.2, BackdropParameters { contrast: 2.0, ..initial.3 }));
 }
 
@@ -138,9 +136,8 @@ fn registered_material_and_mesh_bindings_retain_per_node_uniforms() {
     delta.merge(tree.initial_delta());
 
     let mut native = NativeEngine::new(Default::default());
-    let publication = native.publication();
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
-    native.commit();
+    native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     let read = |projection: &octara_pipeline::GpuProjection, node: NodeId| {
         let (source, header, payload) = projection.primitives().find(|(source, _, _)| *source == Some(node)).unwrap();
         assert_eq!(source, Some(node));
@@ -150,7 +147,7 @@ fn registered_material_and_mesh_bindings_retain_per_node_uniforms() {
         let uniforms = projection.scene.extension_parameters[(payload.parameters_ptr - 1) as usize];
         (payload, page, projection.scene.page_revision(page), uniforms)
     };
-    let initial = publication.with_gpu_scene(|projection, _| nodes.map(|node| read(projection, node))).unwrap();
+    let initial = native.with_gpu_scene(|projection, _| nodes.map(|node| read(projection, node))).unwrap();
     for ((payload, _, _, params), (id, flags)) in initial.into_iter().zip([(9, 0), (9, EXTENSION_TILE), (17, EXTENSION_MESH)]) {
         assert_eq!((payload.pipeline_id, payload.flags), (id, flags));
         assert_ne!(payload.parameters_ptr, 0);
@@ -161,8 +158,8 @@ fn registered_material_and_mesh_bindings_retain_per_node_uniforms() {
     tx.change(tree.node_ref(nodes[0]), paint(material, [4.0, 3.0, 2.0, 1.0]));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     native.project(&tree, &delta, viewport(), 0.01).unwrap();
-    native.commit();
-    let updated = publication.with_gpu_scene(|projection, _| nodes.map(|node| read(projection, node))).unwrap();
+    native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.01));
+    let updated = native.with_gpu_scene(|projection, _| nodes.map(|node| read(projection, node))).unwrap();
     assert_eq!(updated[0], (initial[0].0, initial[0].1, initial[0].2, [4.0, 3.0, 2.0, 1.0]));
     assert_eq!(&updated[1..], &initial[1..]);
 }

@@ -51,7 +51,7 @@ kernel void glyph_requests(constant SceneRootPush &push [[buffer(0)]], device Gl
     device GlyphAtlasEntry &entry = map[key];
     bool resident = entry.generation == work.generation && (entry.slot & 65535u) < work.capacity;
     if (!resident) {
-        uint dimension = clamp(uint(ceil(2.0f * glyph_em_size(root, prim))) + 2u, 16u, atlas_cell);
+        uint dimension = clamp(uint(ceil(2.0f * glyph_em_size(prim))) + 2u, 16u, atlas_cell);
         if (atomic_load_explicit(&entry.requested_dimension, memory_order_relaxed) < dimension) {
             atomic_fetch_max_explicit(&entry.requested_dimension, dimension, memory_order_relaxed);
         }

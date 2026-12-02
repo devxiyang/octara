@@ -1,23 +1,43 @@
-//! Scope hit tests and accessibility geometry to completed GPU spatial slots.
+//! Native pointer routing against the most recently completed GPU geometry.
 
-use crate::os::{NativeSurfaceSession, OsWindow};
-use octara_gpu::SurfaceSession;
-use octara_pipeline::NativePublication;
+use crate::os::OsWindow;
+use octara_pipeline::{GpuProjection, NativeHitRegion};
+use octara_render::abi::WorldSpatial;
+use std::{cell::RefCell, rc::Rc};
 
-pub(super) fn install(os: &mut dyn OsWindow, surface: &NativeSurfaceSession, publication: &NativePublication) {
-    publication.set_world_reader(surface.spatial_reader());
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    {
-        let publication = publication.clone();
-        let surface = surface.clone();
-        os.set_native_hit_test(Box::new(move |point| {
-            surface
-                .with_completed_spatial(|_, world, _| {
-                    publication.with_gpu_scene(|projection, _| projection.native_cutout_at(world, point).is_some()).unwrap_or(false)
-                })
-                .unwrap_or(false)
-        }));
+#[derive(Default)]
+pub(super) struct HitRegions {
+    frame: Option<u64>,
+    regions: Rc<RefCell<Vec<NativeHitRegion>>>,
+}
+
+impl HitRegions {
+    pub(super) fn install(os: &mut dyn OsWindow) -> Self {
+        let hits = Self::default();
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let regions = Rc::downgrade(&hits.regions);
+            os.set_native_hit_test(Box::new(move |point| {
+                let Some(regions) = regions.upgrade() else { return false };
+                regions
+                    .try_borrow()
+                    .ok()
+                    .and_then(|regions| regions.iter().find(|region| region.contains(point)).and_then(|region| region.native))
+                    .is_some()
+            }));
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let _ = os;
+        hits
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-    let _ = os;
+
+    pub(super) fn update(&mut self, frame: u64, projection: &GpuProjection, world: &[WorldSpatial]) {
+        if self.frame == Some(frame) {
+            return;
+        }
+        self.frame = Some(frame);
+        let mut regions = self.regions.borrow_mut();
+        regions.clear();
+        regions.extend(projection.native_hit_regions(world));
+    }
 }

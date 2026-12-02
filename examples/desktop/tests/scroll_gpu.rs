@@ -16,7 +16,7 @@ fn metal_readback_tracks_scroll_positions_at_retina_scales() {
     }
     for scale in [2.0, 3.0] {
         let mut driver = HeadlessDriver::default().with_capture(PaintedCapture::new(|scene, width, height, scale, sample| {
-            octara_gpu::capture(scene, width, height, scale, sample).map_err(|error| error.to_string())
+            capture::scene(scene, width, height, scale, sample).map_err(|error| error.to_string())
         }));
         let mut options = window_options("Scrolling rows", 168.0, 112.0);
         options.viewport.scale = scale;
@@ -75,9 +75,8 @@ fn auto_scrollbar_readback_holds_on_hover_and_fades_on_the_gpu_clock() {
                 .child(el().h(400).shrink(0.0))
         })
         .unwrap();
-    let publication = driver.publication(window).unwrap();
     let contrast = |driver: &HeadlessDriver, y| {
-        let picture = capture::window(&publication, 1.0, driver.app().runtime().now()).unwrap();
+        let picture = capture::window(driver.app().runtime().window(window).unwrap(), 1.0, driver.app().runtime().now()).unwrap();
         let [r, g, b, _] = picture.pixel(95, y).unwrap();
         765 - (u16::from(r) + u16::from(g) + u16::from(b))
     };

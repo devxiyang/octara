@@ -1,6 +1,6 @@
 //! Fixed-size payloads shared by the native shader backends.
 
-use super::NO_TEXTURE;
+use super::{NO_TEXTURE, unpack_half2, unpack_half4};
 use bytemuck::{Pod, Zeroable};
 
 /// One fixed-size primitive payload in a GPU segment.
@@ -31,13 +31,14 @@ pub struct QuadPayload {
     pub rect: [f32; 4],
     pub color: u32,
     pub texture: u32,
-    pub radius: f32,
-    pub border: f32,
+    pub radius_and_border: u32,
+    /// The low half stores the angle for linear gradients.
+    pub effect: u32,
 }
 
 impl Default for QuadPayload {
     fn default() -> Self {
-        Self { rect: [0.0; 4], color: 0, texture: NO_TEXTURE, radius: 0.0, border: 0.0 }
+        Self { rect: [0.0; 4], color: 0, texture: NO_TEXTURE, radius_and_border: 0, effect: 0 }
     }
 }
 
@@ -46,9 +47,10 @@ impl Default for QuadPayload {
 pub struct ShadowPayload {
     pub rect: [f32; 4],
     pub color: u32,
-    pub radius: f32,
-    pub sigma: f32,
-    pub spread: f32,
+    pub radius_and_sigma: u32,
+    /// The low half stores the spread.
+    pub spread: u32,
+    pub _pad: u32,
 }
 
 #[repr(C, align(16))]
@@ -76,7 +78,14 @@ pub struct GlyphOutline {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct CutoutPayload {
     pub rect: [f32; 4],
-    pub radii: [f32; 4],
+    pub radii: [u32; 2],
+    pub _pad: [u32; 2],
+}
+
+impl CutoutPayload {
+    pub fn corner_radii(self) -> [f32; 4] {
+        unpack_half4(self.radii)
+    }
 }
 
 #[repr(C, align(16))]
@@ -94,28 +103,34 @@ pub struct CurvePayload {
 pub struct BackdropPayload {
     pub rect: [f32; 4],
     pub color: u32,
-    pub radius: f32,
+    /// The low half stores the logical blur radius.
+    pub radius: u32,
     pub operation: u32,
     pub flags: u32,
+}
+
+impl BackdropPayload {
+    pub fn blur_radius(self) -> f32 {
+        unpack_half2(self.radius)[0]
+    }
 }
 
 /// Optical parameters referenced by a backdrop primitive.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct BackdropParameters {
-    pub radii: [f32; 4],
+    pub radii: [u32; 2],
     pub saturation: f32,
     pub contrast: f32,
     pub vibrancy: f32,
     pub grain: f32,
     pub highlight: f32,
     pub chromatic: f32,
-    pub _pad: [u32; 2],
 }
 
 impl Default for BackdropParameters {
     fn default() -> Self {
-        Self { radii: [0.0; 4], saturation: 1.0, contrast: 1.0, vibrancy: 0.0, grain: 0.0, highlight: 0.0, chromatic: 0.0, _pad: [0; 2] }
+        Self { radii: [0; 2], saturation: 1.0, contrast: 1.0, vibrancy: 0.0, grain: 0.0, highlight: 0.0, chromatic: 0.0 }
     }
 }
 

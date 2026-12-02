@@ -1,5 +1,10 @@
 //! Dense entity headers and their independent generation column.
 
+mod geometry;
+mod topology;
+
+pub use geometry::{NodeGeometry, NodeGeometryContext};
+
 use crate::{NodeCore, NodeId};
 use std::ops::{Index, IndexMut};
 
@@ -10,6 +15,8 @@ pub(super) struct NodeArena {
     nodes: Vec<NodeCore>,
     // A separate column keeps live headers at their exact cache stride.
     generations: Vec<u16>,
+    topology: topology::Topology,
+    geometry: geometry::GeometryColumns,
     free: Vec<u32>,
     live: usize,
 }
@@ -28,6 +35,8 @@ impl NodeArena {
             let key = NodeId::new(index, 1).expect("entity slot capacity exhausted");
             self.nodes.push(node);
             self.generations.push(1 | LIVE);
+            self.topology.push();
+            self.geometry.push();
             key
         };
         self.live += 1;
@@ -75,6 +84,8 @@ impl NodeArena {
 
     pub(super) fn remove(&mut self, key: NodeId) {
         let Some(index) = self.live_index(key) else { return };
+        self.topology.clear(key);
+        self.geometry.clear(index);
         self.generations[index] = key.generation();
         self.live -= 1;
         if key.next_generation().is_some() {

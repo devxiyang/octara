@@ -17,7 +17,7 @@ impl HostEngine for Engine {
         Ok(ProjectFeedback::default())
     }
 
-    fn commit(&mut self) -> CommitOutput {
+    fn commit(&mut self, _: &mut octara::tree::Tree, _: octara::WindowViewport, _: std::time::Duration) -> CommitOutput {
         CommitOutput::default()
     }
 
@@ -33,7 +33,7 @@ impl HostEngine for Engine {
         None
     }
 
-    fn interaction_bounds(&self, _: NodeId) -> Option<Rect> {
+    fn interaction_bounds(&self, _: &octara::tree::Tree, _: NodeId) -> Option<Rect> {
         Some(POSITIONS[1].1)
     }
 }

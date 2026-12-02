@@ -143,13 +143,13 @@ pub fn run_dom_transactions(force_fallback: bool) -> Result<(), JsValue> {
     assert_eq!(engine.scroll_range(scroll).unwrap().max.y, 200.0);
     assert_eq!(tree.overlay(overlay).unwrap().placed.unwrap().y, 34.0);
     assert_eq!(engine.hit_test(&tree, Point::new(10.0, 10.0)).unwrap().hit.node(), Some(editor));
-    assert_eq!(pixel_at(&canvas, 0.0), vec![100, 30, 20, 255]);
-    assert_eq!(pixel_at(&original_bitmap, 3.0), vec![51, 102, 153, 255]);
+    assert_eq!(pixel_at(&canvas, 0), vec![100, 30, 20, 255]);
+    assert_eq!(pixel_at(&original_bitmap, 3), vec![51, 102, 153, 255]);
     assert_eq!(input.get_attribute("aria-labelledby"), Some(label.id()));
     let delta =
         tree.apply_runtime(RuntimeOp::UpdateScroll { node: scroll, update: ScrollUpdate::Request { target: Vec2::new(0.0, 75.0) } });
     settle(&mut engine, &mut tree, delta);
-    assert_eq!(scroll_el.scroll_top(), 75);
+    assert_eq!(scroll_el.scroll_top() as f32, 75.0);
 
     input.set_selection_range_with_direction(1, 4, "backward")?;
     let selection = || (input.selection_start().unwrap(), input.selection_end().unwrap(), input.selection_direction().unwrap());
@@ -177,9 +177,9 @@ pub fn run_dom_transactions(force_fallback: bool) -> Result<(), JsValue> {
     assert_eq!(input.get_attribute("autocomplete").as_deref(), Some("current-password"));
     assert_eq!(input.type_(), "text");
     assert_eq!(label.text_content().as_deref(), Some("tentative"));
-    assert_eq!(scroll_el.scroll_top(), 135);
-    assert_eq!(pixel_at(&canvas, 0.0), vec![40, 50, 60, 255]);
-    assert_eq!(pixel_at(&bitmap(), 3.0), vec![153, 51, 102, 255]);
+    assert_eq!(scroll_el.scroll_top() as f32, 135.0);
+    assert_eq!(pixel_at(&canvas, 0), vec![40, 50, 60, 255]);
+    assert_eq!(pixel_at(&bitmap(), 3), vec![153, 51, 102, 255]);
     if !force_fallback {
         assert_eq!(document.active_element().as_ref(), Some(input.as_ref()));
         assert_eq!(selection(), previous);
@@ -191,9 +191,9 @@ pub fn run_dom_transactions(force_fallback: bool) -> Result<(), JsValue> {
     assert_eq!(selection(), previous);
     assert_eq!(input.parent_element().as_ref(), Some(left_el.as_ref()));
     assert_eq!(label.text_content().as_deref(), Some("initial"));
-    assert_eq!(scroll_el.scroll_top(), 75);
-    assert_eq!(pixel_at(&canvas, 0.0), vec![100, 30, 20, 255]);
-    assert_eq!(pixel_at(&original_bitmap, 3.0), vec![51, 102, 153, 255]);
+    assert_eq!(scroll_el.scroll_top() as f32, 75.0);
+    assert_eq!(pixel_at(&canvas, 0), vec![100, 30, 20, 255]);
+    assert_eq!(pixel_at(&original_bitmap, 3), vec![51, 102, 153, 255]);
     assert_eq!(input.get_attribute("aria-labelledby"), Some(label.id()));
     assert!(bitmap().is_same_node(Some(&original_bitmap)));
     assert_eq!(engine.geometry(editor), Some(mounted_rect));

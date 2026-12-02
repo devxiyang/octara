@@ -52,11 +52,14 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
         )
         .launch(app, None)
         .unwrap()[0];
-    let publication = driver.publication(window).unwrap();
     let root = driver.app().runtime().window(window).unwrap().tree().root();
     let app = driver.app_mut();
-    let background = || {
-        publication
+    let background = |app: &octara::App| {
+        app.runtime()
+            .window(window)
+            .unwrap()
+            .host_engine::<octara_pipeline::NativeEngine>()
+            .unwrap()
             .with_gpu_scene(|projection, _| {
                 projection
                     .primitives()
@@ -70,7 +73,7 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
     };
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.presentation().title.as_ref(), "Initial");
-    assert_eq!(background(), current.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array());
+    assert_eq!(background(app), current.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array());
     assert!(matches!(app.runtime_mut().take_host_commands().as_slice(), [
         HostCommand::Opened(opened),
         HostCommand::UpdateWindowPresentation {
@@ -95,7 +98,7 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.presentation().theme, Theme::dark());
     assert_eq!(current.tree().theme(), &current.presentation().theme);
-    assert_eq!(background(), [0; 4]);
+    assert_eq!(background(app), [0; 4]);
 
     let custom_color = rgb(0x203757);
     let theme = Theme::dark().color(ColorToken::Background, custom_color);
@@ -109,7 +112,7 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.options().presentation.title.as_ref(), "Final");
     assert_eq!(current.tree().theme(), &theme);
-    assert_eq!(background(), custom_color.to_rgba8().to_u8_array());
+    assert_eq!(background(app), custom_color.to_rgba8().to_u8_array());
     assert!(matches!(app.runtime_mut().take_host_commands().as_slice(), [
         HostCommand::UpdateWindowPresentation {
             window: updated, title, color_scheme: ColorScheme::Dark, material: WindowMaterial::Opaque, status_bar: StatusBarStyle::Hidden, level: WindowLevel::AlwaysOnTop,

@@ -114,13 +114,16 @@ fn cutout_survives_opaque_depth_and_allows_later_overlays() {
                 PrimKind::RoundedQuad,
                 QuadPayload { rect: [4.0, 4.0, 28.0, 20.0], color: u32::from_le_bytes([0, 255, 0, 192]), ..QuadPayload::default() },
             ),
-            primitive(PrimKind::NativeCutout, CutoutPayload { rect: [8.0, 4.0, 24.0, 20.0], radii: [3.0; 4] }),
+            primitive(
+                PrimKind::NativeCutout,
+                CutoutPayload { rect: [8.0, 4.0, 24.0, 20.0], radii: pack_half4([3.0; 4]), ..CutoutPayload::default() },
+            ),
             primitive(
                 PrimKind::RoundedQuad,
                 QuadPayload {
                     rect: [16.0, 8.0, 30.0, 16.0],
                     color: u32::from_le_bytes([0, 0, 255, 255]),
-                    radius: 1.0,
+                    radius_and_border: pack_half2([1.0, 0.0]),
                     ..QuadPayload::default()
                 },
             ),
@@ -143,7 +146,12 @@ fn erf_shadows_decay_and_are_hidden_by_opaque_coverage() {
         let primitives = [
             primitive(
                 PrimKind::AnalyticShadow,
-                ShadowPayload { rect, color: u32::from_le_bytes([0, 0, 0, 255]), radius: 2.0, sigma: 2.0, spread: 0.0 },
+                ShadowPayload {
+                    rect,
+                    color: u32::from_le_bytes([0, 0, 0, 255]),
+                    radius_and_sigma: pack_half2([2.0, 2.0]),
+                    ..ShadowPayload::default()
+                },
             ),
             solid([13.0, 12.0, 20.0, 20.0], [255, 20, 0, 255]),
         ];
@@ -194,6 +202,9 @@ fn windows_share_context_and_change_scale_without_scene_rebuild() {
             assert_eq!(first.scene_revision(), revision);
             previous = index;
         }
+        let picture = context.capture_picture(&scene, 10, 10, 2.0, 0.0).unwrap();
+        assert_eq!(picture.pixel(4, 4), Some([60, 80, 100, 255]));
+        assert_eq!(picture.pixel(9, 9), Some([0, 0, 0, 0]));
     });
 }
 

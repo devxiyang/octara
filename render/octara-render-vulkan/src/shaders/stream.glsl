@@ -6,7 +6,7 @@ const uint pick = 8u;
 
 vec4 core_bounds(PrimPayload payload) {
     vec4 bounds = primitive_rect(payload);
-    float radius = clamp(uintBitsToFloat(payload.words[6]), 0.0, 0.5 * min(bounds.z-bounds.x,bounds.w-bounds.y)) + 1.0;
+    float radius = clamp(unpackHalf2x16(payload.words[6]).x, 0.0, 0.5 * min(bounds.z-bounds.x,bounds.w-bounds.y)) + 1.0;
     return bounds + vec4(radius,radius,-radius,-radius);
 }
 float round_sdf(vec2 point, vec4 bounds, vec4 radii) {

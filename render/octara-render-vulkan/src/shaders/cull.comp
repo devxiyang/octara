@@ -58,7 +58,7 @@ uint classify(SceneRoot root, uint reference, PrimHeader header, PrimPayload pay
         if (outline==0u) { return 0u; }
         bounds = glyph_rect(glyph_frame(root),outline,reference,payload);
     } else if (kind == PRIM_AnalyticShadow) {
-        float spread = max(0.0, 3.0 * uintBitsToFloat(payload.words[6]) + uintBitsToFloat(payload.words[7]));
+        float spread = max(0.0, 3.0 * unpackHalf2x16(payload.words[5]).y + unpackHalf2x16(payload.words[6]).x);
         bounds += vec4(-spread,-spread,spread,spread);
     }
     if (!nonempty_rect(world_rect(world,bounds)) || !nonempty_rect(intersect_rect(world_rect(world,bounds),clip))) { return 0u; }
@@ -76,7 +76,7 @@ uint classify(SceneRoot root, uint reference, PrimHeader header, PrimPayload pay
         return solid | pick;
     }
     if (kind == PRIM_RoundedQuad && opaque && square_clip && !gradient && payload.words[5] == NO_TEXTURE
-        && uintBitsToFloat(payload.words[7]) <= 0.0) {
+        && unpackHalf2x16(payload.words[6]).y <= 0.0) {
         vec4 core = world_rect(world,core_bounds(payload));
         if (all(greaterThanEqual(core.zw - core.xy,vec2(64)))) { return solid | alpha | pick; }
     }
@@ -175,11 +175,11 @@ bool covers_pointer(SceneRoot root, uint reference, PrimHeader header, PrimPaylo
         bounds=glyph_rect(frame,outline,reference,payload);
     }
     if (kind == PRIM_NativeCutout) {
-        vec4 radii = uintBitsToFloat(uvec4(payload.words[4],payload.words[5],payload.words[6],payload.words[7]));
+        vec4 radii = vec4(unpackHalf2x16(payload.words[4]),unpackHalf2x16(payload.words[5]));
         return round_sdf(local,bounds,radii) < 0.0;
     }
     float radius = kind == PRIM_RoundedQuad && (header.kind_and_flags & PRIM_LINEAR_GRADIENT) == 0u
-        ? uintBitsToFloat(payload.words[6]) : 0.0;
+        ? unpackHalf2x16(payload.words[6]).x : 0.0;
     return round_sdf(local,bounds,vec4(radius)) < 0.0;
 }
 

@@ -6,7 +6,7 @@ use objc2::{DefinedClass, Message};
 use objc2_foundation::{NSArray, NSPoint};
 use octara_model::identity::{TargetGuard, WindowId};
 use octara_model::semantics::A11yAction;
-use octara_pipeline::NativePublication;
+use octara_pipeline::NativeEngine;
 
 struct AccessibilityHandler {
     window: WindowId,
@@ -73,7 +73,7 @@ impl Accessibility {
 }
 
 impl WindowAccessibility for Accessibility {
-    fn synchronize(&mut self, publication: &NativePublication) {
+    fn synchronize(&mut self, publication: &NativeEngine) {
         let mut slot = self.0.ivars().accessibility.borrow_mut();
         let Some(state) = slot.as_mut() else { return };
         let mut queued = Vec::new();
@@ -109,7 +109,7 @@ impl WindowAccessibility for Accessibility {
         }
     }
 
-    fn accepts_action(&self, _: &NativePublication, _: TargetGuard, _: &A11yAction) -> bool {
+    fn accepts_action(&self, _: &NativeEngine, _: TargetGuard, _: &A11yAction) -> bool {
         // The driver validates AccessKit action requests against the published tree.
         false
     }

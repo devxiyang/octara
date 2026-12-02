@@ -4,6 +4,9 @@
 #[path = "worker_pool_native.rs"]
 mod native;
 
+#[path = "worker_pool_scoped.rs"]
+mod scoped;
+
 /// Scheduling class of CPU work submitted to the native host pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerQos {

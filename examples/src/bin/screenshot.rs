@@ -2,7 +2,7 @@
 
 use octara::{Picture, prelude::*};
 use octara_examples::{apps, capture, design_gallery, showcase, window_options};
-use octara_pipeline::{NativeEngine, NativeEngineConfig, NativePublication};
+use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use std::{path::Path, time::Duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -54,11 +54,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .collect()
     };
     for (name, view) in cases {
-        let publication = NativePublication::default();
-        let output = publication.clone();
         let mut app = App::new(move |_, _| {
-            let mut engine =
-                NativeEngine::with_publication(NativeEngineConfig { system_fonts: !bundled, ..Default::default() }, output.clone());
+            let mut engine = NativeEngine::new(NativeEngineConfig { system_fonts: !bundled, ..Default::default() });
             if bundled {
                 for data in [octara_fonts::cjk::REGULAR, octara_fonts::cjk::SEMIBOLD] {
                     engine.register_font_data(data.into(), &octara_fonts::cjk::SCRIPTS);
@@ -66,12 +63,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Box::new(engine)
         });
-        app.open_window(window_options(name.as_str(), size.0, size.1), view)?;
+        let window = app.open_window(window_options(name.as_str(), size.0, size.1), view)?;
         if gallery {
             app.advance_to(Duration::from_millis(500))?;
         }
         let path = dir.join(format!("{name}.png"));
-        let pixels = capture::window(&publication, scale, app.runtime().now())?;
+        let runtime = app.runtime();
+        let pixels = capture::window(runtime.window(window).expect("open example window"), scale, runtime.now())?;
         write_png(&path, &pixels)?;
         println!("{}", path.display());
     }

@@ -3,7 +3,8 @@
 #include "scene.glsl"
 
 layout(local_size_x=64) in;
-layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Tracks { MotionTrack item[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Tracks { GpuMotionTrack item[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer TrackVelocities { vec4 item[]; };
 layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Anchors { AnchorConstraint item[]; };
 layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Scrollbars { ScrollbarDesc item[]; };
 layout(buffer_reference, std430, buffer_reference_align=16) buffer Paragraphs { ParagraphDesc item[]; };
@@ -32,8 +33,8 @@ float cubic(float t, float a, float b) {
     return ((3.0 * a * u + 3.0 * b * t) * u + t * t) * t;
 }
 
-vec4 motion(MotionTrack track, float time, out bool running) {
-    vec4 from = v4(track.from), goal = v4(track.to), velocity = v4(track.velocity);
+vec4 motion(GpuMotionTrack track, vec4 velocity, float time, out bool running) {
+    vec4 from = v4(track.from), goal = v4(track.to);
     running = true;
     if (time < 0.0) { return from; }
     if (track.kind == MOTION_SPRING) {
@@ -91,9 +92,10 @@ vec4 motion(MotionTrack track, float time, out bool running) {
 void request_frame(SceneRoot root) { atomicOr(Feedback(root.frame_feedback_ptr).state.any_track_active, 1u); }
 void update_track(SceneRoot root, uint index) {
     if (index >= root.active_track_count) { return; }
-    MotionTrack track = Tracks(root.tracks_ptr).item[index];
+    GpuMotionTrack track = Tracks(root.tracks_ptr).item[index];
+    vec4 velocity = TrackVelocities(root.track_velocities_ptr).item[index];
     bool running;
-    Quads(root.track_values_ptr).item[index] = motion(track, elapsed(root.frame_time_s, track.start_time_s), running);
+    Quads(root.track_values_ptr).item[index] = motion(track, velocity, elapsed(root.frame_time_s, track.start_time_s), running);
     if (running) { request_frame(root); }
 }
 vec4 track_value(SceneRoot root, uint index, vec4 base) {
@@ -113,6 +115,9 @@ void spatial(SceneRoot root, uint index, uint depth, bool anchors) {
     SpatialNode node = nodes.item[index];
     if ((node.depth_flags & 65535u) != depth) { return; }
     uint flags = node_flags(node);
+    bool has_extra = node.extra_id != NO_SPATIAL_EXTRA;
+    SpatialExtra extra;
+    if (has_extra) { extra = SpatialExtras(root.spatial_extras_ptr).item[node.extra_id]; }
     bool has_parent = node.parent < root.spatial_node_count;
     WorldSpatial parent = has_parent ? worlds.item[node.parent] : identity_world(root);
     vec2 scale = v2(parent.world_scale);
@@ -122,8 +127,8 @@ void spatial(SceneRoot root, uint index, uint depth, bool anchors) {
         origin -= scroll(root, nodes.item[node.parent]);
     }
     origin = v2(parent.world_origin) + origin * scale;
-    if ((flags & SPATIAL_STICKY) != 0u) {
-        vec4 limits = v4(node.sticky_limits);
+    if (has_extra && (flags & SPATIAL_STICKY) != 0u) {
+        vec4 limits = v4(extra.sticky_limits);
         origin = clamp(origin, limits.xy, limits.zw);
     }
     WorldSpatial next = identity_world(root);
@@ -133,18 +138,20 @@ void spatial(SceneRoot root, uint index, uint depth, bool anchors) {
         next.anchor_shift = worlds.item[index].anchor_shift;
         origin += v2(next.anchor_shift);
     }
-    if ((flags & SPATIAL_TRANSFORM_2D) != 0u) { scale *= v2(node.local_scale); }
+    if (has_extra && (flags & SPATIAL_TRANSFORM_2D) != 0u) { scale *= v2(extra.local_scale); }
     vec4 clip = v4(parent.world_clip);
     vec4 radii = v4(parent.clip_radii);
     set2(next.world_origin, origin);
     set2(next.world_scale, scale);
     if ((flags & SPATIAL_HAS_CLIP) != 0u) {
-        if ((flags & SPATIAL_ROUNDED_CLIP) != 0u) {
-            radii = max(radii, v4(node.clip_radii) * min(abs(scale.x), abs(scale.y)));
+        if (has_extra && (flags & SPATIAL_ROUNDED_CLIP) != 0u) {
+            vec4 local_radii = vec4(unpackHalf2x16(extra.clip_radii[0]), unpackHalf2x16(extra.clip_radii[1]));
+            radii = max(radii, local_radii * min(abs(scale.x), abs(scale.y)));
         }
         clip = intersect_rect(clip, world_rect(next, v4(node.local_clip)));
     }
-    next.world_opacity = saturate(parent.world_opacity * node.base_opacity * track_value(root, node.track_opacity_id, vec4(1)).x);
+    next.world_opacity = saturate(parent.world_opacity * unpackHalf2x16(node.opacity_elevation).x
+        * track_value(root, node.track_opacity_id, vec4(1)).x);
     next.flags |= nonempty_rect(clip) && next.world_opacity > 0.0 ? WORLD_VISIBLE : WORLD_CLIPPED_OUT;
     set4(next.world_clip, clip);
     set4(next.clip_radii, radii);

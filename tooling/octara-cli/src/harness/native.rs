@@ -7,11 +7,16 @@ use octara::{
 use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
 use octara_inspect::{
     AgentRequest, InspectHost, Inspector,
-    driver::{NativePublication, PaintedCapture},
+    driver::PaintedCapture,
     protocol::{BuildIdentity, Capture},
     transport::unix::UnixTransport,
 };
 use std::{process::ExitCode, time::Duration};
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use octara_render_metal::capture_picture;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+use octara_render_vulkan::capture_picture;
 
 pub fn run(startup: fn() -> AppDefinition, _entry: &str) -> ExitCode {
     let result = (|| {
@@ -24,7 +29,7 @@ pub fn run(startup: fn() -> AppDefinition, _entry: &str) -> ExitCode {
             transport: UnixTransport::bind(&socket)?,
             inspector,
             painted: PaintedCapture::new(|scene, width, height, scale, time_s| {
-                octara_gpu::capture(scene, width, height, scale, time_s).map_err(|error| error.to_string())
+                capture_picture(scene, width, height, scale, time_s).map_err(|error| error.to_string())
             }),
             build: BuildIdentity { digest, pid: std::process::id() },
             #[cfg(feature = "dev-restart")]
@@ -134,16 +139,11 @@ impl InspectHost for NativeObservation<'_> {
         self.frames.presented(window).map(|frame| frame.stamp.native_rev)
     }
 
-    fn publication(&self, window: WindowId) -> Option<NativePublication> {
-        self.frames.publication(window).cloned()
-    }
-
     fn supports_capture(&self, source: CaptureSource) -> bool {
         self.painted.supports_capture(source)
     }
 
     fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {
-        let publication = self.frames.publication(window.id()).ok_or("the window has no native publication")?;
-        self.painted.capture(publication, source, now)
+        self.painted.capture(window, source, now)
     }
 }

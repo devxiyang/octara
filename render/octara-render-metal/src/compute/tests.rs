@@ -1,6 +1,14 @@
 use super::*;
-use crate::{GpuContext, residency::Residency, scene::write, target};
-use bytemuck::Pod;
+use crate::{
+    GpuContext,
+    residency::Residency,
+    scene::{
+        primitives::{DynamicPrimitive, PrimitiveTables},
+        write,
+    },
+    target,
+};
+use bytemuck::{Pod, Zeroable};
 use objc2_metal::{MTLCommandBufferStatus, MTLCommandQueue};
 use octara_render::abi::*;
 use octara_render::pages::PrefixList;
@@ -38,7 +46,7 @@ impl Fixture {
         headers: &[PrimHeader],
         payloads: &[PrimPayload],
         root: &mut SceneRoot,
-    ) -> (Buffer, Buffer) {
+    ) -> (Buffer, Buffer, Buffer) {
         let headers = self.table(headers);
         let payloads = self.table(payloads);
         let mut segments = SegmentTable::default();
@@ -58,7 +66,24 @@ impl Fixture {
         root.page_descs_ptr = self.table(&page_descs).gpuAddress();
         root.page_order_ptr = self.table(&(0..pages).collect::<Vec<_>>()).gpuAddress();
         root.page_order_count = pages;
-        (headers, payloads)
+        let output = self.table(&vec![DynamicPrimitive::zeroed(); pages as usize * PRIMS_PER_PAGE]);
+        let dynamic_pages = self.table(&(0..pages).map(|index| index * PRIMS_PER_PAGE as u32).collect::<Vec<_>>());
+        let glyphs = self.table(&vec![[0, NO_TEXTURE]; pages as usize * PRIMS_PER_PAGE]);
+        root.primitive_tables_ptr = self
+            .table(&[PrimitiveTables {
+                glyphs: glyphs.gpuAddress(),
+                dynamic_pages: dynamic_pages.gpuAddress(),
+                dynamic: output.gpuAddress(),
+                page_count: pages,
+                ..PrimitiveTables::zeroed()
+            }])
+            .gpuAddress();
+        (headers, payloads, output)
+    }
+
+    fn glyph_outline(&mut self, bounds: [f32; 4], root: &mut SceneRoot) {
+        let outlines = self.table(&[GlyphOutline { bounds, ..GlyphOutline::default() }]);
+        root.glyph_table_ptr = self.table(&[[outlines.gpuAddress(), 0]]).gpuAddress();
     }
 
     fn root(&mut self, viewport_px: [f32; 2]) -> SceneRoot {
@@ -93,17 +118,36 @@ fn read<T: Pod>(buffer: &Buffer, index: usize) -> T {
 }
 
 fn spatial(parent: u32, depth: u16, flags: u16, origin: [f32; 2], clip: [f32; 4]) -> SpatialNode {
-    SpatialNode {
-        parent,
-        depth,
-        flags,
-        local_origin: origin,
-        local_clip: clip,
-        base_opacity: 1.0,
-        track_opacity_id: NO_TRACK,
-        track_offset_id: NO_TRACK,
-        ..SpatialNode::default()
-    }
+    SpatialNode { parent, depth, flags, local_origin: origin, local_clip: clip, ..SpatialNode::default() }
+}
+
+#[test]
+fn motion_uses_the_separate_full_precision_velocity_column() {
+    objc2::rc::autoreleasepool(|_| {
+        let Some(mut gpu) = Fixture::new() else { return };
+        let mut root = gpu.root([16.0; 2]);
+        let tracks = [
+            MotionTrack { kind: MOTION_SPRING, stiffness: 1.0, velocity: [2.0, 0.0, 0.0, 0.0], ..MotionTrack::default() },
+            MotionTrack {
+                kind: MOTION_CUBIC_BEZIER,
+                duration_s: 1.0,
+                to: [1.0; 4],
+                velocity: [0.0, 0.0, 0.0, 1.0],
+                ..MotionTrack::default()
+            },
+        ];
+        let samples = gpu.table(&[[0.0_f32; 4]; 2]);
+        root.tracks_ptr = gpu.table(&tracks.map(MotionTrack::gpu_descriptor)).gpuAddress();
+        root.track_velocities_ptr = gpu.table(&tracks.map(|track| track.velocity)).gpuAddress();
+        root.track_values_ptr = samples.gpuAddress();
+        root.active_track_count = 2;
+        root.frame_time_s = 0.5;
+        gpu.run(root, ComputeCounts { tracks: 2, ..ComputeCounts::default() });
+
+        assert!((read::<[f32; 4]>(&samples, 0)[0] - 2.0 * 0.5_f32.sin()).abs() < 1.0e-5);
+        let t = 0.5_f32.cbrt();
+        assert!((read::<[f32; 4]>(&samples, 1)[0] - (3.0 * t * t - 2.0 * t * t * t)).abs() < 1.0e-4);
+    });
 }
 
 #[test]
@@ -154,7 +198,8 @@ fn scroll_keeps_the_port_still_and_anchors_propagate_to_descendants() {
         root.world_spatial_ptr = world.gpuAddress();
         root.frame_feedback_ptr = feedback.gpuAddress();
         root.spatial_nodes_ptr = gpu.table(&nodes).gpuAddress();
-        root.tracks_ptr = gpu.table(&[track]).gpuAddress();
+        root.tracks_ptr = gpu.table(&[track.gpu_descriptor()]).gpuAddress();
+        root.track_velocities_ptr = gpu.table(&[track.velocity]).gpuAddress();
         root.track_values_ptr = gpu.table(&[[0.0_f32; 4]]).gpuAddress();
         root.anchors_ptr = gpu.table(&[constraint]).gpuAddress();
         root.scrollbars_ptr = gpu.table(&[bar]).gpuAddress();
@@ -165,7 +210,7 @@ fn scroll_keeps_the_port_still_and_anchors_propagate_to_descendants() {
         root.scrollbar_count = 1;
         let headers = [PrimHeader::new(PrimKind::RoundedQuad, 0, 0, 0)];
         let input = QuadPayload { rect: [0.0, 0.0, 3.0, 20.0], color: 0xaacc_8888, ..QuadPayload::default() };
-        let (_, payloads) = gpu.pages(1, 1, &headers, &[input.into()], &mut root);
+        let (_, payloads, output) = gpu.pages(1, 1, &headers, &[input.into()], &mut root);
         let counts =
             ComputeCounts { tracks: 1, spatial_nodes: 5, max_spatial_depth: 1, anchors: 1, scrollbars: 1, ..ComputeCounts::default() };
 
@@ -179,7 +224,7 @@ fn scroll_keeps_the_port_still_and_anchors_propagate_to_descendants() {
         assert_eq!(floating.world_origin, [46.0, 8.0]);
         assert_ne!(floating.flags & WORLD_ANCHOR_FLIPPED, 0);
         assert_eq!(read::<WorldSpatial>(&world, 4).world_origin, [47.0, 9.0]);
-        let thumb: QuadPayload = read(&payloads, 0);
+        let thumb: DynamicPrimitive = read(&output, 0);
         assert_eq!(thumb.rect[0], 37.0);
         assert!((thumb.rect[1] - scroll / 2.0).abs() < 0.0001);
         assert_eq!(thumb.color >> 24, 0xaa);
@@ -188,7 +233,9 @@ fn scroll_keeps_the_port_still_and_anchors_propagate_to_descendants() {
         root.frame_time_s = 1_000_002.0;
         gpu.run(root, counts);
         assert_eq!(read::<WorldSpatial>(&world, 1).world_origin, [9.0, -1.0]);
-        assert_eq!(read::<QuadPayload>(&payloads, 0).color >> 24, 0);
+        assert_eq!(read::<DynamicPrimitive>(&output, 0).color >> 24, 0);
+        assert_eq!(read::<QuadPayload>(&payloads, 0).rect, input.rect);
+        assert_eq!(read::<QuadPayload>(&payloads, 0).color, input.color);
         assert_eq!(read::<GpuFrameFeedback>(&feedback, 0).any_track_active, 0);
     });
 }
@@ -226,11 +273,12 @@ fn two_hundred_paragraphs_rewrap_without_accumulating_glyph_offsets() {
                     ..WordSpan::default()
                 });
                 headers[reference] = PrimHeader { payload_slot: word as u32, ..PrimHeader::new(PrimKind::GlyphPrim, 0, 0, 0) };
-                payloads[reference] = QuadPayload { rect: [x + 1.0, 2.0, x + 4.0, 9.0], ..QuadPayload::default() }.into();
+                payloads[reference] = GlyphPayload { rect: [x, 8.0, x + 1.0, 9.0], font_size: 1.0, ..GlyphPayload::default() }.into();
             }
         }
         let paragraphs = gpu.table(&descriptors);
-        let (_, output) = gpu.pages(PARAGRAPHS as u32, WORDS as u32, &headers, &payloads, &mut root);
+        gpu.glyph_outline([1.0, -6.0, 4.0, 1.0], &mut root);
+        let (_, authored, output) = gpu.pages(PARAGRAPHS as u32, WORDS as u32, &headers, &payloads, &mut root);
         root.paragraphs_ptr = paragraphs.gpuAddress();
         root.word_spans_ptr = gpu.table(&spans).gpuAddress();
         root.dirty_paragraph_count = PARAGRAPHS as u32;
@@ -242,7 +290,9 @@ fn two_hundred_paragraphs_rewrap_without_accumulating_glyph_offsets() {
             elapsed.push(gpu.run(root, counts));
             for index in 0..PARAGRAPHS {
                 assert_eq!(read::<ParagraphDesc>(&paragraphs, index).out_height_px, height);
-                assert_eq!(read::<QuadPayload>(&output, index * PRIMS_PER_PAGE + 3).rect, third);
+                let reference = index * PRIMS_PER_PAGE + 3;
+                assert_eq!(read::<DynamicPrimitive>(&output, reference).rect, third);
+                assert_eq!(read::<GlyphPayload>(&authored, reference).rect, [17.0, 8.0, 18.0, 9.0]);
             }
         }
         elapsed.sort_unstable();
@@ -279,10 +329,14 @@ fn code_grid_cells_expand_and_selection_merges_per_row() {
             let glyph = i < 8 && i % 2 == 1;
             let kind = if glyph { PrimKind::GlyphPrim } else { PrimKind::RoundedQuad };
             headers[i] = PrimHeader { payload_slot: i as u32, ..PrimHeader::new(kind, 0, 0, 0) };
-            let rect = if glyph { [1.0, 2.0, 4.0, 7.0] } else { [0.0; 4] };
-            payloads[i] = QuadPayload { rect, ..QuadPayload::default() }.into();
+            payloads[i] = if glyph {
+                GlyphPayload { rect: [0.0, 0.0, 1.0, 1.0], font_size: 1.0, ..GlyphPayload::default() }.into()
+            } else {
+                QuadPayload::default().into()
+            };
         }
-        let (_, payloads) = gpu.pages(1, 10, &headers, &payloads, &mut root);
+        gpu.glyph_outline([1.0, 2.0, 4.0, 7.0], &mut root);
+        let (_, authored, output) = gpu.pages(1, 10, &headers, &payloads, &mut root);
         root.code_grids_ptr = gpu.table(&[grid]).gpuAddress();
         root.selections_ptr = gpu.table(&[selection]).gpuAddress();
         root.code_grid_count = 1;
@@ -290,14 +344,15 @@ fn code_grid_cells_expand_and_selection_merges_per_row() {
         let counts = ComputeCounts { code_grids: 1, largest_code_grid: 4, selections: 1, ..ComputeCounts::default() };
         gpu.run(root, counts);
 
-        let background: QuadPayload = read(&payloads, 4);
+        let background: DynamicPrimitive = read(&output, 4);
         assert_eq!(background.rect, [3.0, 14.0, 11.0, 24.0]);
         assert_eq!(background.color, u32::from_le_bytes([0, 255, 0, 255]));
-        let glyph: QuadPayload = read(&payloads, 7);
+        let glyph: DynamicPrimitive = read(&output, 7);
         assert_eq!(glyph.rect, [12.0, 16.0, 15.0, 21.0]);
         assert_eq!(glyph.color, u32::from_le_bytes([255, 0, 0, 255]));
-        assert_eq!(read::<QuadPayload>(&payloads, 8).rect, [3.0, 4.0, 19.0, 14.0]);
-        assert_eq!(read::<QuadPayload>(&payloads, 9).rect, [3.0, 14.0, 11.0, 24.0]);
+        assert_eq!(read::<GlyphPayload>(&authored, 7).rect, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(read::<DynamicPrimitive>(&output, 8).rect, [3.0, 4.0, 19.0, 14.0]);
+        assert_eq!(read::<DynamicPrimitive>(&output, 9).rect, [3.0, 14.0, 11.0, 24.0]);
     });
 }
 
@@ -324,11 +379,13 @@ fn text_reveal_fades_the_visible_utf8_frontier_without_rewriting_ink() {
             payload_slot: slot as u32,
             ..PrimHeader::new(PrimKind::GlyphPrim, 0, 0, 0)
         });
-        let glyph = QuadPayload { color: 0xccba_9588, ..QuadPayload::default() };
-        let (headers, payloads) = gpu.pages(1, 3, &headers, &[glyph.into(); 3], &mut root);
+        let glyph = GlyphPayload { color: 0xccba_9588, font_size: 1.0, ..GlyphPayload::default() };
+        gpu.glyph_outline([0.0, 0.0, 1.0, 1.0], &mut root);
+        let (headers, payloads, output) = gpu.pages(1, 3, &headers, &[glyph.into(); 3], &mut root);
         root.paragraphs_ptr = gpu.table(&[paragraph]).gpuAddress();
         root.word_spans_ptr = gpu.table(&spans).gpuAddress();
-        root.tracks_ptr = gpu.table(&[track]).gpuAddress();
+        root.tracks_ptr = gpu.table(&[track.gpu_descriptor()]).gpuAddress();
+        root.track_velocities_ptr = gpu.table(&[track.velocity]).gpuAddress();
         root.track_values_ptr = gpu.table(&[[0.0_f32; 4]]).gpuAddress();
         root.active_track_count = 1;
         let counts = ComputeCounts { tracks: 1, reveal_paragraphs: 1, ..ComputeCounts::default() };
@@ -336,10 +393,11 @@ fn text_reveal_fades_the_visible_utf8_frontier_without_rewriting_ink() {
             root.frame_time_s = timestamp;
             gpu.run(root, counts);
             for (slot, alpha) in expected.into_iter().enumerate() {
-                let header: PrimHeader = read(&headers, slot);
-                assert_ne!(header.kind_and_flags & PRIM_TEXT_REVEAL, 0);
-                assert_eq!(header.kind_and_flags >> PRIM_TEXT_REVEAL_SHIFT & 255, alpha);
-                assert_eq!(read::<QuadPayload>(&payloads, slot).color, glyph.color);
+                let flags = read::<DynamicPrimitive>(&output, slot).kind_and_flags;
+                assert_ne!(flags & PRIM_TEXT_REVEAL, 0);
+                assert_eq!(flags >> PRIM_TEXT_REVEAL_SHIFT & 255, alpha);
+                assert_eq!(read::<PrimHeader>(&headers, slot).kind_and_flags, PrimKind::GlyphPrim as u32);
+                assert_eq!(read::<GlyphPayload>(&payloads, slot).color, glyph.color);
             }
         }
     });

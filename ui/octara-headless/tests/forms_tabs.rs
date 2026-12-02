@@ -12,7 +12,7 @@ use octara_headless::{
     nav::tabs::{Activation, Orientation, TabsState},
 };
 use octara_inspect::{AgentAction, AgentCommand, AgentRequest, HeadlessDriver, TargetRef, protocol::TreeSnapshot};
-use octara_pipeline::{NativeEngine, NativeEngineConfig, NativePublication, a11y::node_identity};
+use octara_pipeline::{NativeEngine, NativeEngineConfig, a11y::node_identity};
 
 fn driver() -> HeadlessDriver {
     HeadlessDriver::new(NativeEngineConfig { check_a11y_cache: true, ..Default::default() })
@@ -41,11 +41,7 @@ fn observe(driver: &mut HeadlessDriver, window: WindowId) -> TreeSnapshot {
 
 #[test]
 fn field_updates_the_accessible_name_on_the_same_editor_and_inherits_disabled_state() {
-    let publication = NativePublication::default();
-    let mut app = App::new({
-        let publication = publication.clone();
-        move |_, _| Box::new(NativeEngine::with_publication(Default::default(), publication.clone()))
-    });
+    let mut app = App::new(|_, _| Box::new(NativeEngine::new(Default::default())));
     let (name, disabled) = app.build(|build| (build.signal(String::from("Name")), build.signal(false))).unwrap();
     let window = app
         .open_window(WindowOptions::default(), move |build| {
@@ -69,17 +65,18 @@ fn field_updates_the_accessible_name_on_the_same_editor_and_inherits_disabled_st
     let [editor, label, description, field] = ["editor", "label", "description", "field"].map(|name| tree.test_ids(name)[0]);
     assert_eq!(tree.children(field), [label, description, editor]);
     let editor_target = tree.guard(editor);
-    let get_name = || {
-        let snapshot = publication.snapshot_full().unwrap();
+    let get_name = |app: &App| {
+        let engine = app.runtime().window(window).unwrap().host_engine::<NativeEngine>().unwrap();
+        let snapshot = engine.snapshot_full().unwrap();
         let (_, editor) = snapshot.nodes.iter().find(|(id, _)| *id == node_identity(editor)).unwrap();
         assert_eq!(editor.labelled_by(), &[node_identity(label)]);
         assert_eq!(editor.described_by(), &[node_identity(description)]);
         let (_, label) = snapshot.nodes.iter().find(|(id, _)| *id == node_identity(label)).unwrap();
         label.value().or(label.label()).unwrap().to_owned()
     };
-    assert_eq!(get_name(), "Name");
+    assert_eq!(get_name(&app), "Name");
     app.update(|write| write.set(name, "Full name".to_owned())).unwrap();
-    assert_eq!(get_name(), "Full name");
+    assert_eq!(get_name(&app), "Full name");
     let tree = app.runtime().window(window).unwrap().tree();
     assert_eq!(tree.guard(tree.test_ids("editor")[0]), editor_target);
     assert_eq!(tree.editor(editor).unwrap().value(), "Original");

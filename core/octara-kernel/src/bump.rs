@@ -26,21 +26,6 @@ const _: () = {
 /// the arena requires finishing all of the frame's vectors first.
 pub struct FrameBump {
     pages: Box<[UnsafeCell<Page>]>,
-    #[cfg(all(
-        unix,
-        target_pointer_width = "64",
-        feature = "vm-arena",
-        any(
-            target_vendor = "apple",
-            target_os = "linux",
-            target_os = "android",
-            target_os = "freebsd",
-            target_os = "openbsd",
-            target_os = "netbsd",
-            target_os = "dragonfly"
-        )
-    ))]
-    vm: Option<crate::VmArena>,
     capacity: usize,
     cursor: Cell<usize>,
 }
@@ -53,47 +38,8 @@ impl Default for FrameBump {
 
 impl FrameBump {
     /// Prepares a 16 KiB-aligned arena for reuse across frames.
-    ///
-    /// Native VM backing reserves 64 MiB and commits pages as vectors are
-    /// reserved. Growth within that extent preserves the backing address.
     pub fn new() -> Self {
-        #[cfg(all(
-            unix,
-            target_pointer_width = "64",
-            feature = "vm-arena",
-            any(
-                target_vendor = "apple",
-                target_os = "linux",
-                target_os = "android",
-                target_os = "freebsd",
-                target_os = "openbsd",
-                target_os = "netbsd",
-                target_os = "dragonfly"
-            )
-        ))]
-        if let Some(vm) = crate::VmArena::reserve(64 * 1024 * 1024) {
-            return Self { pages: Box::default(), vm: Some(vm), capacity: FRAME_PAGE_SIZE, cursor: Cell::new(0) };
-        }
-        Self {
-            pages: Self::allocate(1),
-            #[cfg(all(
-                unix,
-                target_pointer_width = "64",
-                feature = "vm-arena",
-                any(
-                    target_vendor = "apple",
-                    target_os = "linux",
-                    target_os = "android",
-                    target_os = "freebsd",
-                    target_os = "openbsd",
-                    target_os = "netbsd",
-                    target_os = "dragonfly"
-                )
-            ))]
-            vm: None,
-            capacity: FRAME_PAGE_SIZE,
-            cursor: Cell::new(0),
-        }
+        Self { pages: Self::allocate(1), capacity: FRAME_PAGE_SIZE, cursor: Cell::new(0) }
     }
 
     fn allocate(count: usize) -> Box<[UnsafeCell<Page>]> {
@@ -115,29 +61,6 @@ impl FrameBump {
         if bytes > self.capacity() {
             let pages = bytes.div_ceil(FRAME_PAGE_SIZE);
             let capacity = pages.checked_mul(FRAME_PAGE_SIZE).expect("frame arena capacity overflow");
-            #[cfg(all(
-                unix,
-                target_pointer_width = "64",
-                feature = "vm-arena",
-                any(
-                    target_vendor = "apple",
-                    target_os = "linux",
-                    target_os = "android",
-                    target_os = "freebsd",
-                    target_os = "openbsd",
-                    target_os = "netbsd",
-                    target_os = "dragonfly"
-                )
-            ))]
-            if let Some(vm) = &self.vm {
-                if capacity <= vm.capacity() {
-                    self.capacity = capacity;
-                    self.reset();
-                    return;
-                }
-                assert_eq!(vm.committed(), 0, "frame arena reservation exhausted");
-                self.vm = None;
-            }
             self.pages = Self::allocate(pages);
             self.capacity = capacity;
             self.cursor.set(0);
@@ -165,29 +88,6 @@ impl FrameBump {
             let end = start.checked_add(layout.size())?;
             if end > self.capacity() {
                 return None;
-            }
-            #[cfg(all(
-                unix,
-                target_pointer_width = "64",
-                feature = "vm-arena",
-                any(
-                    target_vendor = "apple",
-                    target_os = "linux",
-                    target_os = "android",
-                    target_os = "freebsd",
-                    target_os = "openbsd",
-                    target_os = "netbsd",
-                    target_os = "dragonfly"
-                )
-            ))]
-            if let Some(vm) = &self.vm {
-                if !vm.commit(end) {
-                    return None;
-                }
-                self.cursor.set(end);
-                // SAFETY: The committed range is disjoint from all previous allocations.
-                let data = unsafe { vm.as_ptr().add(start).cast() };
-                return Some(BumpVec { data, len: 0, capacity, frame: PhantomData });
             }
             self.cursor.set(end);
             // SAFETY: The page slice is one allocation of contiguous interior
@@ -355,23 +255,6 @@ mod tests {
         arena.reset();
         arena.reserve_capacity(FRAME_PAGE_SIZE);
         assert_eq!(arena.try_vec::<u64>(count).unwrap().as_ptr() as usize, start);
-    }
-
-    #[cfg(all(target_pointer_width = "64", feature = "vm-arena", any(target_vendor = "apple", target_os = "linux")))]
-    #[test]
-    fn virtual_growth_keeps_the_same_base_across_frames() {
-        let mut arena = FrameBump::new();
-        assert!(arena.vm.is_some());
-        let before = arena.try_vec::<u64>(1).unwrap().as_ptr();
-        arena.reset();
-        arena.reserve_capacity(8 * FRAME_PAGE_SIZE);
-        let mut words = arena.try_vec::<u64>(5 * FRAME_PAGE_SIZE / size_of::<u64>()).unwrap();
-        assert_eq!(words.as_ptr(), before);
-        words.try_push(42).unwrap();
-        assert_eq!(arena.vm.as_ref().unwrap().committed(), 5 * FRAME_PAGE_SIZE);
-        drop(words);
-        arena.reset();
-        assert_eq!(arena.try_vec::<u64>(1).unwrap().as_ptr(), before);
     }
 
     #[test]

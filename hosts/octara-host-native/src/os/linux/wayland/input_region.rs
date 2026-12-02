@@ -97,12 +97,12 @@ fn layer(header: PrimHeader, payload: PrimPayload) -> Option<([f32; 4], [f32; 4]
     match header.kind()? {
         PrimKind::NativeCutout => {
             let payload = CutoutPayload::from(payload);
-            Some((payload.rect, payload.radii, true))
+            Some((payload.rect, unpack_half4(payload.radii), true))
         }
         PrimKind::SolidOpaque => Some((SolidPayload::from(payload).rect, [0.0; 4], false)),
         PrimKind::RoundedQuad => {
             let quad = QuadPayload::from(payload);
-            (quad.color >> 24 != 0).then_some((quad.rect, [quad.radius; 4], false))
+            (quad.color >> 24 != 0).then_some((quad.rect, [unpack_half2(quad.radius_and_border)[0]; 4], false))
         }
         PrimKind::AnalyticCurve => Some((CurvePayload::from(payload).rect, [0.0; 4], false)),
         _ => None,

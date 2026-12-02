@@ -3,6 +3,7 @@
 mod bridge;
 
 use super::anchor::{Fit, isolated_anchor};
+use super::calc::CalcArena;
 use super::kernel::{LayoutFlags, LayoutKernel};
 use super::slots::{virtual_axes, virtual_parent};
 use super::style::{OctaraStyleRef, StyleOverride};
@@ -12,7 +13,7 @@ use octara_model::geometry::{Edges, Rect, Size, VirtualExtent};
 use octara_model::identity::EntityMap;
 use octara_model::scroll::ScrollAxes;
 use octara_model::style::{Contain, Display, FlexDirection, LayoutLength, LayoutStyle, Overflow, Position};
-use octara_tree::{NodeFlags, NodeId, NodeKind, Tree};
+use octara_tree::{NodeId, NodeKind, Tree};
 use smallvec::SmallVec;
 use taffy::{AvailableSpace, CoreStyle, LayoutContainingBlock, LayoutPartialTree, MaybeResolve, ResolveOrZero};
 
@@ -65,6 +66,7 @@ pub(super) struct Compute<'a, T> {
     pub(super) kernel: &'a mut LayoutKernel,
     tree: &'a Tree,
     text: &'a mut T,
+    calc: CalcArena,
     rechecking: Option<NodeId>,
     suppressed_children: Option<NodeId>,
     eager_root: Option<NodeId>,
@@ -72,7 +74,8 @@ pub(super) struct Compute<'a, T> {
 
 impl<'a, T: LayoutText> Compute<'a, T> {
     pub(super) fn new(kernel: &'a mut LayoutKernel, tree: &'a Tree, text: &'a mut T) -> Self {
-        Self { kernel, tree, text, rechecking: None, suppressed_children: None, eager_root: None }
+        let calc = CalcArena::new(std::mem::take(&mut kernel.calc_terms));
+        Self { kernel, tree, text, calc, rechecking: None, suppressed_children: None, eager_root: None }
     }
 
     pub(super) fn root(&mut self, node: NodeId, extent: Size) {
@@ -116,29 +119,29 @@ impl<'a, T: LayoutText> Compute<'a, T> {
     }
 
     fn authored_children(&self, node: NodeId) -> &[NodeId] {
-        if self.suppressed_children == Some(node) || self.tree.text(node).is_some() {
-            &[]
-        } else if let Some(port) = self.kernel.virtual_ports.get(node) {
-            &port.flow_children
-        } else {
-            self.tree.children(node)
-        }
+        if self.suppressed_children == Some(node) { &[] } else { self.tree.layout_children(node) }
     }
 
     fn style(&self, node: taffy::NodeId) -> OctaraStyleRef<'_> {
-        effective_style(self.tree, octara_id(node), &self.kernel.fits, self.kernel.window)
+        effective_style(self.tree, octara_id(node), &self.kernel.fits, self.kernel.window, &self.calc)
     }
 
-    fn measure(&mut self, node: NodeId, known: taffy::Size<Option<f32>>, available: taffy::Size<AvailableSpace>) -> taffy::Size<f32> {
+    fn measure(
+        tree: &Tree,
+        text: &mut T,
+        native_sizes: &EntityMap<Size>,
+        node: NodeId,
+        known: taffy::Size<Option<f32>>,
+        available: taffy::Size<AvailableSpace>,
+    ) -> taffy::Size<f32> {
         let width = known.width.or(match available.width {
             AvailableSpace::Definite(width) => Some(width),
             AvailableSpace::MinContent => Some(0.0),
             AvailableSpace::MaxContent => None,
         });
-        let tree = self.tree;
-        let size = if let Some(size) = self.text.measure(tree, node, known.width, width) {
+        let size = if let Some(size) = text.measure(tree, node, known.width, width) {
             size
-        } else if let Some(&size) = self.kernel.native_sizes.get(node) {
+        } else if let Some(&size) = native_sizes.get(node) {
             size
         } else if tree.icon(node).is_some() {
             let size = tree.text_style(node).font_size;
@@ -169,7 +172,6 @@ impl<'a, T: LayoutText> Compute<'a, T> {
         measured: bool,
     ) -> taffy::LayoutOutput {
         let node = octara_id(id);
-        let style = effective_style(self.tree, node, &self.kernel.fits, self.kernel.window);
         let contain = self.tree.layout_style_ref(node).contain;
         let mut inner_input = input;
         if contain.contains(Contain::SIZE) && (has_children || measured) {
@@ -182,7 +184,7 @@ impl<'a, T: LayoutText> Compute<'a, T> {
             inner_input.known_dimensions = empty.size.map(Some);
             let style = self.style(id);
             let authored_size = if input.sizing_mode == taffy::SizingMode::InherentSize {
-                style.size().maybe_resolve(input.parent_size, |_, _| 0.0)
+                style.size().maybe_resolve(input.parent_size, |value, basis| style.resolve_calc(value, basis))
             } else {
                 taffy::Size::NONE
             };
@@ -195,6 +197,7 @@ impl<'a, T: LayoutText> Compute<'a, T> {
             };
         }
 
+        let style = effective_style(self.tree, node, &self.kernel.fits, self.kernel.window, &self.calc);
         if let Some(extent) = self.tree.virtual_extent(node) {
             let [width, height] = virtual_auto_axes(self.tree, node);
             if width || height {
@@ -216,15 +219,12 @@ impl<'a, T: LayoutText> Compute<'a, T> {
         let mut output = match (display, has_children) {
             (Display::Flex, true) => taffy::compute_flexbox_layout(self, id, inner_input),
             (Display::Grid, _) if has_children || !measured => taffy::compute_grid_layout(self, id, inner_input),
-            (_, false) if measured => {
-                // Borrow the authored style and copy only the scalar overrides so measurement
-                // can mutate the text engine independently of the layout tree.
-                let style = OctaraStyleRef::new(
-                    self.tree.layout_style_ref(node),
-                    overrides(self.tree, node, &self.kernel.fits, self.kernel.window),
-                );
-                taffy::compute_leaf_layout(inner_input, &style, |_, _| 0.0, |known, available| self.measure(node, known, available))
-            }
+            (_, false) if measured => taffy::compute_leaf_layout(
+                inner_input,
+                &style,
+                |value, basis| style.resolve_calc(value, basis),
+                |known, available| Self::measure(self.tree, self.text, &self.kernel.native_sizes, node, known, available),
+            ),
             (_, false) => empty_leaf(inner_input, &style),
             _ => unreachable!("hidden nodes dispatch before visible layout"),
         };
@@ -343,7 +343,7 @@ impl<'a, T: LayoutText> Compute<'a, T> {
             && (definite || authored_definite)
             && overflow.x != taffy::Overflow::Visible
             && overflow.y != taffy::Overflow::Visible;
-        self.kernel.pending_boundaries.remove(&node);
+        self.kernel.pending_boundaries.remove(node);
         self.kernel.clear_deferred_resize(node);
         let flags = &mut self.kernel.meta[node].flags;
         flags.remove(LayoutFlags::DIRTY | LayoutFlags::SUBTREE_DIRTY);
@@ -367,8 +367,19 @@ pub(super) fn is_measure_leaf(kind: NodeKind) -> bool {
     matches!(kind, NodeKind::Text | NodeKind::TextInput | NodeKind::Icon | NodeKind::Image | NodeKind::Media | NodeKind::Native)
 }
 
+impl<T> Drop for Compute<'_, T> {
+    fn drop(&mut self) {
+        self.kernel.calc_terms = self.calc.take();
+    }
+}
+
 fn empty_leaf(input: taffy::LayoutInput, style: &OctaraStyleRef<'_>) -> taffy::LayoutOutput {
-    taffy::compute_leaf_layout(input, style, |_, _| 0.0, |known, _| known.map(|dimension| dimension.unwrap_or(0.0)))
+    taffy::compute_leaf_layout(
+        input,
+        style,
+        |value, basis| style.resolve_calc(value, basis),
+        |known, _| known.map(|dimension| dimension.unwrap_or(0.0)),
+    )
 }
 
 pub(super) fn virtual_auto_axes(tree: &Tree, node: NodeId) -> [bool; 2] {
@@ -389,7 +400,7 @@ fn measure_virtual_extent(
     extent: VirtualExtent,
     [width, height]: [bool; 2],
 ) -> taffy::LayoutOutput {
-    let padding = style.padding().resolve_or_zero(input.parent_size.width, |_, _| 0.0);
+    let padding = style.padding().resolve_or_zero(input.parent_size.width, |value, basis| style.resolve_calc(value, basis));
     let measure = |auto: bool, extent: f32, padding: f32, available| {
         if !auto {
             return 0.0;
@@ -406,36 +417,12 @@ fn measure_virtual_extent(
     taffy::compute_leaf_layout(
         input,
         style,
-        |_, _| 0.0,
+        |value, basis| style.resolve_calc(value, basis),
         |_, available| taffy::Size {
             width: measure(width, extent.content_size.width, padding.horizontal_axis_sum(), available.width),
             height: measure(height, extent.content_size.height, padding.vertical_axis_sum(), available.height),
         },
     )
-}
-
-type ChildIndices = SmallVec<[usize; 2]>;
-
-pub(super) fn excluded_children(tree: &Tree, parent: NodeId) -> Option<ChildIndices> {
-    if tree.text(parent).is_some() {
-        return None;
-    }
-    let excluded: ChildIndices = tree
-        .children(parent)
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &child)| (!participates_in_layout(tree, child)).then_some(index))
-        .collect();
-    (!excluded.is_empty()).then_some(excluded)
-}
-
-pub(super) fn participates_in_layout(tree: &Tree, node: NodeId) -> bool {
-    // A parked root is detached, but its child lists still describe the flow
-    // layout it will use after reattachment.
-    tree.node(node)
-        .is_some_and(|core| core.flags.intersects(NodeFlags::ATTACHED | NodeFlags::PARKED) && !core.flags.contains(NodeFlags::EXITING))
-        && tree.link(node).is_none()
-        && !isolated_anchor(tree, node)
 }
 
 fn native_id(node: NodeId) -> taffy::NodeId {
@@ -446,8 +433,14 @@ fn octara_id(node: taffy::NodeId) -> NodeId {
     NodeId::from_bits(u64::from(node) as u32)
 }
 
-pub(super) fn effective_style<'a>(tree: &'a Tree, node: NodeId, fits: &EntityMap<Fit>, window: Rect) -> OctaraStyleRef<'a> {
-    OctaraStyleRef::new(tree.layout_style_ref(node), overrides(tree, node, fits, window))
+pub(super) fn effective_style<'a>(
+    tree: &'a Tree,
+    node: NodeId,
+    fits: &EntityMap<Fit>,
+    window: Rect,
+    calc: &'a CalcArena,
+) -> OctaraStyleRef<'a> {
+    OctaraStyleRef::new(tree.layout_style_ref(node), overrides(tree, node, fits, window), calc)
 }
 
 fn overrides(tree: &Tree, node: NodeId, fits: &EntityMap<Fit>, window: Rect) -> StyleOverride {
@@ -487,14 +480,10 @@ fn overrides(tree: &Tree, node: NodeId, fits: &EntityMap<Fit>, window: Rect) -> 
 }
 
 fn limit_axis(limit: f32, available: f32, min: &mut Option<LayoutLength>, max: &mut Option<LayoutLength>) {
-    let resolve = |length| match length {
-        LayoutLength::Px(px) => px,
-        LayoutLength::Pct(fraction) => fraction * available,
-    };
-    if min.is_some_and(|min| resolve(min) > limit) {
+    if min.is_some_and(|min| min.resolve(available) > limit) {
         *min = Some(LayoutLength::Px(limit));
     }
-    if max.is_none_or(|max| resolve(max) > limit) {
+    if max.is_none_or(|max| max.resolve(available) > limit) {
         *max = Some(LayoutLength::Px(limit));
     }
 }

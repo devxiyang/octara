@@ -14,25 +14,11 @@ static uint output_primitive(device const SceneRoot &root, uint page_order_start
     return slot < count ? page * scene_lanes + slot : missing_primitive;
 }
 
-static float2 cached_glyph_origin(device const PrimHeader &header, device const PrimPayload &payload, float2 shaped)
-{
-    return (header.kind_and_flags & PRIM_GLYPH_ORIGIN_CACHED)
-        ? as_type<float2>(uint2(payload.words[6], payload.words[7]))
-        : primitive_rect(payload).xy - shaped;
-}
-
 static void move_glyph(device const SceneRoot &root, uint reference, float2 shaped, float2 position)
 {
-    device PrimHeader &header = primitive_header(root, reference);
-    device PrimPayload &payload = primitive_payload(root, reference);
-    float4 rect = primitive_rect(payload);
-    float2 offset = cached_glyph_origin(header, payload, shaped);
-    uint2 bits = as_type<uint2>(offset);
-    payload.words[6] = bits.x;
-    payload.words[7] = bits.y;
-    header.kind_and_flags |= PRIM_GLYPH_ORIGIN_CACHED;
-    float2 start = position + offset;
-    set_primitive_rect(payload, float4(start, start + rect.zw - rect.xy));
+    float4 rect = rect_for(bind_primitive(root, reference));
+    float2 delta = position - shaped;
+    write_rect(root, reference, rect + delta.xyxy);
 }
 
 struct Line {
@@ -104,9 +90,6 @@ kernel void octara_wrap_paragraphs(constant SceneRootPush &push [[buffer(0)]], u
         float y = origin.y + float(line_index) * paragraph.line_height_px;
         for (uint word = start; word < line.end; ++word) {
             device const WordSpan &span = words[word];
-            if (span.glyph_count != 0u) {
-                mark_dynamic_page(root, span.glyph_start);
-            }
             for (uint glyph = 0; glyph < span.glyph_count; ++glyph) {
                 move_glyph(root, span.glyph_start + glyph, float2(span.origin), float2(x, y));
             }
@@ -144,7 +127,7 @@ kernel void octara_reveal_paragraphs(constant SceneRootPush &push [[buffer(0)]],
     if (track >= root.active_track_count) {
         return;
     }
-    device const MotionTrack &motion = reinterpret_cast<device const MotionTrack *>(root.tracks_ptr)[track];
+    device const GpuMotionTrack &motion = reinterpret_cast<device const GpuMotionTrack *>(root.tracks_ptr)[track];
     if (motion.kind != MOTION_TEXT_REVEAL) {
         return;
     }
@@ -154,9 +137,14 @@ kernel void octara_reveal_paragraphs(constant SceneRootPush &push [[buffer(0)]],
         device const WordSpan &word = words[word_index];
         uint opacity = uint(255.0f * reveal_alpha(state, motion.flags & MOTION_REVEAL_FADE, word.source_end) + 0.5f);
         for (uint lane = 0; lane < word.glyph_count; ++lane) {
-            device PrimHeader &header = primitive_header(root, word.glyph_start + lane);
-            header.kind_and_flags = (header.kind_and_flags & ~(255u << PRIM_TEXT_REVEAL_SHIFT))
-                | PRIM_TEXT_REVEAL | (opacity << PRIM_TEXT_REVEAL_SHIFT);
+            uint reference = word.glyph_start + lane;
+            device DynamicPrimitive *output = dynamic_primitive(root, reference);
+            if (output != nullptr) {
+                PrimHeader header = bind_primitive(root, reference).header;
+                output->kind_and_flags = (header.kind_and_flags & ~(255u << PRIM_TEXT_REVEAL_SHIFT))
+                    | PRIM_TEXT_REVEAL | (opacity << PRIM_TEXT_REVEAL_SHIFT);
+                output->overrides |= dynamic_flags;
+            }
         }
     }
 }
@@ -170,16 +158,15 @@ static uint rgba8(float4 rgba)
 static void paint_quad(
     device const SceneRoot &root, uint reference, uint spatial_id, float4 rect, uint color, float radius, uint flags)
 {
-    device PrimHeader &header = primitive_header(root, reference);
-    device PrimPayload &payload = primitive_payload(root, reference);
-    header.kind_and_flags = PRIM_RoundedQuad | flags;
-    header.spatial_id = spatial_id;
-    set_primitive_rect(payload, rect);
-    payload.words[4] = color;
-    payload.words[5] = NO_TEXTURE;
-    payload.words[6] = as_type<uint>(radius);
-    payload.words[7] = 0u;
-    mark_dynamic_page(root, reference);
+    device DynamicPrimitive *output = dynamic_primitive(root, reference);
+    if (output == nullptr) {
+        return;
+    }
+    output->kind_and_flags = PRIM_RoundedQuad | flags;
+    output->spatial_id = spatial_id;
+    output->rect = packed_float4(rect);
+    output->color = color;
+    output->overrides = dynamic_quad | dynamic_flags | dynamic_rect | dynamic_color | (uint(as_type<ushort>(half(radius))) << 16u);
 }
 
 kernel void octara_expand_code_grids(constant SceneRootPush &push [[buffer(0)]], uint2 index [[thread_position_in_grid]])
@@ -207,11 +194,9 @@ kernel void octara_expand_code_grids(constant SceneRootPush &push [[buffer(0)]],
     float4 bounds = float4(origin, origin + size);
     paint_quad(root, background, grid.spatial_id, background_ink >> 24u != 0u ? bounds : float4(0.0f), background_ink, 0.0f, 0u);
 
-    device PrimHeader &header = primitive_header(root, glyph);
-    if ((header.kind_and_flags & 15u) == PRIM_GlyphPrim) {
+    if ((authored_primitive(root, glyph).header.kind_and_flags & 15u) == PRIM_GlyphPrim) {
         move_glyph(root, glyph, float2(0.0f), origin);
-        mark_dynamic_page(root, glyph);
-        primitive_payload(root, glyph).words[4] = (entry & 0xffffu) == 0xffffu ? 0u : rgba8(palette[(entry >> 16u) & 255u]);
+        write_color(root, glyph, (entry & 0xffffu) == 0xffffu ? 0u : rgba8(palette[(entry >> 16u) & 255u]));
     }
 }
 
@@ -293,14 +278,13 @@ static uint paragraph_caret(
         if (output == missing_primitive) {
             return 0u;
         }
-        spatial_id = primitive_header(root, output).spatial_id;
+        spatial_id = get_primitive(root, output).header.spatial_id;
         point = float2(paragraph.origin);
     } else {
-        device const PrimHeader &header = primitive_header(root, reference);
-        device const PrimPayload &payload = primitive_payload(root, reference);
-        float4 glyph = primitive_rect(payload);
-        float2 offset = cached_glyph_origin(header, payload, shaped);
-        spatial_id = header.spatial_id;
+        Primitive prim = get_primitive(root, reference);
+        float4 glyph = rect_for(prim);
+        float2 offset = rect_for(bind_primitive(root, reference)).xy - shaped;
+        spatial_id = prim.header.spatial_id;
         point = float2(tail ? glyph.z : glyph.x, glyph.y - offset.y);
     }
     paint_selection(root, selection, 0u, spatial_id,
@@ -333,10 +317,10 @@ static uint select_paragraph(device const SceneRoot &root, device const Selectio
         uint end = min(ordinal + glyphs, last);
         for (uint selected = max(first, ordinal); selected < end; ++selected) {
             uint reference = word.glyph_start + selected - ordinal;
-            device const PrimHeader &header = primitive_header(root, reference);
-            device const PrimPayload &payload = primitive_payload(root, reference);
-            float4 glyph = primitive_rect(payload);
-            float next = glyph.y - cached_glyph_origin(header, payload, float2(word.origin)).y;
+            Primitive prim = get_primitive(root, reference);
+            PrimHeader header = prim.header;
+            float4 glyph = rect_for(prim);
+            float next = glyph.y - rect_for(bind_primitive(root, reference)).y + word.origin.y;
             float4 rect = float4(glyph.x, next - paragraph.line_height_px * 0.8f, glyph.z, next + paragraph.line_height_px * 0.2f);
             if (has_line && (abs(next - baseline) > 1.0e-3f || spatial_id != header.spatial_id)) {
                 paint_selection(root, selection, lines++, spatial_id, merged);
@@ -369,7 +353,7 @@ kernel void octara_expand_selections(constant SceneRootPush &push [[buffer(0)]],
     for (uint line = count; line < selection.output_capacity; ++line) {
         uint reference = output_primitive(root, selection.output_page_order, selection.output_lane + line);
         if (reference != missing_primitive) {
-            set_primitive_rect(primitive_payload(root, reference), float4(0.0f));
+            write_rect(root, reference, float4(0.0f));
         }
     }
 }

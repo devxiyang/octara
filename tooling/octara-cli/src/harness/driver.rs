@@ -11,6 +11,11 @@ use std::{
     process::ExitCode,
 };
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use octara_render_metal::capture_picture;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+use octara_render_vulkan::capture_picture;
+
 pub fn run(startup: fn() -> AppDefinition, entry: &str) -> ExitCode {
     match execute(startup, entry) {
         Ok(clean) => {
@@ -78,7 +83,7 @@ fn execute(startup: fn() -> AppDefinition, entry: &str) -> Result<bool, Box<dyn 
 
 fn painted_capture() -> PaintedCapture {
     PaintedCapture::new(|scene, width, height, scale, time_s| {
-        octara_gpu::capture(scene, width, height, scale, time_s).map_err(|error| error.to_string())
+        capture_picture(scene, width, height, scale, time_s).map_err(|error| error.to_string())
     })
 }
 

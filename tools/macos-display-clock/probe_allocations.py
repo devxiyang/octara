@@ -16,7 +16,7 @@ TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[1]
 HOST = Path("hosts/octara-host-native")
 EXAMPLE = "metal_pacing_probe"
-SECTIONS = ("host draw", "Metal worker draw")
+SECTIONS = ("native frame draw",)
 PROBE_SCOPE = """        unsafe extern "C" {
             fn octara_probe_begin();
             fn octara_probe_end(section: u32);
@@ -51,18 +51,14 @@ def snapshot(destination, revision):
 
 
 def inject(source):
-    boundaries = (
-        (HOST / "src/window/render.rs", "        self.presentation.fence(frame.epoch);\n", False),
-        (Path("render/octara-gpu/src/metal_backend/worker.rs"),
-         "    ) -> Result<DeviceDrawnFrame<MetalGpuDevice>, GpuError> {\n", True),
-    )
-    for section, (file, anchor, after) in enumerate(boundaries):
-        path = source / file
-        contents = path.read_text()
-        if contents.count(anchor) != 1:
-            raise ValueError(f"{file}: allocation probe could not identify a unique {SECTIONS[section]} boundary")
-        hook = PROBE_SCOPE.replace("SECTION", str(section))
-        path.write_text(contents.replace(anchor, anchor + hook if after else hook + anchor))
+    file = HOST / "src/window/render.rs"
+    anchor = "        self.presentation.fence(frame.epoch);\n"
+    path = source / file
+    contents = path.read_text()
+    if contents.count(anchor) != 1:
+        raise ValueError(f"{file}: allocation probe could not identify a unique native frame boundary")
+    hook = PROBE_SCOPE.replace("SECTION", "0")
+    path.write_text(contents.replace(anchor, hook + anchor))
     example = source / HOST / "examples"
     counter = example / EXAMPLE / "allocation_counter.rs"
     counter.parent.mkdir(exist_ok=True)
@@ -153,9 +149,8 @@ def report(output, binary, expect_zero):
                 print(f'{SECTIONS[record["section"]]}, frame {record["frame"]}, {record["bytes"]} bytes', file=log)
                 for address in record["addresses"]:
                     print(f"  {symbols.get(address, hex(address))}", file=log)
-        workers = [record for record in records if record["section"] == 1]
-        for size, count in Counter(record["bytes"] for record in workers).most_common(10):
-            print(f"sampled worker stack size {size} bytes: {count} calls")
+        for size, count in Counter(record["bytes"] for record in records).most_common(10):
+            print(f"sampled allocation size {size} bytes: {count} calls")
     if expect_zero and exceeded:
         raise SystemExit("a steady frame exceeded the zero-allocation budget")
 
@@ -166,7 +161,7 @@ def main():
     parser.add_argument("--output", type=Path, help="new directory outside the worktree for the isolated build and traces")
     parser.add_argument("--jobs", type=int, default=2, help="Cargo build jobs")
     parser.add_argument("--stack-frame", type=int, help="capture allocator backtraces from this frame number on each thread")
-    parser.add_argument("--expect-zero", action="store_true", help="fail if either section allocates in the steady window")
+    parser.add_argument("--expect-zero", action="store_true", help="fail if a native draw allocates in the steady window")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("the window probe requires macOS")

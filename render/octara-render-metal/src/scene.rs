@@ -1,23 +1,21 @@
 mod buffers;
+mod mapped;
 mod prefix;
+pub(crate) mod primitives;
 
 pub(crate) use buffers::SceneBuffers;
 pub(crate) use prefix::PrefixLists;
 
+use self::primitives::{GlyphBinding, NO_DYNAMIC_PAGE};
 use crate::{
-    GpuContext, MetalError,
-    assets::TextureSlot,
-    compute::ComputeCounts,
-    glyphs::{GlyphBuffers, OutlineCache},
-    residency::Residency,
-    target::Buffer,
+    GpuContext, MetalError, assets::TextureSlot, compute::ComputeCounts, glyphs::GlyphBuffers, residency::Residency, target::Buffer,
 };
 use bytemuck::{Pod, cast_slice};
 use objc2_metal::MTLBuffer;
 use octara_model::image::ExternalTextureHandle;
 use octara_render::{
     abi::*,
-    pages::{GpuScene, PageId, SceneTexture},
+    pages::{GpuScene, PageId, SceneFontInstance, SceneReadFence, SceneTexture},
 };
 use std::{ptr, sync::Arc};
 
@@ -33,12 +31,18 @@ pub(crate) struct SceneUpload {
     pub(crate) leases: Arc<TextureLeases>,
     pub(crate) glyphs: Option<Arc<GlyphBuffers>>,
     pub(crate) external: Vec<ExternalTextureHandle>,
+    pub(crate) readers: Option<SceneReadFence>,
     scene_id: Option<u64>,
     texture_owner: u64,
-    page_revision: Vec<u64>,
     page_data_revision: u64,
+    page_geometry_revision: u64,
     order_revision: u64,
     source_textures: Vec<SceneTexture>,
+    source_fonts: Vec<SceneFontInstance>,
+    glyph_bindings: Vec<GlyphBinding>,
+    texture_ids: Vec<u32>,
+    dynamic_pages: Vec<u32>,
+    next_dynamic_pages: Vec<u32>,
     snapshots: [Vec<u8>; buffers::SCENE_TABLE_COUNT],
 }
 
@@ -51,18 +55,6 @@ impl TextureLeases {
     pub(crate) fn bindless_texture(&self, index: usize) -> Option<octara_render::extensions::BindlessTextureHandle> {
         self.textures.get(index).map(|slot| octara_render::extensions::BindlessTextureHandle(slot.index))
     }
-}
-
-struct PageWrite {
-    id: PageId,
-    descriptor: PrimPageDesc,
-    headers: [PrimHeader; PRIMS_PER_PAGE],
-    payloads: [PrimPayload; PRIMS_PER_PAGE],
-}
-
-struct PreparedGlyphs<'a> {
-    cache: &'a OutlineCache,
-    fonts: &'a [usize],
 }
 
 impl SceneUpload {
@@ -82,29 +74,36 @@ impl SceneUpload {
             leases: Arc::new(TextureLeases::default()),
             glyphs: None,
             external: Vec::new(),
+            readers: None,
             scene_id: None,
             texture_owner: NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            page_revision: Vec::new(),
             page_data_revision: 0,
+            page_geometry_revision: 0,
             order_revision: 0,
             source_textures: Vec::new(),
+            source_fonts: Vec::new(),
+            glyph_bindings: Vec::new(),
+            texture_ids: Vec::new(),
+            dynamic_pages: Vec::new(),
+            next_dynamic_pages: Vec::new(),
             snapshots: std::array::from_fn(|_| Vec::new()),
         })
+    }
+
+    pub(crate) fn geometry_changed(&self, scene: &GpuScene) -> bool {
+        self.scene_id != Some(scene.id()) || self.page_geometry_revision != scene.page_geometry_revision()
+    }
+
+    pub(crate) fn order_changed(&self, scene: &GpuScene) -> bool {
+        self.scene_id != Some(scene.id()) || self.order_revision != scene.order_revision()
     }
 
     pub(crate) fn update(&mut self, context: &GpuContext, residency: &mut Residency, scene: &GpuScene) -> Result<(), MetalError> {
         let device = context.device();
         let same_scene = self.scene_id == Some(scene.id());
-        let identity = [SpatialNode {
-            parent: NO_SPATIAL_NODE,
-            base_opacity: 1.0,
-            local_scale: [1.0; 2],
-            track_offset_id: NO_TRACK,
-            track_opacity_id: NO_TRACK,
-            ..SpatialNode::default()
-        }];
+        let identity = [SpatialNode::default()];
         let spatial = if scene.spatial_nodes.is_empty() { &identity[..] } else { &scene.spatial_nodes };
-        let depth = validate_spatial(spatial, scene.chunk_bounds.as_slice())?;
+        let depth = validate_spatial(spatial, &scene.spatial_extras, &scene.chunk_bounds)?;
         validate_curves(scene)?;
         let prefix_changed = self.prefix_lists.as_ref().map_or(&[][..], |lists| &lists.inputs) != scene.prefix_lists.as_slice();
         let next_prefix = if prefix_changed && !scene.prefix_lists.is_empty() {
@@ -112,9 +111,9 @@ impl SceneUpload {
         } else {
             None
         };
-        let buffers = self.buffers.resized(device, scene, spatial)?;
+        let mut buffers = self.buffers.resized(device, scene, spatial)?;
         let new_textures = self.source_textures != scene.textures;
-        let mut every_page = !same_scene;
+        let new_fonts = self.source_fonts != scene.fonts;
         let mut leases = None;
         if new_textures || !same_scene {
             let mut next = TextureLeases::default();
@@ -123,36 +122,65 @@ impl SceneUpload {
             for (position, texture) in scene.textures.iter().enumerate() {
                 next.textures.push(assets.image(device, texture, self.texture_owner, position)?);
             }
-            every_page |= self.leases.textures.iter().zip(&next.textures).any(|(a, b)| a.index != b.index);
-            every_page |= self.leases.textures.len() > next.textures.len();
             assets.commit();
+            self.texture_ids.clear();
+            self.texture_ids.extend(next.textures.iter().map(|slot| slot.index));
             leases = Some(next);
         }
-        let textures = leases.as_ref().map_or(self.leases.textures.as_slice(), |next| &next.textures);
-        let reordered = !same_scene || self.order_revision != scene.order_revision();
-        let dirty_pages = every_page || reordered || self.page_data_revision != scene.page_data_revision();
-        let mut writes = Vec::new();
-        let mut outlines = self.glyphs.clone().filter(|_| same_scene);
-        if dirty_pages {
-            let changed_pages: Vec<_> = scene
-                .page_order()
-                .iter()
-                .copied()
-                .filter(|&id| every_page || self.page_revision.get(id.index() as usize).copied() != Some(scene.page_revision(id)))
-                .collect();
-            let mut cache = (!scene.fonts.is_empty()).then(|| context.glyphs.outlines.lock().expect("Metal glyph outlines"));
-            let font_ids = cache.as_mut().map_or_else(Vec::new, |cache| cache.resolve_fonts(&scene.fonts));
-            if let Some(cache) = cache.as_mut() {
-                let requests = glyph_requests(scene, &changed_pages, &font_ids)?;
-                if !requests.is_empty() {
-                    outlines = cache.prepare(device, &context.assets, requests)?;
+        let reordered = self.order_changed(scene);
+        let rebuild_glyphs = !same_scene || new_fonts;
+        let portable_changes =
+            self.page_data_revision != scene.page_data_revision() && buffers.segments.iter().flatten().any(|segment| !segment.is_direct());
+        let dirty_pages = rebuild_glyphs || self.geometry_changed(scene) || portable_changes;
+        let changed_pages: Vec<_> = if dirty_pages {
+            scene.page_order().iter().copied().filter(|&id| rebuild_glyphs || self.page_data_revision < scene.page_revision(id)).collect()
+        } else {
+            Vec::new()
+        };
+
+        let mut outlines = self.glyphs.clone().filter(|_| !rebuild_glyphs);
+        if scene.fonts.is_empty() {
+            self.glyph_bindings.clear();
+        } else if dirty_pages {
+            if rebuild_glyphs {
+                self.glyph_bindings.clear();
+            }
+            self.glyph_bindings.resize(scene.page_descs().len() * PRIMS_PER_PAGE, GlyphBinding::MISSING);
+            let mut cache = context.glyphs.outlines.lock().expect("Metal glyph outlines");
+            let font_ids = cache.resolve_fonts(&scene.fonts);
+            let requests = glyph_requests(scene, &changed_pages, &font_ids)?;
+            if !requests.is_empty() {
+                outlines = cache.prepare(device, &context.assets, requests)?;
+            }
+            for &id in &changed_pages {
+                let first = id.index() as usize * PRIMS_PER_PAGE;
+                let row = &mut self.glyph_bindings[first..first + PRIMS_PER_PAGE];
+                row.fill(GlyphBinding::MISSING);
+                for (slot, (header, payload)) in page_primitives(scene, id)?.enumerate() {
+                    if header.kind() == Some(PrimKind::GlyphPrim) {
+                        let glyph = GlyphPayload::from(payload);
+                        let face = font_ids[glyph.font_id as usize];
+                        let (outline, texture) = cache.binding(face, glyph.glyph_id);
+                        row[slot] = GlyphBinding { outline, texture };
+                    }
                 }
             }
-            let glyphs = cache.as_deref().map(|cache| PreparedGlyphs { cache, fonts: &font_ids });
-            for id in changed_pages {
-                writes.push(PageWrite::new(scene, id, spatial.len(), textures, glyphs.as_ref())?);
-            }
         }
+
+        let dynamic_count = primitives::dynamic_pages(scene, &mut self.next_dynamic_pages)?;
+        let remapped_dynamic = !same_scene || self.next_dynamic_pages != self.dynamic_pages;
+        buffers.primitives.reserve(
+            device,
+            self.texture_ids.len(),
+            self.glyph_bindings.len(),
+            self.next_dynamic_pages.len(),
+            dynamic_count,
+        )?;
+
+        for &id in &changed_pages {
+            validate_page(scene, id, spatial.len())?;
+        }
+
         let descs_changed = !ptr::eq(&*self.buffers.page_descs, &*buffers.page_descs);
         self.buffers.rebind(residency, &buffers);
         if descs_changed || !same_scene {
@@ -162,18 +190,48 @@ impl SceneUpload {
             write(&buffers.page_order, 0, scene.page_order());
             self.order_revision = scene.order_revision();
         }
-        if !same_scene {
-            self.page_revision.clear();
+        let expansion_inputs = buffers.write_tables(&self.buffers, &mut self.snapshots, scene, spatial);
+        let reset_dynamic = remapped_dynamic || expansion_inputs;
+        let mut expanded_pages = reset_dynamic;
+        if remapped_dynamic && dynamic_count != 0 {
+            write(&buffers.primitives.dynamic_pages, 0, &self.next_dynamic_pages);
         }
-        self.page_revision.resize(scene.page_descs().len(), 0);
-        let expanded_pages = writes.iter().any(|page| {
-            page.descriptor.flags & PAGE_DYNAMIC_GEOMETRY != 0
-                || page.headers[..page.descriptor.primitive_count()].iter().any(|header| header.kind() == Some(PrimKind::GlyphPrim))
-        });
-        for page in writes {
-            let index = page.id.index() as usize;
-            self.page_revision[index] = scene.page_revision(page.id);
-            page.write(&buffers);
+        if reset_dynamic {
+            buffers.primitives.clear_output(0, dynamic_count);
+        }
+        if new_textures || !same_scene {
+            write(&buffers.primitives.textures, 0, &self.texture_ids);
+        }
+        let glyph_buffer_changed = !ptr::eq(&*buffers.primitives.glyphs, &*self.buffers.primitives.glyphs);
+        if glyph_buffer_changed || rebuild_glyphs {
+            write(&buffers.primitives.glyphs, 0, &self.glyph_bindings);
+        }
+        for id in changed_pages {
+            let index = id.index() as usize;
+            let mut descriptor = scene.page_descs()[index];
+            if descriptor.chunk_id as usize >= scene.chunk_bounds.len() {
+                descriptor.chunk_id = u32::MAX;
+            }
+            let segment = buffers.segments[descriptor.segment_index()].as_ref().expect("bound Metal segment");
+            let source = scene.segment(descriptor.segment_index()).expect("allocated scene segment");
+            segment.copy_portable_page(source, descriptor);
+            write(&buffers.page_descs, index, &[descriptor]);
+            if !self.glyph_bindings.is_empty() && !glyph_buffer_changed && !rebuild_glyphs {
+                let first = index * PRIMS_PER_PAGE;
+                write(&buffers.primitives.glyphs, first, &self.glyph_bindings[first..first + PRIMS_PER_PAGE]);
+            }
+            let offset = self.next_dynamic_pages.get(index).copied().unwrap_or(NO_DYNAMIC_PAGE);
+            if offset != NO_DYNAMIC_PAGE {
+                expanded_pages = true;
+                if !reset_dynamic {
+                    buffers.primitives.clear_output(offset as usize, PRIMS_PER_PAGE);
+                }
+            }
+        }
+        buffers.primitives.publish(self.texture_ids.len(), self.glyph_bindings.len(), scene.page_descs().len(), dynamic_count);
+        std::mem::swap(&mut self.dynamic_pages, &mut self.next_dynamic_pages);
+        if new_fonts {
+            self.source_fonts.clone_from(&scene.fonts);
         }
         if let Some(leases) = leases {
             self.leases = Arc::new(leases);
@@ -195,8 +253,8 @@ impl SceneUpload {
                 SceneTexture::Pixels(_) | SceneTexture::Stream(None) => None,
             }));
         }
-        let expansion_inputs = buffers.write_tables(&self.buffers, &mut self.snapshots, scene, spatial);
-        if reordered || expanded_pages || expansion_inputs {
+        buffers.write_motion(&self.buffers, self.compute_counts.tracks as usize, &scene.tracks);
+        if reordered || expanded_pages {
             self.expansion_revision += 1;
         }
         if prefix_changed {
@@ -230,63 +288,70 @@ impl SceneUpload {
         self.page_count = scene.page_order().len() as u32;
         self.buffers = buffers;
         self.scene_id = Some(scene.id());
+        self.readers = Some(scene.gpu_read_fence());
         self.page_data_revision = scene.page_data_revision();
+        self.page_geometry_revision = scene.page_geometry_revision();
         self.revision += 1;
         residency.commit();
         Ok(())
     }
 }
 
-impl PageWrite {
-    fn new(
-        scene: &GpuScene,
-        id: PageId,
-        spatial_count: usize,
-        textures: &[Arc<TextureSlot>],
-        glyphs: Option<&PreparedGlyphs<'_>>,
-    ) -> Result<Self, MetalError> {
-        let mut descriptor = scene.page_descs()[id.index() as usize];
-        if descriptor.chunk_id as usize >= scene.chunk_bounds.len() {
-            descriptor.chunk_id = u32::MAX;
-        }
-        if descriptor.spatial_id as usize >= spatial_count {
-            return Err("GPU page references an invalid spatial node".into());
-        }
-        let count = descriptor.primitive_count();
-        let segment = scene.segment(descriptor.segment_index()).ok_or("GPU page refers to a missing segment")?;
-        let header_offset = descriptor.page_in_segment as usize * PRIMS_PER_PAGE;
-        let payload_offset = descriptor.payload_page_slot as usize * PRIMS_PER_PAGE;
-        let mut result =
-            Self { id, descriptor, headers: [PrimHeader::default(); PRIMS_PER_PAGE], payloads: [PrimPayload::default(); PRIMS_PER_PAGE] };
-        for (slot, source_header) in segment.headers()[header_offset..header_offset + count].iter().enumerate() {
-            let mut header = *source_header;
-            if header.spatial_id as usize >= spatial_count {
-                return Err("GPU primitive references an invalid spatial node".into());
-            }
-            let mut payload = segment.payloads()[payload_offset + header.payload_slot as usize];
-            prepare_primitive(scene, textures, glyphs, &mut header, &mut payload)?;
-            header.payload_slot = slot as u32;
-            result.headers[slot] = header;
-            result.payloads[slot] = payload;
-        }
-        Ok(result)
-    }
-
-    fn write(self, buffers: &SceneBuffers) {
-        let descriptor = self.descriptor;
-        let segment = buffers.segments[descriptor.segment_index()].as_ref().expect("allocated segment");
-        let count = descriptor.primitive_count();
-        write(&segment.headers, descriptor.page_in_segment as usize * PRIMS_PER_PAGE, &self.headers[..count]);
-        write(&segment.payloads, descriptor.payload_page_slot as usize * PRIMS_PER_PAGE, &self.payloads[..count]);
-        write(&buffers.page_descs, self.id.index() as usize, &[descriptor]);
-    }
+fn page_primitives(scene: &GpuScene, id: PageId) -> Result<impl Iterator<Item = (PrimHeader, PrimPayload)> + '_, MetalError> {
+    let page = scene.page_descs()[id.index() as usize];
+    let segment = scene.segment(page.segment_index()).ok_or("Metal scene page has no segment")?;
+    let headers = page.page_in_segment as usize * PRIMS_PER_PAGE;
+    let payloads = page.payload_page_slot as usize * PRIMS_PER_PAGE;
+    Ok(segment.headers()[headers..headers + page.primitive_count()]
+        .iter()
+        .map(move |&header| (header, segment.payloads()[payloads + header.payload_slot as usize])))
 }
 
-fn validate_spatial(nodes: &[SpatialNode], chunks: &[ChunkBounds]) -> Result<u16, MetalError> {
+fn validate_page(scene: &GpuScene, id: PageId, spatial_count: usize) -> Result<(), MetalError> {
+    let page = scene.page_descs()[id.index() as usize];
+    if page.spatial_id as usize >= spatial_count {
+        return Err("GPU page references an invalid spatial node".into());
+    }
+    if page.chunk_id != u32::MAX && page.chunk_id as usize >= scene.chunk_bounds.len() && !scene.chunk_bounds.is_empty() {
+        return Err("GPU page references an invalid chunk".into());
+    }
+    for (header, payload) in page_primitives(scene, id)? {
+        if header.spatial_id as usize >= spatial_count {
+            return Err("GPU primitive references an invalid spatial node".into());
+        }
+        match header.kind().ok_or("Unknown GPU primitive kind")? {
+            PrimKind::SolidOpaque | PrimKind::RoundedQuad if header.kind_and_flags & PRIM_LINEAR_GRADIENT == 0 => {
+                let quad = QuadPayload::from(payload);
+                if quad.texture != NO_TEXTURE && quad.texture as usize >= scene.textures.len() {
+                    return Err("Primitive references an unknown texture".into());
+                }
+            }
+            PrimKind::GlyphPrim if scene.fonts.is_empty() => {
+                return Err("Metal glyph references a missing font instance".into());
+            }
+            PrimKind::AnalyticCurve => {
+                let curve = CurvePayload::from(payload);
+                let start = curve.first_band as usize;
+                let count = curve.band_count as usize;
+                if count == 0 || count > 32 || scene.curves.bands.get(start..start + count * 2).is_none() {
+                    return Err("Primitive references an invalid set of curve bands".into());
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn validate_spatial(nodes: &[SpatialNode], extras: &[SpatialExtra], chunks: &[ChunkBounds]) -> Result<u16, MetalError> {
     let mut deepest = 0;
     for node in nodes {
         if node.parent != NO_SPATIAL_NODE && nodes.get(node.parent as usize).is_none_or(|parent| parent.depth >= node.depth) {
             return Err("Spatial parent must belong to an earlier spatial depth".into());
+        }
+        let cold_flags = SPATIAL_STICKY | SPATIAL_TRANSFORM_2D | SPATIAL_ROUNDED_CLIP;
+        if node.flags & cold_flags != 0 && node.extra_id as usize >= extras.len() {
+            return Err("GPU spatial node references a missing extra record".into());
         }
         deepest = deepest.max(node.depth);
     }
@@ -296,53 +361,12 @@ fn validate_spatial(nodes: &[SpatialNode], chunks: &[ChunkBounds]) -> Result<u16
     Ok(deepest)
 }
 
-fn prepare_primitive(
-    scene: &GpuScene,
-    textures: &[Arc<TextureSlot>],
-    glyphs: Option<&PreparedGlyphs<'_>>,
-    header: &mut PrimHeader,
-    payload: &mut PrimPayload,
-) -> Result<(), MetalError> {
-    let kind = header.kind().ok_or("Unknown GPU primitive kind")?;
-    match kind {
-        PrimKind::SolidOpaque | PrimKind::RoundedQuad if header.kind_and_flags & PRIM_LINEAR_GRADIENT == 0 => {
-            let quad: &mut QuadPayload = bytemuck::cast_mut(payload);
-            if quad.texture != NO_TEXTURE {
-                let source = textures.get(quad.texture as usize).ok_or("Primitive references an unknown texture")?;
-                quad.texture = source.index;
-            }
-        }
-        PrimKind::AnalyticCurve => {
-            let curve = CurvePayload::from(*payload);
-            let start = curve.first_band as usize;
-            let count = curve.band_count as usize;
-            if count == 0 || count > 32 || scene.curves.bands.get(start..start + count * 2).is_none() {
-                return Err("Primitive references an invalid set of curve bands".into());
-            }
-        }
-        PrimKind::GlyphPrim => {
-            let glyph = GlyphPayload::from(*payload);
-            let glyphs = glyphs.ok_or("Metal glyph references a missing font instance table")?;
-            let face = *glyphs.fonts.get(glyph.font_id as usize).ok_or("Metal glyph references a missing font instance")?;
-            let (prepared, flags) = glyphs.cache.prepare_payload(face, glyph);
-            *payload = prepared;
-            header.kind_and_flags |= PRIM_GLYPH_ORIGIN_CACHED | flags;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
 fn glyph_requests(scene: &GpuScene, pages: &[PageId], fonts: &[usize]) -> Result<Vec<(usize, u32)>, MetalError> {
     let mut requests = Vec::new();
     for &id in pages {
-        let page = scene.page_descs()[id.index() as usize];
-        let segment = scene.segment(page.segment_index()).ok_or("GPU page refers to a missing segment")?;
-        let headers = page.page_in_segment as usize * PRIMS_PER_PAGE;
-        let payloads = page.payload_page_slot as usize * PRIMS_PER_PAGE;
-        for entry in &segment.headers()[headers..headers + page.primitive_count()] {
-            if entry.kind() == Some(PrimKind::GlyphPrim) {
-                let glyph = GlyphPayload::from(segment.payloads()[payloads + entry.payload_slot as usize]);
+        for (header, payload) in page_primitives(scene, id)? {
+            if header.kind() == Some(PrimKind::GlyphPrim) {
+                let glyph = GlyphPayload::from(payload);
                 let face = *fonts.get(glyph.font_id as usize).ok_or("Metal glyph references a missing font instance")?;
                 if glyph.font_size <= 0.0 || !glyph.font_size.is_finite() {
                     return Err("Metal glyph size must be finite and positive".into());

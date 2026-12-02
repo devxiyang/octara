@@ -1,5 +1,6 @@
 use crate::{VulkanError, context::Device};
 use ash::vk;
+use ash::vk::TaggedStructure;
 use bytemuck::{Pod, cast_slice};
 use std::{ptr::NonNull, sync::Arc};
 
@@ -9,34 +10,87 @@ pub(crate) struct Buffer {
     pub(crate) size: u64,
     memory: vk::DeviceMemory,
     mapped: Option<NonNull<u8>>,
+    allocation_size: u64,
+    coherent: bool,
     device: Arc<Device>,
+}
+
+enum Placement {
+    Device,
+    Host,
+    SharedWhenAvailable,
+    Preprocess,
 }
 
 impl Buffer {
     pub(crate) fn new(device: &Arc<Device>, size: u64, usage: vk::BufferUsageFlags, mapped: bool) -> Result<Self, VulkanError> {
-        let size = size.max(16);
-        let create = vk::BufferCreateInfo::default().size(size).usage(usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS);
+        let create = buffer_info(size, usage);
+        let placement = if mapped { Placement::Host } else { Placement::Device };
+        Self::allocate(device, &create, placement, u32::MAX)
+    }
+
+    pub(crate) fn scene_segment(device: &Arc<Device>, size: u64) -> Result<Self, VulkanError> {
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
+        Self::allocate(device, &buffer_info(size, usage), Placement::SharedWhenAvailable, u32::MAX)
+    }
+
+    pub(crate) fn preprocess(device: &Arc<Device>, size: u64, memory_types: u32) -> Result<Self, VulkanError> {
+        let mut usage = vk::BufferUsageFlags2CreateInfo::default()
+            .usage(vk::BufferUsageFlags2::PREPROCESS_BUFFER_EXT | vk::BufferUsageFlags2::SHADER_DEVICE_ADDRESS);
+        let create = buffer_info(size, vk::BufferUsageFlags::empty()).push(&mut usage);
+        Self::allocate(device, &create, Placement::Preprocess, memory_types)
+    }
+
+    fn allocate(
+        device: &Arc<Device>,
+        create: &vk::BufferCreateInfo<'_>,
+        placement: Placement,
+        memory_types: u32,
+    ) -> Result<Self, VulkanError> {
         // SAFETY: The device is live. The buffer is owned by the guard from creation onward.
-        let raw = unsafe { device.raw.create_buffer(&create, None) }?;
-        let mut result = Self { raw, address: 0, size, memory: vk::DeviceMemory::null(), mapped: None, device: device.clone() };
+        let raw = unsafe { device.raw.create_buffer(create, None) }?;
+        let mut result = Self {
+            raw,
+            address: 0,
+            size: create.size,
+            memory: vk::DeviceMemory::null(),
+            mapped: None,
+            allocation_size: 0,
+            coherent: false,
+            device: device.clone(),
+        };
         // SAFETY: The buffer was created on this device.
         let requirements = unsafe { device.raw.get_buffer_memory_requirements(raw) };
-        let properties = if mapped {
-            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT
-        } else {
-            vk::MemoryPropertyFlags::DEVICE_LOCAL
+        let compatible = requirements.memory_type_bits & memory_types;
+        let device_local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+        let visible = vk::MemoryPropertyFlags::HOST_VISIBLE;
+        let coherent = vk::MemoryPropertyFlags::HOST_COHERENT;
+        let (memory_type, mapped) = match placement {
+            Placement::Device => (device.memory_type(compatible, device_local)?, false),
+            Placement::Host => (device.memory_type(compatible, visible | coherent)?, true),
+            Placement::Preprocess => (
+                device
+                    .find_memory_type(compatible, device_local)
+                    .map_or_else(|| device.memory_type(compatible, vk::MemoryPropertyFlags::empty()), Ok)?,
+                false,
+            ),
+            Placement::SharedWhenAvailable => {
+                let shared = device
+                    .find_memory_type(compatible, device_local | visible | coherent)
+                    .or_else(|| device.find_memory_type(compatible, device_local | visible));
+                if let Some(shared) = shared { (shared, true) } else { (device.memory_type(compatible, device_local)?, false) }
+            }
         };
         let mut flags = vk::MemoryAllocateFlagsInfo::default().flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
-        let allocate = vk::MemoryAllocateInfo::default()
-            .allocation_size(requirements.size)
-            .memory_type_index(device.memory_type(requirements.memory_type_bits, properties)?)
-            .push_next(&mut flags);
+        let allocate = vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type).push(&mut flags);
         // SAFETY: The memory type is compatible with the buffer and declared usage.
         result.memory = unsafe { device.raw.allocate_memory(&allocate, None) }?;
         unsafe { device.raw.bind_buffer_memory(raw, result.memory, 0) }?;
+        result.allocation_size = requirements.size;
+        result.coherent = device.memory_flags(memory_type).contains(coherent);
         if mapped {
             // SAFETY: Memory is host-visible and has not already been mapped.
-            let pointer = unsafe { device.raw.map_memory(result.memory, 0, size, vk::MemoryMapFlags::empty()) }?;
+            let pointer = unsafe { device.raw.map_memory(result.memory, 0, requirements.size, vk::MemoryMapFlags::empty()) }?;
             result.mapped = NonNull::new(pointer.cast());
             if result.mapped.is_none() {
                 return Err(VulkanError::Invalid("Vulkan returned a null mapped address"));
@@ -45,6 +99,24 @@ impl Buffer {
         // SAFETY: The buffer has device-address usage and bound device-address memory.
         result.address = unsafe { device.raw.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(raw)) };
         Ok(result)
+    }
+
+    pub(crate) fn is_mapped(&self) -> bool {
+        self.mapped.is_some()
+    }
+
+    pub(crate) fn write_segment<T: Pod>(&mut self, offset: usize, values: &[T]) -> Result<(), VulkanError> {
+        self.write_at(offset, values);
+        if !self.coherent && !values.is_empty() {
+            let atom = self.device.limits.non_coherent_atom_size;
+            let offset = offset as u64;
+            let start = offset / atom * atom;
+            let end = (offset + size_of_val(values) as u64).next_multiple_of(atom).min(self.allocation_size);
+            let range = vk::MappedMemoryRange::default().memory(self.memory).offset(start).size(end - start);
+            // SAFETY: The complete allocation is mapped, and both endpoints satisfy the atom-size requirements.
+            unsafe { self.device.raw.flush_mapped_memory_ranges(&[range]) }?;
+        }
+        Ok(())
     }
 
     pub(crate) fn write<T: Pod>(&mut self, values: &[T]) {
@@ -67,6 +139,10 @@ impl Buffer {
         // SAFETY: Bounds and alignment are checked and the GPU has handed ownership to the CPU.
         unsafe { std::slice::from_raw_parts(mapped.as_ptr(), len) }
     }
+}
+
+fn buffer_info(size: u64, usage: vk::BufferUsageFlags) -> vk::BufferCreateInfo<'static> {
+    vk::BufferCreateInfo::default().size(size.max(16)).usage(usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS)
 }
 
 impl Drop for Buffer {
@@ -128,7 +204,7 @@ impl Image {
         let raw = unsafe { device.raw.create_image(&create, None) }?;
         let mut result = Self::unbound(device, raw, levels);
         let mut dedicated = vk::MemoryDedicatedRequirements::default();
-        let mut requirements = vk::MemoryRequirements2::default().push_next(&mut dedicated);
+        let mut requirements = vk::MemoryRequirements2::default().push(&mut dedicated);
         let query = vk::ImageMemoryRequirementsInfo2::default().image(raw);
         // SAFETY: The image belongs to the device and the chained outputs are writable.
         unsafe { device.raw.get_image_memory_requirements2(&query, &mut requirements) };
@@ -139,11 +215,15 @@ impl Image {
             result.shared = Some(lease);
             binding
         } else {
+            let local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+            let lazy = usage
+                .contains(vk::ImageUsageFlags::TRANSIENT_ATTACHMENT)
+                .then(|| device.find_memory_type(requirements.memory_type_bits, local | vk::MemoryPropertyFlags::LAZILY_ALLOCATED))
+                .flatten();
+            let memory_type = lazy.map_or_else(|| device.memory_type(requirements.memory_type_bits, local), Ok)?;
             let mut info = vk::MemoryDedicatedAllocateInfo::default().image(raw);
-            let allocate = vk::MemoryAllocateInfo::default()
-                .allocation_size(requirements.size)
-                .memory_type_index(device.memory_type(requirements.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?)
-                .push_next(&mut info);
+            let allocate =
+                vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type).push(&mut info);
             // SAFETY: The allocation type is permitted for this image.
             result.memory = unsafe { device.raw.allocate_memory(&allocate, None) }?;
             (result.memory, 0)

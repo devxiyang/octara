@@ -36,7 +36,7 @@ fn formula_node(mounted: &Mounted, row: &str) -> NodeId {
 fn paint_color(mounted: &Mounted, node: NodeId) -> [u8; 4] {
     mounted
         .driver
-        .publication(mounted.id)
+        .native_engine(mounted.id)
         .unwrap()
         .with_gpu_scene(|projection, _| {
             projection
@@ -92,7 +92,7 @@ fn inline_math_baseline_aligns_with_surrounding_text() {
     let ink_top = CurveBuf::default().add_path(path, style, *transform).unwrap().bounds[1];
     let (path_top, glyph_y) = mounted
         .driver
-        .publication(mounted.id)
+        .native_engine(mounted.id)
         .unwrap()
         .with_gpu_scene(|projection, _| {
             let primitives = || projection.primitives().filter(|(source, _, _)| *source == Some(node));

@@ -359,7 +359,7 @@ impl WindowTextInput for X11Window {
 }
 
 impl WindowAccessibility for X11Window {
-    fn synchronize(&mut self, publication: &octara_pipeline::NativePublication) {
+    fn synchronize(&mut self, publication: &octara_pipeline::NativeEngine) {
         self.state.accessibility.borrow_mut().synchronize(publication);
     }
 
@@ -369,7 +369,7 @@ impl WindowAccessibility for X11Window {
 
     fn accepts_action(
         &self,
-        publication: &octara_pipeline::NativePublication,
+        publication: &octara_pipeline::NativeEngine,
         target: octara_model::identity::TargetGuard,
         action: &octara_model::semantics::A11yAction,
     ) -> bool {

@@ -14,7 +14,7 @@ fn main() {
         }
         _ => return,
     };
-    let headers = PathBuf::from(env::var_os("DEP_OCTARA_GPU_SCENE_ABI_DIR").expect("octara-render generates shader headers"));
+    let headers = PathBuf::from(env::var_os("DEP_OCTARA_SCENE_ABI_ABI_DIR").expect("octara-render generates shader headers"));
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
     let minimum = env::var(deployment_var).ok().filter(|version| parts(version) >= parts(required)).unwrap_or_else(|| required.into());
     let library = out_dir.join("OctaraCore.metallib");

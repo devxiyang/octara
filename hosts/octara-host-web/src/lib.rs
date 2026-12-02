@@ -1,4 +1,8 @@
 //! Drives an Octara application in a browser element.
+//!
+//! The optional `webgpu` feature uses web-sys's WebGPU bindings. Set
+//! `--cfg=web_sys_unstable_apis` in your Wasm target's Rust flags when building
+//! an application outside this workspace.
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
 mod css;
@@ -29,7 +33,7 @@ pub use external_canvas::WebCanvas;
 pub use gpu::{WebGpuPass, WebGpuPassEncoder, WebGpuRenderer, WebGpuRendererFactory};
 pub use measure::MeasureMode;
 #[cfg(feature = "webgpu")]
-pub use wgpu;
+pub use web_sys;
 
 use dom::DomHandle;
 use edit::Editor;
@@ -418,7 +422,7 @@ impl HostEngine for ExtraWindow {
     fn project(&mut self, _: &Tree, _: &TreeDelta, _: WindowViewport, _: f64) -> Result<ProjectFeedback, ProjectError> {
         Err(ProjectError("a web app owns one browser mount element".into()))
     }
-    fn commit(&mut self) -> octara::runtime::CommitOutput {
+    fn commit(&mut self, _: &mut Tree, _: WindowViewport, _: std::time::Duration) -> octara::runtime::CommitOutput {
         unreachable!("an extra browser window cannot publish a projection")
     }
     fn rollback(&mut self) {}

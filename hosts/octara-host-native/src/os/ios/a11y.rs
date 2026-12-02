@@ -20,7 +20,7 @@ use objc2_ui_kit::{
 use octara::runtime::WindowId;
 use octara_model::identity::TargetGuard;
 use octara_model::semantics::A11yAction;
-use octara_pipeline::{AccessibilityContext, NativePublication};
+use octara_pipeline::{AccessibilityContext, NativeEngine};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -423,7 +423,7 @@ impl Bridge {
 }
 
 impl WindowAccessibility for Bridge {
-    fn synchronize(&mut self, publication: &NativePublication) {
+    fn synchronize(&mut self, publication: &NativeEngine) {
         let commits = publication.take_accessibility_commits();
         let before = self.tree.as_ref().map(|tree| (tree.context, tree.focus()));
         let mut announcements = Vec::new();
@@ -538,7 +538,7 @@ impl WindowAccessibility for Bridge {
         self.order.clear();
     }
 
-    fn accepts_action(&self, publication: &NativePublication, target: TargetGuard, action: &A11yAction) -> bool {
+    fn accepts_action(&self, publication: &NativeEngine, target: TargetGuard, action: &A11yAction) -> bool {
         let action = match action {
             A11yAction::Press => Action::Click,
             A11yAction::Focus => Action::Focus,

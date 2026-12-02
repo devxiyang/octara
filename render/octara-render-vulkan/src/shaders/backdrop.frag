@@ -4,7 +4,11 @@
 #include "stream.glsl"
 
 layout(constant_id=0) const uint resolve=0u;
+#ifdef OCTARA_LOCAL_READ
+layout(input_attachment_index=0,set=0,binding=0) uniform subpassInput source_scene;
+#else
 layout(set=0,binding=0) uniform sampler2D source_scene;
+#endif
 layout(location=0) in vec2 uv;
 layout(location=1) in vec2 logical;
 layout(location=2) flat in vec4 rect;
@@ -27,6 +31,7 @@ vec3 blend_channels(vec3 backdrop,vec3 tint,uint mode) {
         default:return tint;
     }
 }
+#ifndef OCTARA_LOCAL_READ
 vec4 sample_blur(vec2 at,float radius) {
     if(radius<=0.0) { return texture(source_scene,at); }
     vec2 pixel=1.0/vec2(textureSize(source_scene,0));
@@ -38,20 +43,26 @@ vec4 sample_blur(vec2 at,float radius) {
     }
     return result;
 }
+#endif
 void main() {
+#ifdef OCTARA_LOCAL_READ
+    vec4 original=subpassLoad(source_scene);
+    vec4 source=original;
+#else
     vec4 original=texture(source_scene,uv);
     if(resolve!=0u) {
         color=original;
         return;
     }
-    float distance=max(round_sdf(logical,rect,local_radii),round_sdf(logical,clip,clip_radii));
-    float coverage=clamp(0.5-distance/max(fwidth(distance),1.e-4),0.0,1.0)*detail.w;
     vec4 source=sample_blur(uv,detail.x);
     if(detail.z!=0.0) {
         float step_size=detail.z/float(textureSize(source_scene,0).x);
         source.r=sample_blur(uv+vec2(step_size,0),detail.x).r;
         source.b=sample_blur(uv-vec2(step_size,0),detail.x).b;
     }
+#endif
+    float distance=max(round_sdf(logical,rect,local_radii),round_sdf(logical,clip,clip_radii));
+    float coverage=clamp(0.5-distance/max(fwidth(distance),1.e-4),0.0,1.0)*detail.w;
     vec3 straight=source.a>0.0 ? source.rgb/source.a : vec3(0);
     float luma=dot(straight,vec3(0.2126,0.7152,0.0722));
     straight=(mix(vec3(luma),straight,adjustments.x)-0.5)*adjustments.y+0.5+adjustments.z;

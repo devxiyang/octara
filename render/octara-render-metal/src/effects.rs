@@ -143,7 +143,7 @@ impl Default for Effects {
 impl Effects {
     pub(crate) fn update(&mut self, context: &GpuContext, residency: &mut Residency, scene: &GpuScene) -> Result<(), MetalError> {
         let device = context.device();
-        let revision = (scene.id(), scene.page_data_revision(), scene.order_revision());
+        let revision = (scene.id(), scene.page_geometry_revision(), scene.order_revision());
         if self.input_revision != Some(revision) {
             self.update_checkpoints(context, residency, scene)?;
             self.input_revision = Some(revision);
@@ -193,7 +193,7 @@ impl Effects {
                 let operation = match kind {
                     PrimKind::BackdropEffect => {
                         self.highest_parameter = self.highest_parameter.max(words[7] as usize);
-                        let radius = f32::from_bits(words[5]);
+                        let radius = unpack_half2(words[5])[0];
                         if !radius.is_finite() || radius <= 0.0 {
                             continue;
                         }

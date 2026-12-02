@@ -161,7 +161,16 @@ async fn capture(pending: Promise, signal: AbortSignal, feed: &Feed, id: Preview
             }
             let (w, h) = (f64::from(width), f64::from(height));
             context.draw_image_with_html_video_element_and_dw_and_dh(&video, 0.0, 0.0, w, h).map_err(browser_error)?;
-            let pixels = context.get_image_data(0.0, 0.0, w, h).map_err(browser_error)?.data().0;
+            let pixels = context
+                .get_image_data(
+                    0_i16.into(),
+                    0_i16.into(),
+                    width.try_into().map_err(|_| ModuleError::Unavailable)?,
+                    height.try_into().map_err(|_| ModuleError::Unavailable)?,
+                )
+                .map_err(browser_error)?
+                .data()
+                .0;
             feed.rgba(id, width, height, pixels)?;
         }
         wait_for_frame(&window).await?;

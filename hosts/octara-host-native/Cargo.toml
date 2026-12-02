@@ -32,7 +32,6 @@ harness = false
 accesskit.workspace = true
 sha2.workspace = true
 octara.workspace = true
-octara-gpu.workspace = true
 octara-model.workspace = true
 octara-pipeline = { workspace = true, features = ["a11y", "system-fonts"] }
 octara-render.workspace = true
@@ -40,6 +39,14 @@ serde.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
 raw-window-handle = "0.6.2"
+png.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+octara-render-metal.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))'.dependencies]
+octara-render-vulkan.workspace = true
 
 [dev-dependencies]
 pollster = "1.0.3"

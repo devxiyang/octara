@@ -55,7 +55,7 @@ impl WindowRuntime {
     }
 
     pub fn devtools_node_bounds(&self, node: NodeId) -> Option<Rect> {
-        self.engine.interaction_bounds(node)
+        self.engine.interaction_bounds(&self.tree, node)
     }
 
     pub fn devtools_layout(&self, node: NodeId) -> LayoutDetails {

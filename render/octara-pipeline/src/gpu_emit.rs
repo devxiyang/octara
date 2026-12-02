@@ -2,29 +2,28 @@
 
 mod assets;
 mod bands;
+mod color;
 mod effects;
 mod geometry;
 mod media;
+mod motion;
 mod node;
 mod spatial;
 
-pub use geometry::NativeCutoutGeometry;
+pub use geometry::{NativeCutoutGeometry, NativeHitRegion};
 pub(crate) use geometry::{source_point, world_rect};
 pub(crate) use node::radius;
 
 use assets::PendingAssets;
+use color::ColorLane;
 use node::{BuildNode, NodePage};
 use octara_model::geometry::WindowViewport;
 use octara_model::identity::{EntityMap, ExitTicket};
 use octara_model::input::HostReply;
-use octara_model::motion::Curve;
 use octara_model::paint::Image;
 use octara_model::telemetry::PaintMetrics;
 use octara_model::theme::{Color, ColorToken};
-use octara_render::abi::{
-    ChunkBounds, NO_SPATIAL_NODE, PRIMS_PER_PAGE, PrimHeader, PrimPayload, SCENE_HAS_NATIVE_CUTOUT, SPATIAL_HAS_CLIP, SPATIAL_TRANSFORM_2D,
-    SpatialNode,
-};
+use octara_render::abi::{ChunkBounds, PRIMS_PER_PAGE, PrimHeader, PrimPayload, SCENE_HAS_NATIVE_CUTOUT};
 use octara_render::pages::{EpochReclaimer, GpuScene, PageError, PageId};
 use octara_tree::arbiter::{ScrollbarHit, ScrollbarKey};
 use octara_tree::{DirtyBitmap, NodeId, RetiredNode, Tree, TreeDelta};
@@ -38,12 +37,15 @@ use crate::text::TextEngine;
 pub struct GpuProjection {
     pub scene: GpuScene,
     pub viewport: WindowViewport,
+    // The generation-indexed page directory follows accepted scene commits. It
+    // survives authored node reuse until the deferred writer retires those pages.
     nodes: EntityMap<SceneNode>,
     sources: Vec<Option<NodeId>>,
     revision: u64,
     pub(crate) sampled_at: f64,
     cutout_nodes: SmallVec<[NodeId; 4]>,
     free_chunks: Vec<u32>,
+    free_spatial_extras: Vec<u32>,
     free_effects: effects::FreeEffectSlots,
     free_streams: Vec<u32>,
     text_bands: EntityMap<crate::text::TextBand>,
@@ -57,6 +59,8 @@ struct SceneNode {
     stream: Option<u32>,
     scrollbars: [Option<usize>; 2],
     scrollbar_page: Option<PageId>,
+    color_lanes: [Option<ColorLane>; 2],
+    authored_colors: [u32; 2],
     motion: [Option<usize>; 2],
     reveal: Option<usize>,
     anchor: Option<usize>,
@@ -69,6 +73,10 @@ struct SceneNode {
 }
 
 impl GpuProjection {
+    pub(crate) fn with_scene(scene: GpuScene) -> Self {
+        Self { scene, ..Self::default() }
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -150,8 +158,9 @@ pub(crate) struct GpuEmitter {
     descriptor: DirtyBitmap,
     retired: Vec<NodeId>,
     exits: EntityMap<ExitMotion>,
-    ordered_nodes: Vec<OrderEntry>,
-    staged_order: Option<Vec<OrderEntry>>,
+    initialized: bool,
+    order_dirty: bool,
+    ordered_exits: DirtyBitmap,
     order_scratch: Vec<PageId>,
     assets: PendingAssets,
     spare_pages: Vec<Vec<NodePage>>,
@@ -168,12 +177,7 @@ pub(crate) struct GpuEmitter {
     window_active: Option<bool>,
     staged_window_active: bool,
     selection_colors: Vec<(usize, u32)>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct OrderEntry {
-    node: NodeId,
-    scrollbars: bool,
+    colors: color::StyleColorPatches,
 }
 
 struct ExitMotion {
@@ -229,7 +233,11 @@ impl GpuEmitter {
             }
         }
         let mut full = std::mem::take(&mut self.rebuild);
-        full.union_with(&delta.paint_dirty);
+        for node in delta.paint_dirty.iter() {
+            if !delta.spatial_only.contains(&node) && !delta.paint_color.contains(&node) {
+                full.insert(node);
+            }
+        }
         full.union_with(text.changed());
         full.union_with(&delta.editor_dirty);
         full.extend(delta.created.iter().copied());
@@ -240,42 +248,25 @@ impl GpuEmitter {
                 full.insert(node);
             }
         }
+        spatial_only.union_with(&delta.spatial_only);
         spatial_only.union_with(&delta.scroll_dirty);
         spatial_only.union_with(layout.scroll_changed());
         spatial_only.union_with(&self.scrollbar_dirty);
         spatial_only.union_with(&delta.overlay_dirty);
-        let topology = self.ordered_nodes.is_empty()
+        self.order_dirty |= !self.initialized
             || !delta.topology_dirty.is_empty()
             || !delta.retired.is_empty()
             || delta.paint_dirty.iter().any(|node| {
                 self.staged.get(node).map(|draft| draft.z).or_else(|| visible.nodes.get(node).map(|node| node.z))
                     != Some(tree.stacking_key(node).1)
             });
-        if topology {
-            let mut order = self.staged_order.take().unwrap_or_default();
-            order.clear();
-            let mut stack = SmallVec::<[OrderEntry; 16]>::new();
-            stack.push(OrderEntry { node: tree.root(), scrollbars: false });
-            while let Some(entry) = stack.pop() {
-                order.push(entry);
-                if !entry.scrollbars {
-                    stack.push(OrderEntry { scrollbars: true, ..entry });
-                    stack.extend(crate::paint_order(tree, entry.node).iter().rev().map(|&node| OrderEntry { node, scrollbars: false }));
-                }
-            }
-            if self.ordered_nodes.is_empty() {
-                full.extend(order.iter().filter(|entry| !entry.scrollbars).map(|entry| entry.node));
-            }
-            self.staged_order = Some(order);
+        if !self.initialized {
+            full.extend(tree.paint_walk(tree.root()).filter_map(|(node, exiting)| (!exiting).then_some(node)));
         }
 
         let generation = Image::pixel_generation();
         if generation != self.staged_image_generation.unwrap_or(self.image_generation) {
-            for (node, _) in tree.nodes().filter(|(node, _)| tree.is_live(*node)) {
-                if tree.image(node).is_some() || tree.canvas(node).is_some() || tree.text(node).is_some() || tree.editor(node).is_some() {
-                    full.insert(node);
-                }
-            }
+            full.extend(tree.image_pixel_nodes());
             self.staged_image_generation = Some(generation);
         }
         self.background = (!options.transparent).then(|| tree.theme().get(ColorToken::Background));
@@ -286,6 +277,7 @@ impl GpuEmitter {
         if !layout.changed().is_empty() || !delta.scroll_dirty.is_empty() || visible.viewport.size != options.viewport.size {
             bands::refresh(visible, tree, layout, text, &mut full);
         }
+        self.colors.project(visible, tree, &delta.paint_color, &self.dirty, &mut full);
         spatial_only.union_with(&full);
         for node in spatial_only.iter() {
             if !tree.is_live(node) {
@@ -318,6 +310,8 @@ impl GpuEmitter {
                 draft.paragraph = None;
                 draft.selection = None;
                 draft.bar_lanes = [None; 2];
+                draft.color_lanes = [None; 2];
+                draft.authored_colors = [0; 2];
                 draft.cutout = false;
                 draft.effects = effects::DraftEffects::default();
                 draft.media = None;
@@ -350,10 +344,11 @@ impl GpuEmitter {
             let node = retired.node();
             self.staged.remove(node);
             self.dirty.remove(node);
+            self.colors.remove(node);
             match retired {
                 RetiredNode::Destroyed(node) => self.retired.push(node),
                 RetiredNode::Exiting { ticket, .. } if tree.accepts_exit(ticket) => {
-                    let exit = if options.reduced_motion { None } else { stage_exit(self, visible, tree, ticket, options.now) };
+                    let exit = if options.reduced_motion { None } else { motion::stage_exit(self, visible, tree, ticket, options.now) };
                     if let Some(deadline) = exit {
                         let deadline = Duration::from_secs_f64(deadline);
                         feedback.deadline = Some(feedback.deadline.map_or(deadline, |other| other.min(deadline)));
@@ -378,12 +373,12 @@ impl GpuEmitter {
         Ok(feedback)
     }
 
-    pub(crate) fn commit(&mut self, projection: &mut GpuProjection, epoch: u64) {
-        // The CPU page bytes are consumed synchronously by backend upload. GPU commands use the
-        // backend's independently fenced segment buffers.
+    pub(crate) fn commit(&mut self, projection: &mut GpuProjection, tree: &Tree, epoch: u64) {
+        debug_assert!(projection.scene.pages_writable());
         self.epoch.complete(epoch);
         projection.scene.reclaim_pages(&self.epoch);
         let mut changed = self.assets.commit(&mut projection.scene);
+        let color_changed = self.colors.commit(&mut projection.scene);
         for (index, color) in self.selection_colors.drain(..) {
             let selection = &mut projection.scene.selections[index];
             if selection.color != color {
@@ -392,11 +387,8 @@ impl GpuEmitter {
             }
         }
         self.window_active = Some(self.staged_window_active);
-        let mut order_dirty = false;
-        if let Some(order) = self.staged_order.take() {
-            order_dirty = self.ordered_nodes != order;
-            self.ordered_nodes = order;
-        }
+        let mut order_dirty = std::mem::take(&mut self.order_dirty);
+        self.initialized = true;
         for node in self.retired.drain(..) {
             self.exits.remove(node);
             projection.text_bands.remove(node);
@@ -446,6 +438,8 @@ impl GpuEmitter {
                     order_dirty = true;
                     changed = true;
                 }
+                color::set_lanes(&mut record, draft.color_lanes);
+                record.authored_colors = draft.authored_colors;
                 let scrollbar_page = draft.bar_lanes.into_iter().flatten().next().map(|(page, _)| record.pages[page]);
                 order_dirty |= scrollbar_page != record.scrollbar_page;
                 record.scrollbar_page = scrollbar_page;
@@ -471,9 +465,13 @@ impl GpuEmitter {
         }
         if order_dirty {
             self.order_scratch.clear();
-            for entry in &self.ordered_nodes {
-                if let Some(record) = projection.nodes.get(entry.node) {
-                    if entry.scrollbars {
+            self.ordered_exits.clear();
+            for (node, exiting) in tree.paint_walk(tree.root()) {
+                if let Some(record) = projection.nodes.get(node) {
+                    if !exiting && self.exits.contains_key(node) {
+                        self.ordered_exits.insert(node);
+                    }
+                    if exiting {
                         self.order_scratch.extend(record.scrollbar_page);
                     } else {
                         self.order_scratch.extend(record.pages.iter().copied().filter(|&page| Some(page) != record.scrollbar_page));
@@ -483,7 +481,7 @@ impl GpuEmitter {
             self.order_scratch.extend(
                 self.exits
                     .iter()
-                    .filter(|(node, _)| !self.ordered_nodes.iter().any(|entry| entry.node == *node))
+                    .filter(|(node, _)| !self.ordered_exits.contains(node))
                     .filter_map(|(node, _)| projection.nodes.get(node))
                     .flat_map(|node| node.pages.iter().copied()),
             );
@@ -498,7 +496,7 @@ impl GpuEmitter {
             projection.viewport = viewport;
             projection.background = self.background;
         }
-        if changed || order_dirty {
+        if order_dirty {
             for (_, record) in projection.nodes.iter() {
                 if let Some((index, page)) = record.selection.zip(record.selection_page)
                     && let Some(position) = projection.scene.page_order().iter().position(|&candidate| candidate == page)
@@ -506,7 +504,11 @@ impl GpuEmitter {
                     projection.scene.selections[index].output_page_order = position as u32;
                 }
             }
+        }
+        if changed || order_dirty {
             projection.touch();
+        } else if color_changed {
+            projection.revision = projection.revision.checked_add(1).expect("GPU projection revision exhausted");
         }
         if let Some(generation) = self.staged_image_generation.take() {
             self.image_generation = generation;
@@ -520,12 +522,13 @@ impl GpuEmitter {
             self.staged.remove(node);
         }
         self.dirty.clear();
-        self.staged_order = None;
+        self.order_dirty = false;
         self.retired.clear();
         self.viewport = None;
         self.assets.clear();
         self.staged_image_generation = None;
         self.selection_colors.clear();
+        self.colors.rollback();
     }
 
     pub(crate) fn metrics(&self) -> PaintMetrics {
@@ -553,39 +556,4 @@ impl GpuEmitter {
         self.dragged = dragged;
         true
     }
-}
-
-fn stage_exit(emitter: &mut GpuEmitter, visible: &GpuProjection, tree: &Tree, ticket: ExitTicket, now: f64) -> Option<f64> {
-    let record = visible.nodes.get(ticket.node)?;
-    if record.pages.is_empty() || record.cutout {
-        return None;
-    }
-    let world = visible.static_world(ticket.node.index())?;
-    let authored = tree.visual(ticket.node).motion.opacity;
-    let duration = match authored {
-        Curve::Fade(duration) | Curve::EaseOut(duration) => duration,
-        Curve::Spring(spring) => spring.duration * 3.0,
-        Curve::Instant => return None,
-    };
-    let deadline = now + f64::from(duration);
-    let mut track =
-        spatial::motion(authored, now, [world.world_opacity, 0.0, 0.0, 0.0], [0.0; 4], octara_model::motion::PropClass::Opacity)?;
-    track.duration_s = duration;
-    let [x, y] = world.world_origin;
-    let [sx, sy] = world.world_scale;
-    let clip = world.world_clip;
-    let spatial = SpatialNode {
-        parent: NO_SPATIAL_NODE,
-        base_opacity: 1.0,
-        local_origin: [x, y],
-        local_scale: [sx, sy],
-        local_clip: [(clip[0] - x) / sx, (clip[1] - y) / sy, (clip[2] - x) / sx, (clip[3] - y) / sy],
-        flags: SPATIAL_HAS_CLIP | SPATIAL_TRANSFORM_2D,
-        ..spatial::inactive_spatial()
-    };
-    emitter
-        .staged
-        .insert(ticket.node, BuildNode { exit: Some((ticket, deadline)), tracks: [None, Some(track)], spatial, ..BuildNode::default() });
-    emitter.dirty.insert(ticket.node);
-    Some(deadline)
 }

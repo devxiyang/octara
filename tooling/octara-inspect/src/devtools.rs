@@ -66,8 +66,8 @@ impl Observations {
         let observation = {
             let mut observation = observation;
             self.painting.retain(|&id, _| runtime.window(id).is_some());
-            if let Some(publication) = _host.publication(id) {
-                publication.with_gpu_scene(|projection, revision| {
+            if let Some(engine) = window.host_engine::<octara_pipeline::NativeEngine>() {
+                engine.with_gpu_scene(|projection, revision| {
                     self.painting.entry(id).or_default().observe(window, projection, revision, &mut observation);
                 });
             }

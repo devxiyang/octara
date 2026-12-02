@@ -27,7 +27,7 @@ mod unix {
     use octara_host_native::{ShellFrames, ShellHook, run_app_with_hook};
     use octara_inspect::{
         AgentRequest, InspectHost, Inspector,
-        driver::{NativePublication, PaintedCapture},
+        driver::PaintedCapture,
         protocol::{BuildIdentity, Capture},
         transport::unix::UnixTransport,
     };
@@ -42,7 +42,7 @@ mod unix {
         #[cfg(debug_assertions)]
         let inspector = if let Some(entry) = _entry { inspector.with_repro_app(entry) } else { inspector };
         let paint = PaintedCapture::new(|scene, width, height, scale, time_s| {
-            octara_gpu::capture(scene, width, height, scale, time_s).map_err(|error| error.to_string())
+            octara_examples::capture::scene(scene, width, height, scale, time_s).map_err(|error| error.to_string())
         });
         run_app_with_hook(app, Bridge { transport, build, inspector, paint })
     }
@@ -116,17 +116,12 @@ mod unix {
             self.frames.presented(window).map(|frame| frame.stamp.native_rev)
         }
 
-        fn publication(&self, window: WindowId) -> Option<NativePublication> {
-            self.frames.publication(window).cloned()
-        }
-
         fn supports_capture(&self, source: CaptureSource) -> bool {
             self.paint.supports_capture(source)
         }
 
         fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {
-            let publication = self.frames.publication(window.id()).ok_or("the window has no native publication")?;
-            self.paint.capture(publication, source, now)
+            self.paint.capture(window, source, now)
         }
     }
 }

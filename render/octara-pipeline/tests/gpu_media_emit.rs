@@ -36,10 +36,9 @@ fn native_media_frames_reuse_scene_texture_slots_without_cutouts_or_page_updates
 
     let viewport = WindowViewport { size: Size::new(256.0, 256.0), ..Default::default() };
     let mut engine = NativeEngine::new(Default::default());
-    let publication = engine.publication();
     engine.project(&tree, &delta, viewport, 0.0).unwrap();
-    engine.commit();
-    publication
+    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    engine
         .with_gpu_scene(|projection, _| {
             assert!(!projection.primitives().any(|(source, _, _)| source == Some(node)));
             assert_eq!(projection.scene.flags & SCENE_HAS_NATIVE_CUTOUT, 0);
@@ -63,15 +62,15 @@ fn native_media_frames_reuse_scene_texture_slots_without_cutouts_or_page_updates
     let previous = first.downgrade();
     let delta = tree.apply_runtime(RuntimeOp::SetNativeFrame { node, frame: Some(first.clone()) });
     engine.project(&tree, &delta, viewport, 0.01).unwrap();
-    engine.commit();
-    let initial = publication.with_gpu_scene(|projection, _| inspect(projection, &first)).unwrap();
+    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.01));
+    let initial = engine.with_gpu_scene(|projection, _| inspect(projection, &first)).unwrap();
     drop(first);
 
     let next = ExternalTextureHandle::new(ExternalTextureKind::CoreVideo, (100, 50), ());
     let delta = tree.apply_runtime(RuntimeOp::SetNativeFrame { node, frame: Some(next.clone()) });
     engine.project(&tree, &delta, viewport, 0.02).unwrap();
-    engine.commit();
-    assert_eq!(publication.with_gpu_scene(|projection, _| inspect(projection, &next)).unwrap(), initial);
+    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.02));
+    assert_eq!(engine.with_gpu_scene(|projection, _| inspect(projection, &next)).unwrap(), initial);
     assert!(previous.upgrade().is_none());
 
     let last = next.downgrade();
@@ -80,8 +79,8 @@ fn native_media_frames_reuse_scene_texture_slots_without_cutouts_or_page_updates
     tx.retire(tree.node_ref(node), Retirement::Destroy);
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport, 0.03).unwrap();
-    engine.commit();
-    publication
+    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.03));
+    engine
         .with_gpu_scene(|projection, _| {
             assert!(!projection.primitives().any(|(source, _, _)| source == Some(node)));
             assert_eq!(projection.scene.textures, [SceneTexture::Stream(None)]);

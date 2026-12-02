@@ -67,11 +67,26 @@ impl GpuContext {
 
     /// Obtains or creates the shared context for this device.
     pub fn for_device(device: Retained<Device>) -> Result<Arc<Self>, MetalError> {
+        Self::shared_context(device, None)
+    }
+
+    /// Replaces a lost command queue while preserving the device that owns mapped scene pages.
+    pub fn renew_default(self: &Arc<Self>) -> Result<Arc<Self>, MetalError> {
+        let device = MTLCreateSystemDefaultDevice().ok_or_else(|| MetalError::unsupported("No Metal device was found"))?;
+        if device.registryID() != self.device.registryID() {
+            return Err(MetalError::unsupported("The default Metal device changed while native scene pages were mapped"));
+        }
+        Self::shared_context(self.device.clone(), Some(self))
+    }
+
+    fn shared_context(device: Retained<Device>, retired: Option<&Arc<Self>>) -> Result<Arc<Self>, MetalError> {
         validate_device(&device)?;
         let id = device.registryID();
         let mut devices = DEVICES.lock().expect("Metal device registry");
         let devices = devices.get_or_insert_with(HashMap::new);
-        if let Some(context) = devices.get(&id).and_then(Weak::upgrade) {
+        if let Some(context) = devices.get(&id).and_then(Weak::upgrade)
+            && retired.is_none_or(|retired| !Arc::ptr_eq(retired, &context))
+        {
             return Ok(context);
         }
         let context = Arc::new(Self::new(device)?);

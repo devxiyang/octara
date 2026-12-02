@@ -11,22 +11,22 @@ mod rendering;
 mod tracing;
 
 use self::frame_input::FrameInput;
+use crate::capture_output::{CaptureOutput, CaptureWriter, StagedCapture};
 #[cfg(target_os = "linux")]
 use crate::os;
-use crate::os::{LoopState, NativeGpuBackend, NativeGpuDevice, OsHost, PlatformEvent, PlatformSender, ShellDriver};
+use crate::os::{LoopState, NativeGpuContext, OsHost, PlatformEvent, PlatformSender, ShellDriver};
 use crate::window::HostWindow;
 use crate::{NativeAppOptions, ShellConfig, ShellHook, trace};
 use octara::module::HostLifecycleEvent;
 use octara::runtime::task::WorkerPool;
 use octara::runtime::{RestartState, WindowId};
 use octara::{App, AppDefinition, PreparedApp};
-use octara_gpu::{CaptureOutput, CaptureWriter, FrameProgress, StagedCapture};
 use octara_model::capture::FrameReceipt;
-use octara_pipeline::{NativeEngine, NativeEngineConfig, NativePublication};
-use std::cell::RefCell;
+use octara_pipeline::{NativeEngine, NativeEngineConfig};
+use octara_render::{device::DeviceGeneration, presentation::FrameProgress};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Window state published by the native host for an observation callback.
@@ -35,10 +35,6 @@ pub struct ShellFrames<'a> {
 }
 
 impl ShellFrames<'_> {
-    pub fn publication(&self, window: WindowId) -> Option<&NativePublication> {
-        self.windows.get(&window).map(|host| &host.publication)
-    }
-
     pub fn presented(&self, window: WindowId) -> Option<FrameReceipt> {
         self.windows.get(&window)?.presented.as_ref().map(|progress| progress.receipt(None))
     }
@@ -65,13 +61,13 @@ struct Shell {
     pending_lifecycle: Vec<HostLifecycleEvent>,
     foreground: Option<bool>,
     focus_changed: bool,
-    frame_sources: Rc<RefCell<BTreeMap<WindowId, NativePublication>>>,
     windows: BTreeMap<WindowId, HostWindow>,
     retired: Vec<HostWindow>,
     pending_windows: BTreeSet<WindowId>,
     frame_input: FrameInput,
-    backend: NativeGpuBackend,
-    device: Option<NativeGpuDevice>,
+    physical_event: bool,
+    device: Option<Arc<NativeGpuContext>>,
+    device_generation: Option<Arc<DeviceGeneration>>,
     generation: u64,
     started: Instant,
     frames: u64,
@@ -85,18 +81,23 @@ impl Shell {
     fn new(definition: AppDefinition, host: &dyn OsHost, sender: PlatformSender, options: NativeAppOptions) -> Result<Self, String> {
         let NativeAppOptions { config, media_transport, hook, first_frame, .. } = options;
         let config = config.unwrap_or_else(ShellConfig::from_env);
-        let frame_sources = Rc::new(RefCell::new(BTreeMap::new()));
-        let outputs = frame_sources.clone();
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let device = Some(NativeGpuContext::system_default().map_err(|error| error.to_string())?);
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let device = None;
+        let generation = u64::from(device.is_some());
+        let device_generation = device.as_ref().map(|_| Self::track_device(generation, &sender));
         let supports_vibrancy = host.supports_window_vibrancy();
         let workers = if config.manual_clock { WorkerPool::inline() } else { WorkerPool::native() };
-        let mut app = App::new(move |id, _| {
-            let publication = NativePublication::for_window_host();
-            outputs.borrow_mut().insert(id, publication.clone());
-            let engine = NativeEngine::with_publication(
-                NativeEngineConfig { system_fonts: true, supports_window_vibrancy: supports_vibrancy, ..Default::default() },
-                publication,
-            )
-            .with_telemetry_backend(native_frame_backend());
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let page_allocator = device.as_ref().expect("Apple GPU context").page_allocator();
+        let mut app = App::new(move |_, _| {
+            let config = NativeEngineConfig { system_fonts: true, supports_window_vibrancy: supports_vibrancy, ..Default::default() };
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            let engine = NativeEngine::with_scene(config, octara_render::GpuScene::with_segment_allocator(page_allocator.clone()));
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            let engine = NativeEngine::new(config);
+            let engine = engine.with_telemetry_backend(native_frame_backend());
             Box::new(if workers.is_native() { engine.with_parallel_layout() } else { engine })
         });
         app.runtime_mut().set_worker_pool(workers);
@@ -122,14 +123,14 @@ impl Shell {
             pending_lifecycle: Vec::new(),
             foreground: None,
             focus_changed: false,
-            frame_sources,
             windows: BTreeMap::new(),
             retired: Vec::new(),
             pending_windows: BTreeSet::new(),
             frame_input: FrameInput::default(),
-            backend: NativeGpuBackend::default(),
-            device: None,
-            generation: 0,
+            physical_event: false,
+            device,
+            device_generation,
+            generation,
             started: Instant::now(),
             frames: 0,
             capture_writer: None,
@@ -222,7 +223,7 @@ fn read_restart(config: &ShellConfig) -> Result<Option<RestartState>, String> {
     serde_json::from_slice(&bytes).map(Some).map_err(|error| error.to_string())
 }
 
-fn native_frame_backend() -> octara_model::telemetry::FrameBackend {
+pub(crate) fn native_frame_backend() -> octara_model::telemetry::FrameBackend {
     use octara_model::telemetry::FrameBackend;
     if cfg!(any(target_os = "macos", target_os = "ios")) { FrameBackend::NativeMetal } else { FrameBackend::NativeVulkan }
 }

@@ -22,10 +22,13 @@ pub(super) struct BuildNode {
     pub exit: Option<(octara_model::identity::ExitTicket, f64)>,
     pub z: i32,
     pub spatial: SpatialNode,
+    pub spatial_extra: Option<SpatialExtra>,
     pub tracks: [Option<MotionTrack>; 2],
     pub reveal: Option<MotionTrack>,
     pub anchor: Option<AnchorConstraint>,
     pub bars: [Option<ScrollbarDesc>; 2],
+    pub color_lanes: [Option<DraftColor>; 2],
+    pub authored_colors: [u32; 2],
     pub bar_lanes: [Option<(usize, usize)>; 2],
     pub paragraph: Option<ParagraphDesc>,
     pub words: Vec<DraftWord>,
@@ -33,6 +36,13 @@ pub(super) struct BuildNode {
     pub text_band: Option<TextBand>,
     pub effects: super::effects::DraftEffects,
     pub media: Option<super::media::DraftStream>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DraftColor {
+    pub page: usize,
+    pub lane: usize,
+    pub square: bool,
 }
 
 pub(super) struct DraftSelection {
@@ -73,6 +83,7 @@ pub(super) fn build(draft: &mut BuildNode, scene: &GpuScene, assets: &mut Pendin
     let client = inset(rect, border);
     let content = inset(client, [bounds.padding.top, bounds.padding.right, bounds.padding.bottom, bounds.padding.left]);
     let visual = tree.visual(node);
+    draft.authored_colors = authored_colors(visual);
     let radii = radius(visual, rect);
     let mut writer = Writer { draft, scene, assets, node, offset: Vec2::default(), clips: SmallVec::new() };
 
@@ -89,7 +100,13 @@ pub(super) fn build(draft: &mut BuildNode, scene: &GpuScene, assets: &mut Pendin
         let shadow_rect = Rect::new(rect.x + shadow.offset.0, rect.y + shadow.offset.1, rect.w, rect.h);
         let sigma = shadow.blur_radius * 0.5;
         let reach = (3.0 * sigma + spread.max(0.0)).max(0.0);
-        let payload = ShadowPayload { rect: edges(shadow_rect), color, radius: maximum(radii), sigma, spread };
+        let payload = ShadowPayload {
+            rect: edges(shadow_rect),
+            color,
+            radius_and_sigma: pack_half2([maximum(radii), sigma]),
+            spread: pack_half2([spread, 0.0]),
+            ..ShadowPayload::default()
+        };
         writer.emit(PrimKind::AnalyticShadow, 0, payload.into(), outset(shadow_rect, reach));
     }
     if let Some(ring) = visual.ring
@@ -105,10 +122,13 @@ pub(super) fn build(draft: &mut BuildNode, scene: &GpuScene, assets: &mut Pendin
         if let Some(gradient) = visual.gradient {
             writer.gradient(rect, maximum(radii), gradient);
         } else if let Some(color) = visual.background {
-            writer.fill(rect, maximum(radii), color);
+            let radius = maximum(radii);
+            writer.draft.color_lanes[0] =
+                writer.fill(rect, radius, color).map(|(page, lane)| DraftColor { page, lane, square: radius == 0.0 });
         }
     }
-    writer.stroke(rect, maximum(radii), maximum(border), visual.border);
+    writer.draft.color_lanes[1] =
+        writer.stroke(rect, maximum(radii), maximum(border), visual.border).map(|(page, lane)| DraftColor { page, lane, square: false });
 
     if let Some(slot) = tree.image(node) {
         let sample = slot.image.sample();
@@ -146,7 +166,12 @@ pub(super) fn build(draft: &mut BuildNode, scene: &GpuScene, assets: &mut Pendin
                 super::media::emit(&mut writer, frame, client, ObjectFit::Contain, maximum(radii));
             }
         } else if view.live {
-            writer.emit(PrimKind::NativeCutout, 0, CutoutPayload { rect: edges(rect), radii }.into(), rect);
+            writer.emit(
+                PrimKind::NativeCutout,
+                0,
+                CutoutPayload { rect: edges(rect), radii: pack_half4(radii), ..CutoutPayload::default() }.into(),
+                rect,
+            );
             writer.draft.cutout = true;
         } else {
             writer.fill(rect, maximum(radii), tree.theme_at(node).get(ColorToken::Surface));
@@ -203,24 +228,30 @@ impl Writer<'_> {
         self.draft.active_pages += 1;
     }
 
-    fn fill(&mut self, rect: Rect, radius: f32, color: Color) {
+    fn fill(&mut self, rect: Rect, radius: f32, color: Color) -> Option<(usize, usize)> {
         let color = packed(color);
         if color >> 24 == 0 {
-            return;
+            return None;
         }
         let (kind, payload) = if radius == 0.0 && color >> 24 == 255 {
             (PrimKind::SolidOpaque, SolidPayload { rect: edges(rect), color, ..SolidPayload::default() }.into())
         } else {
-            (PrimKind::RoundedQuad, QuadPayload { rect: edges(rect), color, radius, ..QuadPayload::default() }.into())
+            (
+                PrimKind::RoundedQuad,
+                QuadPayload { rect: edges(rect), color, radius_and_border: pack_half2([radius, 0.0]), ..QuadPayload::default() }.into(),
+            )
         };
-        self.emit(kind, 0, payload, rect);
+        self.emit(kind, 0, payload, rect)
     }
 
-    fn stroke(&mut self, rect: Rect, radius: f32, border: f32, color: Color) {
+    fn stroke(&mut self, rect: Rect, radius: f32, border: f32, color: Color) -> Option<(usize, usize)> {
         let color = packed(color);
         if border > 0.0 && color >> 24 != 0 {
-            let payload = QuadPayload { rect: edges(rect), color, radius, border, ..QuadPayload::default() };
-            self.emit(PrimKind::RoundedQuad, 0, payload.into(), rect);
+            let payload =
+                QuadPayload { rect: edges(rect), color, radius_and_border: pack_half2([radius, border]), ..QuadPayload::default() };
+            self.emit(PrimKind::RoundedQuad, 0, payload.into(), rect)
+        } else {
+            None
         }
     }
 
@@ -232,8 +263,8 @@ impl Writer<'_> {
             rect: edges(rect),
             color: packed(gradient.from.0),
             texture: packed(gradient.to.0),
-            radius,
-            border: gradient.angle,
+            radius_and_border: pack_half2([radius, 0.0]),
+            effect: pack_half2([gradient.angle, 0.0]),
         };
         self.emit(PrimKind::RoundedQuad, flags, payload.into(), rect);
     }
@@ -241,7 +272,8 @@ impl Writer<'_> {
     fn texture(&mut self, asset: SceneTexture, rect: Rect, radius: f32) {
         if !rect.is_empty() {
             let texture = self.assets.texture(self.scene, asset);
-            let payload = QuadPayload { rect: edges(rect), color: u32::MAX, texture, radius, border: 0.0 };
+            let payload =
+                QuadPayload { rect: edges(rect), color: u32::MAX, texture, radius_and_border: pack_half2([radius, 0.0]), effect: 0 };
             self.emit(PrimKind::RoundedQuad, 0, payload.into(), rect);
         }
     }
@@ -467,6 +499,10 @@ impl TextSink for Writer<'_> {
 
 pub(crate) fn radius(visual: Visual, rect: Rect) -> [f32; 4] {
     rect.corner_radii(visual.radius)
+}
+
+pub(super) fn authored_colors(visual: Visual) -> [u32; 2] {
+    [visual.background.map_or(0, packed), packed(visual.border)]
 }
 
 pub(super) fn packed(color: Color) -> u32 {

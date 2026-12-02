@@ -1,4 +1,5 @@
 use crate::{GpuContext, VulkanError, context::Device, pipelines::DEPTH_FORMAT};
+use ash::vk::TaggedStructure;
 use ash::{ext, vk};
 use octara_render::extensions::{
     ComputePipelineId, GpuMaterialExtension, GpuMeshExtension, MaterialBlend, MaterialId, MeshDispatch, MeshPipelineId, ShaderBinary,
@@ -217,7 +218,7 @@ impl ComputePrograms {
             .collect();
         let flags = [vk::DescriptorBindingFlags::PARTIALLY_BOUND; BUFFER_LIMIT as usize];
         let mut flags = vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&flags);
-        let descriptor = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings).push_next(&mut flags);
+        let descriptor = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings).push(&mut flags);
         let raw = &programs.device.raw;
         // Descriptor indexing is part of the Vulkan renderer floor.
         programs.buffers = unsafe { raw.create_descriptor_set_layout(&descriptor, None) }?;
@@ -297,7 +298,7 @@ fn render_pipeline(
         .color_blend_state(&blend)
         .dynamic_state(&dynamic)
         .layout(context.pipelines.layout)
-        .push_next(&mut rendering);
+        .push(&mut rendering);
     if !mesh {
         info = info.vertex_input_state(&vertex).input_assembly_state(&assembly);
     }
@@ -312,7 +313,7 @@ pub(crate) fn mesh_features(
 ) -> vk::PhysicalDeviceMeshShaderFeaturesEXT<'static> {
     let mut mesh = vk::PhysicalDeviceMeshShaderFeaturesEXT::default();
     if properties.iter().any(|property| property.extension_name_as_c_str() == Ok(ext::mesh_shader::NAME)) {
-        let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut mesh);
+        let mut features = vk::PhysicalDeviceFeatures2::default().push(&mut mesh);
         // The backend queries optional mesh support on the selected physical device.
         unsafe { instance.get_physical_device_features2(physical, &mut features) };
     }

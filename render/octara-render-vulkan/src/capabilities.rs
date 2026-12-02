@@ -1,3 +1,5 @@
+use crate::glyphs::ATLAS_LAYERS;
+use ash::vk::TaggedStructure;
 use ash::{Entry, Instance, khr, vk};
 use octara_model::diagnostics::Diagnostic;
 use octara_render::capabilities::{UnsupportedGpuHardware, VulkanCapabilities};
@@ -11,12 +13,14 @@ use std::{
 pub struct Adapter {
     pub physical_device: vk::PhysicalDevice,
     pub queue_family: u32,
+    pub(crate) api_version: u32,
 }
 
 pub struct Probe {
     // Keep the loader library alive while the instance refers to its entry points.
     entry: Entry,
     instance: Instance,
+    api_version: u32,
 }
 
 impl Probe {
@@ -30,7 +34,8 @@ impl Probe {
         if version < vk::API_VERSION_1_3 {
             return Err(unsupported("the Vulkan loader does not support Vulkan 1.3"));
         }
-        let application = vk::ApplicationInfo::default().application_name(c"Octara").api_version(vk::API_VERSION_1_3);
+        let api_version = version.min(vk::API_VERSION_1_4);
+        let application = vk::ApplicationInfo::default().application_name(c"Octara").api_version(api_version);
         // SAFETY: No layer is enabled and the loaded library is alive.
         let available = unsafe { entry.enumerate_instance_extension_properties(None) }
             .map_err(|error| unsupported(format!("could not enumerate Vulkan instance extensions: {error}")))?;
@@ -56,7 +61,7 @@ impl Probe {
         // SAFETY: All instance creation arguments are initialized for the duration of the call.
         let instance = unsafe { entry.create_instance(&create, None) }
             .map_err(|error| unsupported(format!("could not open a Vulkan 1.3 instance: {error}")))?;
-        Ok(Self { entry, instance })
+        Ok(Self { entry, instance, api_version })
     }
 
     pub fn instance(&self) -> &Instance {
@@ -108,18 +113,20 @@ impl Probe {
         supports_queue: &mut impl FnMut(vk::PhysicalDevice, u32) -> bool,
     ) -> Result<Adapter, String> {
         let mut subgroup = vk::PhysicalDeviceSubgroupProperties::default();
-        let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut subgroup);
+        let mut descriptors = vk::PhysicalDeviceDescriptorIndexingProperties::default();
+        let mut properties = vk::PhysicalDeviceProperties2::default().push(&mut subgroup).push(&mut descriptors);
         // SAFETY: The instance owns the physical device, and the output chain remains live during this call.
         unsafe { self.instance.get_physical_device_properties2(physical_device, &mut properties) };
-        let name =
-            properties.properties.device_name_as_c_str().map_or_else(|_| "Unknown Vulkan device".into(), |name| name.to_string_lossy());
-        if properties.properties.api_version < vk::API_VERSION_1_3 {
+        let properties = properties.properties;
+        let name = properties.device_name_as_c_str().map_or_else(|_| "Unknown Vulkan device".into(), |name| name.to_string_lossy());
+        let api_version = self.api_version.min(properties.api_version);
+        if api_version < vk::API_VERSION_1_3 {
             return Err(format!("{name} does not support Vulkan 1.3"));
         }
 
         let mut v12 = vk::PhysicalDeviceVulkan12Features::default();
         let mut v13 = vk::PhysicalDeviceVulkan13Features::default();
-        let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut v12).push_next(&mut v13);
+        let mut features = vk::PhysicalDeviceFeatures2::default().push(&mut v12).push(&mut v13);
         // SAFETY: Vulkan 1.3 devices provide both Vulkan core feature structs.
         unsafe { self.instance.get_physical_device_features2(physical_device, &mut features) };
         let caps = VulkanCapabilities {
@@ -127,23 +134,34 @@ impl Probe {
             descriptor_indexing: v12.descriptor_indexing == vk::TRUE,
             runtime_descriptor_array: v12.runtime_descriptor_array == vk::TRUE,
             descriptor_binding_partially_bound: v12.descriptor_binding_partially_bound == vk::TRUE,
+            descriptor_binding_sampled_image_update_after_bind: v12.descriptor_binding_sampled_image_update_after_bind == vk::TRUE,
+            shader_sampled_image_array_non_uniform_indexing: v12.shader_sampled_image_array_non_uniform_indexing == vk::TRUE,
+            sampled_image_slots: descriptors
+                .max_per_stage_descriptor_update_after_bind_sampled_images
+                .min(descriptors.max_descriptor_set_update_after_bind_sampled_images)
+                .min(descriptors.max_per_stage_update_after_bind_resources.saturating_sub(1))
+                .min(descriptors.max_update_after_bind_descriptors_in_all_pools.saturating_sub(1))
+                .saturating_sub(ATLAS_LAYERS),
             buffer_device_address: v12.buffer_device_address == vk::TRUE,
+            subgroup_basic: subgroup.supported_operations.contains(vk::SubgroupFeatureFlags::BASIC),
             subgroup_arithmetic: subgroup.supported_operations.contains(vk::SubgroupFeatureFlags::ARITHMETIC),
             subgroup_ballot: subgroup.supported_operations.contains(vk::SubgroupFeatureFlags::BALLOT),
+            subgroup_shuffle: subgroup.supported_operations.contains(vk::SubgroupFeatureFlags::SHUFFLE),
+            subgroup_size: subgroup.subgroup_size,
             shader_float16: v12.shader_float16 == vk::TRUE,
             dynamic_rendering: v13.dynamic_rendering == vk::TRUE,
+            synchronization2: v13.synchronization2 == vk::TRUE,
+            scalar_block_layout: v12.scalar_block_layout == vk::TRUE,
             draw_indirect_count: v12.draw_indirect_count == vk::TRUE,
             timeline_semaphore: v12.timeline_semaphore == vk::TRUE,
+            max_compute_workgroup_invocations: properties.limits.max_compute_work_group_invocations,
         };
-        caps.validate().map_err(|error| format!("{name}: {}", error.0.message))?;
-        if v13.synchronization2 != vk::TRUE || v13.maintenance4 != vk::TRUE {
-            return Err(format!("{name} is missing Vulkan 1.3 core synchronization or local workgroup support"));
+        caps.validate().map_err(|error| format!("{name} cannot use the Vulkan Modern Profile. {}", error.0.message))?;
+        if v13.maintenance4 != vk::TRUE {
+            return Err(format!("{name} does not support SPIR-V local workgroup size IDs"));
         }
         if !subgroup.supported_stages.contains(vk::ShaderStageFlags::COMPUTE) {
             return Err(format!("{name} does not support compute subgroups"));
-        }
-        if v12.shader_sampled_image_array_non_uniform_indexing != vk::TRUE {
-            return Err(format!("{name} does not support non-uniform sampled-image indexing"));
         }
 
         // SAFETY: The instance owns the enumerated physical device.
@@ -157,7 +175,7 @@ impl Probe {
                     .then_some(index)
             })
             .ok_or_else(|| format!("{name} has no graphics and compute queue family"))?;
-        Ok(Adapter { physical_device, queue_family: queue_family as u32 })
+        Ok(Adapter { physical_device, queue_family: queue_family as u32, api_version })
     }
 }
 

@@ -368,6 +368,15 @@ impl TextEngine {
         true
     }
 
+    pub(crate) fn can_reuse_projection(&self) -> bool {
+        !self.needs_projection && self.candidates.is_empty()
+    }
+
+    pub(crate) fn clear_project_changes(&mut self) {
+        self.changed.clear();
+        self.changed_links.clear();
+    }
+
     pub(crate) fn font_generation(&self) -> u64 {
         self.work.font_generation
     }

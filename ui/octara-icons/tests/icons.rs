@@ -6,11 +6,14 @@ use octara_model::{
     paint::{FillRule, PathStyle, Transform},
     theme::rgb,
 };
-use octara_pipeline::{NativeEngine, NativeEngineConfig, NativePublication};
+use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use octara_render::{
     abi::{CurvePayload, PrimKind},
     curves::{CURVE_FILL_EVEN_ODD, CurveBuf},
 };
+
+#[cfg(target_os = "macos")]
+use octara_render_metal::capture_picture;
 
 #[test]
 fn the_set_is_found_by_name_and_tag() {
@@ -39,9 +42,7 @@ fn the_set_is_found_by_name_and_tag() {
 
 #[test]
 fn icons_draw_in_the_text_color() {
-    let publication = NativePublication::default();
-    let output = publication.clone();
-    let mut app = App::new(move |_, _| Box::new(NativeEngine::with_publication(NativeEngineConfig::default(), output.clone())));
+    let mut app = App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig::default())));
     let window = app
         .open_window(WindowOptions::default(), |_| {
             row()
@@ -61,7 +62,9 @@ fn icons_draw_in_the_text_color() {
     let glass = tree.test_ids("glass")[0];
     assert_eq!(window.geometry(glass).unwrap().rect.w, 16.0);
     assert_eq!(tree.semantics(home).unwrap().label.as_deref(), Some("Home"));
-    publication
+    window
+        .host_engine::<NativeEngine>()
+        .unwrap()
         .with_gpu_scene(|projection, _| {
             let curves = |node| {
                 projection
@@ -89,7 +92,7 @@ fn icons_draw_in_the_text_color() {
             {
                 let size = projection.viewport.size;
                 let (width, height) = octara_render::pixels::dimensions((size.width, size.height), 2.0).unwrap();
-                let shot = octara_gpu::capture(&projection.scene, width, height, 2.0, 0.0).unwrap();
+                let shot = capture_picture(&projection.scene, width, height, 2.0, 0.0).unwrap();
                 let r = window.geometry(x).unwrap().rect;
                 let c = shot.pixel(((r.x + r.w / 2.0) * 2.0) as u32, ((r.y + r.h / 2.0) * 2.0) as u32).unwrap();
                 assert!(c[0] > 200 && c[1] < 60 && c[2] < 60, "{c:?}");

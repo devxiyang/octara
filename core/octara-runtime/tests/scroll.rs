@@ -35,7 +35,7 @@ impl HostEngine for ScrollHost {
         Ok(ProjectFeedback { updates, ..Default::default() })
     }
 
-    fn commit(&mut self) -> CommitOutput {
+    fn commit(&mut self, _: &mut octara_tree::Tree, _: octara_model::geometry::WindowViewport, _: std::time::Duration) -> CommitOutput {
         CommitOutput::default()
     }
 

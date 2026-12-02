@@ -1,7 +1,6 @@
 //! Window visibility and pressure forwarded to the GPU resource owners.
 
 use super::HostWindow;
-use octara_gpu::SurfaceSession;
 
 impl HostWindow {
     pub fn set_application_active(&mut self, active: bool) {
@@ -16,6 +15,7 @@ impl HostWindow {
     }
 
     pub(super) fn update_surface_activity(&self) {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         self.surface.set_window_active(self.application_active && self.native_visible && !self.suspended);
     }
 

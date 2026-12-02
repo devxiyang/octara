@@ -67,7 +67,7 @@ pub enum AccessibilityConsumer {
     Inspector,
 }
 
-pub trait HostEngine {
+pub trait HostEngine: std::any::Any {
     /// Registers any rebuildable projection caches owned by this engine.
     fn register_caches(&mut self, _caches: &Arc<crate::memory::CacheCoordinator>) {}
 
@@ -89,7 +89,7 @@ pub trait HostEngine {
 
     /// Sets the interactive resize phase before projecting the associated viewport.
     fn set_live_resize(&mut self, _active: bool) {}
-    fn commit(&mut self) -> CommitOutput;
+    fn commit(&mut self, tree: &mut Tree, viewport: WindowViewport, now: Duration) -> CommitOutput;
     fn rollback(&mut self);
     fn hit_test(&self, tree: &Tree, pos: Point) -> Option<ContactTarget>;
     fn geometry(&self, node: NodeId) -> Option<LayoutBox>;
@@ -128,18 +128,18 @@ pub trait HostEngine {
     }
 
     /// Node bounds in viewport coordinates for pointer delivery.
-    fn interaction_bounds(&self, _node: NodeId) -> Option<Rect> {
+    fn interaction_bounds(&self, _tree: &Tree, _node: NodeId) -> Option<Rect> {
         None
     }
 
     /// Map a viewport pointer into the node's local border-box coordinates.
-    fn interaction_local_point(&self, node: NodeId, pos: Point) -> Option<Point> {
-        let bounds = self.interaction_bounds(node)?;
+    fn interaction_local_point(&self, tree: &Tree, node: NodeId, pos: Point) -> Option<Point> {
+        let bounds = self.interaction_bounds(tree, node)?;
         Some(Point::new(pos.x - bounds.x, pos.y - bounds.y))
     }
 
     /// Viewport bounds of an inline attachment in a laid-out text node.
-    fn inline_attachment_bounds(&self, _node: NodeId, _index: usize) -> Option<Rect> {
+    fn inline_attachment_bounds(&self, _tree: &Tree, _node: NodeId, _index: usize) -> Option<Rect> {
         None
     }
 
@@ -168,7 +168,7 @@ pub trait HostEngine {
     }
 
     /// UTF-8 caret and the cluster start under a viewport-space pointer.
-    fn text_pointer_hit(&self, _node: NodeId, _pos: Point) -> Option<(usize, usize)> {
+    fn text_pointer_hit(&self, _tree: &Tree, _node: NodeId, _pos: Point) -> Option<(usize, usize)> {
         None
     }
 

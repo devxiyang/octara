@@ -96,7 +96,7 @@ void reveal_paragraph(SceneRoot root, uint index) {
     ParagraphDesc paragraph = Paragraphs(root.paragraphs_ptr).item[index];
     uint track = paragraph.reveal_track_id;
     if (track >= root.active_track_count) { return; }
-    MotionTrack motion = Tracks(root.tracks_ptr).item[track];
+    GpuMotionTrack motion = Tracks(root.tracks_ptr).item[track];
     if (motion.kind != MOTION_TEXT_REVEAL) { return; }
     vec4 state = Quads(root.track_values_ptr).item[track];
     bool fade = (motion.flags & MOTION_REVEAL_FADE) != 0u;
@@ -126,7 +126,7 @@ void paint_quad(SceneRoot root, uint reference, uint spatial, vec4 bounds, uint 
     set_rect(page, header, bounds);
     page.payloads.item[slot].words[4] = rgba;
     page.payloads.item[slot].words[5] = NO_TEXTURE;
-    page.payloads.item[slot].words[6] = floatBitsToUint(radius);
+    page.payloads.item[slot].words[6] = packHalf2x16(vec2(radius, 0.0));
     page.payloads.item[slot].words[7] = 0u;
     mark_dynamic(root, reference);
 }

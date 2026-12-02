@@ -161,7 +161,8 @@ impl DescriptorImages {
             vk::DescriptorPoolSize::default().ty(vk::DescriptorType::SAMPLED_IMAGE).descriptor_count(context.pipelines.texture_limit),
             vk::DescriptorPoolSize::default().ty(vk::DescriptorType::SAMPLER).descriptor_count(1),
         ];
-        let create = vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&sizes);
+        let create =
+            vk::DescriptorPoolCreateInfo::default().flags(vk::DescriptorPoolCreateFlags::UPDATE_AFTER_BIND).max_sets(1).pool_sizes(&sizes);
         // SAFETY: Limits are bounded by the pipeline's sampled image layout.
         let pool = unsafe { raw.create_descriptor_pool(&create, None) }?;
         let mut result = Self {

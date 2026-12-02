@@ -24,7 +24,7 @@ static BackdropVertex backdrop_vertex(device const SceneRoot &root, uint referen
     float2 scale = abs(float2(spatial(root, geom.prim).world_scale));
     return {
         geom.position, geom.point, geom.corner, geom.rect,
-        half4(float4(parameters.radii) * min(scale.x, scale.y)), grade.tint, grade.levels,
+        half4(unpack_visual_half4(uint2(parameters.radii[0], parameters.radii[1])) * min(scale.x, scale.y)), grade.tint, grade.levels,
         grade.detail, half(geom.opacity), grade.blend, float2(root.inv_viewport_px),
     };
 }
@@ -79,7 +79,7 @@ vertex CutoutOut octara_ordered_cutout_vertex(
     device const SceneRoot &root = scene(push);
     Geometry geom = geometry(root, stream_reference(root, index, false), vertex_id);
     PrimPayload data = geom.prim.payload;
-    float4 radii = as_type<float4>(uint4(data.words[4], data.words[5], data.words[6], data.words[7]));
+    float4 radii = unpack_visual_half4(uint2(data.words[4], data.words[5]));
     return { geom.position, half2(geom.difference), half2((geom.rect.zw - geom.rect.xy) * 0.5f), half4(radii), geom.corner };
 }
 

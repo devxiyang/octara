@@ -9,7 +9,7 @@ use octara_model::{
     image::{ExternalTextureHandle, ObjectFit},
 };
 use octara_render::{
-    abi::{PrimKind, QuadPayload},
+    abi::{PrimKind, QuadPayload, pack_half2},
     pages::SceneTexture,
 };
 
@@ -21,7 +21,8 @@ pub(super) struct DraftStream {
 pub(super) fn emit(writer: &mut Writer<'_>, frame: &ExternalTextureHandle, client: Rect, fit: ObjectFit, radius: f32) {
     let (width, height) = frame.size();
     let rect = fit.place(Size::new(width as f32, height as f32), client);
-    let payload = QuadPayload { rect: edges(rect), color: u32::MAX, radius, ..QuadPayload::default() };
+    let payload =
+        QuadPayload { rect: edges(rect), color: u32::MAX, radius_and_border: pack_half2([radius, 0.0]), ..QuadPayload::default() };
     if let Some(location) = writer.emit(PrimKind::RoundedQuad, 0, payload.into(), rect) {
         writer.draft.media = Some(DraftStream { location, frame: frame.clone() });
     }

@@ -23,7 +23,6 @@ harness = false
 [dependencies]
 octara.workspace = true
 octara-examples = { path = ".." }
-octara-gpu.workspace = true
 octara-host-native.workspace = true
 octara-icons.workspace = true
 octara-inspect.workspace = true

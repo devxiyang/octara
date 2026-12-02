@@ -5,9 +5,9 @@ use super::{
     window::{WaylandWindow, WindowState},
 };
 use crate::os::{Drawable, DrawableAcquisition, FrameClockActivity, FrameTick, NativeSurfaceSession, PlatformEvent, WindowPresentation};
-use octara_gpu::{DrawablePresent, DrawableTarget, SurfaceSession};
 use octara_model::identity::FrameStamp;
 use octara_render::OutputColor;
+use octara_render::presentation::DrawablePresent;
 use rustix::time::{ClockId, clock_gettime};
 use std::cell::Cell;
 use std::time::{Duration, Instant};

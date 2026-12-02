@@ -38,7 +38,7 @@ impl HostEngine for DomEngine {
             .map_err(|error| ProjectError(error.as_string().unwrap_or_else(|| format!("DOM projection failed: {error:?}"))))
     }
 
-    fn commit(&mut self) -> CommitOutput {
+    fn commit(&mut self, _: &mut octara::tree::Tree, _: octara::WindowViewport, _: std::time::Duration) -> CommitOutput {
         let _guard = self.dom.project_guard();
         if self.pending.is_none() {
             return CommitOutput::default();
@@ -145,11 +145,11 @@ impl HostEngine for DomEngine {
         Some(entry.geometry?.layout(entry.parent.and_then(|parent| self.sample(parent)), entry.virtual_slot))
     }
 
-    fn interaction_bounds(&self, node: NodeId) -> Option<Rect> {
+    fn interaction_bounds(&self, _: &octara::tree::Tree, node: NodeId) -> Option<Rect> {
         self.element_bounds(&self.dom.element(node)?)
     }
 
-    fn inline_attachment_bounds(&self, node: NodeId, index: usize) -> Option<Rect> {
+    fn inline_attachment_bounds(&self, _: &octara::tree::Tree, node: NodeId, index: usize) -> Option<Rect> {
         let owner = self.dom.element(node)?;
         self.element_bounds(&crate::rich::media_element(&owner, index)?)
     }

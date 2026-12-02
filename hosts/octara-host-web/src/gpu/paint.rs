@@ -6,16 +6,24 @@ use octara_model::identity::NodeId;
 use octara_model::memory::MemoryPressure;
 use octara_model::paint::{PaintInput, PaintMount, PaintProgram};
 use rustc_hash::FxHashMap;
+use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::task::{Poll, Waker};
 use std::time::Duration;
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{
+    GpuAutoLayoutMode, GpuBindGroup, GpuBindGroupDescriptor, GpuBindGroupEntry, GpuBuffer, GpuBufferBinding, GpuBufferDescriptor,
+    GpuColorTargetState, GpuCommandBuffer, GpuCommandEncoder, GpuCommandEncoderDescriptor, GpuDevice, GpuErrorFilter, GpuExtent3dDict,
+    GpuFragmentState, GpuLoadOp, GpuQueue, GpuRenderPassColorAttachment, GpuRenderPassDescriptor, GpuRenderPassEncoder, GpuRenderPipeline,
+    GpuRenderPipelineDescriptor, GpuShaderModuleDescriptor, GpuStoreOp, GpuTextureDescriptor, GpuTextureFormat, GpuTextureView,
+    GpuVertexState, gpu_buffer_usage, gpu_texture_usage,
+};
 
 type PaintError = (PaintFallback, String);
 type EncodePass = dyn Fn(&mut WebGpuPass<'_>) -> Result<(), PaintFallback> + Send + Sync;
-const PAINT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const PAINT_FORMAT: GpuTextureFormat = GpuTextureFormat::Rgba16float;
 const PAINT_LABEL: &str = "Octara WebGPU paint";
 
 /// A browser WebGPU encoder for a [`CustomPass`].
@@ -36,10 +44,10 @@ impl WebGpuPassEncoder {
 
 /// One committed paint region and its browser-owned working attachment.
 pub struct WebGpuPass<'a> {
-    pub device: &'a wgpu::Device,
-    pub encoder: &'a mut wgpu::CommandEncoder,
+    pub device: &'a GpuDevice,
+    pub encoder: &'a GpuCommandEncoder,
     /// A transparent-cleared single-sample texture for linear premultiplied RGBA.
-    pub target: &'a wgpu::TextureView,
+    pub target: &'a GpuTextureView,
     pub node: NodeId,
     pub revision: u64,
     pub size: [u32; 2],
@@ -53,11 +61,11 @@ pub struct WebGpuPass<'a> {
 }
 
 impl WebGpuPass<'_> {
-    pub const FORMAT: wgpu::TextureFormat = PAINT_FORMAT;
+    pub const FORMAT: GpuTextureFormat = PAINT_FORMAT;
 }
 
 /// Creates a browser encoder for each WebGPU device, also after device loss.
-pub type WebGpuRendererFactory = Arc<dyn Fn(&wgpu::Device) -> Box<dyn WebGpuRenderer> + Send + Sync>;
+pub type WebGpuRendererFactory = Arc<dyn Fn(&GpuDevice) -> Box<dyn WebGpuRenderer> + Send + Sync>;
 
 /// Records local WebGPU paint supplied by the browser host.
 pub trait WebGpuRenderer {
@@ -121,9 +129,9 @@ impl Paint {
 
     fn pass<'a>(
         &'a self,
-        device: &'a wgpu::Device,
-        encoder: &'a mut wgpu::CommandEncoder,
-        target: &'a wgpu::TextureView,
+        device: &'a GpuDevice,
+        encoder: &'a GpuCommandEncoder,
+        target: &'a GpuTextureView,
         node: NodeId,
         size: [u32; 2],
         revision: u64,
@@ -160,15 +168,15 @@ impl PartialEq for Paint {
 
 pub(super) struct Painter {
     surface_renderer: Option<Box<dyn WebGpuRenderer>>,
-    working: Option<wgpu::Texture>,
-    materials: FxHashMap<ShaderMaterial, Result<wgpu::RenderPipeline, String>>,
-    output: FxHashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
-    uniform: Option<wgpu::Buffer>,
+    working: Option<([u32; 2], GpuTextureView)>,
+    materials: FxHashMap<ShaderMaterial, Result<GpuRenderPipeline, String>>,
+    output: Option<GpuRenderPipeline>,
+    uniform: Option<GpuBuffer>,
 }
 
 impl Painter {
     pub(super) fn new(surface_renderer: Option<Box<dyn WebGpuRenderer>>) -> Self {
-        Self { surface_renderer, working: None, materials: FxHashMap::default(), output: FxHashMap::default(), uniform: None }
+        Self { surface_renderer, working: None, materials: FxHashMap::default(), output: None, uniform: None }
     }
 
     pub(super) fn trim_memory(&mut self, pressure: MemoryPressure) {
@@ -180,25 +188,22 @@ impl Painter {
 
     pub(super) async fn draw(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        device: &GpuDevice,
+        queue: &GpuQueue,
         key: NodeId,
         paint: &Paint,
         size: [u32; 2],
         revision: u64,
-    ) -> Result<wgpu::TextureView, PaintError> {
-        if self.working.as_ref().is_none_or(|target| [target.width(), target.height()] != size) {
-            self.working = Some(working_texture(device, size));
-        }
-        let view = self.working.as_ref().expect("browser paint target").create_view(&Default::default());
+    ) -> Result<GpuTextureView, PaintError> {
+        let view = self.working_view(device, size).await?;
 
         if let Some(renderer) = &mut self.surface_renderer {
             let scopes = ErrorScopes::new(device);
-            let mut encoder = command_encoder(device);
-            clear(&mut encoder, &view);
-            let recorded = renderer.record(&mut paint.pass(device, &mut encoder, &view, key, size, revision));
+            let encoder = command_encoder(device);
+            color_pass(&encoder, &view).map_err(encoding_error)?.end();
+            let recorded = renderer.record(&mut paint.pass(device, &encoder, &view, key, size, revision));
             if recorded == Ok(true) {
-                queue.submit([encoder.finish()]);
+                queue.submit(&[encoder.finish()]);
             }
             if let Err(reason) = recorded {
                 let _ = scopes.pop().await;
@@ -213,40 +218,58 @@ impl Painter {
         if let Some(material) = paint.program.downcast_ref::<ShaderMaterial>() {
             let pipeline = self.material(device, material).await?;
             let scopes = ErrorScopes::new(device);
-            let uniform = self.uniform.get_or_insert_with(|| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(PAINT_LABEL),
-                    size: 48,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            });
+            let uniform = match &self.uniform {
+                Some(uniform) => uniform,
+                None => {
+                    let desc = GpuBufferDescriptor::new(48, gpu_buffer_usage::UNIFORM | gpu_buffer_usage::COPY_DST);
+                    desc.set_label(PAINT_LABEL);
+                    self.uniform.insert(device.create_buffer(&desc).map_err(encoding_error)?)
+                }
+            };
             let extent = [paint.rect.w * paint.scale, paint.rect.h * paint.scale];
             let time = paint.sampled_at.unwrap_or_default().as_secs_f32();
             let data = [paint.input.params, paint.radius.map(|radius| radius * paint.scale), [extent[0], extent[1], time, 0.0]];
-            queue.write_buffer(uniform, 0, bytemuck::bytes_of(&data));
-            let bind = bind_resource(device, &pipeline, uniform.as_entire_binding());
-            let mut encoder = command_encoder(device);
-            draw_triangle(&mut encoder, &view, &pipeline, &bind);
-            queue.submit([encoder.finish()]);
+            queue.write_buffer_with_u32_and_u8_slice(uniform, 0, bytemuck::bytes_of(&data)).map_err(encoding_error)?;
+            let binding = GpuBindGroupEntry::new_with_gpu_buffer_binding(0, &GpuBufferBinding::new(uniform));
+            let bind = bind_resource(device, &pipeline, binding);
+            let encoder = command_encoder(device);
+            draw_triangle(&encoder, &view, &pipeline, &bind).map_err(encoding_error)?;
+            queue.submit(&[encoder.finish()]);
             return encoding_result(scopes.pop().await, view);
         }
 
         let draw = paint.program.downcast_ref::<CustomPass>().and_then(CustomPass::backend::<WebGpuPassEncoder>);
         let draw = draw.ok_or((PaintFallback::UnsupportedProgram, "the program has no browser WebGPU encoder".into()))?;
         let scopes = ErrorScopes::new(device);
-        let mut encoder = command_encoder(device);
-        clear(&mut encoder, &view);
-        let recorded = (draw.0)(&mut paint.pass(device, &mut encoder, &view, key, size, revision));
+        let encoder = command_encoder(device);
+        color_pass(&encoder, &view).map_err(encoding_error)?.end();
+        let recorded = (draw.0)(&mut paint.pass(device, &encoder, &view, key, size, revision));
         if recorded.is_ok() {
-            queue.submit([encoder.finish()]);
+            queue.submit(&[encoder.finish()]);
         }
         let validation = scopes.pop().await;
         recorded.map_err(|reason| (reason, "the browser WebGPU encoder rejected the paint region".into()))?;
         encoding_result(validation, view)
     }
 
-    async fn material(&mut self, device: &wgpu::Device, mut material: &ShaderMaterial) -> Result<wgpu::RenderPipeline, PaintError> {
+    async fn working_view(&mut self, device: &GpuDevice, size: [u32; 2]) -> Result<GpuTextureView, PaintError> {
+        if let Some((current, view)) = &self.working
+            && *current == size
+        {
+            return Ok(view.clone());
+        }
+        let scopes = ErrorScopes::new(device);
+        let candidate = working_view(device, size);
+        let validation = scopes.pop().await;
+        let view = candidate.map_err(|error| (PaintFallback::PreparationFailed, error_message(error)))?;
+        if let Some(error) = validation {
+            return Err((PaintFallback::PreparationFailed, error));
+        }
+        self.working = Some((size, view.clone()));
+        Ok(view)
+    }
+
+    async fn material(&mut self, device: &GpuDevice, mut material: &ShaderMaterial) -> Result<GpuRenderPipeline, PaintError> {
         loop {
             let result = match self.materials.entry(material.retain()) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -254,9 +277,12 @@ impl Painter {
                     let source = material.wgsl_source().ok_or((PaintFallback::UnsupportedProgram, "expected a WGSL material".into()))?;
                     let scopes = ErrorScopes::new(device);
                     let source = format!("{source}\n{}", include_str!("material.wgsl"));
-                    let candidate = fullscreen_pipeline(device, &source, PAINT_FORMAT, &[]);
+                    let candidate = fullscreen_pipeline(device, &source, PAINT_FORMAT);
                     let error = scopes.pop().await;
-                    entry.insert(error.map_or(Ok(candidate), |error| Err(error.to_string())))
+                    entry.insert(match error {
+                        Some(error) => Err(error),
+                        None => candidate.map_err(error_message),
+                    })
                 }
             };
             match result {
@@ -272,147 +298,148 @@ impl Painter {
         }
     }
 
-    pub(super) fn resolve(&mut self, device: &wgpu::Device, source: &wgpu::TextureView, target: &wgpu::TextureView) -> wgpu::CommandBuffer {
-        let format = target.texture().format();
-        let pipeline = self.output.entry(format).or_insert_with(|| {
-            let srgb = f64::from(u8::from(format.is_srgb()));
-            fullscreen_pipeline(device, include_str!("output.wgsl"), format, &[("srgb_attachment", srgb)])
-        });
-        let bind = bind_resource(device, pipeline, wgpu::BindingResource::TextureView(source));
-        let mut encoder = command_encoder(device);
-        draw_triangle(&mut encoder, target, pipeline, &bind);
-        encoder.finish()
+    pub(super) fn resolve(
+        &mut self,
+        device: &GpuDevice,
+        source: &GpuTextureView,
+        target: &GpuTextureView,
+        format: GpuTextureFormat,
+    ) -> Result<GpuCommandBuffer, JsValue> {
+        let pipeline = match &self.output {
+            Some(pipeline) => pipeline,
+            None => self.output.insert(fullscreen_pipeline(device, include_str!("output.wgsl"), format)?),
+        };
+        let bind = bind_resource(device, pipeline, GpuBindGroupEntry::new_with_gpu_texture_view(0, source));
+        let encoder = command_encoder(device);
+        draw_triangle(&encoder, target, pipeline, &bind)?;
+        Ok(encoder.finish())
     }
 }
 
-fn command_encoder(device: &wgpu::Device) -> wgpu::CommandEncoder {
-    device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(PAINT_LABEL) })
+fn command_encoder(device: &GpuDevice) -> GpuCommandEncoder {
+    let desc = GpuCommandEncoderDescriptor::new();
+    desc.set_label(PAINT_LABEL);
+    device.create_command_encoder_with_descriptor(&desc)
 }
 
-fn encoding_result(error: Option<wgpu::Error>, output: wgpu::TextureView) -> Result<wgpu::TextureView, PaintError> {
-    error.map_or(Ok(output), |error| Err((PaintFallback::EncodingFailed, error.to_string())))
+pub(super) fn error_message(error: JsValue) -> String {
+    error
+        .as_string()
+        .or_else(|| error.dyn_ref::<js_sys::Error>().map(|error| error.message().into()))
+        .unwrap_or_else(|| format!("{error:?}"))
 }
 
-fn working_texture(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(PAINT_LABEL),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: PAINT_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    })
+fn encoding_error(error: JsValue) -> PaintError {
+    (PaintFallback::EncodingFailed, error_message(error))
 }
 
-fn fullscreen_pipeline(
-    device: &wgpu::Device,
-    source: &str,
-    format: wgpu::TextureFormat,
-    constants: &[(&str, f64)],
-) -> wgpu::RenderPipeline {
+fn encoding_result(error: Option<String>, output: GpuTextureView) -> Result<GpuTextureView, PaintError> {
+    error.map_or(Ok(output), |error| Err((PaintFallback::EncodingFailed, error)))
+}
+
+fn working_view(device: &GpuDevice, [width, height]: [u32; 2]) -> Result<GpuTextureView, JsValue> {
+    let size = GpuExtent3dDict::new(width);
+    size.set_height(height);
+    let usage = gpu_texture_usage::RENDER_ATTACHMENT
+        | gpu_texture_usage::TEXTURE_BINDING
+        | gpu_texture_usage::STORAGE_BINDING
+        | gpu_texture_usage::COPY_SRC
+        | gpu_texture_usage::COPY_DST;
+    let desc = GpuTextureDescriptor::new_with_gpu_extent_3d_dict(PAINT_FORMAT, &size, usage);
+    desc.set_label(PAINT_LABEL);
+    device.create_texture(&desc)?.create_view()
+}
+
+fn fullscreen_pipeline(device: &GpuDevice, source: &str, format: GpuTextureFormat) -> Result<GpuRenderPipeline, JsValue> {
     let source = format!("{source}\n{}", include_str!("triangle.wgsl"));
-    let shader = device
-        .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(PAINT_LABEL), source: wgpu::ShaderSource::Wgsl(source.into()) });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(PAINT_LABEL),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("web_vertex"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("web_fragment"),
-            compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
-            targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-        }),
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        multiview_mask: None,
-        cache: None,
-    })
+    let module = GpuShaderModuleDescriptor::new(&source);
+    module.set_label(PAINT_LABEL);
+    let shader = device.create_shader_module(&module);
+    let vertex = GpuVertexState::new(&shader);
+    vertex.set_entry_point("web_vertex");
+    let fragment = GpuFragmentState::new(&shader, &[js_sys::JsNullable::wrap(GpuColorTargetState::new(format))]);
+    fragment.set_entry_point("web_fragment");
+    let desc = GpuRenderPipelineDescriptor::new_with_gpu_auto_layout_mode(GpuAutoLayoutMode::Auto, &vertex);
+    desc.set_label(PAINT_LABEL);
+    desc.set_fragment(&fragment);
+    device.create_render_pipeline(&desc)
 }
 
-fn bind_resource(device: &wgpu::Device, pipeline: &wgpu::RenderPipeline, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(PAINT_LABEL),
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource }],
-    })
+fn bind_resource(device: &GpuDevice, pipeline: &GpuRenderPipeline, resource: GpuBindGroupEntry) -> GpuBindGroup {
+    let desc = GpuBindGroupDescriptor::new(&[resource], &pipeline.get_bind_group_layout(0));
+    desc.set_label(PAINT_LABEL);
+    device.create_bind_group(&desc)
 }
 
-fn clear(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
-    drop(color_pass(encoder, view));
-}
-
-fn draw_triangle(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline, bind: &wgpu::BindGroup) {
-    let mut pass = color_pass(encoder, view);
+fn draw_triangle(
+    encoder: &GpuCommandEncoder,
+    view: &GpuTextureView,
+    pipeline: &GpuRenderPipeline,
+    bind: &GpuBindGroup,
+) -> Result<(), JsValue> {
+    let pass = color_pass(encoder, view)?;
     pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, bind, &[]);
-    pass.draw(0..3, 0..1);
+    pass.set_bind_group(0, Some(bind));
+    pass.draw(3);
+    pass.end();
+    Ok(())
 }
 
-fn color_pass<'a>(encoder: &'a mut wgpu::CommandEncoder, view: &wgpu::TextureView) -> wgpu::RenderPass<'a> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some(PAINT_LABEL),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view,
-            resolve_target: None,
-            depth_slice: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
-        })],
-        ..Default::default()
-    })
+fn color_pass(encoder: &GpuCommandEncoder, view: &GpuTextureView) -> Result<GpuRenderPassEncoder, JsValue> {
+    // The WebGPU default clear color is transparent black.
+    let attachment = GpuRenderPassColorAttachment::new_with_gpu_texture_view(GpuLoadOp::Clear, GpuStoreOp::Store, view);
+    let desc = GpuRenderPassDescriptor::new(&[js_sys::JsNullable::wrap(attachment)]);
+    desc.set_label(PAINT_LABEL);
+    encoder.begin_render_pass(&desc)
 }
 
 pub(super) struct ErrorScopes {
-    validation: wgpu::ErrorScopeGuard,
-    internal: wgpu::ErrorScopeGuard,
-    memory: wgpu::ErrorScopeGuard,
+    device: GpuDevice,
+    pending: bool,
 }
 
 impl ErrorScopes {
-    pub(super) fn new(device: &wgpu::Device) -> Self {
-        let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        Self { validation, internal, memory }
+    pub(super) fn new(device: &GpuDevice) -> Self {
+        device.push_error_scope(GpuErrorFilter::OutOfMemory);
+        device.push_error_scope(GpuErrorFilter::Internal);
+        device.push_error_scope(GpuErrorFilter::Validation);
+        Self { device: device.clone(), pending: true }
     }
 
-    pub(super) fn pop(self) -> impl Future<Output = Option<wgpu::Error>> {
-        let validation = self.validation.pop();
-        let internal = self.internal.pop();
-        let memory = self.memory.pop();
+    pub(super) fn pop(mut self) -> impl Future<Output = Option<String>> {
+        self.pending = false;
+        let [validation, internal, memory] = std::array::from_fn(|_| self.device.pop_error_scope());
         async move {
-            let validation = validation.await;
-            let internal = internal.await;
-            let memory = memory.await;
-            validation.or(internal).or(memory)
+            [validation.await, internal.await, memory.await].into_iter().find_map(|result| match result {
+                Ok(error) => error.into_option().map(|error| error.message()),
+                Err(error) => Some(error_message(error)),
+            })
+        }
+    }
+}
+
+impl Drop for ErrorScopes {
+    fn drop(&mut self) {
+        if self.pending {
+            for _ in 0..3 {
+                let _ = self.device.pop_error_scope();
+            }
         }
     }
 }
 
 #[derive(Default)]
 pub(super) struct DeviceLoss {
-    lost: AtomicBool,
-    waiter: Mutex<Option<Waker>>,
+    lost: Cell<bool>,
+    waiter: RefCell<Option<Waker>>,
 }
 
 impl DeviceLoss {
     pub(super) fn record(&self) -> bool {
-        if self.lost.swap(true, Ordering::AcqRel) {
+        if self.lost.replace(true) {
             return false;
         }
-        let waiter = self.waiter.lock().expect("device loss waiter").take();
+        let waiter = self.waiter.borrow_mut().take();
         if let Some(waiter) = waiter {
             waiter.wake();
         }
@@ -420,18 +447,18 @@ impl DeviceLoss {
     }
 
     pub(super) fn is_lost(&self) -> bool {
-        self.lost.load(Ordering::Acquire)
+        self.lost.get()
     }
 
     pub(super) async fn until_lost<T>(&self, work: impl Future<Output = T>) -> Option<T> {
         let mut work = pin!(work);
         let _clear_waiter = std::mem::DropGuard::new(self, |loss| {
-            let waiter = loss.waiter.lock().expect("device loss waiter").take();
+            let waiter = loss.waiter.borrow_mut().take();
             drop(waiter);
         });
         poll_fn(|cx| {
             {
-                let mut waiter = self.waiter.lock().expect("device loss waiter");
+                let mut waiter = self.waiter.borrow_mut();
                 if self.is_lost() {
                     return Poll::Ready(None);
                 }

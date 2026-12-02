@@ -3,6 +3,7 @@ use crate::{
     context::Commands,
     memory::{self, Image},
 };
+use ash::vk::TaggedStructure;
 use ash::{khr, vk};
 use octara_model::image::{ExternalTextureHandle, ExternalTextureKind};
 use std::{
@@ -57,7 +58,7 @@ pub unsafe fn import_dma_buf(context: &Arc<GpuContext>, frame: DmaBufFrame) -> R
     let handle_type = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
     let tiling = if device.drm_modifiers { vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT } else { vk::ImageTiling::LINEAR };
     let mut external_properties = vk::ExternalImageFormatProperties::default();
-    let mut output = vk::ImageFormatProperties2::default().push_next(&mut external_properties);
+    let mut output = vk::ImageFormatProperties2::default().push(&mut external_properties);
     let mut external_format = vk::PhysicalDeviceExternalImageFormatInfo::default().handle_type(handle_type);
     let mut modifier_info = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
         .drm_format_modifier(frame.drm_modifier)
@@ -67,8 +68,8 @@ pub unsafe fn import_dma_buf(context: &Arc<GpuContext>, frame: DmaBufFrame) -> R
         .ty(vk::ImageType::TYPE_2D)
         .usage(usage)
         .tiling(tiling)
-        .push_next(&mut external_format);
-    let query = if device.drm_modifiers { query.push_next(&mut modifier_info) } else { query };
+        .push(&mut external_format);
+    let query = if device.drm_modifiers { query.push(&mut modifier_info) } else { query };
     // SAFETY: Query structures match the selected device and live for the operation.
     unsafe { device.probe.instance().get_physical_device_image_format_properties2(device.adapter.physical_device, &query, &mut output) }?;
     if !external_properties.external_memory_properties.external_memory_features.contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE) {
@@ -89,12 +90,12 @@ pub unsafe fn import_dma_buf(context: &Arc<GpuContext>, frame: DmaBufFrame) -> R
         .samples(vk::SampleCountFlags::TYPE_1)
         .tiling(tiling)
         .usage(usage)
-        .push_next(&mut external);
-    let info = if device.drm_modifiers { info.push_next(&mut modifier) } else { info };
+        .push(&mut external);
+    let info = if device.drm_modifiers { info.push(&mut modifier) } else { info };
     // SAFETY: The caller owns the producer metadata and the prior query permits this image.
     let raw = unsafe { device.raw.create_image(&info, None) }?;
     let mut image = Image::unbound(device, raw, 1);
-    let fds = khr::external_memory_fd::Device::new(device.probe.instance(), &device.raw);
+    let fds = khr::external_memory_fd::Device::load(device.probe.instance(), &device.raw);
     let requirements = unsafe { device.raw.get_image_memory_requirements(raw) };
     let aspect = vk::ImageAspectFlags::COLOR;
     if !device.drm_modifiers {
@@ -112,8 +113,8 @@ pub unsafe fn import_dma_buf(context: &Arc<GpuContext>, frame: DmaBufFrame) -> R
     let allocate = vk::MemoryAllocateInfo::default()
         .allocation_size(requirements.size)
         .memory_type_index(device.memory_type(requirements.memory_type_bits & fd_info.memory_type_bits, vk::MemoryPropertyFlags::empty())?)
-        .push_next(&mut import)
-        .push_next(&mut dedicated);
+        .push(&mut import)
+        .push(&mut dedicated);
     // SAFETY: The compatible dedicated import takes descriptor ownership on success.
     image.memory = unsafe { device.raw.allocate_memory(&allocate, None) }?;
     let _transferred = frame.fd.into_raw_fd();
@@ -215,7 +216,7 @@ pub unsafe fn import_video_dma_buf(context: &Arc<GpuContext>, frame: DmaBufVideo
     let flags = vk::ImageCreateFlags::MUTABLE_FORMAT;
     let usage = vk::ImageUsageFlags::SAMPLED;
     let mut external_properties = vk::ExternalImageFormatProperties::default();
-    let mut output = vk::ImageFormatProperties2::default().push_next(&mut external_properties);
+    let mut output = vk::ImageFormatProperties2::default().push(&mut external_properties);
     let mut external_format = vk::PhysicalDeviceExternalImageFormatInfo::default().handle_type(handle_type);
     let mut modifier_query = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
         .drm_format_modifier(frame.drm_modifier)
@@ -226,8 +227,8 @@ pub unsafe fn import_video_dma_buf(context: &Arc<GpuContext>, frame: DmaBufVideo
         .usage(usage)
         .tiling(tiling)
         .flags(flags)
-        .push_next(&mut external_format);
-    let query = if device.drm_modifiers { query.push_next(&mut modifier_query) } else { query };
+        .push(&mut external_format);
+    let query = if device.drm_modifiers { query.push(&mut modifier_query) } else { query };
     // SAFETY: The external format query and its output chain remain alive.
     unsafe { device.probe.instance().get_physical_device_image_format_properties2(device.adapter.physical_device, &query, &mut output) }?;
     if !external_properties.external_memory_properties.external_memory_features.contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE) {
@@ -249,9 +250,9 @@ pub unsafe fn import_video_dma_buf(context: &Arc<GpuContext>, frame: DmaBufVideo
         .tiling(tiling)
         .usage(usage)
         .flags(flags)
-        .push_next(&mut external)
-        .push_next(&mut compatible);
-    let create = if device.drm_modifiers { create.push_next(&mut modifier) } else { create };
+        .push(&mut external)
+        .push(&mut compatible);
+    let create = if device.drm_modifiers { create.push(&mut modifier) } else { create };
     // SAFETY: The producer layout was validated, and the physical-device query permits this format.
     let raw = unsafe { device.raw.create_image(&create, None) }?;
     let image = Image::unbound(device, raw, 1);
@@ -268,7 +269,7 @@ pub unsafe fn import_video_dma_buf(context: &Arc<GpuContext>, frame: DmaBufVideo
         }
     }
 
-    let fds = khr::external_memory_fd::Device::new(device.probe.instance(), &device.raw);
+    let fds = khr::external_memory_fd::Device::load(device.probe.instance(), &device.raw);
     let requirements = unsafe { device.raw.get_image_memory_requirements(raw) };
     let mut fd_info = vk::MemoryFdPropertiesKHR::default();
     unsafe { fds.get_memory_fd_properties(handle_type, frame.fd.as_raw_fd(), &mut fd_info) }?;
@@ -277,8 +278,8 @@ pub unsafe fn import_video_dma_buf(context: &Arc<GpuContext>, frame: DmaBufVideo
     let allocate = vk::MemoryAllocateInfo::default()
         .allocation_size(requirements.size)
         .memory_type_index(device.memory_type(requirements.memory_type_bits & fd_info.memory_type_bits, vk::MemoryPropertyFlags::empty())?)
-        .push_next(&mut import)
-        .push_next(&mut dedicated);
+        .push(&mut import)
+        .push(&mut dedicated);
     // SAFETY: The queried memory is compatible. Vulkan consumes the FD only if allocation succeeds.
     imported.image.memory = unsafe { device.raw.allocate_memory(&allocate, None) }?;
     let _transferred = frame.fd.into_raw_fd();

@@ -204,12 +204,15 @@ pub struct TxBuilder(Transaction);
 
 impl TxBuilder {
     pub fn new(tree: TreeId, base_rev: TreeRev) -> Self {
+        Self(Transaction { tree, base_rev, batch_ns: Self::next_namespace(tree), specs: Vec::new(), ops: Vec::new() })
+    }
+
+    fn next_namespace(tree: TreeId) -> u128 {
         use std::sync::atomic::AtomicU64;
         static NEXT: CacheLine<AtomicU64> = CacheLine(AtomicU64::new(1));
         use std::sync::atomic::Ordering::Relaxed;
         let ns = NEXT.try_update(Relaxed, Relaxed, |next| next.checked_add(1)).expect("transaction namespace exhausted");
-        let batch_ns = (u128::from(tree.namespace[0]) << 64) | u128::from(ns);
-        Self(Transaction { tree, base_rev, batch_ns, specs: Vec::new(), ops: Vec::new() })
+        (u128::from(tree.namespace[0]) << 64) | u128::from(ns)
     }
 
     pub fn create(&mut self, spec: NodeSpec) -> PendingNode {

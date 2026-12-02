@@ -302,6 +302,7 @@ impl Tree {
         if disabled_changed || !delta.layout_dirty.is_empty() || !delta.overlay_dirty.is_empty() {
             self.logical_ancestry.interaction_changed();
         }
+        self.rebuild_child_orders(&mut delta);
         delta
     }
 

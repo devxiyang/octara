@@ -4,6 +4,9 @@ use bytemuck::Pod;
 use octara_render::{GpuScene, abi::*};
 use std::sync::Arc;
 
+mod segments;
+use segments::Segments;
+
 pub(crate) struct SceneBuffers {
     pub(crate) root: Buffer,
     pub(crate) descriptors: DescriptorImages,
@@ -15,12 +18,14 @@ pub(crate) struct SceneBuffers {
     pub(crate) cells: u32,
     pub(crate) committed_scene: Option<(u64, u64)>,
     pages: Buffer,
-    segments: Vec<(Buffer, Buffer)>,
+    pub(crate) segments: Segments,
     segment_table: Buffer,
     order: Buffer,
     spatial: Buffer,
+    spatial_extras: Buffer,
     chunks: Buffer,
     tracks: Buffer,
+    track_velocities: Buffer,
     track_values: Buffer,
     anchor: Buffer,
     scrollbars: Buffer,
@@ -36,6 +41,7 @@ pub(crate) struct SceneBuffers {
     curve_table: Buffer,
     alpha: Buffer,
     uploaded: Vec<u64>,
+    pending_uploads: Vec<(usize, u64)>,
     order_revision: u64,
 }
 
@@ -86,12 +92,14 @@ impl SceneBuffers {
             cells: 0,
             committed_scene: None,
             pages: mapped(d, 0)?,
-            segments: Vec::new(),
+            segments: Segments::default(),
             segment_table: mapped(d, size_of::<SegmentTable>())?,
             order: mapped(d, 0)?,
             spatial: mapped(d, 0)?,
+            spatial_extras: mapped(d, 0)?,
             chunks: mapped(d, 0)?,
             tracks: mapped(d, 0)?,
+            track_velocities: mapped(d, 0)?,
             track_values: mapped(d, 0)?,
             anchor: mapped(d, 0)?,
             scrollbars: mapped(d, 0)?,
@@ -106,12 +114,17 @@ impl SceneBuffers {
             indices: mapped(d, 0)?,
             curve_table: mapped(d, size_of::<CurveTable>())?,
             uploaded: Vec::new(),
+            pending_uploads: Vec::new(),
             order_revision: 0,
         })
     }
 
     pub(crate) fn update(&mut self, context: &Arc<GpuContext>, scene: &GpuScene) -> Result<(), VulkanError> {
         let device = &context.device;
+        if scene.spatial_nodes.iter().any(|node| node.extra_id != NO_SPATIAL_EXTRA && node.extra_id as usize >= scene.spatial_extras.len())
+        {
+            return Err(VulkanError::Invalid("a Vulkan spatial node references a missing extra"));
+        }
         let identity = (scene.id(), scene.scene_revision());
         let new_scene = self.committed_scene.is_none_or(|previous| previous.0 != identity.0);
         let page_changes = self.committed_scene != Some(identity);
@@ -121,7 +134,21 @@ impl SceneBuffers {
         }
         self.params.glyph_table_ptr = self.glyphs.frame.address;
         self.params.spatial_nodes_ptr = put(device, &mut self.spatial, &scene.spatial_nodes)?;
-        self.params.tracks_ptr = put(device, &mut self.tracks, &scene.tracks)?;
+        self.params.spatial_extras_ptr = put(device, &mut self.spatial_extras, &scene.spatial_extras)?;
+        self.params.tracks_ptr =
+            grow(device, &mut self.tracks, size_of::<GpuMotionTrack>() * scene.tracks.len(), true, vk::BufferUsageFlags::STORAGE_BUFFER)?.0;
+        self.params.track_velocities_ptr = grow(
+            device,
+            &mut self.track_velocities,
+            size_of::<[f32; 4]>() * scene.tracks.len(),
+            true,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?
+        .0;
+        for (index, track) in scene.tracks.iter().enumerate() {
+            self.tracks.write_at(index * size_of::<GpuMotionTrack>(), &[track.gpu_descriptor()]);
+            self.track_velocities.write_at(index * size_of::<[f32; 4]>(), &[track.velocity]);
+        }
         self.params.anchors_ptr = put(device, &mut self.anchor, &scene.anchors)?;
         self.params.scrollbars_ptr = put(device, &mut self.scrollbars, &scene.scrollbars)?;
         self.params.paragraphs_ptr = put(device, &mut self.paragraphs, &scene.paragraphs)?;
@@ -208,16 +235,7 @@ impl SceneBuffers {
         self.curve_table.write(&[table]);
         self.params.curve_bands_ptr = self.curve_table.address;
 
-        while self.segments.len() < scene.segment_count() {
-            let pair = (mapped(device, SEGMENT_BYTES)?, mapped(device, SEGMENT_BYTES)?);
-            self.segments.push(pair);
-        }
-        self.segments.truncate(scene.segment_count());
-        let mut segment_table = SegmentTable::default();
-        for (index, (headers, payloads)) in self.segments.iter().enumerate() {
-            segment_table.header_segments[index] = headers.address;
-            segment_table.payload_segments[index] = payloads.address;
-        }
+        let segment_table = self.segments.resize(device, scene.segment_count())?;
         self.segment_table.write(&[segment_table]);
         self.params.segment_table_ptr = self.segment_table.address;
         let pages = scene.page_descs();
@@ -230,6 +248,18 @@ impl SceneBuffers {
             self.uploaded.clear();
         }
         self.uploaded.resize(pages.len(), 0);
+        let staging_bytes = scene
+            .page_order()
+            .iter()
+            .filter_map(|&id| {
+                let index = id.index() as usize;
+                let page = pages[index];
+                (self.uploaded[index] != scene.page_revision(id) && self.segments.needs_transfer(page.segment_index()))
+                    .then_some(page.primitive_count() * (size_of::<PrimHeader>() + size_of::<PrimPayload>()))
+            })
+            .sum();
+        self.segments.prepare_upload(device, staging_bytes)?;
+        self.pending_uploads.clear();
         for &id in scene.page_order() {
             let index = id.index() as usize;
             let revision = scene.page_revision(id);
@@ -237,27 +267,34 @@ impl SceneBuffers {
                 continue;
             }
             let page = pages[index];
-            let (headers, payloads) = &mut self.segments[page.segment_index()];
             let original = scene.segment(page.segment_index()).expect("page has segment");
             let header_start = page.page_in_segment as usize * PRIMS_PER_PAGE;
             let payload_start = page.payload_page_slot as usize * PRIMS_PER_PAGE;
-            for header in &original.headers()[header_start..header_start + page.primitive_count()] {
-                if header.kind() == Some(PrimKind::BackdropEffect)
-                    && original.payloads()[payload_start + header.payload_slot as usize].words[7] as usize > scene.backdrop_parameters.len()
-                {
-                    return Err(VulkanError::Invalid("a Vulkan backdrop references missing optical parameters"));
-                }
-            }
-            headers
-                .write_at(header_start * size_of::<PrimHeader>(), &original.headers()[header_start..header_start + page.primitive_count()]);
-            payloads.write_at(
+            self.segments.write_headers(
+                page.segment_index(),
+                header_start * size_of::<PrimHeader>(),
+                &original.headers()[header_start..header_start + page.primitive_count()],
+            )?;
+            self.segments.write_payloads(
+                page.segment_index(),
                 payload_start * size_of::<PrimPayload>(),
                 &original.payloads()[payload_start..payload_start + page.primitive_count()],
-            );
+            )?;
             self.pages.write_at(index * size_of::<PrimPageDesc>(), &[page]);
-            self.uploaded[index] = revision;
+            if self.segments.needs_transfer(page.segment_index()) {
+                self.pending_uploads.push((index, revision));
+            } else {
+                self.uploaded[index] = revision;
+            }
         }
         Ok(())
+    }
+
+    pub(crate) fn uploads_submitted(&mut self) {
+        self.segments.submitted();
+        for (index, revision) in self.pending_uploads.drain(..) {
+            self.uploaded[index] = revision;
+        }
     }
 }
 

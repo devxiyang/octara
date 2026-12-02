@@ -19,7 +19,7 @@ impl HostEngine for Bounds {
         Ok(ProjectFeedback::default())
     }
 
-    fn commit(&mut self) -> CommitOutput {
+    fn commit(&mut self, _: &mut octara_tree::Tree, _: octara_model::geometry::WindowViewport, _: std::time::Duration) -> CommitOutput {
         CommitOutput::default()
     }
     fn rollback(&mut self) {}
@@ -29,7 +29,7 @@ impl HostEngine for Bounds {
     fn geometry(&self, _: NodeId) -> Option<LayoutBox> {
         None
     }
-    fn interaction_bounds(&self, _: NodeId) -> Option<Rect> {
+    fn interaction_bounds(&self, _: &octara_tree::Tree, _: NodeId) -> Option<Rect> {
         Some(self.0.get())
     }
 }

@@ -9,6 +9,7 @@ use octara_model::paint::{Canvas, CanvasOp, Path};
 use octara_model::style::StyleProp;
 use octara_model::theme::rgb;
 use std::sync::Arc;
+use std::time::Duration;
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlElement};
 
@@ -38,7 +39,7 @@ fn settle(engine: &mut DomEngine, tree: &mut Tree, mut delta: TreeDelta) {
     for _ in 0..32 {
         let feedback = engine.project(tree, &delta, VIEWPORT, 0.0).unwrap();
         if feedback.updates.is_empty() {
-            engine.commit();
+            engine.commit(tree, VIEWPORT, Duration::ZERO);
             return;
         }
         delta = TreeDelta::default();
@@ -53,7 +54,7 @@ fn element(surface: &HtmlElement, name: &str) -> HtmlElement {
     surface.query_selector(&format!("[data-octara-id={name}]")).unwrap().unwrap().dyn_into().unwrap()
 }
 
-fn pixel_at(element: &HtmlElement, x: f64) -> Vec<u8> {
+fn pixel_at(element: &HtmlElement, x: i16) -> Vec<u8> {
     element
         .unchecked_ref::<HtmlCanvasElement>()
         .get_context("2d")
@@ -61,7 +62,7 @@ fn pixel_at(element: &HtmlElement, x: f64) -> Vec<u8> {
         .unwrap()
         .dyn_into::<CanvasRenderingContext2d>()
         .unwrap()
-        .get_image_data(x, 0.0, 1.0, 1.0)
+        .get_image_data(x.into(), 0_i16.into(), 1_i16.into(), 1_i16.into())
         .unwrap()
         .data()
         .0

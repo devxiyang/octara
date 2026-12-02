@@ -110,7 +110,6 @@ mod macos {
             }))
         })?;
 
-        let publication = driver.publication(window).ok_or("missing benchmark publication")?;
         let mut app_times = Vec::with_capacity(SAMPLES);
         let mut encode_times = Vec::with_capacity(SAMPLES);
         let mut gpu_times = Vec::with_capacity(SAMPLES);
@@ -130,7 +129,15 @@ mod macos {
             if !driver.dispatch(window, Input::Interaction(wheel))?.handled {
                 return Err("the benchmark window did not handle the scroll event".into());
             }
-            publication.with_gpu_scene(|projection, _| gpu_window.update_scene(&projection.scene)).ok_or("missing benchmark scene")??;
+            driver
+                .app()
+                .runtime()
+                .window(window)
+                .ok_or("benchmark window closed")?
+                .host_engine::<octara_pipeline::NativeEngine>()
+                .ok_or("missing benchmark engine")?
+                .with_gpu_scene(|projection, _| gpu_window.update_scene(&projection.scene))
+                .ok_or("missing benchmark scene")??;
             let projection_allocations = FRAME_ALLOCATIONS.get().expect("active benchmark allocation counter");
             let projected_at = start.elapsed();
             let command = context.queue().commandBuffer().ok_or("cannot create the benchmark command")?;

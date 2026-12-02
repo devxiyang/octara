@@ -29,8 +29,7 @@ impl Shell {
             presentation.status_bar,
             presentation.level,
         );
-        let publication = self.frame_sources.borrow().get(&id).cloned().ok_or("missing native publication")?;
-        let mut host = HostWindow::new(id, window, &self.backend, publication, transparent, options.color_space)?;
+        let mut host = HostWindow::new(id, window, transparent, options.color_space)?;
         if self.device.is_none() {
             self.create_device(&host.surface())?;
         }
@@ -39,6 +38,7 @@ impl Shell {
         {
             host.set_accessibility_active(runtime, active);
         }
+        host.install_world_reader(self.app.runtime_mut());
         host.initial_fullscreen = initial_fullscreen;
         if host.externally_paced() {
             host.os.show();
@@ -51,7 +51,6 @@ impl Shell {
 
     pub(super) fn detach_window(&mut self, id: WindowId) -> Result<(), String> {
         self.pending_windows.remove(&id);
-        self.frame_sources.borrow_mut().remove(&id);
         self.app.runtime_mut().clear_module_native_surface(id);
         if let Some(host) = self.windows.remove(&id) {
             // Submitted commands can still refer to this window's surface. Retain it until
@@ -213,7 +212,9 @@ impl Shell {
             if viewport_changed {
                 // Fence the prior publication only when the runtime is about to receive new geometry.
                 // AppKit can report a settled viewport again when the display tick configures its surface.
-                host.publication.invalidate_geometry();
+                if let Some(engine) = runtime.host_engine::<octara_pipeline::NativeEngine>() {
+                    engine.invalidate_geometry();
+                }
             }
             if active || runtime.in_live_resize() {
                 let viewport_changed = viewport_changed || runtime.in_live_resize() != active;
@@ -262,13 +263,15 @@ impl Shell {
         let runtime = self.app.runtime_mut();
         let dispatcher = runtime.module_dispatcher();
         for host in self.windows.values_mut() {
-            if runtime.window(host.id).is_none() {
+            let Some(engine) = runtime.window(host.id).and_then(|window| window.host_engine::<octara_pipeline::NativeEngine>()) else {
                 continue;
-            }
-            if let Some(frame) = host.publication.latest().filter(|frame| Some(frame.number) != host.synchronized) {
+            };
+            if engine.latest().is_some_and(|frame| Some(frame.number) != host.synchronized) {
                 host.synchronize_native(runtime, &dispatcher);
                 let window = runtime.window(host.id).expect("attached runtime window");
-                host.synchronize(window, &frame);
+                let engine = window.host_engine::<octara_pipeline::NativeEngine>().expect("native window engine");
+                let frame = engine.latest().expect("settled native frame");
+                host.synchronize(window, frame);
                 let tree = window.tree();
                 for id in tree.native_nodes() {
                     let native = tree.native(id).expect("indexed native");

@@ -184,10 +184,11 @@ fn color_key(value: Color) -> [u32; 4] {
     value.components.map(float_bits)
 }
 
-fn length_key(value: LayoutLength) -> (bool, u32) {
+fn length_key(value: LayoutLength) -> (u8, u32, u32) {
     match value {
-        LayoutLength::Px(px) => (false, float_bits(px)),
-        LayoutLength::Pct(fraction) => (true, float_bits(fraction)),
+        LayoutLength::Px(px) => (0, float_bits(px), 0),
+        LayoutLength::Pct(fraction) => (1, float_bits(fraction), 0),
+        LayoutLength::Calc { pct, px } => (2, float_bits(pct), float_bits(px)),
     }
 }
 

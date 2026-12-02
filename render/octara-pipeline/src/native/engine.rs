@@ -1,6 +1,8 @@
 //! Native engine projection and input through the host interface.
 
 use super::*;
+#[cfg(feature = "a11y")]
+use octara_runtime::task::WorkerQos;
 
 impl HostEngine for NativeEngine {
     fn register_caches(&mut self, caches: &Arc<octara_runtime::memory::CacheCoordinator>) {
@@ -34,16 +36,16 @@ impl HostEngine for NativeEngine {
 
     #[cfg(feature = "a11y")]
     fn set_accessibility_active(&self, tree: &Tree, consumer: AccessibilityConsumer, active: bool) {
-        let publication = &self.publication.accessibility;
+        let publication = &self.access;
         publication.set_active(consumer, active);
-        if active && self.frame != 0 && self.staged.is_none() && !publication.has_tree() {
+        if active && self.frame != 0 && !publication.has_tree() {
             self.accessibility.activate(
                 tree,
                 &self.layout,
                 &self.text,
                 self.committed_scale,
                 self.config.check_a11y_cache,
-                &self.input_projection(self.input_time()),
+                &self.input_projection(tree, self.input_time()),
             );
         }
     }
@@ -88,7 +90,7 @@ impl HostEngine for NativeEngine {
         let retire = retire.and_then(CpuTimer::elapsed).unwrap_or_default();
         let layout_viewport = WindowViewport { size: viewport.unobscured_size(), keyboard_inset: 0.0, ..viewport };
         let sampled_at = Duration::from_secs_f64(now);
-        self.layout.gpu_anchor_motion = self.publication.world_reader.borrow().is_some();
+        self.layout.gpu_anchor_motion = self.world_reader.is_some();
         self.layout.begin_resize_reconciliation(sampled_at);
         let oracle = (self.config.check_layout_cache && !self.layout.live_resize).then(|| {
             let mut cold = LayoutKernel::default();
@@ -96,110 +98,129 @@ impl HostEngine for NativeEngine {
             (cold, self.text.fork_for_layout_check())
         });
         let layout_time = self.profile.is_some().then(CpuTimer::start);
-        let updates = self.layout.project_with_shaping(tree, delta, layout_viewport, &mut self.text);
+        let updates =
+            if self.text.can_reuse_projection() && self.layout.patch_retained_geometry(tree, delta, layout_viewport, &mut self.text) {
+                if delta.scroll_dirty.is_empty() {
+                    self.text.clear_project_changes();
+                }
+                Vec::new()
+            } else {
+                self.layout.project_with_shaping(tree, delta, layout_viewport, &mut self.text)
+            };
         let layout_time = layout_time.and_then(CpuTimer::elapsed);
         if let (Some(profile), Some(layout_time)) = (&mut self.profile, layout_time) {
             let text = self.text.take_layout_time();
             profile.record_layout(layout_time.saturating_sub(text), retire.saturating_add(text));
         }
-        let semantic_time = (!self.config.reduced_motion && self.publication.read_world(|_| ()).is_none()).then_some(now);
-        let motion_deadline = self.flat.project(tree, delta, &self.layout, semantic_time);
-        #[cfg(feature = "a11y")]
-        self.accessibility.project(tree, delta, &self.layout, &self.text, viewport.scale, self.config.check_a11y_cache);
-        let editor = tree.focus().filter(|&node| tree.editor(node).is_some());
-        #[cfg(feature = "a11y")]
-        let access_active = self.publication.accessibility.active();
-        #[cfg(not(feature = "a11y"))]
-        let access_active = false;
+        let semantic_time = (!self.config.reduced_motion && self.read_world(|_| ()).is_none()).then_some(now);
+        let motion_deadline = self.interaction.project(tree, delta, &self.layout, semantic_time);
         let paint_time = self.profile.is_some().then(CpuTimer::start);
-        let emitted = {
-            let publication = self.publication.state.lock().expect("native publication");
-            self.emitter
-                .project(
-                    &publication.projection,
-                    tree,
-                    delta,
-                    &self.layout,
-                    &mut self.text,
-                    BuildOptions {
-                        viewport,
-                        now,
-                        window_active: self.window_active,
-                        transparent: self.config.transparent_window || self.vibrant_window,
-                        reduced_motion: self.config.reduced_motion,
-                        hovered: None,
-                        dragged: None,
-                    },
-                )
-                .map_err(|error| ProjectError(error.to_string()))?
-        };
+        self.scene_stage_deferred |= self.scene_writes_pending || !self.projection.scene.pages_writable();
+        if self.scene_stage_deferred {
+            self.staged_scene_inputs.accumulate_scene_inputs(delta);
+            self.staged_scene_inputs.scroll_dirty.union_with(self.layout.scroll_changed());
+            for (node, change) in self.layout.paint_changes() {
+                self.staged_scene_inputs.scroll_dirty.insert(node);
+                if change.local {
+                    self.staged_scene_inputs.paint_color.remove(node);
+                    self.staged_scene_inputs.spatial_only.remove(node);
+                    self.staged_scene_inputs.paint_dirty.insert(node);
+                }
+            }
+            for node in self.text.changed().iter() {
+                self.staged_scene_inputs.paint_color.remove(node);
+                self.staged_scene_inputs.spatial_only.remove(node);
+                self.staged_scene_inputs.paint_dirty.insert(node);
+            }
+        }
+        let options = self.scene_options(viewport, now);
+        let emitted = self
+            .emitter
+            .project(&self.projection, tree, delta, &self.layout, &mut self.text, options)
+            .map_err(|error| ProjectError(error.to_string()))?;
         if let (Some(profile), Some(paint_time)) = (&mut self.profile, paint_time.and_then(CpuTimer::elapsed)) {
             profile.record_paint(paint_time);
         }
         if let Some((mut cold, mut text)) = oracle.filter(|_| self.layout.allows_cold_layout_check()) {
             cold.project_with_shaping(tree, delta, layout_viewport, &mut text);
-            self.check_layout(tree, &cold, &text);
+            self.check_layout(tree, &cold);
         }
-        let editor_caret = if editor.is_some() || access_active {
-            let sample = self.flat.projection(&self.layout, now);
-            #[cfg(feature = "a11y")]
-            self.accessibility.project_visual_bounds(&self.layout, &sample);
-            editor.filter(|_| self.window_active).and_then(|node| sample.rect(node, self.text.caret(node, &self.layout)?, true))
-        } else {
-            None
-        };
+        #[cfg(feature = "a11y")]
+        {
+            let workers = self.semantic_workers();
+            let access_active = self.access.active();
+            let accessibility = &mut self.accessibility;
+            let layout = &self.layout;
+            let text = &mut self.text;
+            let verify = self.config.check_a11y_cache;
+            let sample = self.interaction.projection(tree, layout, now);
+            let mut project = move || {
+                accessibility.project(tree, delta, layout, text, viewport.scale, verify);
+                if access_active {
+                    accessibility.project_visual_bounds(layout, &sample);
+                }
+            };
+            if access_active {
+                workers.run_scoped(WorkerQos::Utility, project);
+            } else {
+                project();
+            }
+        }
         self.native.project(tree, &self.layout, viewport);
-        self.staged = Some(StagedFrame {
-            viewport,
-            sampled_at,
-            editor_stamp: octara_tree::editor::EditorSession::active(tree).map(|session| (session.id(), session.editor().document_rev())),
-            editor_caret,
-            editor_geometry: editor.and_then(|node| self.text.geometry(node, &self.layout)),
-        });
         let interval = self.frame_interval.unwrap_or(Duration::from_nanos(16_666_667));
         let resize_deadline = self.layout.resize_reconciliation_deadline(sampled_at, interval);
         let next_deadline = resize_deadline.into_iter().chain(emitted.deadline).chain(motion_deadline).min();
         Ok(ProjectFeedback { updates, replies: emitted.replies, next_deadline })
     }
 
-    fn commit(&mut self) -> CommitOutput {
-        let staged = self.staged.take().expect("native publication requires a projected frame");
+    fn commit(&mut self, tree: &mut Tree, viewport: WindowViewport, now: Duration) -> CommitOutput {
         self.frame = self.frame.checked_add(1).expect("native frame identity exhausted");
-        self.committed_scale = staged.viewport.scale;
-        self.committed_at = staged.sampled_at;
+        self.committed_scale = viewport.scale;
+        self.committed_at = now;
+        self.layout.publish_geometry(tree);
         self.layout.commit_stage();
-        self.flat.commit();
+        self.interaction.commit();
         self.text.commit_stage();
         #[cfg(feature = "a11y")]
         let accessibility = self.accessibility.commit(self.frame);
-        let mut publication = self.publication.state.lock().expect("native publication");
-        let epoch = self.publication.clock.advance();
+        let epoch = self.advance_epoch();
         let (native_changes, measurements) = self.native.commit(epoch);
-        if let Some(pending) = &mut publication.pending_native_changes {
-            pending.extend(native_changes.iter().cloned());
+        self.pending_native_changes.extend(native_changes);
+        self.projection.sampled_at = now.as_secs_f64();
+        if self.scene_stage_deferred {
+            self.pending_scene_inputs.accumulate_scene_inputs(&self.staged_scene_inputs);
+            self.scene_writes_pending = true;
+            self.emitter.rollback();
+        } else {
+            self.emitter.commit(&mut self.projection, tree, self.frame);
         }
-        publication.projection.sampled_at = staged.sampled_at.as_secs_f64();
-        self.emitter.commit(&mut publication.projection, self.frame);
+        self.scene_stage_deferred = false;
+        self.staged_scene_inputs.clear_scene_inputs();
         if let Some(mut profile) = self.profile.take() {
             profile.commit(self.work_counters());
             self.profile = Some(profile);
         }
-        let frame = self.frame_pool.store(NativeFrame {
+        let editor = octara_tree::editor::EditorSession::active(tree);
+        let editor_stamp = editor.as_ref().map(|session| (session.id(), session.editor().document_rev()));
+        let editor_caret = editor.as_ref().filter(|_| self.window_active).and_then(|session| {
+            let node = session.id().node;
+            self.input_projection(tree, now).rect(node, self.text.caret(node, &self.layout)?, true)
+        });
+        let editor_geometry = editor.as_ref().and_then(|session| self.text.geometry(session.id().node, &self.layout));
+        self.latest = Some(NativeFrame {
             number: self.frame,
             epoch,
-            sampled_at: staged.sampled_at,
-            viewport: staged.viewport,
-            scene_revision: publication.projection.revision(),
+            sampled_at: now,
+            viewport,
+            scene_revision: self.projection.revision(),
             text_work: self.text_work(),
             #[cfg(feature = "a11y")]
             accessibility,
-            native_changes,
             measurements,
-            editor_stamp: staged.editor_stamp,
-            editor_caret: staged.editor_caret,
-            editor_geometry: staged.editor_geometry,
+            editor_stamp,
+            editor_caret,
+            editor_geometry,
         });
-        publication.frame = Some(frame);
         CommitOutput { frame: Some(self.frame) }
     }
 
@@ -208,14 +229,15 @@ impl HostEngine for NativeEngine {
             profile.discard_pending();
             self.text.take_layout_time();
         }
+        self.scene_stage_deferred = false;
+        self.staged_scene_inputs.clear_scene_inputs();
         self.layout.rollback_stage();
-        self.flat.rollback();
+        self.interaction.rollback();
         self.text.rollback_stage();
         self.emitter.rollback();
         #[cfg(feature = "a11y")]
         self.accessibility.reset_staging();
         self.native.rollback();
-        self.staged = None;
     }
 
     fn hit_test(&self, tree: &Tree, pos: Point) -> Option<ContactTarget> {
@@ -223,9 +245,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn hit_test_at(&self, tree: &Tree, pos: Point, time: Duration) -> Option<ContactTarget> {
-        let hit = match self.publication.read_world(|world| self.flat.hit_in_world(&self.layout, tree, &self.text, pos, world)) {
+        let hit = match self.read_world(|world| self.interaction.hit_in_world(&self.layout, tree, &self.text, pos, world)) {
             Some(hit) => hit,
-            None => self.input_projection(time).hit(tree, &self.text, pos),
+            None => self.input_projection(tree, time).hit(tree, &self.text, pos),
         }?;
         let action = std::iter::successors(Some(hit), |&node| tree.logical_parent(node)).find(|&node| {
             let kind = tree.node(node).map(|core| core.kind);
@@ -245,7 +267,7 @@ impl HostEngine for NativeEngine {
     #[cfg(debug_assertions)]
     fn devtools_layout(&self, tree: &Tree, node: NodeId) -> octara_model::devtools::LayoutDetails {
         let mut details = self.layout.devtools_details(tree, node);
-        let projection = self.input_projection(self.input_time());
+        let projection = self.input_projection(tree, self.input_time());
         if projection.affects_bounds(node) {
             details.tracks.retain_mut(|track| {
                 let Some(projected) = projection.rect(node, *track, false) else { return false };
@@ -265,10 +287,9 @@ impl HostEngine for NativeEngine {
         self.layout.resolved_virtual_row_size(node)
     }
 
-    fn interaction_bounds(&self, node: NodeId) -> Option<Rect> {
+    fn interaction_bounds(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
         let bounds = self.layout.bounds(node)?;
         if let Some(bounds) = self
-            .publication
             .read_world(|world| {
                 let spatial = world.get(node.index() as usize)?;
                 Some(world_rect(spatial, Rect::new(0.0, 0.0, bounds.w, bounds.h)))
@@ -277,38 +298,38 @@ impl HostEngine for NativeEngine {
         {
             return Some(bounds);
         }
-        let projection = self.input_projection(self.input_time());
+        let projection = self.input_projection(tree, self.input_time());
         if projection.affects_bounds(node) { projection.rect(node, bounds, false) } else { Some(bounds) }
     }
 
-    fn interaction_local_point(&self, node: NodeId, pos: Point) -> Option<Point> {
-        if let Some(local) = self.publication.read_world(|world| source_point(world.get(node.index() as usize)?, pos)).flatten() {
+    fn interaction_local_point(&self, tree: &Tree, node: NodeId, pos: Point) -> Option<Point> {
+        if let Some(local) = self.read_world(|world| source_point(world.get(node.index() as usize)?, pos)).flatten() {
             return Some(local);
         }
         let bounds = self.layout.bounds(node)?;
-        let pos = self.input_projection(self.input_time()).source_point(node, pos)?;
+        let pos = self.input_projection(tree, self.input_time()).source_point(node, pos)?;
         Some(Point::new(pos.x - bounds.x, pos.y - bounds.y))
     }
 
-    fn inline_attachment_bounds(&self, node: NodeId, index: usize) -> Option<Rect> {
-        self.input_projection(self.input_time()).rect(node, self.text.attachment_bounds(node, index, &self.layout)?, true)
+    fn inline_attachment_bounds(&self, tree: &Tree, node: NodeId, index: usize) -> Option<Rect> {
+        self.input_projection(tree, self.input_time()).rect(node, self.text.attachment_bounds(node, index, &self.layout)?, true)
     }
 
     fn caret_rect(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
         (tree.focus() == Some(node)).then_some(())?;
-        self.input_projection(self.input_time()).rect(node, self.text.caret(node, &self.layout)?, true)
+        self.input_projection(tree, self.input_time()).rect(node, self.text.caret(node, &self.layout)?, true)
     }
 
     fn selection_rect(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
-        self.input_projection(self.input_time()).rect(node, self.text.selection_rect(tree, &self.layout, node)?, true)
+        self.input_projection(tree, self.input_time()).rect(node, self.text.selection_rect(tree, &self.layout, node)?, true)
     }
 
     fn text_geometry(&self, tree: &Tree, node: NodeId) -> Option<TextGeometry> {
         self.text.editor_geometry(tree, &self.layout, node)
     }
 
-    fn text_pointer_hit(&self, node: NodeId, pos: Point) -> Option<(usize, usize)> {
-        self.text.hit_text(node, &self.layout, self.text_source_point(node, pos, false)?)
+    fn text_pointer_hit(&self, tree: &Tree, node: NodeId, pos: Point) -> Option<(usize, usize)> {
+        self.text.hit_text(node, &self.layout, self.text_source_point(tree, node, pos, false)?)
     }
 
     fn text_vertical(&self, node: NodeId, byte: usize, direction: i32, column: Option<f32>) -> Option<(usize, f32)> {
@@ -328,7 +349,7 @@ impl HostEngine for NativeEngine {
     }
 
     fn scrollbar_hit(&self, tree: &Tree, position: Point) -> Option<ScrollbarHit> {
-        let projection = self.input_projection(self.input_time());
+        let projection = self.input_projection(tree, self.input_time());
         let hit = projection.hit(tree, &self.text, position)?;
         // A parent's scrollbar paints over its descendants.
         std::iter::successors(Some(hit), |&node| tree.physical_parent(node))
@@ -349,8 +370,7 @@ impl HostEngine for NativeEngine {
     }
 
     fn accept_native_reply(&mut self, reply: &HostReply) -> bool {
-        let publication = self.publication.state.lock().expect("native publication");
-        let floor = publication.geometry_floor;
+        let floor = self.geometry_floor.get();
         match reply {
             HostReply::NativeMeasurement { ticket, size } if ticket.epoch >= floor && self.native.accept_measurement(*ticket) => {
                 self.layout.set_native_measure(ticket.node, *size);

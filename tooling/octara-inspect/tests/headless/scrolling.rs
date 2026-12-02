@@ -311,7 +311,7 @@ fn a_scroll_to_end_glide_keeps_follow_tail_alive_until_it_arrives() {
     let current = offset(&driver, id, port).y;
     assert!((160.0..240.0).contains(&current));
     driver
-        .publication(id)
+        .native_engine(id)
         .unwrap()
         .with_gpu_scene(|projection, _| {
             let scene = &projection.scene;
@@ -677,7 +677,7 @@ fn virtual_fast_thumb_placeholders_hydrate_on_a_frame_after_the_gesture() {
 }
 
 fn scrollbar(driver: &HeadlessDriver, id: WindowId, port: NodeId) -> Option<ScrollbarDesc> {
-    driver.publication(id)?.with_gpu_scene(|projection, _| {
+    driver.native_engine(id)?.with_gpu_scene(|projection, _| {
         projection
             .scene
             .scrollbars

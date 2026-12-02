@@ -76,12 +76,13 @@ fn native_cutout_routes_hits_at_the_completed_position_and_respects_coverage() {
     let window = driver.launch(definition).unwrap()[0];
     let node = driver.app().runtime().window(window).unwrap().tree().test_ids("native")[0];
     let view = NativeId::from(node);
-    let publication = driver.publication(window).unwrap();
     let left = Point::new(76.0, 40.0);
     let right = Point::new(152.0, 40.0);
     let covered = Point::new(40.0, 40.0);
-    let hits = || {
-        publication
+    let hits = |driver: &octara_inspect::HeadlessDriver| {
+        driver
+            .native_engine(window)
+            .unwrap()
             .with_gpu_scene(|projection, _| {
                 assert_ne!(projection.scene.flags & SCENE_HAS_NATIVE_CUTOUT, 0);
                 let spatial: Vec<_> =
@@ -90,9 +91,9 @@ fn native_cutout_routes_hits_at_the_completed_position_and_respects_coverage() {
             })
             .unwrap()
     };
-    assert_eq!(hits(), [Some(view), None, None]);
+    assert_eq!(hits(&driver), [Some(view), None, None]);
 
     driver.app_mut().update(|write| write.set(moved, true)).unwrap();
     driver.sync_native_views().unwrap();
-    assert_eq!(hits(), [None, Some(view), None]);
+    assert_eq!(hits(&driver), [None, Some(view), None]);
 }

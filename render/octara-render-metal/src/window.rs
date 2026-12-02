@@ -16,7 +16,7 @@ use objc2_metal::*;
 use octara_render::{
     abi::*,
     extensions::{ComputePhase, GpuBufferHandle, GpuComputeExtension, GpuProfilerHook},
-    pages::GpuScene,
+    pages::{GpuScene, SceneReadLease},
 };
 use std::{
     ptr::{self, NonNull},
@@ -180,10 +180,12 @@ impl WindowGpuState {
         if !self.ready_for_frame() {
             return Err("The Metal window has a pending frame".into());
         }
-        let prim_count = scene.page_order().iter().map(|id| scene.page_descs()[id.index() as usize].primitive_count()).sum();
         self.effects.update(&self.context, &mut self.residency, scene)?;
         self.extensions.update_scene(&self.context, &mut self.residency, scene)?;
-        self.cull.reserve(&self.context, &mut self.residency, scene.page_order().len(), prim_count, self.effects.checkpoint_count())?;
+        if self.scene.geometry_changed(scene) || self.scene.order_changed(scene) {
+            let prim_count = scene.page_order().iter().map(|id| scene.page_descs()[id.index() as usize].primitive_count()).sum();
+            self.cull.reserve(&self.context, &mut self.residency, scene.page_order().len(), prim_count, self.effects.checkpoint_count())?;
+        }
         self.scene.update(&self.context, &mut self.residency, scene)?;
         if let Some(glyphs) = &self.scene.glyphs {
             if self.glyph_work.is_none() {
@@ -209,6 +211,11 @@ impl WindowGpuState {
     pub fn set_effect_memory_pressure(&mut self, pressure: bool) {
         self.effects.set_pressure(pressure);
         self.ready_for_frame();
+    }
+
+    /// Resident bytes of this window's Metal allocations, excluding device-shared resources.
+    pub fn resident_bytes(&self) -> u64 {
+        self.residency.allocated_bytes()
     }
 
     /// Bytes reserved for the window's optional large-backdrop heap.
@@ -237,6 +244,7 @@ impl WindowGpuState {
                 }
                 _ => return false,
             }
+            self.pins.release(ptr::from_ref(&**command).addr());
             self.pending = None;
         }
         self.effects.trim_retired(&mut self.residency);
@@ -315,6 +323,7 @@ impl WindowGpuState {
         }
         self.prepare_root(frame_index, [width as f32, height as f32], parameters, work)?;
         self.effects.prepare(self.context.device(), &mut self.residency, target, parameters.scale_factor)?;
+        let page_read = self.scene.readers.as_ref().map(|fence| fence.lease().ok_or("Metal scene pages are being updated")).transpose()?;
         self.residency.attach(command);
         let external = external::Frame::begin(command, &self.scene.external)?;
         if let Some(profiler) = &mut self.extensions.profiler {
@@ -352,7 +361,7 @@ impl WindowGpuState {
         })?;
         external.finish(command);
 
-        self.pins.keep(command, &self.context, &self.scene, &self.root, &self.readback[(frame_index & 1) as usize], glyphs);
+        self.pins.keep(command, &self.context, &self.scene, &self.root, &self.readback[(frame_index & 1) as usize], (glyphs, page_read));
         self.pending = Some(unsafe { Retained::retain(ptr::from_ref(command).cast_mut()) }.expect("live Metal command buffer"));
         self.frame_index = frame_index;
         self.pending_expansion = Some(expansion);
@@ -396,7 +405,9 @@ impl WindowGpuState {
             page_order_ptr: buffers.page_order.gpuAddress(),
             chunk_bounds_ptr: buffers.input.chunk_bounds.gpuAddress(),
             spatial_nodes_ptr: buffers.input.spatial_nodes.gpuAddress(),
-            tracks_ptr: buffers.input.tracks.gpuAddress(),
+            spatial_extras_ptr: buffers.input.spatial_extras.gpuAddress(),
+            tracks_ptr: buffers.track_descriptors.gpuAddress(),
+            track_velocities_ptr: buffers.track_velocities.gpuAddress(),
             anchors_ptr: buffers.input.anchors.gpuAddress(),
             scrollbars_ptr: buffers.input.scrollbars.gpuAddress(),
             paragraphs_ptr: buffers.input.paragraphs.gpuAddress(),
@@ -411,6 +422,7 @@ impl WindowGpuState {
             visible_opaque_ptr: buffers.visible_opaque.gpuAddress(),
             visible_alpha_ptr: buffers.visible_alpha.gpuAddress(),
             bindless_textures_ptr: self.scene.texture_table.gpuAddress(),
+            primitive_tables_ptr: buffers.primitives.table.gpuAddress(),
             curve_bands_ptr: buffers.curve_table.gpuAddress(),
             glyph_table_ptr: self.scene.glyphs.as_ref().map_or(0, |glyphs| glyphs.table.gpuAddress()),
             backdrop_parameters_ptr: self.effects.parameters_address(),
@@ -468,6 +480,7 @@ struct FrameOwners {
     _scene: SceneBuffers,
     _textures: Arc<TextureLeases>,
     _glyph_read: Option<GlyphRead>,
+    _page_read: Option<SceneReadLease>,
     _prefix: Option<Arc<PrefixLists>>,
     _root: Buffer,
     _world: Buffer,
@@ -505,7 +518,7 @@ impl FramePins {
         scene: &SceneUpload,
         root: &Buffer,
         slot: &SpatialSlot,
-        glyph_read: Option<GlyphRead>,
+        (glyph_read, page_read): (Option<GlyphRead>, Option<SceneReadLease>),
     ) {
         *self.pending.lock().expect("Metal frame pins") = Some(FrameOwners {
             command: ptr::from_ref(command).addr(),
@@ -513,6 +526,7 @@ impl FramePins {
             _scene: scene.buffers.clone(),
             _textures: scene.leases.clone(),
             _glyph_read: glyph_read,
+            _page_read: page_read,
             _prefix: scene.prefix_lists.clone(),
             _root: root.clone(),
             _world: slot.world.clone(),

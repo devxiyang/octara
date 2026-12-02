@@ -165,7 +165,7 @@ vertex CutoutOut octara_cutout_vertex(constant SceneRootPush &push [[buffer(0)]]
     device const SceneRoot &root = scene(push);
     Geometry geom = geometry(root, stream_reference(root, iid, true), vertex_id);
     PrimPayload data = geom.prim.payload;
-    float4 radii = as_type<float4>(uint4(data.words[4], data.words[5], data.words[6], data.words[7]));
+    float4 radii = unpack_visual_half4(uint2(data.words[4], data.words[5]));
     return { geom.position, half2(geom.difference), half2((geom.rect.zw - geom.rect.xy) * 0.5f), half4(radii), geom.corner };
 }
 
@@ -265,7 +265,11 @@ vertex QuadOut octara_quad_vertex(constant SceneRootPush &push [[buffer(0)]], ui
         uint alpha = uint(round(float(material >> 24) * geom.opacity));
         material = (alpha << 24) | (material & 0x00ffffffu);
     }
-    half4 parameters = half4(half2((geom.rect.zw - geom.rect.xy) * 0.5f), half(as_type<float>(data.words[6])), half(as_type<float>(data.words[7])));
+    half2 visual = as_type<half2>(data.words[6]);
+    if (flags & PRIM_LINEAR_GRADIENT) {
+        visual.y = as_type<half2>(data.words[7]).x;
+    }
+    half4 parameters = half4(half2((geom.rect.zw - geom.rect.xy) * 0.5f), visual);
     return { geom.position, half2(geom.difference), geom.corner, parameters, color(data.words[4]) * half(geom.opacity), material, flags };
 }
 
@@ -318,9 +322,10 @@ vertex ShadowOut octara_shadow_vertex(constant SceneRootPush &push [[buffer(0)]]
     device const SceneRoot &root = scene(push);
     Geometry geom = geometry(root, stream_reference(root, iid, false), vertex_id);
     PrimPayload data = geom.prim.payload;
+    half2 radius_sigma = as_type<half2>(data.words[5]);
     return {
         geom.position, half2(geom.difference), geom.corner, half2((geom.rect.zw - geom.rect.xy) * 0.5f),
-        half(as_type<float>(data.words[5])), half(as_type<float>(data.words[6])), half(as_type<float>(data.words[7])),
+        radius_sigma.x, radius_sigma.y, as_type<half2>(data.words[6]).x,
         color(data.words[4]) * half(geom.opacity),
     };
 }

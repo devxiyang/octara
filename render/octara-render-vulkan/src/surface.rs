@@ -33,7 +33,7 @@ impl Surface {
         let probe = Probe::shared()?;
         // SAFETY: The native handle lifetime is guaranteed by the caller.
         let raw = unsafe { create_surface(&probe, display, window) }?;
-        let api = khr::surface::Instance::new(probe.entry(), probe.instance());
+        let api = khr::surface::Instance::load(probe.entry(), probe.instance());
         Ok(Self { native: Arc::new(NativeSurface { probe, api, raw }), current: Arc::default() })
     }
 
@@ -169,7 +169,7 @@ impl Swapchain {
                     .filter(|previous| Arc::ptr_eq(&previous.context, &context))
                     .map_or(vk::SwapchainKHR::null(), |previous| previous.raw),
             );
-        let api = khr::swapchain::Device::new(context.device.probe.instance(), &context.device.raw);
+        let api = khr::swapchain::Device::load(context.device.probe.instance(), &context.device.raw);
         // SAFETY: Creation parameters are supported by the surface and the context enabled this extension.
         let raw = unsafe { api.create_swapchain(&info, None) }?;
         let mut result = Self {
@@ -225,6 +225,10 @@ pub struct AcquiredImage {
 impl AcquiredImage {
     pub fn suboptimal(&self) -> bool {
         self.suboptimal
+    }
+
+    pub(crate) fn belongs_to(&self, surface: &Surface) -> bool {
+        surface.current.lock().expect("swapchain lock").as_ref().is_some_and(|current| Arc::ptr_eq(current, &self.swapchain))
     }
 
     pub(crate) fn context(&self) -> &Arc<GpuContext> {
@@ -291,7 +295,7 @@ unsafe fn create_surface(probe: &Probe, display: RawDisplayHandle, window: RawWi
     let surface = unsafe {
         match (display, window) {
             #[cfg(target_os = "linux")]
-            (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) => khr::wayland_surface::Instance::new(entry, instance)
+            (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) => khr::wayland_surface::Instance::load(entry, instance)
                 .create_wayland_surface(
                     &vk::WaylandSurfaceCreateInfoKHR::default()
                         .display(display.display.as_ptr().cast())
@@ -301,13 +305,13 @@ unsafe fn create_surface(probe: &Probe, display: RawDisplayHandle, window: RawWi
             #[cfg(target_os = "linux")]
             (RawDisplayHandle::Xlib(display), RawWindowHandle::Xlib(window)) => {
                 let display = display.display.ok_or(VulkanError::Invalid("the Xlib display handle is absent"))?;
-                khr::xlib_surface::Instance::new(entry, instance)
+                khr::xlib_surface::Instance::load(entry, instance)
                     .create_xlib_surface(&vk::XlibSurfaceCreateInfoKHR::default().dpy(display.as_ptr().cast()).window(window.window), None)
             }
             #[cfg(target_os = "linux")]
             (RawDisplayHandle::Xcb(display), RawWindowHandle::Xcb(window)) => {
                 let connection = display.connection.ok_or(VulkanError::Invalid("the XCB connection handle is absent"))?;
-                khr::xcb_surface::Instance::new(entry, instance).create_xcb_surface(
+                khr::xcb_surface::Instance::load(entry, instance).create_xcb_surface(
                     &vk::XcbSurfaceCreateInfoKHR::default().connection(connection.as_ptr().cast()).window(window.window.get()),
                     None,
                 )
@@ -315,13 +319,13 @@ unsafe fn create_surface(probe: &Probe, display: RawDisplayHandle, window: RawWi
             #[cfg(target_os = "windows")]
             (RawDisplayHandle::Windows(_), RawWindowHandle::Win32(window)) => {
                 let instance_handle = window.hinstance.ok_or(VulkanError::Invalid("the Win32 instance handle is absent"))?;
-                khr::win32_surface::Instance::new(entry, instance).create_win32_surface(
+                khr::win32_surface::Instance::load(entry, instance).create_win32_surface(
                     &vk::Win32SurfaceCreateInfoKHR::default().hwnd(window.hwnd.get()).hinstance(instance_handle.get()),
                     None,
                 )
             }
             #[cfg(target_os = "android")]
-            (RawDisplayHandle::Android(_), RawWindowHandle::AndroidNdk(window)) => khr::android_surface::Instance::new(entry, instance)
+            (RawDisplayHandle::Android(_), RawWindowHandle::AndroidNdk(window)) => khr::android_surface::Instance::load(entry, instance)
                 .create_android_surface(&vk::AndroidSurfaceCreateInfoKHR::default().window(window.a_native_window.as_ptr().cast()), None),
             _ => return Err(VulkanError::Invalid("these native handles do not identify a Vulkan surface")),
         }

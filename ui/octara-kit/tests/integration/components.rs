@@ -158,12 +158,12 @@ fn control_labels_center_within_their_vertical_bounds() {
             .child(segmented(active.into(), options.read_only()).id("segments").label("Segments"))
             .child(badge("Label").tone(Tone::Success).test_id("badge").min_h(60))
     });
-    let publication = mounted.driver.publication(mounted.id).unwrap();
+    let engine = mounted.driver.native_engine(mounted.id).unwrap();
     assert!(mounted.tree().text(mounted.node("button")).is_none(), "the button styles a flex container");
     let baseline_from_center = |name, background| {
         let node = mounted.node(name);
         let background = mounted.node(background);
-        publication
+        engine
             .with_gpu_scene(|projection, _| {
                 let world_y = |spatial, local| {
                     let world = projection.static_world(spatial).unwrap();
@@ -289,10 +289,12 @@ fn collapsible_progress_and_split_use_controlled_state_and_clock() {
     assert_eq!(mounted.update(|w| w.get(split.value()).collapsed), Some(Pane::Primary));
     assert!(mounted.a11y("panes-primary-toggle", A11yAction::Press));
     assert_eq!(mounted.update(|w| w.get(split.value())), SplitPaneValue::new(188.0));
-    let publication = mounted.driver.publication(mounted.id).unwrap();
     let fixed = mounted.node("progress");
     let spinner_geometry = |mounted: &Mounted| {
-        publication
+        mounted
+            .driver
+            .native_engine(mounted.id)
+            .unwrap()
             .with_gpu_scene(|projection, _| {
                 projection
                     .primitives()

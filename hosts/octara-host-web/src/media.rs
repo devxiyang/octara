@@ -190,6 +190,14 @@ fn pixels(width: u32, height: u32, draw: impl FnOnce(&CanvasRenderingContext2d) 
     canvas.set_height(height);
     let context = canvas.get_context("2d")?.ok_or("No image canvas context")?.dyn_into::<CanvasRenderingContext2d>()?;
     draw(&context)?;
-    let Clamped(bytes) = context.get_image_data(0.0, 0.0, width.into(), height.into())?.data();
+    let invalid_dimensions = |_| JsValue::from_str("Unsupported image dimensions");
+    let Clamped(bytes) = context
+        .get_image_data(
+            0_i16.into(),
+            0_i16.into(),
+            width.try_into().map_err(invalid_dimensions)?,
+            height.try_into().map_err(invalid_dimensions)?,
+        )?
+        .data();
     Ok(Image::rgba(width, height, bytes))
 }

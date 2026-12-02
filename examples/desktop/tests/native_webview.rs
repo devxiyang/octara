@@ -317,8 +317,8 @@ window.octara.call("greet", "WebKit")
                 }
                 Step::Covered(previous) if frame.is_some_and(|frame| frame.gpu_complete && frame.stamp.native_rev > previous) => {
                     assert_live_cutout(self.overlay_clip.as_ref().unwrap());
-                    let publication = frames.publication(window).expect("WebKit native publication");
-                    let picture = octara_examples::capture::window(publication, 1.0, app.runtime().now())
+                    let runtime = app.runtime();
+                    let picture = octara_examples::capture::window(runtime.window(window).expect("WebKit window"), 1.0, runtime.now())
                         .map_err(|error| ShellError(error.to_string()))?;
                     assert_eq!(picture.pixel(40, 275), Some([0, 0, 0, 0]));
                     let [red, green, blue, alpha] = picture.pixel(120, 270).unwrap();
@@ -329,8 +329,8 @@ window.octara.call("greet", "WebKit")
                 }
                 Step::Uncovered(previous) if frame.is_some_and(|frame| frame.gpu_complete && frame.stamp.native_rev > previous) => {
                     assert_live_cutout(self.overlay_clip.as_ref().unwrap());
-                    let publication = frames.publication(window).expect("WebKit native publication");
-                    let picture = octara_examples::capture::window(publication, 1.0, app.runtime().now())
+                    let runtime = app.runtime();
+                    let picture = octara_examples::capture::window(runtime.window(window).expect("WebKit window"), 1.0, runtime.now())
                         .map_err(|error| ShellError(error.to_string()))?;
                     assert_eq!(picture.pixel(120, 270), Some([0, 0, 0, 0]));
                     app.close_window(window).map_err(|error| ShellError(error.to_string()))?;

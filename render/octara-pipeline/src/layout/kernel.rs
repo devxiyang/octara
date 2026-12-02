@@ -1,27 +1,25 @@
 //! Incremental layout scheduling and projection lifecycle.
 
-mod sync;
+mod invalidation;
 
 use super::anchor::{AnchorIndex, AnchorPlacement, Fit, NaturalSize, isolated_anchor};
+use super::column::NodeColumn;
 use super::compute::{BoundaryProbes, BoundaryState, Compute, is_measure_leaf};
-use super::slots::{SlotConstraints, VirtualPort, virtual_parent};
+use super::slots::{SlotConstraints, virtual_parent};
 use super::text::{LayoutText, TextMeasure};
-use super::viewport::{ContentAnchor, EditorProjection, Frame, rect_size, rounded_clip};
+use super::viewport::{ContentAnchor, EditorProjection, Frame, rect_size};
 use super::work::SubtreeWork;
 use crate::projected::DenseProjected;
 use octara_model::geometry::{Rect, Size, Vec2, WindowViewport};
 use octara_model::identity::EntityMap;
 use octara_model::overlay::AnchorTarget;
+use octara_model::scroll::ScrollAxes;
 use octara_model::style::{Contain, State};
 use octara_model::telemetry::LayoutWork;
 use octara_model::text::TextStyle;
 use octara_tree::{DirtyBitmap, NodeId, NodeKind, RetiredNode, RuntimeOp, Tree, TreeDelta};
 use smallvec::SmallVec;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::RwLock,
-    time::Duration,
-};
+use std::{collections::BTreeSet, sync::RwLock, time::Duration};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Measurement {
@@ -51,31 +49,33 @@ pub(super) struct LayoutMeta {
     pub(super) layout_epoch: u32,
     pub(super) flags: LayoutFlags,
     depth: u16,
+    inputs: Option<LayoutDependencies>,
 }
 
-const _: () = assert!(std::mem::size_of::<LayoutMeta>() == 8);
-
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct InputRevision {
+struct LayoutDependencies {
+    flow: u64,
     layout: u32,
     style: u32,
     parent: Option<NodeId>,
+    virtual_port: bool,
 }
 
 #[derive(Default)]
 pub struct LayoutKernel {
-    pub(super) meta: EntityMap<LayoutMeta>,
-    pub(super) layouts: EntityMap<taffy::Layout>,
-    pub(super) caches: EntityMap<Box<taffy::Cache>>,
+    pub(super) meta: NodeColumn<LayoutMeta>,
+    pub(super) calc_terms: super::calc::CalcTerms,
+    pub(super) layouts: NodeColumn<taffy::Layout>,
+    pub(super) caches: NodeColumn<Box<taffy::Cache>>,
     pub(super) boundary_states: EntityMap<Box<BoundaryState>>,
     pub(super) boundary_probes: EntityMap<Box<BoundaryProbes>>,
     pub(super) hoisted_oof: EntityMap<SmallVec<[NodeId; 2]>>,
     pub(super) hoisted_by: EntityMap<NodeId>,
     pub(super) grid_info: EntityMap<taffy::DetailedLayoutInfo<String>>,
-    pub(super) excluded_children: EntityMap<SmallVec<[usize; 2]>>,
-    pub(super) virtual_ports: EntityMap<VirtualPort>,
+    pub(super) virtual_axes: EntityMap<ScrollAxes>,
     pub(super) virtual_slots: EntityMap<SlotConstraints>,
-    revisions: EntityMap<InputRevision>,
+    topology_scratch: DirtyBitmap,
+    projection_scratch: Projection,
     pub(super) epoch: u32,
     dirty_roots: BTreeSet<(u16, NodeId)>,
     dirty_caches: DirtyBitmap,
@@ -106,12 +106,14 @@ pub struct LayoutKernel {
     committed_window: Rect,
     text_revision: u64,
     pub(super) work: LayoutWork,
-    pub(super) pending_boundaries: BTreeMap<NodeId, taffy::LayoutInput>,
+    pub(super) pending_boundaries: EntityMap<taffy::LayoutInput>,
     pub(super) deferred_resize: BTreeSet<NodeId>,
     pub(super) split_boundaries: bool,
     eager_boundaries: bool,
     #[cfg(feature = "text")]
     pub(crate) parallel: bool,
+    #[cfg(feature = "text")]
+    pub(super) worker_journals: Vec<super::work::WorkerJournal>,
     pub(crate) live_resize: bool,
     pub(super) resize_deadline: Option<Duration>,
     pub(super) resize_budget: usize,
@@ -121,8 +123,15 @@ pub struct LayoutKernel {
 
 impl LayoutKernel {
     #[cfg(feature = "text")]
-    pub(super) fn worker_scratch(&self) -> Self {
-        Self { window: self.window, epoch: self.epoch, ..Self::default() }
+    pub(super) fn reset_worker_scratch(&mut self, source: &Self) {
+        self.window = source.window;
+        self.epoch = source.epoch;
+        self.layout_touched.clear();
+        self.stage_layout_touched.clear();
+        self.deferred_resize.clear();
+        self.native_sizes.clear();
+        self.fits.clear();
+        self.work = LayoutWork::default();
     }
 
     #[cfg(feature = "text")]
@@ -136,6 +145,46 @@ impl LayoutKernel {
     /// frame is discarded.
     pub fn project(&mut self, tree: &Tree, delta: &TreeDelta, viewport: WindowViewport, mut text: &mut impl TextMeasure) -> Vec<RuntimeOp> {
         self.project_with_text(tree, delta, viewport, &mut text)
+    }
+
+    #[cfg(feature = "paint")]
+    pub(crate) fn patch_retained_geometry(
+        &mut self,
+        tree: &Tree,
+        delta: &TreeDelta,
+        viewport: WindowViewport,
+        text: &mut impl LayoutText,
+    ) -> bool {
+        use octara_tree::DirtyMask;
+        let supported = !delta.dirty_mask().intersects(DirtyMask::STRUCTURE | DirtyMask::LAYOUT)
+            && delta.paint_dirty.iter().all(|node| delta.paint_color.contains(&node) || delta.spatial_only.contains(&node))
+            && delta.overlay_dirty.is_empty()
+            && delta.editor_dirty.is_empty()
+            && delta.semantics_dirty.is_empty();
+        let keyboard_focus = tree.focus().filter(|&node| tree.node(node).is_some_and(|core| core.state.contains(State::FOCUS_VISIBLE)));
+        if !supported
+            || self.viewport != Some(viewport)
+            || self.resize_budget != 0
+            || !self.native_dirty.is_empty()
+            || !self.rollback_dirty.is_empty()
+            || !self.dirty_roots.is_empty()
+            || self.text_revision != text.revision()
+            || self.keyboard_focus != keyboard_focus
+            || !self.can_patch_scroll_frames(tree, &delta.scroll_dirty)
+        {
+            return false;
+        }
+        self.changed.clear();
+        self.local_changed.clear();
+        self.scroll_changed.clear();
+        if !delta.scroll_dirty.is_empty() {
+            self.patch_scroll_frames(tree, &delta.scroll_dirty);
+            Self::frame_changes(&self.frames, &mut self.changed, &mut self.local_changed, &mut self.scroll_changed);
+            text.project(tree, delta, self);
+            self.project_links(tree, text);
+            Self::frame_changes(&self.links, &mut self.changed, &mut self.local_changed, &mut self.scroll_changed);
+        }
+        true
     }
 
     pub(crate) fn project_with_text(
@@ -162,19 +211,18 @@ impl LayoutKernel {
         }
 
         let cold_editor_size = self.cold_editor_size.take();
-        let mut projection = Projection::new(
-            viewport,
-            EditorProjection {
-                previous_size: tree.focus().and_then(|node| {
-                    cold_editor_size
-                        .filter(|&(focus, _)| focus == node)
-                        .map(|(_, size)| size)
-                        .or_else(|| self.local_content(node).map(rect_size))
-                }),
-                reveal: tree.focus().is_some_and(|node| delta.editor_dirty.contains(&node)),
-            },
-        );
-        self.sync(tree, delta, previous_viewport.is_none(), &mut projection);
+        let mut projection = std::mem::take(&mut self.projection_scratch);
+        projection.viewport = viewport;
+        projection.editor = EditorProjection {
+            previous_size: tree.focus().and_then(|node| {
+                cold_editor_size
+                    .filter(|&(focus, _)| focus == node)
+                    .map(|(_, size)| size)
+                    .or_else(|| self.local_content(node).map(rect_size))
+            }),
+            reveal: tree.focus().is_some_and(|node| delta.editor_dirty.contains(&node)),
+        };
+        self.invalidate_inputs(tree, delta, previous_viewport.is_none(), &mut projection);
         if previous_viewport.is_none_or(|previous| previous.size != viewport.size) {
             self.invalidate(tree, tree.root(), false);
             for node in self.anchors.targets.keys().filter(|&node| isolated_anchor(tree, node)) {
@@ -203,7 +251,8 @@ impl LayoutKernel {
         self.layout_touched.clear();
         self.rollback_dirty.clear();
 
-        let mut roots = projection.layout_dirty.clone();
+        let mut roots = std::mem::take(&mut projection.root_bits);
+        roots.union_with(&projection.layout_dirty);
         roots.union_with(&delta.scroll_dirty);
         roots.union_with(&delta.editor_dirty);
         roots.union_with(&delta.overlay_dirty);
@@ -217,12 +266,6 @@ impl LayoutKernel {
         {
             roots.extend(self.deferred_resize.iter().copied().filter(|&node| tree.is_live(node)));
         }
-        roots.extend(
-            delta
-                .paint_dirty
-                .iter()
-                .filter(|&node| self.frames.get(node).is_some_and(|frame| frame.rounded_clip != rounded_clip(tree, node, frame.clip_axes))),
-        );
         roots.extend(delta.semantics_dirty.iter().filter(|&node| self.frames.contains_key(node) && !tree.is_live(node)));
         let viewport_changed = previous_viewport != Some(viewport);
         for node in tree.overlay_nodes() {
@@ -230,9 +273,12 @@ impl LayoutKernel {
                 roots.insert(node);
             }
         }
-        let mut roots: SmallVec<[_; 16]> = roots.iter().collect();
-        roots.sort_unstable_by_key(|&node| (self.meta.get(node).map_or(u16::MAX, |meta| meta.depth), node));
-        for node in roots {
+        let mut ordered = std::mem::take(&mut projection.ordered_roots);
+        ordered.extend(roots.iter());
+        roots.clear();
+        projection.root_bits = roots;
+        ordered.sort_unstable_by_key(|&node| (self.meta.get(node).map_or(u16::MAX, |meta| meta.depth), node));
+        for node in ordered.drain(..) {
             if isolated_anchor(tree, node) {
                 projection.refresh_anchors.insert(node);
                 projection.queue_anchor(tree, node);
@@ -240,6 +286,7 @@ impl LayoutKernel {
                 self.collect_frames(tree, text, node, &mut projection);
             }
         }
+        projection.ordered_roots = ordered;
         self.finish_subtrees(tree, text, &mut projection);
         let recomputed = self.work.computes != computes;
         for node in delta.overlay_dirty.iter() {
@@ -278,6 +325,8 @@ impl LayoutKernel {
         self.layout_touched.clear();
         self.report_scroll(tree, &projection.scroll, &mut updates);
         self.record_scroll_anchors(tree, &projection.scroll);
+        projection.clear();
+        self.projection_scratch = projection;
 
         Self::frame_changes(&self.frames, &mut self.changed, &mut self.local_changed, &mut self.scroll_changed);
         text.project(tree, delta, self);
@@ -294,6 +343,18 @@ impl LayoutKernel {
         self.links.commit();
         self.placement.commit();
         self.stage_layout_touched.clear();
+    }
+
+    #[cfg(feature = "paint")]
+    pub(crate) fn geometry_is_staged(&self) -> bool {
+        self.frames.is_recording() || self.links.is_recording()
+    }
+
+    #[cfg(feature = "paint")]
+    pub(crate) fn publish_geometry(&self, tree: &mut Tree) {
+        for node in self.frames.undo_keys().chain(self.links.undo_keys()) {
+            tree.publish_node_geometry(node, self.accepted_node_geometry(node));
+        }
     }
 
     pub fn rollback_stage(&mut self) {
@@ -344,6 +405,7 @@ impl LayoutKernel {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Projection {
     pub(super) viewport: WindowViewport,
     pub(super) editor: EditorProjection,
@@ -356,23 +418,22 @@ pub(super) struct Projection {
     pub(super) visited: DirtyBitmap,
     pub(super) subtrees: Vec<SubtreeWork>,
     pub(super) awaiting_subtrees: DirtyBitmap,
+    pub(super) active_subtrees: Vec<SubtreeWork>,
+    pub(super) frame_walk: SmallVec<[(NodeId, Option<super::viewport::FrameContext>); 16]>,
+    root_bits: DirtyBitmap,
+    ordered_roots: SmallVec<[NodeId; 16]>,
 }
 
 impl Projection {
-    fn new(viewport: WindowViewport, editor: EditorProjection) -> Self {
-        Self {
-            viewport,
-            editor,
-            focus_reveals: SmallVec::new(),
-            scroll: DirtyBitmap::default(),
-            anchors: BTreeSet::new(),
-            placed: DirtyBitmap::default(),
-            refresh_anchors: DirtyBitmap::default(),
-            layout_dirty: DirtyBitmap::default(),
-            visited: DirtyBitmap::default(),
-            subtrees: Vec::new(),
-            awaiting_subtrees: DirtyBitmap::default(),
-        }
+    fn clear(&mut self) {
+        self.focus_reveals.clear();
+        self.scroll.clear();
+        self.anchors.clear();
+        self.placed.clear();
+        self.refresh_anchors.clear();
+        self.layout_dirty.clear();
+        self.visited.clear();
+        debug_assert!(self.subtrees.is_empty() && self.awaiting_subtrees.is_empty());
     }
 
     fn waits_for_parent(&self, layout: &LayoutKernel, tree: &Tree, node: NodeId) -> bool {

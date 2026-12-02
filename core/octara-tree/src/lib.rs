@@ -6,6 +6,8 @@
 mod ancestry;
 pub mod arbiter;
 mod arena;
+
+pub use arena::{NodeGeometry, NodeGeometryContext};
 mod changes;
 mod cursor;
 pub mod delta;
@@ -29,7 +31,7 @@ pub mod tables;
 pub mod transaction;
 
 pub use cursor::resolve_cursor;
-pub use delta::{GeometryDemand, RetiredNode, TreeDelta};
+pub use delta::{DirtyMask, GeometryDemand, RetiredNode, TreeDelta};
 pub use octara_model::identity::{DirtyBitmap, ExitTicket, GuardTarget, NodeId, RowKey, TargetGuard, TreeId, TreeRev};
 pub use runtime_op::{RuntimeOp, ScrollUpdate};
 pub use tables::TableMask;
@@ -214,10 +216,10 @@ pub(crate) struct StyleInvalidation {
 impl Tree {
     pub fn new(id: TreeId, theme: Theme) -> Self {
         let mut nodes = NodeArena::default();
-        let root = nodes.insert(NodeCore { flags: NodeFlags::ATTACHED, present: TableMask::CHILDREN, ..NodeCore::new(NodeKind::Root) });
+        let root = nodes.insert(NodeCore { flags: NodeFlags::ATTACHED, ..NodeCore::new(NodeKind::Root) });
         let overlay_root = nodes.insert(NodeCore { parent: Some(root), flags: NodeFlags::ATTACHED, ..NodeCore::new(NodeKind::Box) });
-        let mut tables = Tables::default();
-        tables.children.insert(root, vec![overlay_root]);
+        nodes.insert_child(root, 0, overlay_root);
+        let tables = Tables::default();
         let (initial_inherited, initial_visual, initial_text) = StyleResolver::initial(&theme);
         let mut style_interner = StyleInterner::default();
         let initial_style = style_interner.intern(LayoutStyle::default(), initial_visual, initial_text);
@@ -404,10 +406,7 @@ impl Tree {
         if let Some(text) = self.text(node) {
             return &text.links;
         }
-        if !self.has_table(node, TableMask::CHILDREN) {
-            return &[];
-        }
-        self.tables.children.get(node).map_or(&[], Vec::as_slice)
+        self.nodes.children(node)
     }
 
     /// Sibling stacking priority. Use authored order for ties.
@@ -416,12 +415,7 @@ impl Tree {
     }
 
     pub fn subtree(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-        let mut remaining: SmallVec<[NodeId; 16]> = self.node(node).map(|_| node).into_iter().collect();
-        std::iter::from_fn(move || {
-            let node = remaining.pop()?;
-            remaining.extend(self.children(node).iter().rev().copied());
-            Some(node)
-        })
+        self.physical_preorder(node)
     }
 
     pub fn is_live(&self, node: NodeId) -> bool {

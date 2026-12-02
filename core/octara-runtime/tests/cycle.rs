@@ -56,7 +56,7 @@ impl HostEngine for TestHost {
         Ok(feedback)
     }
 
-    fn commit(&mut self) -> CommitOutput {
+    fn commit(&mut self, _: &mut octara_tree::Tree, _: octara_model::geometry::WindowViewport, _: std::time::Duration) -> CommitOutput {
         CommitOutput::default()
     }
     fn rollback(&mut self) {

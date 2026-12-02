@@ -83,11 +83,11 @@ fn warm_frame_paint_and_hit_testing_do_not_allocate() {
     let mut engine = NativeEngine::new(NativeEngineConfig::default());
     let viewport = WindowViewport { size: Size::new(1536.0, 1536.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
     engine.project(&tree, &initial, viewport, 0.0).unwrap();
-    engine.commit();
+    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
     let delta = TreeDelta::default();
     for frame in 1..=4 {
         engine.project(&tree, &delta, viewport, frame as f64).unwrap();
-        engine.commit();
+        engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(frame as f64));
     }
 
     let point = Point::new(12.0, 12.0);
@@ -96,7 +96,7 @@ fn warm_frame_paint_and_hit_testing_do_not_allocate() {
     for frame in 5..=20 {
         ALLOCATIONS.store(0, Relaxed);
         engine.project(&tree, &delta, viewport, frame as f64).unwrap();
-        engine.commit();
+        engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(frame as f64));
         frame_allocations += ALLOCATIONS.swap(INACTIVE, Relaxed);
     }
     let iterations = 512;
@@ -116,6 +116,16 @@ fn warm_frame_paint_and_hit_testing_do_not_allocate() {
 
 #[test]
 fn warm_scroll_and_edit_allocations() {
+    warm_scroll_and_edit(128, None);
+}
+
+#[test]
+#[ignore = "run in release on the M4 benchmark host"]
+fn warm_ten_thousand_row_scroll_and_edit() {
+    warm_scroll_and_edit(10_000, Some(1_000_000));
+}
+
+fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
     // The scroll lane leaves an auto scrollbar active. Warm the edit lane
     // through its fade before sampling isolated style changes.
     const WARMUP: u32 = 128;
@@ -148,7 +158,7 @@ fn warm_scroll_and_edit_allocations() {
         ]),
     );
     tx.place(root, 0, scroll);
-    for index in 0..128 {
+    for index in 0..row_count {
         let row = tx.create(NodeSpec::new(NodeContent::Text(format!("Row {index}").into())));
         tx.change(row, style(&[StyleProp::Height(20.into()), StyleProp::Shrink(0.0)]));
         tx.place(scroll, index, row);
@@ -163,16 +173,15 @@ fn warm_scroll_and_edit_allocations() {
     let viewport = WindowViewport { size: Size::new(480.0, 480.0), scale: 2.0, safe_area: None, keyboard_inset: 0.0 };
     let mut engine = NativeEngine::new(NativeEngineConfig::default());
     engine.project(&tree, &initial, viewport, 0.0).unwrap();
-    engine.commit();
+    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
     assert!(engine.scroll_range(scroll).unwrap().max.y > 400.0);
-    let publication = engine.publication();
-    let target_page = publication
+    let target_page = engine
         .with_gpu_scene(|projection, _| {
             projection.scene.page_order().iter().copied().find(|&page| projection.page_source(page, 0) == Some(target))
         })
         .flatten()
         .unwrap();
-    let initial_revision = publication.with_gpu_scene(|projection, _| projection.scene.page_revision(target_page)).unwrap();
+    let initial_revision = engine.with_gpu_scene(|projection, _| projection.scene.page_revision(target_page)).unwrap();
 
     for (phase, name) in ["scroll", "style edit"].into_iter().enumerate() {
         let mut timings = [0u64; SAMPLES];
@@ -197,8 +206,8 @@ fn warm_scroll_and_edit_allocations() {
             let now = 0.01 + (phase * (WARMUP as usize + SAMPLES) + frame as usize) as f64 / 120.0;
             let start = Instant::now();
             let projected = engine.project(&tree, &delta, viewport, now);
-            engine.commit();
-            let observed = publication.with_gpu_scene(|projection, _| projection.scene.scene_revision()).unwrap();
+            engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+            let observed = engine.with_gpu_scene(|projection, _| projection.scene.scene_revision()).unwrap();
             black_box(observed);
             let elapsed = start.elapsed();
             if measured {
@@ -208,7 +217,7 @@ fn warm_scroll_and_edit_allocations() {
             let feedback = projected.unwrap();
             assert!(feedback.updates.is_empty());
             assert!(feedback.replies.is_empty());
-            publication
+            engine
                 .with_gpu_scene(|projection, _| {
                     if phase == 0 {
                         assert_eq!(projection.scene.spatial_nodes[scroll.index() as usize].local_scroll[1], offset);
@@ -225,10 +234,14 @@ fn warm_scroll_and_edit_allocations() {
                 .unwrap();
         }
         timings.sort_unstable();
+        let p99 = timings[(SAMPLES * 99).div_ceil(100) - 1];
         let p999 = timings[(SAMPLES * 999).div_ceil(1000) - 1];
-        eprintln!("warm {name}: {max_allocations} allocations/frame max, p99.9 {p999} ns over {SAMPLES} frames");
+        eprintln!("{row_count} rows, warm {name}: {max_allocations} allocations/frame max, p99 {p99} ns, p99.9 {p999} ns");
         assert_eq!(max_allocations, 0, "{name} allocated during projection, publication, or host sampling");
         if !cfg!(debug_assertions) {
+            if let Some(ceiling) = p99_ceiling {
+                assert!(p99 < ceiling, "{name} exceeded the P99 CPU budget: {p99} ns");
+            }
             assert!(p999 <= FRAME_BUDGET_NS, "{name} exceeds 120 Hz frame budget: {p999} ns");
         }
     }
@@ -241,8 +254,8 @@ fn warm_scroll_and_edit_allocations() {
         },
     });
     engine.project(&tree, &delta, viewport, 20.0).unwrap();
-    engine.commit();
-    let motion = publication
+    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(20.0));
+    let motion = engine
         .with_gpu_scene(|projection, _| {
             let port = projection.scene.spatial_nodes[scroll.index() as usize];
             projection.scene.tracks[port.track_offset_id as usize]
@@ -251,14 +264,14 @@ fn warm_scroll_and_edit_allocations() {
     assert_eq!(motion.kind, MOTION_MOMENTUM);
     assert_eq!(motion.start_time_s, 20.0);
     assert_eq!(motion.duration_s, 2.0);
-    let revision = publication.with_gpu_scene(|projection, _| projection.scene.page_revision(target_page)).unwrap();
+    let revision = engine.with_gpu_scene(|projection, _| projection.scene.page_revision(target_page)).unwrap();
     let mut max_allocations = 0;
     for index in 0..WARMUP as usize + SAMPLES {
         let measured = index >= WARMUP as usize;
         if measured {
             ALLOCATIONS.store(0, Relaxed);
         }
-        publication
+        engine
             .with_gpu_scene(|projection, _| {
                 assert_eq!(projection.scene.page_revision(target_page), revision);
                 black_box(&projection.scene.tracks);

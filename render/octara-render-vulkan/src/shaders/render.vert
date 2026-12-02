@@ -40,7 +40,7 @@ void main() {
     if (opaque_core) {
         bounds = world_rect(world,core_bounds(payload));
     } else if (kind == PRIM_AnalyticShadow) {
-        float blur = 3.0 * max(0.0,uintBitsToFloat(payload.words[6])) + max(0.0,uintBitsToFloat(payload.words[7]));
+        float blur = 3.0 * max(0.0,unpackHalf2x16(payload.words[5]).y) + max(0.0,unpackHalf2x16(payload.words[6]).x);
         bounds += vec4(-blur,-blur,blur,blur);
     } else if (kind == PRIM_RoundedQuad || kind == PRIM_AnalyticCurve || kind == PRIM_GlyphPrim) {
         bounds += vec4(-1,-1,1,1) * (0.5 / root.scale_factor);
@@ -75,12 +75,17 @@ void main() {
     point = p - (rect.xy + rect.zw) * 0.5;
     coordinate = (p - rect.xy) / max(rect.zw - rect.xy,vec2(1.e-6));
     clip_corner = radius > 0.0 ? clamp((p - corner_center) * corner_sign / radius,-1.0,1.0) : vec2(0);
-    parameters = vec4(half_size,uintBitsToFloat(payload.words[6]),uintBitsToFloat(payload.words[7]));
+    vec2 visual = unpackHalf2x16(payload.words[6]);
+    if ((header.kind_and_flags & PRIM_LINEAR_GRADIENT) != 0u) { visual.y = unpackHalf2x16(payload.words[7]).x; }
+    parameters = vec4(half_size,visual);
     material = uvec4(header.kind_and_flags, payload.words[4], payload.words[5], 0u);
     opacity = world.world_opacity;
     vec2 scale = abs(v2(world.world_scale));
     float radius_scale = min(scale.x,scale.y);
-    if (kind == PRIM_RoundedQuad) { parameters.z *= radius_scale; }
+    if (kind == PRIM_RoundedQuad) {
+        parameters.z *= radius_scale;
+        if ((header.kind_and_flags & PRIM_LINEAR_GRADIENT) == 0u) { parameters.w *= radius_scale; }
+    }
     coordinate = mix(coordinate,1.0-coordinate,lessThan(v2(world.world_scale),vec2(0)));
     if ((kind == PRIM_RoundedQuad || kind == PRIM_SolidOpaque) && material.z != NO_TEXTURE
         && (material.x & PRIM_LINEAR_GRADIENT) == 0u) {
@@ -115,10 +120,10 @@ void main() {
             opacity *= float((header.kind_and_flags >> PRIM_TEXT_REVEAL_SHIFT) & 255u) / 255.0;
         }
     } else if (kind == PRIM_AnalyticShadow) {
-        parameters.zw = uintBitsToFloat(uvec2(payload.words[5],payload.words[6])) * radius_scale;
-        material.w = payload.words[7];
+        parameters.zw = unpackHalf2x16(payload.words[5]) * radius_scale;
+        material.w = floatBitsToUint(unpackHalf2x16(payload.words[6]).x * radius_scale);
     } else if (kind == PRIM_NativeCutout) {
-        material = floatBitsToUint(uintBitsToFloat(uvec4(payload.words[4],payload.words[5],payload.words[6],payload.words[7])) * radius_scale);
+        material = floatBitsToUint(vec4(unpackHalf2x16(payload.words[4]),unpackHalf2x16(payload.words[5])) * radius_scale);
     } else if (kind == PRIM_AnalyticCurve) {
         coordinate = mix(local.xy,local.zw,coordinate);
         parameters = local;

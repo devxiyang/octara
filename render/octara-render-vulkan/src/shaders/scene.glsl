@@ -12,6 +12,7 @@ layout(buffer_reference, std430, buffer_reference_align=16) buffer Headers { Pri
 layout(buffer_reference, std430, buffer_reference_align=16) buffer Payloads { PrimPayload item[]; };
 layout(buffer_reference, std430, buffer_reference_align=16) buffer Worlds { WorldSpatial item[]; };
 layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer SpatialNodes { SpatialNode item[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer SpatialExtras { SpatialExtra item[]; };
 layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Chunks { ChunkBounds item[]; };
 layout(buffer_reference, std430, buffer_reference_align=16) buffer Feedback { GpuFrameFeedback state; };
 

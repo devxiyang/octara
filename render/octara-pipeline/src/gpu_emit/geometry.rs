@@ -14,6 +14,22 @@ pub struct NativeCutoutGeometry {
     pub opacity: f32,
 }
 
+/// Exact logical hit shape from one completed painter-ordered primitive.
+#[derive(Clone, Copy)]
+pub struct NativeHitRegion {
+    pub native: Option<NativeId>,
+    rect: Rect,
+    radii: [f32; 4],
+    spatial: WorldSpatial,
+}
+
+impl NativeHitRegion {
+    pub fn contains(&self, position: Point) -> bool {
+        from_edges(self.spatial.world_clip).contains_rounded(position, self.spatial.clip_radii)
+            && source_point(&self.spatial, position).is_some_and(|local| self.rect.contains_rounded(local, self.radii))
+    }
+}
+
 impl GpuProjection {
     pub fn native_cutout_geometry(&self) -> impl Iterator<Item = NativeCutoutGeometry> + '_ {
         self.native_cutout_geometry_at(None)
@@ -38,7 +54,7 @@ impl GpuProjection {
             Some(NativeCutoutGeometry {
                 id: NativeId::from(source),
                 rect: world_rect(&spatial, from_edges(cutout.rect)),
-                radius: cutout.radii.map(|radius| radius * spatial.world_scale[0].abs().min(spatial.world_scale[1].abs())),
+                radius: cutout.corner_radii().map(|radius| radius * spatial.world_scale[0].abs().min(spatial.world_scale[1].abs())),
                 clip: from_edges(spatial.world_clip),
                 clip_radii: spatial.clip_radii,
                 opacity: spatial.world_opacity,
@@ -46,39 +62,38 @@ impl GpuProjection {
         })
     }
 
-    pub fn native_cutout_at(&self, world: &[WorldSpatial], position: Point) -> Option<NativeId> {
-        if self.scene.flags & SCENE_HAS_NATIVE_CUTOUT == 0 {
-            return None;
-        }
-        for (source, header, payload) in self.primitives().rev() {
-            let Some(spatial) = world.get(header.spatial_id as usize) else { continue };
-            if spatial.flags & WORLD_VISIBLE == 0
-                || spatial.flags & WORLD_CLIPPED_OUT != 0
-                || spatial.world_opacity <= 0.0
-                || !from_edges(spatial.world_clip).contains_rounded(position, spatial.clip_radii)
-            {
-                continue;
+    pub fn native_hit_regions<'a>(&'a self, world: &'a [WorldSpatial]) -> impl Iterator<Item = NativeHitRegion> + 'a {
+        let has_cutout = self.scene.flags & SCENE_HAS_NATIVE_CUTOUT != 0;
+        self.primitives().rev().filter_map(move |(source, header, payload)| {
+            if !has_cutout {
+                return None;
             }
-            let Some(local) = source_point(spatial, position) else { continue };
-            match header.kind()? {
+            let spatial = *world.get(header.spatial_id as usize)?;
+            if spatial.flags & WORLD_VISIBLE == 0 || spatial.flags & WORLD_CLIPPED_OUT != 0 || spatial.world_opacity <= 0.0 {
+                return None;
+            }
+            let (rect, radii, native) = match header.kind()? {
                 PrimKind::NativeCutout => {
                     let cutout = CutoutPayload::from(*payload);
-                    if from_edges(cutout.rect).contains_rounded(local, cutout.radii) {
-                        return source.map(NativeId::from);
-                    }
+                    (cutout.rect, cutout.corner_radii(), Some(NativeId::from(source?)))
                 }
-                PrimKind::SolidOpaque if from_edges(SolidPayload::from(*payload).rect).contains(local) => return None,
+                PrimKind::SolidOpaque => (SolidPayload::from(*payload).rect, [0.0; 4], None),
                 PrimKind::RoundedQuad => {
                     let quad = QuadPayload::from(*payload);
-                    if quad.color >> 24 != 0 && from_edges(quad.rect).contains_rounded(local, [quad.radius; 4]) {
+                    if quad.color >> 24 == 0 {
                         return None;
                     }
+                    (quad.rect, [unpack_half2(quad.radius_and_border)[0]; 4], None)
                 }
-                PrimKind::AnalyticCurve if from_edges(CurvePayload::from(*payload).rect).contains(local) => return None,
-                _ => {}
-            }
-        }
-        None
+                PrimKind::AnalyticCurve => (CurvePayload::from(*payload).rect, [0.0; 4], None),
+                _ => return None,
+            };
+            Some(NativeHitRegion { rect: from_edges(rect), radii, spatial, native })
+        })
+    }
+
+    pub fn native_cutout_at(&self, world: &[WorldSpatial], position: Point) -> Option<NativeId> {
+        self.native_hit_regions(world).find(|region| region.contains(position))?.native
     }
 
     pub fn paragraph_id(&self, node: NodeId) -> Option<u32> {
@@ -107,18 +122,19 @@ impl GpuProjection {
                 }
             }
         }
+        let extra = self.scene.spatial_extras.get(node.extra_id as usize).copied().unwrap_or_default();
         for i in 0..2 {
             world.world_origin[i] += world.world_scale[i] * node.local_origin[i];
             if node.flags & SPATIAL_TRANSFORM_2D != 0 {
-                world.world_scale[i] *= node.local_scale[i];
+                world.world_scale[i] *= extra.local_scale[i];
             }
         }
-        world.world_opacity *= node.base_opacity;
+        world.world_opacity *= node.base_opacity();
         if node.flags & SPATIAL_HAS_CLIP != 0 {
             let clip = world_rect(&world, from_edges(node.local_clip));
             let clipped = clip.intersect(&from_edges(world.world_clip));
             world.world_clip = super::node::edges(clipped);
-            world.clip_radii = if clipped == clip { node.clip_radii } else { [0.0; 4] };
+            world.clip_radii = if clipped == clip { unpack_half4(extra.clip_radii) } else { [0.0; 4] };
             if clipped.is_empty() {
                 world.flags |= WORLD_CLIPPED_OUT;
             }

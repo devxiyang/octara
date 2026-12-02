@@ -48,14 +48,13 @@ static float max_abs(float4 value)
     return max(max(value.x, value.y), max(value.z, value.w));
 }
 
-static TrackSample spring(device const MotionTrack &track, float time)
+static TrackSample spring(device const GpuMotionTrack &track, float time, float4 velocity)
 {
     float stiffness = max(track.stiffness, 1.0e-6f);
     float damping = max(track.damping, 0.0f) * 0.5f;
     float discriminant = stiffness - damping * damping;
     float4 goal = float4(track.to);
     float4 displacement = float4(track.from) - goal;
-    float4 velocity = float4(track.velocity);
     if (discriminant > 1.0e-5f * stiffness) {
         float frequency = sqrt(discriminant);
         float wave = time * frequency;
@@ -110,7 +109,7 @@ static float cubic_bezier(float x, float4 handles)
     return bezier_component((minimum + maximum) * 0.5f, handles.y, handles.w);
 }
 
-static TrackSample sample_track(device const MotionTrack &track, float time)
+static TrackSample sample_track(device const SceneRoot &root, uint index, device const GpuMotionTrack &track, float time)
 {
     float4 from = float4(track.from);
     float4 to = float4(track.to);
@@ -118,7 +117,7 @@ static TrackSample sample_track(device const MotionTrack &track, float time)
         return {from, true};
     }
     if (track.kind == MOTION_SPRING) {
-        return spring(track, time);
+        return spring(track, time, reinterpret_cast<device const float4 *>(root.track_velocities_ptr)[index]);
     }
     if (track.kind == MOTION_MOMENTUM) {
         float friction = max(track.stiffness, 1.0e-6f);
@@ -132,7 +131,7 @@ static TrackSample sample_track(device const MotionTrack &track, float time)
     }
     float progress = track.duration_s > 0.0f ? saturate(time / track.duration_s) : 1.0f;
     if (track.kind == MOTION_CUBIC_BEZIER) {
-        progress = cubic_bezier(progress, float4(track.velocity));
+        progress = cubic_bezier(progress, reinterpret_cast<device const float4 *>(root.track_velocities_ptr)[index]);
     } else if (track.kind == MOTION_FOCUS_MORPH) {
         progress = progress * progress * progress * (progress * (progress * 6.0f - 15.0f) + 10.0f);
     }
@@ -155,8 +154,8 @@ kernel void octara_motion_tracks(constant SceneRootPush &push [[buffer(0)]], uin
     if (index >= root.active_track_count) {
         return;
     }
-    device const MotionTrack &track = reinterpret_cast<device const MotionTrack *>(root.tracks_ptr)[index];
-    TrackSample sample = sample_track(track, elapsed(root.frame_time_s, track.start_time_s));
+    device const GpuMotionTrack &track = reinterpret_cast<device const GpuMotionTrack *>(root.tracks_ptr)[index];
+    TrackSample sample = sample_track(root, index, track, elapsed(root.frame_time_s, track.start_time_s));
     reinterpret_cast<device float4 *>(root.track_values_ptr)[index] = sample.value;
     if (sample.active) {
         request_frame(root);
@@ -222,8 +221,12 @@ kernel void octara_world_spatial(
         origin -= scroll(root, nodes[node.parent]);
     }
     origin = float2(parent.world_origin) + origin * parent_scale;
+    SpatialExtra extra = {};
+    if (node.flags & (SPATIAL_STICKY | SPATIAL_TRANSFORM_2D | SPATIAL_ROUNDED_CLIP)) {
+        extra = reinterpret_cast<device const SpatialExtra *>(root.spatial_extras_ptr)[node.extra_id];
+    }
     if (node.flags & SPATIAL_STICKY) {
-        float4 limits = float4(node.sticky_limits);
+        float4 limits = float4(extra.sticky_limits);
         origin = clamp(origin, limits.xy, limits.zw);
     }
 
@@ -235,7 +238,7 @@ kernel void octara_world_spatial(
     }
     float2 scale = parent_scale;
     if (node.flags & SPATIAL_TRANSFORM_2D) {
-        scale *= float2(node.local_scale);
+        scale *= float2(extra.local_scale);
     }
     float4 clip = float4(parent.world_clip);
     float4 radii = float4(parent.clip_radii);
@@ -245,12 +248,12 @@ kernel void octara_world_spatial(
         float4 intersection = float4(max(clip.xy, bounds.xy), min(clip.zw, bounds.zw));
         radii = surviving_radii(clip, radii, intersection);
         if (node.flags & SPATIAL_ROUNDED_CLIP) {
-            float4 own = float4(node.clip_radii) * min(abs(scale.x), abs(scale.y));
+            float4 own = unpack_visual_half4(uint2(extra.clip_radii[0], extra.clip_radii[1])) * min(abs(scale.x), abs(scale.y));
             radii = max(radii, surviving_radii(bounds, own, intersection));
         }
         clip = intersection;
     }
-    float opacity = saturate(parent.world_opacity * node.base_opacity * value(root, node.track_opacity_id, float4(1.0f)).x);
+    float opacity = saturate(parent.world_opacity * float(as_type<half2>(node.opacity_elevation).x) * value(root, node.track_opacity_id, float4(1.0f)).x);
     output.world_origin = packed_float2(origin);
     output.world_scale = packed_float2(scale);
     output.world_clip = packed_float4(clip);
@@ -315,8 +318,7 @@ kernel void octara_anchors(constant SceneRootPush &push [[buffer(0)]], uint inde
     floating.flags |= WORLD_ANCHOR_ADJUSTED | (flipped ? WORLD_ANCHOR_FLIPPED : 0u);
 
     if ((anchor.flags & ANCHOR_WRITE_ARROW_OFFSET) && anchor.arrow_page_prim_ref != 0xffffffffu) {
-        device PrimPayload &arrow = primitive_payload(root, anchor.arrow_page_prim_ref);
-        float4 rect = primitive_rect(arrow);
+        float4 rect = rect_for(authored_primitive(root, anchor.arrow_page_prim_ref));
         float2 dimensions = max(rect.zw - rect.xy, 0.0f);
         float2 center = ((target.xy + target.zw) * 0.5f - origin) / scale;
         uint direction = flipped ? opposite : side;
@@ -327,8 +329,7 @@ kernel void octara_anchors(constant SceneRootPush &push [[buffer(0)]], uint inde
         } else {
             start.x = direction == 3u ? local_size.x - 0.5f * dimensions.x : -0.5f * dimensions.x;
         }
-        set_primitive_rect(arrow, float4(start, start + dimensions));
-        mark_dynamic_page(root, anchor.arrow_page_prim_ref);
+        write_rect(root, anchor.arrow_page_prim_ref, float4(start, start + dimensions));
     }
 }
 
@@ -354,24 +355,20 @@ kernel void octara_scrollbars(constant SceneRootPush &push [[buffer(0)]], uint i
     float fraction = saturate(scroll(root, port)[axis] / max(overflow, 1.0e-6f));
     float inactive = elapsed(root.frame_time_s, bar.last_active_time_s);
     float fade = 1.0f - saturate((inactive - scrollbar_delay) / scrollbar_fade);
-    device PrimPayload &payload = primitive_payload(root, bar.target_page_prim_ref);
-    device PrimHeader &header = primitive_header(root, bar.target_page_prim_ref);
-    if (!(header.kind_and_flags & PRIM_SCROLLBAR_ALPHA_CACHED)) {
-        header.kind_and_flags |= PRIM_SCROLLBAR_ALPHA_CACHED | ((payload.words[4] >> 24u) << 8u);
-    }
-    float alpha = float((header.kind_and_flags >> 8u) & 255u);
+    Primitive thumb_shape = authored_primitive(root, bar.target_page_prim_ref);
+    float alpha = float(thumb_shape.payload.words[4] >> 24u);
     if (bar.axis & SCROLLBAR_ENGAGED) {
         alpha = min(alpha * (0.8f / 0.55f), 255.0f);
     }
-    float4 rect = primitive_rect(payload);
+    float4 rect = rect_for(thumb_shape);
     float width = max(rect[cross + 2u] - rect[cross], 0.0f);
     rect[cross + 2u] = track[cross + 2u];
     rect[cross] = rect[cross + 2u] - width;
     rect[axis] = track[axis] + (length - thumb) * fraction;
     rect[axis + 2u] = rect[axis] + thumb;
-    set_primitive_rect(payload, rect);
-    payload.words[4] = (payload.words[4] & 0x00ffffffu) | (uint(alpha * (overflow > 0.0f ? fade : 0.0f) + 0.5f) << 24u);
-    mark_dynamic_page(root, bar.target_page_prim_ref);
+    write_rect(root, bar.target_page_prim_ref, rect);
+    uint rgba = (thumb_shape.payload.words[4] & 0x00ffffffu) | (uint(alpha * (overflow > 0.0f ? fade : 0.0f) + 0.5f) << 24u);
+    write_color(root, bar.target_page_prim_ref, rgba);
     if (overflow > 0.0f && inactive >= 0.0f && fade > 0.0f) {
         request_frame(root);
     }

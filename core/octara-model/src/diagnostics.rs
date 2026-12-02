@@ -202,7 +202,7 @@ pub mod codes {
             "docs/ARCHITECTURE.md#inspection-simulation-and-releases";
         UNSUPPORTED_GPU_HARDWARE: Error,
             "The GPU or operating system does not meet Octara's rendering requirements.",
-            "Apple requires Apple7 or later and macOS 15.4 or iOS 18.4 or later. Vulkan requires 1.3, bindless descriptor indexing, buffer device addresses, subgroup arithmetic and ballot, native FP16, dynamic rendering, indirect draw counts, and timeline semaphores.",
+            "Apple requires Apple7 or later and macOS 15.4 or iOS 18.4 or later. The Vulkan 1.3 Modern Profile requires 16,384 bindless sampled-image slots, buffer device addresses, subgroup size 16 or greater with basic, ballot, arithmetic and shuffle operations, 256 compute workgroup invocations, native FP16, dynamic rendering, synchronization2, scalar block layout, indirect draw counts and timeline semaphores.",
             "docs/GPU_DRIVEN_ARCHITECTURE.md#12-mandatory-hardware-floor-zero-fallback-branches";
         NOT_SETTLED: Warning,
             "The requested window has an incomplete update.",

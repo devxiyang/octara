@@ -1,7 +1,7 @@
 //! Window-local admission against the actual GPU completion of accepted frames.
 
-use octara_gpu::FrameProgress;
 use octara_model::frame_pacing::{FrameBackpressure, FrameCadence, FrameObservation, FramePacer};
+use octara_render::presentation::FrameProgress;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -58,5 +58,15 @@ impl Pacing {
 
     pub(super) fn set_cadence(&mut self, cadence: FrameCadence) {
         self.pacer.set_cadence(cadence);
+    }
+}
+
+impl super::HostWindow {
+    pub(crate) fn settled_for_physical_event(&self) -> bool {
+        self.file_drop.is_none()
+            && !self.configure_needed()
+            && !self.resize_pending()
+            && self.resize_draw.is_none()
+            && self.redraw_at.is_none()
     }
 }

@@ -32,6 +32,10 @@ pub(super) fn length(value: LayoutLength) -> String {
     match value {
         LayoutLength::Px(px) => format!("{px}px"),
         LayoutLength::Pct(fraction) => format!("{}%", fraction * 100.0),
+        LayoutLength::Calc { pct, px } => {
+            let operator = if px.is_sign_negative() { '-' } else { '+' };
+            format!("calc({}% {operator} {}px)", pct * 100.0, px.abs())
+        }
     }
 }
 

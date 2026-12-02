@@ -8,7 +8,7 @@ fn main() {
         return;
     }
     let compiler = env::var_os("GLSLANG_VALIDATOR").unwrap_or_else(|| "glslangValidator".into());
-    let headers = PathBuf::from(env::var_os("DEP_OCTARA_GPU_SCENE_ABI_DIR").expect("octara-render generates shader headers"));
+    let headers = PathBuf::from(env::var_os("DEP_OCTARA_SCENE_ABI_ABI_DIR").expect("octara-render generates shader headers"));
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     for shader in [
         "extension_ranges.comp",
@@ -23,12 +23,20 @@ fn main() {
         "backdrop_ranges.comp",
         "backdrop.vert",
         "backdrop.frag",
+        "backdrop_local.frag",
         "media.comp",
     ] {
-        let command = Command::new(&compiler)
-            .args(["--target-env", "vulkan1.3", "-V", "-Os"])
+        let mut compile = Command::new(&compiler);
+        compile.args(["--target-env", "vulkan1.3", "-V", "-Os"]);
+        let source = if shader == "backdrop_local.frag" {
+            compile.arg("-DOCTARA_LOCAL_READ=1");
+            "backdrop.frag"
+        } else {
+            shader
+        };
+        let command = compile
             .arg(format!("-I{}", headers.display()))
-            .arg(format!("src/shaders/{shader}"))
+            .arg(format!("src/shaders/{source}"))
             .arg("-o")
             .arg(output.join(format!("{shader}.spv")))
             .output()

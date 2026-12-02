@@ -5,9 +5,9 @@ use crate::os::{LoopState, OsHost, PlatformEvent, PointerPhase};
 use crate::window::{DisplayPulse, DrawTrigger, HostWindow};
 use octara::module::HostLifecycleEvent;
 use octara::runtime::{Input, WindowId};
-use octara_gpu::{DeviceNotice, GpuDevice};
 use octara_model::input::{HostReply, InteractionEvent, Modifiers};
 use octara_model::system::{SystemEvent, UrlPayload, UrlSource};
+use octara_render::device::DeviceNotice;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -106,9 +106,9 @@ impl Shell {
         let deadline = deadline
             .into_iter()
             .chain(
-                self.device
+                self.device_generation
                     .as_ref()
-                    .filter(|device| device.generation().pending_submissions() != 0)
+                    .filter(|generation| generation.pending_submissions() != 0)
                     .map(|_| Instant::now() + std::time::Duration::from_millis(1)),
             )
             .min();
@@ -241,7 +241,26 @@ impl Shell {
         self.run_ready(os, None)
     }
 
+    pub(super) fn ready_for_physical_event(&self, window: WindowId, now: std::time::Duration) -> bool {
+        self.definition.is_none()
+            && self.first_frame.is_none()
+            && !self.terminating
+            && !self.config.manual_clock
+            && self.hook.is_none()
+            && (self.config.capture.is_none() || self.capture_finished)
+            && !self.focus_changed
+            && self.pending_lifecycle.is_empty()
+            && self.pending_windows.is_empty()
+            && self.frame_input.window.is_none()
+            && self.device_generation.as_ref().is_some_and(|device| !device.is_lost())
+            && self.windows.get(&window).is_some_and(|host| host.presented.is_some())
+            && self.windows.values().all(HostWindow::settled_for_physical_event)
+            && !self.app.runtime().needs_display_frame(window)
+            && !self.app.runtime().has_host_work_at(now)
+    }
+
     pub(super) fn platform_event(&mut self, os: &mut dyn OsHost, event: PlatformEvent) -> Result<bool, String> {
+        self.physical_event = false;
         let buffered = match event {
             PlatformEvent::CursorMoved { window, .. } | PlatformEvent::Pointer { window, phase: PointerPhase::Moved, .. } => Some(window),
             PlatformEvent::Interaction { window, event } if frame_input::continuous(event) => Some(window),
@@ -349,9 +368,14 @@ impl Shell {
                 if self.config.trace_frame_clock {
                     trace::display_tick(window, pulse, self.started);
                 }
-                self.display_frame(window, tick.target.saturating_duration_since(self.started), tick.interval);
+                let time = tick.target.saturating_duration_since(self.started);
+                let physical = self.ready_for_physical_event(window, time);
+                self.display_frame(window, time, tick.interval);
                 let flushed_input = self.frame_input.window == Some(window) && self.flush_frame_input(Some(pulse.target))?.is_some();
-                if flushed_input {
+                if physical {
+                    self.finish_frames()?;
+                    self.physical_event = true;
+                } else if flushed_input {
                     self.run_ready_after_clock(os, Some((window, pulse)))?;
                 } else {
                     self.run_ready(os, Some((window, pulse)))?;
@@ -382,8 +406,9 @@ impl Shell {
                 }
             }
             PlatformEvent::AccessKitAction { window, request } => {
-                if let (Some(host), Some(runtime)) = (self.windows.get(&window), self.app.runtime().window(window))
-                    && let Some(reply) = host.publication.accessibility_host_action(runtime.tree(), request)
+                if let Some(runtime) = self.app.runtime().window(window)
+                    && let Some(engine) = runtime.host_engine::<octara_pipeline::NativeEngine>()
+                    && let Some(reply) = engine.accessibility_host_action(runtime.tree(), request)
                 {
                     return self.dispatch(window, Input::Host(reply));
                 }
@@ -391,7 +416,8 @@ impl Shell {
             PlatformEvent::PlatformAccessibilityAction { window, target, action } => {
                 if let Some(host) = self.windows.get_mut(&window)
                     && let Some(accessibility) = host.os.accessibility()
-                    && accessibility.accepts_action(&host.publication, target, &action)
+                    && let Some(engine) = self.app.runtime().window(window).and_then(|w| w.host_engine::<octara_pipeline::NativeEngine>())
+                    && accessibility.accepts_action(engine, target, &action)
                 {
                     return self.dispatch(window, Input::Host(HostReply::AccessibilityAction { target, action }));
                 }
@@ -415,7 +441,9 @@ impl Shell {
             if let Some(pressure) = self.memory_monitor.as_mut().and_then(|monitor| monitor.poll(Instant::now())) {
                 self.dispatch_system(None, SystemEvent::MemoryPressure(pressure))?;
             }
-            self.run_ready(os, None)?;
+            if !std::mem::take(&mut self.physical_event) || self.app.runtime().has_host_work_at(self.started.elapsed()) {
+                self.run_ready(os, None)?;
+            }
         }
         Ok(self.schedule())
     }

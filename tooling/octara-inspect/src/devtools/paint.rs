@@ -123,7 +123,7 @@ fn page_fingerprint(desc: PrimPageDesc, (headers, payloads): (&[PrimHeader], &[P
         spatial.local_origin.map(f32::to_bits).hash(&mut hash);
         spatial.local_scroll.map(f32::to_bits).hash(&mut hash);
         spatial.local_clip.map(f32::to_bits).hash(&mut hash);
-        spatial.base_opacity.to_bits().hash(&mut hash);
+        spatial.base_opacity().to_bits().hash(&mut hash);
     }
     hash.finish()
 }

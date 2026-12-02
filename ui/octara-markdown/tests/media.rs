@@ -212,9 +212,9 @@ fn decoded_inline_image_paints_inside_its_attachment_and_retains_alt_text() {
     let text = window.tree().text(owner).unwrap();
     assert_eq!(&*text.text, "The link and chart explain it.");
     assert_eq!(text.attachments[index].size, Size::new(24.0, 20.0));
-    let publication = driver.publication(id).unwrap();
+    let engine = driver.native_engine(id).unwrap();
     assert!(
-        publication
+        engine
             .with_gpu_scene(|projection, _| {
                 projection.primitives().any(|(source, header, payload)| {
                     if source != Some(owner) {

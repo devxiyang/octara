@@ -32,8 +32,6 @@ use objc2_ui_kit::{
 use octara::WindowOptions;
 use octara::module::{HostSurface, HostSurfaceKind, RawNativeSurface};
 use octara::runtime::WindowId;
-use octara_gpu::DrawableTarget;
-use octara_gpu::SurfaceSession;
 use octara_model::ask::{ClipboardItem, ClipboardKinds, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
 use octara_model::geometry::WindowViewport;
 use octara_model::identity::TargetGuard;
@@ -408,7 +406,7 @@ impl WindowPresentation for IosWindow {
         drawable: Drawable,
         _: u64,
         commit_native_views: &mut dyn FnMut(),
-    ) -> Result<octara_gpu::DrawablePresent, String> {
+    ) -> Result<octara_render::presentation::DrawablePresent, String> {
         if !self.transactional {
             return drawable.present();
         }
@@ -416,7 +414,7 @@ impl WindowPresentation for IosWindow {
         CATransaction::setDisableActions(true);
         let _transaction = std::mem::DropGuard::new((), |()| CATransaction::commit());
         let presented = drawable.present()?;
-        if presented == octara_gpu::DrawablePresent::Presented {
+        if presented == octara_render::presentation::DrawablePresent::Presented {
             commit_native_views();
         }
         Ok(presented)

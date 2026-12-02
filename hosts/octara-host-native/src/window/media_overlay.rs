@@ -32,8 +32,7 @@ pub(super) fn candidate(scene: &GpuProjection, world: &[WorldSpatial]) -> Option
             || spatial.world_scale != [1.0; 2]
             || spatial.clip_radii != [0.0; 4]
             || quad.color != u32::MAX
-            || quad.border != 0.0
-            || quad.radius != 0.0
+            || unpack_half2(quad.radius_and_border) != [0.0; 2]
             || header.kind_and_flags & PRIM_LINEAR_GRADIENT != 0
             || bounds != viewport
             || clip.intersect(&viewport) != viewport

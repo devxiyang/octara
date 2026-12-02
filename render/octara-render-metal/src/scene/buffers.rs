@@ -1,3 +1,5 @@
+use super::mapped::Segment;
+use super::primitives::PrimitiveBuffers;
 use crate::{
     MetalError,
     residency::Residency,
@@ -16,15 +18,12 @@ pub(crate) struct SceneBuffers {
     pub(crate) page_order: Buffer,
     pub(crate) visible_opaque: Buffer,
     pub(crate) visible_alpha: Buffer,
+    pub(crate) track_descriptors: Buffer,
+    pub(crate) track_velocities: Buffer,
     pub(crate) track_values: Buffer,
     pub(crate) curve_table: Buffer,
+    pub(crate) primitives: PrimitiveBuffers,
     pub(crate) input: SceneInputs,
-}
-
-#[derive(Clone)]
-pub(crate) struct Segment {
-    pub(crate) headers: Buffer,
-    pub(crate) payloads: Buffer,
 }
 
 macro_rules! scene_inputs {
@@ -50,7 +49,7 @@ macro_rules! scene_inputs {
                 [
                     bytemuck::cast_slice(scene.chunk_bounds.as_slice()),
                     bytemuck::cast_slice(spatial),
-                    bytemuck::cast_slice(scene.tracks.as_slice()),
+                    bytemuck::cast_slice(scene.spatial_extras.as_slice()),
                     bytemuck::cast_slice(scene.anchors.as_slice()),
                     bytemuck::cast_slice(scene.scrollbars.as_slice()),
                     bytemuck::cast_slice(scene.paragraphs.as_slice()),
@@ -75,7 +74,7 @@ macro_rules! scene_inputs {
 }
 
 scene_inputs! {
-    chunk_bounds, spatial_nodes, tracks, anchors, scrollbars, paragraphs, words,
+    chunk_bounds, spatial_nodes, spatial_extras, anchors, scrollbars, paragraphs, words,
     code_grids, selections, curve_bands, curve_shapes, curve_indices,
 }
 
@@ -88,8 +87,11 @@ impl SceneBuffers {
             page_order: target::shared_buffer(device, 0)?,
             visible_opaque: target::gpu_buffer(device, 0)?,
             visible_alpha: target::gpu_buffer(device, 0)?,
+            track_descriptors: target::shared_buffer(device, 0)?,
+            track_velocities: target::shared_buffer(device, 0)?,
             track_values: target::gpu_buffer(device, 0)?,
             curve_table: target::shared_buffer(device, size_of::<CurveTable>())?,
+            primitives: PrimitiveBuffers::new(device)?,
             input: SceneInputs::new(device)?,
         };
         for buffer in buffers.all() {
@@ -103,19 +105,19 @@ impl SceneBuffers {
     pub(crate) fn resized(&self, device: &Device, scene: &GpuScene, spatial: &[SpatialNode]) -> Result<Self, MetalError> {
         let mut next = self.clone();
         for (index, segment) in next.segments.iter_mut().enumerate() {
-            match (scene.segment(index), segment.is_some()) {
-                (Some(_), false) => {
-                    *segment = Some(Segment {
-                        headers: target::shared_buffer(device, SEGMENT_BYTES)?,
-                        payloads: target::shared_buffer(device, SEGMENT_BYTES)?,
-                    });
+            match scene.segment(index) {
+                Some(source) if segment.as_ref().is_none_or(|segment| !segment.matches(source)) => {
+                    *segment = Some(Segment::bind(device, source)?);
                 }
-                (None, true) => *segment = None,
-                _ => {}
+                None => *segment = None,
+                Some(_) => {}
             }
         }
         grow_shared(device, &mut next.page_descs, size_of_val(scene.page_descs()))?;
         grow_shared(device, &mut next.page_order, size_of_val(scene.page_order()))?;
+        let tracks = scene.tracks.len();
+        grow_shared(device, &mut next.track_descriptors, tracks * size_of::<GpuMotionTrack>())?;
+        grow_shared(device, &mut next.track_velocities, tracks * size_of::<[f32; 4]>())?;
         let visible = scene.page_order().len() * PRIMS_PER_PAGE * size_of::<u32>();
         for (buffer, len) in [
             (&mut next.visible_opaque, visible),
@@ -138,16 +140,13 @@ impl SceneBuffers {
             }
         }
         for (old, new) in self.segments.iter().zip(&next.segments) {
-            match (old, new) {
-                (Some(old), None) => {
-                    residency.remove(ProtocolObject::from_ref(&*old.headers));
-                    residency.remove(ProtocolObject::from_ref(&*old.payloads));
+            if segment_address(old) != segment_address(new) {
+                if let Some(old) = old {
+                    residency.remove(ProtocolObject::from_ref(&*old.buffer));
                 }
-                (None, Some(new)) => {
-                    residency.add(ProtocolObject::from_ref(&*new.headers));
-                    residency.add(ProtocolObject::from_ref(&*new.payloads));
+                if let Some(new) = new {
+                    residency.add(ProtocolObject::from_ref(&*new.buffer));
                 }
-                _ => {}
             }
         }
     }
@@ -166,19 +165,27 @@ impl SceneBuffers {
             .zip(prior.input.all().into_iter().zip(self.input.all()))
             .enumerate()
         {
-            if source != previous || !ptr::eq(&**old, &**new) {
+            let rebound = !ptr::eq(&**old, &**new);
+            if source != previous || rebound {
                 expansion_input |= matches!(SCENE_TABLE_NAMES[index], "paragraphs" | "words" | "code_grids" | "selections");
-                super::write(new, 0, source);
+                if !rebound && matches!(SCENE_TABLE_NAMES[index], "spatial_nodes" | "spatial_extras") {
+                    for (offset, block) in source.as_chunks::<16>().0.iter().enumerate() {
+                        if previous.get(offset * 16..offset * 16 + 16) != Some(block.as_slice()) {
+                            super::write(new, offset * 16, block);
+                        }
+                    }
+                } else {
+                    super::write(new, 0, source);
+                }
                 previous.clear();
                 previous.extend_from_slice(source);
             }
         }
-        if prior.segments.iter().zip(&self.segments).any(|(a, b)| a.is_some() != b.is_some()) {
+        if prior.segments.iter().zip(&self.segments).any(|(a, b)| segment_address(a) != segment_address(b)) {
             let mut table = SegmentTable::default();
             for (index, segment) in self.segments.iter().enumerate() {
                 if let Some(segment) = segment {
-                    table.header_segments[index] = segment.headers.gpuAddress();
-                    table.payload_segments[index] = segment.payloads.gpuAddress();
+                    (table.header_segments[index], table.payload_segments[index]) = segment.addresses();
                 }
             }
             super::write(&self.segment_table, 0, &[table]);
@@ -202,6 +209,15 @@ impl SceneBuffers {
         expansion_input
     }
 
+    pub(crate) fn write_motion(&self, prior: &Self, prior_count: usize, tracks: &[MotionTrack]) {
+        let descriptor_count = initialized(&prior.track_descriptors, &self.track_descriptors, prior_count);
+        let velocity_count = initialized(&prior.track_velocities, &self.track_velocities, prior_count);
+        for (index, track) in tracks.iter().enumerate() {
+            write_changed(&self.track_descriptors, descriptor_count, index, track.gpu_descriptor());
+            write_changed(&self.track_velocities, velocity_count, index, track.velocity);
+        }
+    }
+
     fn all(&self) -> impl Iterator<Item = &Buffer> {
         [
             &self.segment_table,
@@ -209,15 +225,49 @@ impl SceneBuffers {
             &self.page_order,
             &self.visible_opaque,
             &self.visible_alpha,
+            &self.track_descriptors,
+            &self.track_velocities,
             &self.track_values,
             &self.curve_table,
         ]
         .into_iter()
+        .chain(self.primitives.all())
         .chain(self.input.all())
     }
 }
 
-fn grow_shared(device: &Device, buffer: &mut Buffer, bytes: usize) -> Result<(), MetalError> {
+fn initialized(old: &Buffer, new: &Buffer, count: usize) -> usize {
+    if ptr::eq(&**old, &**new) { count } else { 0 }
+}
+
+fn write_changed<T: bytemuck::Pod>(buffer: &Buffer, initialized: usize, index: usize, value: T) {
+    if index >= initialized {
+        super::write(buffer, index, &[value]);
+        return;
+    }
+    // The prior publication initialized this element, and it is read-only on the GPU.
+    let previous = unsafe { buffer.contents().cast::<T>().as_ptr().add(index).read() };
+    let previous = bytemuck::bytes_of(&previous);
+    let value = bytemuck::bytes_of(&value);
+    if previous == value {
+        return;
+    }
+    let start = index * size_of::<T>();
+    let (previous, _) = previous.as_chunks::<16>();
+    let (value, remainder) = value.as_chunks::<16>();
+    assert!(remainder.is_empty());
+    for (offset, (old, next)) in previous.iter().zip(value).enumerate() {
+        if old != next {
+            super::write(buffer, start + offset * 16, next);
+        }
+    }
+}
+
+fn segment_address(segment: &Option<Segment>) -> Option<u64> {
+    segment.as_ref().map(|segment| segment.buffer.gpuAddress())
+}
+
+pub(super) fn grow_shared(device: &Device, buffer: &mut Buffer, bytes: usize) -> Result<(), MetalError> {
     if buffer.length() < bytes {
         *buffer = target::shared_buffer(device, bytes.next_power_of_two())?;
     }

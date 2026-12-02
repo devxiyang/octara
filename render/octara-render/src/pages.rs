@@ -12,9 +12,14 @@ use octara_model::paint::{FontFace, Sample};
 use crate::curves::CurveBuf;
 
 use crate::abi::{
-    AnchorConstraint, ChunkBounds, CodeGridDesc, MAX_SEGMENTS, MotionTrack, PAGES_PER_SEGMENT, PRIMS_PER_PAGE, ParagraphDesc, PrimHeader,
-    PrimPageDesc, PrimPayload, SEGMENT_BYTES, ScrollbarDesc, SelectionRange, SpatialNode, WordSpan,
+    AnchorConstraint, ChunkBounds, CodeGridDesc, MAX_SEGMENTS, MotionTrack, PRIMS_PER_PAGE, ParagraphDesc, PrimHeader, PrimKind,
+    PrimPageDesc, PrimPayload, ScrollbarDesc, SelectionRange, SpatialNode, WordSpan,
 };
+
+mod storage;
+
+use storage::first_page;
+pub use storage::{PageSegment, SEGMENT_ALIGNMENT, SceneReadFence, SceneReadLease, SegmentAllocator, SegmentLayout, SegmentStorage};
 
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, bytemuck::Pod, bytemuck::Zeroable)]
@@ -26,11 +31,16 @@ impl PageId {
     }
 
     const fn segment(self) -> usize {
-        self.0 as usize / PAGES_PER_SEGMENT
+        match self.0 as usize {
+            0..16 => 0,
+            16..80 => 1,
+            80..336 => 2,
+            page => 3 + (page - 336) / 1024,
+        }
     }
 
     const fn slot(self) -> usize {
-        self.0 as usize % PAGES_PER_SEGMENT
+        self.0 as usize - first_page(self.segment())
     }
 }
 
@@ -39,6 +49,9 @@ pub enum PageError {
     InvalidPrimitiveCount,
     InvalidPrimitiveKind,
     Capacity,
+    AllocationFailed,
+    ReadersActive,
+    InactivePrimitive,
     InactivePage,
     DuplicatePage,
 }
@@ -49,6 +62,9 @@ impl std::fmt::Display for PageError {
             Self::InvalidPrimitiveCount => "a primitive page must contain between 1 and 64 entries",
             Self::InvalidPrimitiveKind => "a primitive kind is outside the GPU scene ABI",
             Self::Capacity => "all GPU scene segments are allocated",
+            Self::AllocationFailed => "the GPU scene segment could not be allocated with the required alignment",
+            Self::ReadersActive => "GPU commands are still reading the scene's authored pages",
+            Self::InactivePrimitive => "the primitive slot is not active",
             Self::InactivePage => "the primitive page is not active",
             Self::DuplicatePage => "a primitive page appears more than once in painter order",
         })
@@ -95,46 +111,9 @@ impl From<FontFace> for SceneFontInstance {
     }
 }
 
-/// Independently allocated 4 MiB header and payload blocks.
-/// The paired payload block determines the number of addressable slots.
-pub struct PageSegment {
-    headers: Box<[PrimHeader]>,
-    payloads: Box<[PrimPayload]>,
-    allocated: usize,
-}
-
-impl PageSegment {
-    fn new() -> Self {
-        Self {
-            headers: vec![PrimHeader::default(); SEGMENT_BYTES / size_of::<PrimHeader>()].into_boxed_slice(),
-            payloads: vec![PrimPayload::default(); SEGMENT_BYTES / size_of::<PrimPayload>()].into_boxed_slice(),
-            allocated: 0,
-        }
-    }
-
-    /// The used prefix of the header block, including retained retired slots.
-    pub fn headers(&self) -> &[PrimHeader] {
-        &self.headers[..self.allocated * PRIMS_PER_PAGE]
-    }
-
-    /// The used prefix of the payload block, including retained retired slots.
-    pub fn payloads(&self) -> &[PrimPayload] {
-        &self.payloads[..self.allocated * PRIMS_PER_PAGE]
-    }
-
-    fn write(&mut self, slot: usize, primitives: &[(PrimHeader, PrimPayload)]) {
-        self.allocated = self.allocated.max(slot + 1);
-        let base = slot * PRIMS_PER_PAGE;
-        for (index, &(mut header, payload)) in primitives.iter().enumerate() {
-            header.payload_slot = index as u32;
-            self.headers[base + index] = header;
-            self.payloads[base + index] = payload;
-        }
-    }
-}
-
 #[derive(Default)]
 struct PagePool {
+    allocator: Option<Arc<dyn SegmentAllocator>>,
     segments: Vec<PageSegment>,
     free: Vec<PageId>,
     retired: VecDeque<(u64, PageId)>,
@@ -147,11 +126,9 @@ impl PagePool {
             return Ok(id);
         }
         let id = PageId(self.next_index);
-        if id.segment() >= MAX_SEGMENTS {
-            return Err(PageError::Capacity);
-        }
+        let layout = SegmentLayout::for_index(id.segment()).ok_or(PageError::Capacity)?;
         if id.segment() == self.segments.len() {
-            self.segments.push(PageSegment::new());
+            self.segments.push(PageSegment::new(layout, self.allocator.as_deref())?);
         }
         self.next_index += 1;
         Ok(id)
@@ -180,6 +157,7 @@ impl PagePool {
 #[derive(Default)]
 pub struct GpuScene {
     identity: SceneIdentity,
+    read_fence: SceneReadFence,
     pool: PagePool,
     descs: Vec<PrimPageDesc>,
     page_order: Vec<PageId>,
@@ -187,9 +165,11 @@ pub struct GpuScene {
     order_marks: Vec<u64>,
     scene_revision: u64,
     page_data_revision: u64,
+    page_geometry_revision: u64,
     order_revision: u64,
     order_validation: u64,
     pub spatial_nodes: Vec<SpatialNode>,
+    pub spatial_extras: Vec<crate::abi::SpatialExtra>,
     pub chunk_bounds: Vec<ChunkBounds>,
     pub tracks: Vec<MotionTrack>,
     pub anchors: Vec<AnchorConstraint>,
@@ -245,6 +225,22 @@ impl GpuScene {
         Self::default()
     }
 
+    pub fn with_segment_allocator(allocator: Arc<dyn SegmentAllocator>) -> Self {
+        Self { pool: PagePool { allocator: Some(allocator), ..PagePool::default() }, ..Self::default() }
+    }
+
+    pub fn gpu_read_fence(&self) -> SceneReadFence {
+        self.read_fence.clone()
+    }
+
+    pub fn gpu_read_lease(&self) -> Option<SceneReadLease> {
+        self.read_fence.lease()
+    }
+
+    pub fn pages_writable(&self) -> bool {
+        self.read_fence.writable()
+    }
+
     /// Identifies revisions belonging to the same persistent allocation.
     pub fn id(&self) -> u64 {
         self.identity.0
@@ -276,6 +272,11 @@ impl GpuScene {
         self.page_data_revision
     }
 
+    /// Latest changed geometry, kind, or slot allocation. Color word patches leave it unchanged.
+    pub fn page_geometry_revision(&self) -> u64 {
+        self.page_geometry_revision
+    }
+
     /// Publishes writes to spatial, motion, or expansion tables without dirtying primitive pages.
     pub fn mark_descriptors_changed(&mut self) {
         self.advance_revision();
@@ -283,7 +284,7 @@ impl GpuScene {
 
     /// Capacity for a staged commit, excluding slots still in use by the GPU.
     pub fn can_allocate_pages(&self, additional: usize) -> bool {
-        let unused = MAX_SEGMENTS * PAGES_PER_SEGMENT - self.pool.next_index as usize;
+        let unused = first_page(MAX_SEGMENTS) - self.pool.next_index as usize;
         additional <= unused + self.pool.free.len()
     }
 
@@ -329,6 +330,7 @@ impl GpuScene {
         primitives: &[(PrimHeader, PrimPayload)],
     ) -> Result<PageId, PageError> {
         validate(primitives)?;
+        let _write = self.read_fence.write()?;
         let id = self.pool.allocate()?;
         let revision = self.advance_revision();
         self.pool.segments[id.segment()].write(id.slot(), primitives);
@@ -351,6 +353,7 @@ impl GpuScene {
         }
         self.page_order.push(id);
         self.page_data_revision = revision;
+        self.page_geometry_revision = revision;
         self.order_revision = revision;
         Ok(id)
     }
@@ -359,10 +362,31 @@ impl GpuScene {
     /// The caller must have retired any GPU reads of the writable page backing.
     pub fn write_page(&mut self, id: PageId, local_bounds: [f32; 4], primitives: &[(PrimHeader, PrimPayload)]) -> Result<(), PageError> {
         validate(primitives)?;
+        let _write = self.read_fence.write()?;
         let desc = active_desc(&mut self.descs, id)?;
         self.pool.segments[id.segment()].write(id.slot(), primitives);
         desc.local_bounds = local_bounds;
         desc.segment_and_count = (desc.segment_and_count & !0xff) | primitives.len() as u32;
+        let revision = self.advance_revision();
+        self.page_revisions[id.index() as usize] = revision;
+        self.page_data_revision = revision;
+        self.page_geometry_revision = revision;
+        Ok(())
+    }
+
+    /// Changes only the packed color word of an existing rectangle.
+    pub fn patch_color(&mut self, id: PageId, primitive_index: usize, color: u32) -> Result<(), PageError> {
+        let _write = self.read_fence.write()?;
+        let desc = active_desc(&mut self.descs, id)?;
+        if primitive_index >= desc.primitive_count() {
+            return Err(PageError::InactivePrimitive);
+        }
+        let segment = &mut self.pool.segments[id.segment()];
+        let header = segment.headers()[id.slot() * PRIMS_PER_PAGE + primitive_index];
+        if !matches!(header.kind(), Some(PrimKind::SolidOpaque | PrimKind::RoundedQuad)) {
+            return Err(PageError::InvalidPrimitiveKind);
+        }
+        segment.patch_color(id.slot(), primitive_index, color);
         let revision = self.advance_revision();
         self.page_revisions[id.index() as usize] = revision;
         self.page_data_revision = revision;
@@ -378,6 +402,7 @@ impl GpuScene {
         let revision = self.advance_revision();
         self.page_revisions[id.index() as usize] = revision;
         self.page_data_revision = revision;
+        self.page_geometry_revision = revision;
         self.order_revision = revision;
         Ok(())
     }
@@ -389,10 +414,11 @@ impl GpuScene {
 
     /// Releases empty trailing segment pairs once their last retirements complete.
     pub fn trim_empty_segments(&mut self) -> usize {
+        let Ok(_write) = self.read_fence.write() else { return 0 };
         let mut retained = self.pool.segments.len();
         while retained > 1 {
-            let start = (retained - 1) * PAGES_PER_SEGMENT;
-            let end = (retained * PAGES_PER_SEGMENT).min(self.descs.len());
+            let start = first_page(retained - 1);
+            let end = first_page(retained).min(self.descs.len());
             if self.descs[start..end].iter().any(|desc| desc.primitive_count() != 0)
                 || self.pool.retired.iter().any(|&(_, page)| page.segment() == retained - 1)
             {
@@ -403,13 +429,14 @@ impl GpuScene {
         let released = self.pool.segments.len() - retained;
         if released != 0 {
             self.pool.segments.truncate(retained);
-            let limit = retained * PAGES_PER_SEGMENT;
+            let limit = first_page(retained);
             self.descs.truncate(limit);
             self.page_revisions.truncate(limit);
             self.order_marks.truncate(limit);
             self.pool.free.retain(|&page| page.segment() < retained);
             self.pool.next_index = self.pool.next_index.min(limit as u32);
             self.page_data_revision = self.advance_revision();
+            self.page_geometry_revision = self.page_data_revision;
         }
         released
     }

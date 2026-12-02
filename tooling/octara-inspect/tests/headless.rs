@@ -46,10 +46,7 @@ use octara_pipeline::NativeEngineConfig;
 use std::time::Duration;
 
 fn driver() -> HeadlessDriver {
-    HeadlessDriver::with_namespace(
-        [11, 29],
-        NativeEngineConfig { check_layout_cache: true, check_paint_cache: true, check_a11y_cache: true, ..Default::default() },
-    )
+    HeadlessDriver::with_namespace([11, 29], NativeEngineConfig { check_layout_cache: true, check_a11y_cache: true, ..Default::default() })
 }
 
 fn options() -> WindowOptions {
@@ -76,6 +73,47 @@ fn target(driver: &HeadlessDriver, id: WindowId, test_id: &str) -> TargetRef {
     let tree = driver.app().runtime().window(id).unwrap().tree();
     let [node] = tree.test_ids(test_id) else { panic!("expected a single node for {test_id}") };
     tree.guard(*node)
+}
+
+#[test]
+fn pointer_moves_within_the_current_hover_keep_the_logical_frame() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let mut driver = driver();
+    let hover = Rc::new(RefCell::new(Vec::new()));
+    let observed = hover.clone();
+    let window = driver
+        .app_mut()
+        .open_window(options(), move |_| {
+            let observed = observed.clone();
+            col()
+                .child(el().w(40).h(40).test_id("first").on_hover_change(move |_, active| observed.borrow_mut().push(active)))
+                .child(el().w(40).h(40).test_id("second"))
+        })
+        .unwrap();
+
+    let mouse = |pos| Input::Interaction(InteractionEvent::PointerMove { id: PointerId(1), pos, mods: Modifiers::empty() });
+    let first = Point::new(8.0, 8.0);
+    driver.app_mut().dispatch(window, mouse(first)).unwrap();
+    assert_eq!(*hover.borrow(), [true]);
+
+    let window_state = |driver: &HeadlessDriver| {
+        let runtime = driver.app().runtime();
+        let window = runtime.window(window).unwrap();
+        (runtime.now(), window.tree().revision(), window.last_commit().unwrap().frame)
+    };
+    let settled = window_state(&driver);
+    let within = Point::new(12.0, 12.0);
+    let boundary = Point::new(8.0, 48.0);
+    let at = Duration::from_millis(1);
+    assert!(driver.app_mut().runtime_mut().move_pointer_within_hover(window, within, at));
+    assert_eq!(window_state(&driver), settled);
+    assert_eq!(*hover.borrow(), [true]);
+
+    assert!(!driver.app_mut().runtime_mut().move_pointer_within_hover(window, boundary, at));
+    assert_eq!(window_state(&driver), settled);
+    driver.app_mut().dispatch(window, mouse(boundary)).unwrap();
+    assert_eq!(*hover.borrow(), [true, false]);
 }
 
 #[test]
@@ -111,7 +149,7 @@ fn authored_external_texture_updates_the_retained_image_without_loading_pixels()
         let [node] = runtime.tree().test_ids("external") else { panic!("expected the external image node") };
         let slot = runtime.tree().media_source(*node).unwrap();
         let (texture, rect) = driver
-            .publication(window)
+            .native_engine(window)
             .unwrap()
             .with_gpu_scene(|projection, _| {
                 let mut draws = projection.primitives().filter_map(|(source, header, payload)| {

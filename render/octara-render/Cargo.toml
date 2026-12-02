@@ -11,12 +11,13 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 publish = true
-links = "octara_gpu_scene"
+links = "octara_scene_abi"
 
 [dependencies]
 bytemuck.workspace = true
+half.workspace = true
 kurbo.workspace = true
-skrifa = "0.44.0"
+skrifa.workspace = true
 octara-model.workspace = true
 png.workspace = true
 

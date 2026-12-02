@@ -4,31 +4,12 @@ use super::{Compute, LayoutFlags, LayoutText, OctaraStyleRef, is_measure_leaf, n
 use crate::layout::slots::virtual_overflow;
 use octara_model::style::{Contain, Display};
 use octara_tree::NodeId;
-use smallvec::SmallVec;
 use taffy::{
     CacheTree, DetailedGridInfo, DetailedLayoutInfo, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutPartialTree,
     TraversePartialTree,
 };
 
-pub(in crate::layout) struct Children<'a> {
-    children: std::iter::Enumerate<std::slice::Iter<'a, NodeId>>,
-    excluded: &'a [usize],
-}
-
-impl Iterator for Children<'_> {
-    type Item = taffy::NodeId;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        for (index, &child) in self.children.by_ref() {
-            if self.excluded.first() == Some(&index) {
-                self.excluded = &self.excluded[1..];
-            } else {
-                return Some(native_id(child));
-            }
-        }
-        None
-    }
-}
+pub(in crate::layout) type Children<'a> = std::iter::Map<std::iter::Copied<std::slice::Iter<'a, NodeId>>, fn(NodeId) -> taffy::NodeId>;
 
 impl<T: LayoutText> TraversePartialTree for Compute<'_, T> {
     type ChildIter<'a>
@@ -37,30 +18,15 @@ impl<T: LayoutText> TraversePartialTree for Compute<'_, T> {
         Self: 'a;
 
     fn child_ids(&self, node: taffy::NodeId) -> Children<'_> {
-        let node = octara_id(node);
-        let children = self.authored_children(node);
-        let excluded: &[usize] =
-            if children.is_empty() { &[] } else { self.kernel.excluded_children.get(node).map_or(&[], SmallVec::as_slice) };
-        Children { children: children.iter().enumerate(), excluded }
+        self.authored_children(octara_id(node)).iter().copied().map(native_id)
     }
 
     fn child_count(&self, node: taffy::NodeId) -> usize {
-        let node = octara_id(node);
-        let length = self.authored_children(node).len();
-        if length == 0 { 0 } else { length - self.kernel.excluded_children.get(node).map_or(0, SmallVec::len) }
+        self.authored_children(octara_id(node)).len()
     }
 
-    fn get_child_id(&self, node: taffy::NodeId, mut index: usize) -> taffy::NodeId {
-        let node = octara_id(node);
-        if let Some(excluded) = self.kernel.excluded_children.get(node) {
-            for &skip in excluded {
-                if skip > index {
-                    break;
-                }
-                index += 1;
-            }
-        }
-        native_id(self.authored_children(node)[index])
+    fn get_child_id(&self, node: taffy::NodeId, index: usize) -> taffy::NodeId {
+        native_id(self.authored_children(octara_id(node))[index])
     }
 }
 
@@ -73,6 +39,10 @@ impl<T: LayoutText> LayoutPartialTree for Compute<'_, T> {
 
     fn get_core_container_style(&self, node: taffy::NodeId) -> OctaraStyleRef<'_> {
         self.style(node)
+    }
+
+    fn resolve_calc_value(&self, value: taffy::CalcHandle, basis: f32) -> f32 {
+        self.calc.resolve(value, basis)
     }
 
     fn set_unrounded_layout(&mut self, id: taffy::NodeId, layout: &taffy::Layout) {
@@ -91,7 +61,7 @@ impl<T: LayoutText> LayoutPartialTree for Compute<'_, T> {
         let node = octara_id(id);
         let display = self.tree.layout_style_ref(node).display;
         if display == Display::None || input.run_mode == taffy::RunMode::PerformHiddenLayout {
-            self.kernel.pending_boundaries.remove(&node);
+            self.kernel.pending_boundaries.remove(node);
             self.kernel.clear_deferred_resize(node);
             self.clear_hoisted_children(id);
             self.kernel.grid_info.remove(node);
@@ -155,12 +125,12 @@ impl<T: LayoutText> LayoutPartialTree for Compute<'_, T> {
 }
 
 impl<T: LayoutText> CacheTree for Compute<'_, T> {
-    fn cache_get(&mut self, node: taffy::NodeId, input: &taffy::LayoutInput) -> Option<taffy::LayoutOutput> {
-        self.kernel.caches.get_mut(octara_id(node))?.get(input)
+    fn cache_get(&self, node: taffy::NodeId, input: &taffy::LayoutInput) -> Option<taffy::LayoutOutput> {
+        self.kernel.caches.get(octara_id(node))?.get(input)
     }
 
     fn cache_store(&mut self, node: taffy::NodeId, input: &taffy::LayoutInput, output: taffy::LayoutOutput) {
-        self.kernel.caches.entry(octara_id(node)).expect("live layout node").or_default().store(input, output);
+        self.kernel.caches.get_or_default(octara_id(node)).expect("live layout node").store(input, output);
     }
 
     fn cache_clear(&mut self, node: taffy::NodeId) {

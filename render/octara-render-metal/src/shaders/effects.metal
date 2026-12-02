@@ -41,7 +41,7 @@ kernel void octara_backdrop_tile(
         return;
     }
 
-    float support = clamp(as_type<float>(primitive.payload.words[5]) * root.scale_factor, 0.0f, 12.0f);
+    float support = clamp(float(as_type<half2>(primitive.payload.words[5]).x) * root.scale_factor, 0.0f, 12.0f);
     int radius = int(ceil(support));
     int x = int(cell.x), y = int(cell.y);
     int offset = y * 32 + x;
@@ -75,7 +75,7 @@ kernel void octara_backdrop_tile(
     const float2 pixel = float2(origin + uint2(cell)) + 0.5f;
     const float2 point = pixel / root.scale_factor;
     const float2 scale = abs(float2(world.world_scale));
-    float distance = backdrop_distance(point, rect, float4(parameters.radii) * min(scale.x, scale.y));
+    float distance = backdrop_distance(point, rect, unpack_visual_half4(uint2(parameters.radii[0], parameters.radii[1])) * min(scale.x, scale.y));
     float clip_distance = backdrop_distance(point, clip, float4(world.clip_radii));
     half opacity = half(saturate(0.5f - max(distance, clip_distance) * root.scale_factor) * world.world_opacity);
     if (opacity <= 0.0h) {

@@ -258,7 +258,7 @@ fn worker_pre_shape_reuses_exact_width_through_native_projection() {
 
     let mut cold = NativeEngine::new(NativeEngineConfig::default());
     cold.project(&tree, &delta, viewport, 0.0).unwrap();
-    cold.commit();
+    cold.commit(&mut tree, viewport, std::time::Duration::ZERO);
     assert!(cold.text_work().shapes_built > 0);
     assert!(cold.text_work().line_breaks > 0);
 
@@ -266,7 +266,7 @@ fn worker_pre_shape_reuses_exact_width_through_native_projection() {
     let worker = warm.text_pre_shaper().unwrap();
     std::thread::spawn(move || worker.pre_shape(&request)).join().unwrap();
     warm.project(&tree, &delta, viewport, 0.0).unwrap();
-    warm.commit();
+    warm.commit(&mut tree, viewport, std::time::Duration::ZERO);
 
     let work = warm.text_work();
     assert_eq!(work.shapes_built, 0);

@@ -176,7 +176,7 @@ mod tests {
         fn project(&mut self, _: &Tree, _: &TreeDelta, _: WindowViewport, _: f64) -> Result<ProjectFeedback, ProjectError> {
             Ok(ProjectFeedback::default())
         }
-        fn commit(&mut self) -> CommitOutput {
+        fn commit(&mut self, _: &mut Tree, _: WindowViewport, _: std::time::Duration) -> CommitOutput {
             CommitOutput::default()
         }
         fn rollback(&mut self) {}

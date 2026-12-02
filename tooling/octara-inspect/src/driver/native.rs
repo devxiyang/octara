@@ -8,39 +8,27 @@ use octara_model::{
     input::HostReply,
     native::NativeChange,
 };
-use octara_pipeline::{NativeEngine, NativeEngineConfig, NativePublication};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use octara_pipeline::{NativeEngine, NativeEngineConfig};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct NativeHost {
-    publications: Rc<RefCell<BTreeMap<WindowId, NativePublication>>>,
+    window_ids: Vec<WindowId>,
     windows: BTreeMap<WindowId, WindowViews>,
 }
 
 #[derive(Default)]
 struct WindowViews {
     mounts: NativeViewMounts,
+    changes: Vec<NativeChange>,
     frame: Option<u64>,
 }
 
 impl NativeHost {
-    pub(super) fn publication(&self, id: WindowId) -> Option<NativePublication> {
-        self.publications.borrow().get(&id).cloned()
-    }
-
     pub(super) fn engine_factory(
-        &self,
         config: NativeEngineConfig,
     ) -> impl Fn(WindowId, &octara::WindowOptions) -> Box<dyn octara::HostEngine> + 'static + use<> {
-        let publications = self.publications.clone();
-        move |window, _| {
-            let publication = NativePublication::for_window_host();
-            publications.borrow_mut().insert(window, publication.clone());
-            Box::new(
-                NativeEngine::with_publication(config, publication)
-                    .with_telemetry_backend(octara_model::telemetry::FrameBackend::DstHeadless),
-            )
-        }
+        move |_, _| Box::new(NativeEngine::new(config).with_telemetry_backend(octara_model::telemetry::FrameBackend::DstHeadless))
     }
 
     pub(super) fn sync(&mut self, app: &mut App) -> Result<(), AppError> {
@@ -55,20 +43,28 @@ impl NativeHost {
     fn sync_frame(&mut self, app: &mut App) -> Result<bool, AppError> {
         let runtime = app.runtime_mut();
         self.windows.retain(|&id, _| runtime.window(id).is_some());
-        let mut publications = self.publications.borrow_mut();
-        publications.retain(|&id, _| runtime.window(id).is_some());
+        self.window_ids.clear();
+        self.window_ids.extend(runtime.windows().map(|(&id, _)| id));
         let dispatcher = runtime.module_dispatcher();
         let mut replies = Vec::new();
         let mut called_view = false;
-        for (&id, publication) in publications.iter() {
-            let Some(frame) = publication.latest() else { continue };
+        for &id in &self.window_ids {
+            let Some(number) = runtime
+                .window(id)
+                .and_then(|window| window.host_engine::<NativeEngine>())
+                .and_then(NativeEngine::latest)
+                .map(|frame| frame.number)
+            else {
+                continue;
+            };
             let views = self.windows.entry(id).or_default();
-            if views.frame == Some(frame.number) {
+            if views.frame == Some(number) {
                 continue;
             }
-            views.frame = Some(frame.number);
+            views.frame = Some(number);
             let surface = HostSurface::new(HostSurfaceKind::Headless, Some(id));
-            for change in publication.take_native_changes() {
+            runtime.with_host_engine_mut::<NativeEngine, _>(id, |_, engine| engine.take_native_changes(&mut views.changes));
+            for change in views.changes.drain(..) {
                 let needs_settle = match &change {
                     NativeChange::Create { .. } | NativeChange::Update { .. } => true,
                     NativeChange::Destroy { id } => views.mounts.contains(*id),
@@ -81,6 +77,7 @@ impl NativeHost {
             }
             let window = runtime.window(id).expect("live headless window");
             replies.extend(views.live_replies(window).map(|reply| (id, reply)));
+            let frame = window.host_engine::<NativeEngine>().and_then(NativeEngine::latest).expect("settled native frame");
             for request in &frame.measurements {
                 if views.mounts.contains(request.ticket.id()) {
                     called_view = true;
@@ -90,7 +87,6 @@ impl NativeHost {
                 }
             }
         }
-        drop(publications);
         for (window, command) in runtime.take_typed_native_commands() {
             if let Some(views) = self.windows.get_mut(&window) {
                 called_view |= views.mounts.command(command, &dispatcher);

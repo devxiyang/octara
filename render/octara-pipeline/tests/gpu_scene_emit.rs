@@ -9,7 +9,7 @@ use octara_pipeline::NativeEngine;
 use octara_render::abi::{MOTION_MOMENTUM, PrimKind, SPATIAL_SCROLL, SolidPayload};
 use octara_runtime::HostEngine;
 use octara_tree::tables::AuthoredStyle;
-use octara_tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
+use octara_tree::{DirtyMask, NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
 
 fn style(properties: impl IntoIterator<Item = StyleProp>) -> NodeChange {
     NodeChange::Style(Box::new(AuthoredStyle { base: properties.into_iter().collect(), ..AuthoredStyle::default() }))
@@ -39,27 +39,44 @@ fn editing_one_row_writes_only_its_retained_page_and_rollback_is_atomic() {
     let rows = rows.map(|node| receipt.node(node).unwrap());
 
     let mut native = NativeEngine::new(Default::default());
-    let publication = native.publication();
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
-    native.commit();
+    native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     let pages = |renderer: &octara_pipeline::GpuProjection| {
         rows.map(|row| {
             let page = renderer.scene.page_order().iter().copied().find(|&id| renderer.page_source(id, 0) == Some(row)).unwrap();
             (page, renderer.scene.page_revision(page))
         })
     };
-    let original = publication.with_gpu_scene(|projection, _| pages(projection)).unwrap();
+    let original = native.with_gpu_scene(|projection, _| pages(projection)).unwrap();
+
+    let layout = native.layout_work();
+    let compiled = native.paint_metrics().drawings_compiled;
+    let old_payload = native.projection().primitives().find(|entry| entry.0 == Some(rows[1])).unwrap().2.words;
+    let old_geometry = native.projection().scene.page_geometry_revision();
+    let in_flight = native.projection().scene.gpu_read_lease().unwrap();
 
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(rows[1]), style([StyleProp::Height(24.into()), fill(Color::WHITE)]));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
+    assert_eq!(delta.dirty_mask(), DirtyMask::PAINT_ONLY);
+    assert!(delta.paint_color.contains(&rows[1]));
     native.project(&tree, &delta, viewport(), 0.01).unwrap();
     native.rollback();
-    assert_eq!(publication.with_gpu_scene(|projection, _| pages(projection)).unwrap(), original);
+    assert_eq!(native.with_gpu_scene(|projection, _| pages(projection)).unwrap(), original);
 
     native.project(&tree, &delta, viewport(), 0.02).unwrap();
-    native.commit();
-    publication
+    native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.02));
+    assert_eq!(native.with_gpu_scene(|projection, _| pages(projection)).unwrap(), original);
+    assert!(!native.flush_scene_updates(&tree).unwrap());
+    drop(in_flight);
+    assert!(native.flush_scene_updates(&tree).unwrap());
+    assert_eq!(native.layout_work(), layout);
+    assert_eq!(native.paint_metrics().drawings_compiled, compiled);
+    assert_eq!(native.projection().scene.page_geometry_revision(), old_geometry);
+    let mut expected = old_payload;
+    expected[4] = u32::MAX;
+    assert_eq!(native.projection().primitives().find(|entry| entry.0 == Some(rows[1])).unwrap().2.words, expected);
+    native
         .with_gpu_scene(|projection, _| {
             let updated = pages(projection);
             for (index, (after, before)) in updated.into_iter().zip(original).enumerate() {
@@ -71,6 +88,48 @@ fn editing_one_row_writes_only_its_retained_page_and_rollback_is_atomic() {
             }));
         })
         .unwrap();
+}
+
+#[test]
+#[ignore = "run in release on the M4 benchmark host"]
+fn measure_retained_color_patch() {
+    use std::time::{Duration, Instant};
+
+    let mut tree = Tree::new(TreeId::new([3, 17], 9), Default::default());
+    let mut tx = tree.transaction();
+    let node = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.change(node, style([StyleProp::Height(24.into()), fill(Color::BLACK)]));
+    tx.place(tree.node_ref(tree.root()), 0, node);
+    let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
+    delta.merge(tree.initial_delta());
+    let node = receipt.node(node).unwrap();
+
+    let mut native = NativeEngine::new(Default::default());
+    native.project(&tree, &delta, viewport(), 0.0).unwrap();
+    native.commit(&mut tree, viewport(), Duration::ZERO);
+    let compiled = native.drawings_compiled();
+    let initial_layout = native.layout_work();
+    let mut elapsed = [Duration::ZERO; 512];
+    for frame in 1..=544 {
+        let mut tx = tree.transaction();
+        let color = if frame % 2 == 0 { Color::BLACK } else { Color::WHITE };
+        tx.change(tree.node_ref(node), style([StyleProp::Height(24.into()), fill(color)]));
+        let (_, delta) = tree.apply(tx.finish()).unwrap();
+        assert_eq!(delta.dirty_mask(), DirtyMask::PAINT_ONLY);
+        let at = Duration::from_millis(frame as u64);
+        let start = Instant::now();
+        native.project(&tree, &delta, viewport(), at.as_secs_f64()).unwrap();
+        native.commit(&mut tree, viewport(), at);
+        let cost = start.elapsed();
+        if frame > 32 {
+            elapsed[frame - 33] = cost;
+        }
+    }
+    assert_eq!(native.drawings_compiled(), compiled);
+    assert_eq!(native.layout_work(), initial_layout);
+    elapsed.sort_unstable();
+    let micros = |index: usize| elapsed[index].as_secs_f64() * 1.0e6;
+    println!("Retained color patch CPU P50 {:.3} µs, P99 {:.3} µs", micros(elapsed.len() / 2), micros(elapsed.len() * 99 / 100));
 }
 
 #[test]
@@ -98,10 +157,9 @@ fn scroll_publishes_descriptors_and_keeps_page_bytes_stable() {
     let (port, row) = (receipt.node(port).unwrap(), receipt.node(row).unwrap());
 
     let mut native = NativeEngine::new(Default::default());
-    let publication = native.publication();
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
-    native.commit();
-    let first = publication
+    native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
+    let first = native
         .with_gpu_scene(|projection, _| {
             let scroll = projection.scene.scrollbars.iter().find(|bar| bar.scroll_spatial_id == port.index()).unwrap();
             assert!(scroll.content_extent >= 300.0);
@@ -124,8 +182,8 @@ fn scroll_publishes_descriptors_and_keeps_page_bytes_stable() {
             },
         });
         native.project(&tree, &delta, viewport(), now).unwrap();
-        native.commit();
-        publication
+        native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(now));
+        native
             .with_gpu_scene(|projection, _| {
                 let spatial = projection.scene.spatial_nodes[port.index() as usize];
                 assert_ne!(spatial.flags & SPATIAL_SCROLL, 0);
@@ -140,10 +198,10 @@ fn scroll_publishes_descriptors_and_keeps_page_bytes_stable() {
             .unwrap();
     }
 
-    let revision = publication.with_gpu_scene(|_, revision| revision).unwrap();
+    let revision = native.with_gpu_scene(|_, revision| revision).unwrap();
     native.project(&tree, &TreeDelta::default(), WindowViewport { scale: 2.0, ..viewport() }, 0.9).unwrap();
-    native.commit();
-    assert_eq!(publication.with_gpu_scene(|_, revision| revision), Some(revision));
+    native.commit(&mut tree, WindowViewport { scale: 2.0, ..viewport() }, std::time::Duration::from_secs_f64(0.9));
+    assert_eq!(native.with_gpu_scene(|_, revision| revision), Some(revision));
 }
 
 #[test]
@@ -173,10 +231,9 @@ fn anchor_and_selection_are_authored_as_spatial_and_range_descriptors() {
     let (region, label, floating) = (receipt.node(region).unwrap(), receipt.node(label).unwrap(), receipt.node(floating).unwrap());
 
     let mut native = NativeEngine::new(Default::default());
-    let publication = native.publication();
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
-    native.commit();
-    let text_page = publication
+    native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
+    let text_page = native
         .with_gpu_scene(|projection, _| {
             let spatial = projection.scene.spatial_nodes[floating.index() as usize];
             assert_ne!(spatial.flags & SPATIAL_ANCHORED, 0);
@@ -193,8 +250,8 @@ fn anchor_and_selection_are_authored_as_spatial_and_range_descriptors() {
     for selection in [Some([(label, 0), (label, 4)]), None] {
         let delta = tree.apply_runtime(RuntimeOp::SetDocSelection { region, selection });
         native.project(&tree, &delta, viewport(), 0.1).unwrap();
-        native.commit();
-        publication
+        native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.1));
+        native
             .with_gpu_scene(|projection, _| {
                 let paragraph = projection.paragraph_id(label).unwrap();
                 let range = projection.scene.selections.iter().find(|range| range.paragraph_or_grid_id == paragraph).unwrap();
@@ -237,9 +294,8 @@ fn oversized_paragraph_keeps_only_overscanned_pages_and_moves_at_band_edges() {
     delta.merge(scroll(&mut tree, 20.0));
 
     let mut engine = NativeEngine::new(Default::default());
-    let publication = engine.publication();
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
-    engine.commit();
+    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     let pages = |scene: &octara_pipeline::GpuProjection| {
         scene
             .scene
@@ -253,21 +309,21 @@ fn oversized_paragraph_keeps_only_overscanned_pages_and_moves_at_band_edges() {
         let paragraph = scene.scene.paragraphs[scene.paragraph_id(label).unwrap() as usize];
         scene.scene.word_spans[paragraph.word_offset as usize].source_end
     };
-    let (initial, initial_byte) = publication.with_gpu_scene(|scene, _| (pages(scene), first_byte(scene))).unwrap();
+    let (initial, initial_byte) = engine.with_gpu_scene(|scene, _| (pages(scene), first_byte(scene))).unwrap();
     assert!((1..64).contains(&initial.len()), "expected a small overscan window, got {} pages", initial.len());
     let full_layout = engine.geometry(label).unwrap().rect.h;
     assert!(full_layout > 4_800.0);
 
     let delta = scroll(&mut tree, 21.0);
     engine.project(&tree, &delta, viewport(), 0.1).unwrap();
-    engine.commit();
-    assert_eq!(publication.with_gpu_scene(|scene, _| pages(scene)), Some(initial.clone()));
+    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.1));
+    assert_eq!(engine.with_gpu_scene(|scene, _| pages(scene)), Some(initial.clone()));
 
     let delta = scroll(&mut tree, 4_800.0);
     engine.project(&tree, &delta, viewport(), 0.2).unwrap();
-    engine.commit();
+    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.2));
     assert_eq!(engine.geometry(label).unwrap().rect.h, full_layout);
-    publication
+    engine
         .with_gpu_scene(|scene, _| {
             let after = pages(scene);
             assert!((1..64).contains(&after.len()));

@@ -1,5 +1,6 @@
 //! Native windows, input and asynchronous GPU presentation for Octara.
 
+mod capture_output;
 mod config;
 mod media;
 pub mod os;

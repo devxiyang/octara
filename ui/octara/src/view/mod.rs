@@ -43,7 +43,7 @@ pub use octara_tree::{
 };
 pub use pace::paced;
 pub use prop::{IntoProp, Prop, bind};
-pub use style::{FontSize, Length, LineHeight, Radius, Ring, Shadows, State, StylePatch, Styled, When, px, rel, sp};
+pub use style::{FontSize, Length, LineHeight, Radius, Ring, Shadows, State, StylePatch, Styled, When, calc, px, rel, sp};
 pub use text::{IntoText, Rich, Span, rich};
 pub use tooltip::WindowTooltipLayer;
 

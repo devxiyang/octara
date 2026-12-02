@@ -21,8 +21,7 @@ use octara_model::{
     identity::WindowId,
     input::HostReply,
 };
-use octara_pipeline::NativeEngineConfig;
-pub use octara_pipeline::NativePublication;
+use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use octara_render::GpuScene;
 use std::time::Duration;
 
@@ -41,13 +40,13 @@ impl Default for HeadlessDriver {
 impl HeadlessDriver {
     pub fn new(config: NativeEngineConfig) -> Self {
         let host = HeadlessHost::default();
-        let app = App::new(host.native.engine_factory(config));
+        let app = App::new(NativeHost::engine_factory(config));
         Self { app, inspector: Inspector::default(), host }
     }
 
     pub fn with_namespace(namespace: [u64; 2], config: NativeEngineConfig) -> Self {
         let host = HeadlessHost::default();
-        let app = App::with_namespace(namespace, host.native.engine_factory(config));
+        let app = App::with_namespace(namespace, NativeHost::engine_factory(config));
         Self { app, inspector: Inspector::default(), host }
     }
 
@@ -65,8 +64,8 @@ impl HeadlessDriver {
     }
 
     /// The window's current native scene and frame metadata.
-    pub fn publication(&self, window: WindowId) -> Option<NativePublication> {
-        self.host.native.publication(window)
+    pub fn native_engine(&self, window: WindowId) -> Option<&NativeEngine> {
+        self.app.runtime().window(window)?.host_engine()
     }
 
     pub fn launch(&mut self, definition: AppDefinition) -> Result<Vec<WindowId>, AppError> {
@@ -183,10 +182,6 @@ struct HeadlessHost {
 }
 
 impl InspectHost for HeadlessHost {
-    fn publication(&self, window: WindowId) -> Option<NativePublication> {
-        self.native.publication(window)
-    }
-
     fn supports_devtools(&self) -> bool {
         cfg!(debug_assertions)
     }
@@ -201,8 +196,7 @@ impl InspectHost for HeadlessHost {
 
     fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {
         let capture = self.capture.as_mut().ok_or("the headless driver has no GPU readback provider")?;
-        let publication = self.native.publication(window.id()).ok_or("the window has no native publication")?;
-        capture.capture(&publication, source, now)
+        capture.capture(window, source, now)
     }
 }
 
@@ -222,12 +216,13 @@ impl PaintedCapture {
         source == CaptureSource::Painted
     }
 
-    pub fn capture(&mut self, publication: &NativePublication, source: CaptureSource, now: Duration) -> Result<Capture, String> {
+    pub fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {
         if !self.supports_capture(source) {
             return Err("this inspection bridge supplies painted capture only".into());
         }
-        let frame = publication.latest().ok_or("the window has no committed frame")?;
-        publication
+        let engine = window.host_engine::<NativeEngine>().ok_or("the window has no native engine")?;
+        let frame = engine.latest().ok_or("the window has no committed frame")?;
+        engine
             .with_gpu_scene(|projection, _| {
                 let viewport = projection.viewport;
                 let (width, height) = octara_render::pixels::dimensions((viewport.size.width, viewport.size.height), viewport.scale)?;

@@ -27,7 +27,7 @@ fn solid(rect: [f32; 4], rgba: [u8; 4]) -> (PrimHeader, PrimPayload) {
 fn effect(rect: [f32; 4], radius: f32, tint: [u8; 4], operation: u32, flags: u32) -> (PrimHeader, PrimPayload) {
     (
         PrimHeader::new(PrimKind::BackdropEffect, 0, 0, 0),
-        BackdropPayload { rect, color: u32::from_le_bytes(tint), radius, operation, flags }.into(),
+        BackdropPayload { rect, color: u32::from_le_bytes(tint), radius: pack_half2([radius, 0.0]), operation, flags }.into(),
     )
 }
 
@@ -37,7 +37,7 @@ fn pointwise_tint_and_multiply_read_the_framebuffer_in_one_pass() {
         let Some(context) = context() else { return };
         let viewport = [0.0, 0.0, 80.0, 32.0];
         let mut scene = GpuScene::new();
-        scene.backdrop_parameters.push(BackdropParameters { radii: [5.0; 4], ..BackdropParameters::default() });
+        scene.backdrop_parameters.push(BackdropParameters { radii: pack_half4([5.0; 4]), ..BackdropParameters::default() });
         scene
             .alloc_page(
                 0,
@@ -85,7 +85,7 @@ fn tile_blur_processes_the_painter_prefix_before_later_opaque_draws() {
                     solid([20.0, 0.0, 22.0, 32.0], [255, 0, 0, 255]),
                     (
                         PrimHeader::new(PrimKind::NativeCutout, 0, 0, 0),
-                        CutoutPayload { rect: [38.0, 4.0, 44.0, 28.0], radii: [2.0; 4] }.into(),
+                        CutoutPayload { rect: [38.0, 4.0, 44.0, 28.0], radii: pack_half4([2.0; 4]), ..CutoutPayload::default() }.into(),
                     ),
                 ],
             )

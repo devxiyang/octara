@@ -1,4 +1,5 @@
 use crate::{Adapter, Probe, VulkanError, assets::Assets, glyphs::GlyphAssets, pipelines::Pipelines, surface::Surface};
+use ash::vk::TaggedStructure;
 use ash::{ext, khr, vk};
 use octara_render::capabilities::UnsupportedGpuHardware;
 use std::sync::{
@@ -13,6 +14,8 @@ pub(crate) struct Device {
     pub(crate) limits: vk::PhysicalDeviceLimits,
     pub(crate) mesh_shader: Option<ext::mesh_shader::Device>,
     pub(crate) task_shader: bool,
+    pub(crate) local_read: bool,
+    pub(crate) generated_commands: Option<ext::device_generated_commands::Device>,
     memory: vk::PhysicalDeviceMemoryProperties,
     #[cfg(target_os = "linux")]
     pub(crate) dma_buf: bool,
@@ -22,9 +25,15 @@ pub(crate) struct Device {
 
 impl Device {
     pub(crate) fn memory_type(&self, allowed: u32, required: vk::MemoryPropertyFlags) -> Result<u32, VulkanError> {
-        (0..self.memory.memory_type_count)
-            .find(|&index| allowed & (1 << index) != 0 && self.memory.memory_types[index as usize].property_flags.contains(required))
-            .ok_or(VulkanError::Invalid("Vulkan has no compatible memory type for the GPU allocation"))
+        self.find_memory_type(allowed, required).ok_or(VulkanError::Invalid("Vulkan has no compatible memory type for the GPU allocation"))
+    }
+
+    pub(crate) fn find_memory_type(&self, allowed: u32, required: vk::MemoryPropertyFlags) -> Option<u32> {
+        (0..self.memory.memory_type_count).find(|&index| allowed & (1 << index) != 0 && self.memory_flags(index).contains(required))
+    }
+
+    pub(crate) fn memory_flags(&self, index: u32) -> vk::MemoryPropertyFlags {
+        self.memory.memory_types[index as usize].property_flags
     }
 }
 
@@ -84,7 +93,8 @@ impl GpuContext {
         let instance = probe.instance();
         // SAFETY: The adapter was selected on this instance.
         let available = unsafe { instance.enumerate_device_extension_properties(adapter.physical_device) }?;
-        let swapchain = available.iter().any(|extension| extension.extension_name_as_c_str() == Ok(khr::swapchain::NAME));
+        let advertised = |name| available.iter().any(|extension| extension.extension_name_as_c_str() == Ok(name));
+        let swapchain = advertised(khr::swapchain::NAME);
         if needs_swapchain && !swapchain {
             return Err(UnsupportedGpuHardware::new("the Vulkan device has no native swapchain support").0.into());
         }
@@ -95,10 +105,42 @@ impl GpuContext {
         if mesh_enabled {
             extensions.push(ext::mesh_shader::NAME.as_ptr());
         }
+        let core_14 = adapter.api_version >= vk::API_VERSION_1_4;
+        let can_local_read = core_14 || advertised(khr::dynamic_rendering_local_read::NAME);
+        let can_generate = advertised(ext::device_generated_commands::NAME) && (core_14 || advertised(khr::maintenance5::NAME));
+        let mut local_read_feature = vk::PhysicalDeviceDynamicRenderingLocalReadFeatures::default();
+        let mut generated_feature = vk::PhysicalDeviceDeviceGeneratedCommandsFeaturesEXT::default();
+        let mut maintenance5 = vk::PhysicalDeviceMaintenance5Features::default();
+        let mut features = vk::PhysicalDeviceFeatures2::default();
+        if can_local_read {
+            features = features.push(&mut local_read_feature);
+        }
+        if can_generate {
+            features = features.push(&mut maintenance5).push(&mut generated_feature);
+        }
+        // SAFETY: Only advertised optional features are in this writable query chain.
+        unsafe { instance.get_physical_device_features2(adapter.physical_device, &mut features) };
+        local_read_feature.p_next = std::ptr::null_mut();
+        maintenance5.p_next = std::ptr::null_mut();
+        generated_feature.p_next = std::ptr::null_mut();
+        let local_read = local_read_feature.dynamic_rendering_local_read != 0;
+        if local_read && !core_14 {
+            extensions.push(khr::dynamic_rendering_local_read::NAME.as_ptr());
+        }
+        let generated_enabled = can_generate
+            && generated_feature.device_generated_commands != 0
+            && maintenance5.maintenance5 != 0
+            && supports_generated_draws(instance, adapter.physical_device);
+        if generated_enabled {
+            generated_feature.dynamic_generated_pipeline_layout = vk::FALSE;
+            extensions.push(ext::device_generated_commands::NAME.as_ptr());
+            if !core_14 {
+                extensions.push(khr::maintenance5::NAME.as_ptr());
+            }
+        }
         #[cfg(target_os = "linux")]
         let (extensions, dma_buf, drm_modifiers) = {
             let mut extensions = extensions;
-            let advertised = |name| available.iter().any(|extension| extension.extension_name_as_c_str() == Ok(name));
             let imports = [khr::external_memory_fd::NAME, ext::external_memory_dma_buf::NAME, ext::queue_family_foreign::NAME];
             let dma_buf = imports.into_iter().all(advertised);
             let drm_modifiers = dma_buf && advertised(ext::image_drm_format_modifier::NAME);
@@ -116,30 +158,38 @@ impl GpuContext {
             .descriptor_indexing(true)
             .runtime_descriptor_array(true)
             .descriptor_binding_partially_bound(true)
+            .descriptor_binding_sampled_image_update_after_bind(true)
             .shader_sampled_image_array_non_uniform_indexing(true)
             .buffer_device_address(true)
             .shader_float16(true)
             .draw_indirect_count(true)
+            .scalar_block_layout(true)
             .timeline_semaphore(true);
         let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true).maintenance4(true);
-        let mut create = vk::DeviceCreateInfo::default()
-            .queue_create_infos(&queues)
-            .enabled_extension_names(&extensions)
-            .push_next(&mut v12)
-            .push_next(&mut v13);
+        let mut create =
+            vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&extensions).push(&mut v12).push(&mut v13);
         if mesh_enabled {
-            create = create.push_next(&mut mesh);
+            create = create.push(&mut mesh);
+        }
+        if local_read {
+            create = create.push(&mut local_read_feature);
+        }
+        if generated_enabled {
+            create = create.push(&mut maintenance5).push(&mut generated_feature);
         }
         // SAFETY: The adapter probe verified every requested core feature and queue.
         let raw = unsafe { instance.create_device(adapter.physical_device, &create, None) }?;
         let memory = unsafe { instance.get_physical_device_memory_properties(adapter.physical_device) };
         let limits = unsafe { instance.get_physical_device_properties(adapter.physical_device) }.limits;
         let queue = unsafe { raw.get_device_queue(adapter.queue_family, 0) };
-        let mesh_shader = mesh_enabled.then(|| ext::mesh_shader::Device::new(instance, &raw));
+        let mesh_shader = mesh_enabled.then(|| ext::mesh_shader::Device::load(instance, &raw));
+        let generated_commands = generated_enabled.then(|| ext::device_generated_commands::Device::load(instance, &raw));
         let device = Arc::new(Device {
             raw,
             mesh_shader,
             task_shader,
+            local_read,
+            generated_commands,
             probe,
             adapter,
             limits,
@@ -152,7 +202,7 @@ impl GpuContext {
         let pipelines = Pipelines::new(device.clone())?;
         let backdrop = crate::window::backdrop::BackdropPipelines::new(device.clone())?;
         let mut semaphore_type = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
-        let create = vk::SemaphoreCreateInfo::default().push_next(&mut semaphore_type);
+        let create = vk::SemaphoreCreateInfo::default().push(&mut semaphore_type);
         // SAFETY: Timeline semaphores were enabled at device creation.
         let timeline = unsafe { device.raw.create_semaphore(&create, None) }?;
         Ok(Self {
@@ -228,6 +278,18 @@ impl GpuContext {
         // SAFETY: The device owns the live timeline.
         Ok(unsafe { self.device.raw.get_semaphore_counter_value(self.timeline) }?)
     }
+}
+
+fn supports_generated_draws(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
+    let mut generated = vk::PhysicalDeviceDeviceGeneratedCommandsPropertiesEXT::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push(&mut generated);
+    // SAFETY: The device advertised EXT device-generated commands.
+    unsafe { instance.get_physical_device_properties2(device, &mut properties) };
+    let stages = vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT;
+    generated.supported_indirect_commands_shader_stages.contains(stages)
+        && generated.max_indirect_sequence_count >= 1
+        && generated.max_indirect_commands_token_count >= 1
+        && generated.max_indirect_commands_indirect_stride >= size_of::<vk::DrawIndirectCommand>() as u32
 }
 
 impl Drop for GpuContext {

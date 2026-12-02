@@ -3,6 +3,7 @@
 mod queries;
 
 use super::anchor::{AnchorPlacement, isolated_anchor};
+use super::calc::CalcArena;
 use super::compute::effective_style;
 use super::kernel::{LayoutFlags, LayoutKernel, Projection};
 use super::slots::PaintSpace;
@@ -14,7 +15,6 @@ use octara_model::scroll::ScrollActivity;
 use octara_model::style::{Contain, Display};
 use octara_runtime::engine::ScrollRange;
 use octara_tree::{DirtyBitmap, NodeFlags, NodeId, RuntimeOp, ScrollUpdate, Tree};
-use smallvec::SmallVec;
 use taffy::{CoreStyle, MaybeResolve, ResolveOrZero};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -24,8 +24,6 @@ pub(super) struct Frame {
     paint_space: PaintSpace,
     scroll_parent: Option<NodeId>,
     clip_parent: Option<NodeId>,
-    nearest_rounded_clip: Option<NodeId>,
-    pub(super) rounded_clip: bool,
     pub(super) local_client: Rect,
     local_content: Rect,
     pub(super) clip_axes: [bool; 2],
@@ -66,13 +64,6 @@ impl Frame {
             } else {
                 self.clip_parent
             },
-            nearest_rounded_clip: if overlay_root {
-                None
-            } else if self.rounded_clip {
-                Some(node)
-            } else {
-                self.nearest_rounded_clip
-            },
         }
     }
 }
@@ -92,7 +83,8 @@ impl LayoutKernel {
                 Some(frame.child_context(node, node == tree.overlay_root()))
             })
         };
-        let mut remaining: SmallVec<[_; 16]> = [(root, parent)].into_iter().collect();
+        let mut remaining = std::mem::take(&mut projection.frame_walk);
+        remaining.push((root, parent));
         while let Some((node, parent)) = remaining.pop() {
             projection.visited.insert(node);
             let overlay = tree.overlay(node);
@@ -107,7 +99,7 @@ impl LayoutKernel {
             if let Some(parent) = parent.filter(|_| visible)
                 && let Some(input) = self
                     .pending_boundaries
-                    .get(&node)
+                    .get(node)
                     .copied()
                     .map(SubtreeInput::Boundary)
                     .or_else(|| self.slot_work(tree, node).map(SubtreeInput::Slot))
@@ -121,7 +113,7 @@ impl LayoutKernel {
                 continue;
             }
             self.work.frames += 1;
-            if !tree.is_live(node) && self.pending_boundaries.remove(&node).is_some() {
+            if !tree.is_live(node) && self.pending_boundaries.remove(node).is_some() {
                 self.caches.remove(node);
             }
             if tree.is_parked(node) {
@@ -165,6 +157,7 @@ impl LayoutKernel {
                 }
             }
         }
+        projection.frame_walk = remaining;
     }
 
     fn defer_resize_node(&mut self, tree: &Tree, node: NodeId, parent: FrameContext, input: SubtreeInput) -> bool {
@@ -223,16 +216,17 @@ impl LayoutKernel {
                 if (x >= band.x && y >= band.y) || tree.virtual_extent(node).is_some() {
                     return false;
                 }
-                let style = effective_style(tree, node, &self.fits, self.window);
+                let calc = CalcArena::default();
+                let style = effective_style(tree, node, &self.fits, self.window, &calc);
                 if style.aspect_ratio().is_some() {
                     return false;
                 }
                 let basis = taffy::Size { width: Some(constraints.client_size.width), height: Some(constraints.client_size.height) };
-                let preferred = style.size().maybe_resolve(basis, |_, _| 0.0);
-                let maximum = style.max_size().maybe_resolve(basis, |_, _| 0.0);
-                let minimum = style.min_size().maybe_resolve(basis, |_, _| 0.0);
-                let padding = style.padding().resolve_or_zero(basis.width, |_, _| 0.0);
-                let border = style.border().resolve_or_zero(basis.width, |_, _| 0.0);
+                let preferred = style.size().maybe_resolve(basis, |value, basis| style.resolve_calc(value, basis));
+                let maximum = style.max_size().maybe_resolve(basis, |value, basis| style.resolve_calc(value, basis));
+                let minimum = style.min_size().maybe_resolve(basis, |value, basis| style.resolve_calc(value, basis));
+                let padding = style.padding().resolve_or_zero(basis.width, |value, basis| style.resolve_calc(value, basis));
+                let border = style.border().resolve_or_zero(basis.width, |value, basis| style.resolve_calc(value, basis));
                 let non_content = (padding + border).sum_axes();
                 let upper_bound = |preferred: Option<f32>, max: Option<f32>, min: Option<f32>, edge: f32| {
                     max.or(preferred).map(|bound| bound.max(min.unwrap_or_default()).max(edge))
@@ -292,7 +286,7 @@ impl LayoutKernel {
     ) -> Frame {
         let FrameContext { origin, .. } = parent;
         let containing_block = self.hoisted_by.get(node).copied();
-        let FrameContext { origin: position_origin, paint_origin, scroll_parent, clip_parent, nearest_rounded_clip } = containing_block
+        let FrameContext { origin: position_origin, paint_origin, scroll_parent, clip_parent } = containing_block
             .and_then(|owner| self.frames.get(owner).map(|frame| frame.child_context(owner, owner == tree.overlay_root())))
             .unwrap_or(parent);
         let position = match self.placement.get(node) {
@@ -329,13 +323,13 @@ impl LayoutKernel {
             Edges { right: border.right + result.scrollbar_size.width, bottom: border.bottom + result.scrollbar_size.height, ..border };
         let local_client = inner(Rect::new(0.0, 0.0, bounds.w, bounds.h), client_edges);
         let local_content = inner(local_client, padding);
-        let overflow = effective_style(tree, node, &self.fits, self.window).overflow();
+        let overflow = effective_style(tree, node, &self.fits, self.window, &CalcArena::default()).overflow();
         let paint_contained = virtual_location.is_some() || tree.layout_style_ref(node).contain.contains(Contain::PAINT);
         let clip_axes =
             [paint_contained || overflow.x != taffy::Overflow::Visible, paint_contained || overflow.y != taffy::Overflow::Visible];
         let mut max = Vec2::new(
-            if overflow.x == taffy::Overflow::Scroll { (result.scrollable_overflow_rect.right - local_client.w).max(0.0) } else { 0.0 },
-            if overflow.y == taffy::Overflow::Scroll { (result.scrollable_overflow_rect.bottom - local_client.h).max(0.0) } else { 0.0 },
+            if overflow.x == taffy::Overflow::Scroll { (result.scrollable_overflow_rect.right() - local_client.w).max(0.0) } else { 0.0 },
+            if overflow.y == taffy::Overflow::Scroll { (result.scrollable_overflow_rect.bottom() - local_client.h).max(0.0) } else { 0.0 },
         );
         let slot = tree.scroll(node);
         if tree.editor(node).is_some_and(|editor| editor.multiline) {
@@ -378,8 +372,6 @@ impl LayoutKernel {
             paint_space,
             scroll_parent,
             clip_parent,
-            nearest_rounded_clip,
-            rounded_clip: rounded_clip(tree, node, clip_axes),
             local_client,
             local_content,
             clip_axes,
@@ -391,19 +383,18 @@ impl LayoutKernel {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct EditorProjection {
     pub(super) previous_size: Option<Size>,
     pub(super) reveal: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
-struct FrameContext {
+pub(super) struct FrameContext {
     origin: Point,
     paint_origin: Option<Point>,
     scroll_parent: Option<NodeId>,
     clip_parent: Option<NodeId>,
-    nearest_rounded_clip: Option<NodeId>,
 }
 
 fn follows_tail(tree: &Tree, node: NodeId) -> bool {
@@ -436,10 +427,6 @@ fn inner(rect: Rect, edges: Edges) -> Rect {
 
 fn translated(rect: Rect, offset: Vec2) -> Rect {
     Rect::new(rect.x + offset.x, rect.y + offset.y, rect.w, rect.h)
-}
-
-pub(super) fn rounded_clip(tree: &Tree, node: NodeId, axes: [bool; 2]) -> bool {
-    axes == [true; 2] && tree.visual(node).radius.into_iter().any(|radius| radius > 0.0)
 }
 
 fn clip_axes(clip: Rect, client: Rect, x: bool, y: bool) -> Rect {

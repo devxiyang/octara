@@ -3,7 +3,7 @@ use ash::{util, vk};
 use bytemuck::{Pod, Zeroable};
 use octara_render::{
     GpuScene,
-    abi::{EXTENSION_MESH, EXTENSION_TILE, ExtensionPayload, PRIMS_PER_PAGE, PrimKind, SceneRootPush},
+    abi::{BackdropPayload, EXTENSION_MESH, EXTENSION_TILE, ExtensionPayload, PRIMS_PER_PAGE, PrimKind, SceneRootPush, unpack_half2},
     extensions::MeshPipelineId,
 };
 use std::{io::Cursor, sync::Arc};
@@ -23,6 +23,20 @@ pub(crate) struct DrawRecord {
     counts: [u32; 4],
 }
 
+impl DrawRecord {
+    pub(crate) fn is_local_backdrop(&self) -> bool {
+        self.kind == PrimKind::BackdropEffect as u32 && self.groups[2] != 0
+    }
+
+    fn update_backdrop(&mut self, scene: &GpuScene) {
+        let chromatic = self.groups[1]
+            .checked_sub(1)
+            .and_then(|index| scene.backdrop_parameters.get(index as usize))
+            .map_or(0.0, |parameters| parameters.chromatic);
+        self.groups[2] = u32::from(unpack_half2(self.groups[0])[0] <= 0.0 && chromatic == 0.0);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DrawCheckpoints {
     revision: Option<(u64, u64, u64)>,
@@ -32,6 +46,7 @@ pub(crate) struct DrawCheckpoints {
     states: Vec<vk::Pipeline>,
     pipeline_format: Option<vk::Format>,
     highest_parameter: u64,
+    highest_backdrop_parameter: u32,
 }
 
 struct RangeProgram {
@@ -46,14 +61,22 @@ struct RangeProgram {
 
 impl DrawCheckpoints {
     pub(crate) fn update(&mut self, context: &GpuContext, scene: &GpuScene) -> Result<(), VulkanError> {
-        let revision = (scene.id(), scene.page_data_revision(), scene.order_revision());
+        let revision = (scene.id(), scene.page_geometry_revision(), scene.order_revision());
         if self.revision == Some(revision) {
+            if context.device.local_read {
+                for record in &mut self.records {
+                    if record.kind == PrimKind::BackdropEffect as u32 {
+                        record.update_backdrop(scene);
+                    }
+                }
+            }
             return self.validate_parameters(scene);
         }
 
         self.records.clear();
         self.pipeline_format = None;
         self.highest_parameter = 0;
+        self.highest_backdrop_parameter = 0;
         for &id in scene.page_order() {
             let desc = scene.page_descs()[id.index() as usize];
             let segment =
@@ -82,6 +105,14 @@ impl DrawCheckpoints {
                 if kind == Some(PrimKind::CustomMaterialOrMesh) && extension.flags & EXTENSION_MESH != 0 {
                     let [x, y, z] = context.extensions.mesh_shape(MeshPipelineId(extension.pipeline_id))?.threadgroups;
                     record.groups = [x, y, z, 0];
+                }
+                if kind == Some(PrimKind::BackdropEffect) {
+                    let backdrop = BackdropPayload::from(payload);
+                    self.highest_backdrop_parameter = self.highest_backdrop_parameter.max(backdrop.flags);
+                    record.groups = [backdrop.radius, backdrop.flags, 0, 0];
+                    if context.device.local_read {
+                        record.update_backdrop(scene);
+                    }
                 }
                 self.records.push(record);
             }
@@ -114,6 +145,9 @@ impl DrawCheckpoints {
     fn validate_parameters(&self, scene: &GpuScene) -> Result<(), VulkanError> {
         if self.highest_parameter > scene.extension_parameters.len() as u64 {
             return Err(VulkanError::Invalid("a Vulkan GPU extension references missing parameters"));
+        }
+        if self.highest_backdrop_parameter as usize > scene.backdrop_parameters.len() {
+            return Err(VulkanError::Invalid("a Vulkan backdrop references missing optical parameters"));
         }
         Ok(())
     }

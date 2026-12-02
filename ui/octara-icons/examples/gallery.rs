@@ -14,7 +14,7 @@ use octara_model::{
     text::Wrap,
     theme::{RadiusToken, rgb},
 };
-use octara_pipeline::{NativeEngine, NativeEngineConfig, NativePublication};
+use octara_pipeline::{NativeEngine, NativeEngineConfig};
 
 fn tile(e: &'static icons::Entry) -> El {
     col()
@@ -85,6 +85,11 @@ fn sample() -> View {
         .into()
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use octara_render_metal::capture_picture;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+use octara_render_vulkan::capture_picture;
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let out = args.next().unwrap_or_else(|| "gallery.png".into());
@@ -92,32 +97,36 @@ fn main() {
     let mut shots = Vec::new();
     for theme in [Theme::light(), Theme::dark()] {
         let q = query.clone();
-        let publication = NativePublication::default();
-        let output = publication.clone();
-        let mut app = App::new(move |_, _| Box::new(NativeEngine::with_publication(NativeEngineConfig::default(), output.clone())));
+        let mut app = App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig::default())));
         let options = WindowOptions {
             viewport: WindowViewport { size: Size::new(720.0, 520.0), scale: 2.0, safe_area: None, keyboard_inset: 0.0 },
             presentation: WindowPresentation { theme, ..Default::default() },
             ..Default::default()
         };
-        app.open_window(options, move |_| match &q {
-            Some(q) => row()
-                .size(rel(1.0))
-                .p(sp(4.0))
-                .gap(sp(2.0))
-                .wrap(FlexWrap::Wrap)
-                .align(AlignItems::Start)
-                .bg(ColorToken::Background)
-                .children(icons::search(q).into_iter().take(120).map(tile))
-                .into(),
-            None => sample(),
-        })
-        .unwrap();
-        let shot = publication
+        let window = app
+            .open_window(options, move |_| match &q {
+                Some(q) => row()
+                    .size(rel(1.0))
+                    .p(sp(4.0))
+                    .gap(sp(2.0))
+                    .wrap(FlexWrap::Wrap)
+                    .align(AlignItems::Start)
+                    .bg(ColorToken::Background)
+                    .children(icons::search(q).into_iter().take(120).map(tile))
+                    .into(),
+                None => sample(),
+            })
+            .unwrap();
+        let shot = app
+            .runtime()
+            .window(window)
+            .unwrap()
+            .host_engine::<NativeEngine>()
+            .unwrap()
             .with_gpu_scene(|projection, _| {
                 let size = projection.viewport.size;
                 let (width, height) = octara_render::pixels::dimensions((size.width, size.height), 2.0).unwrap();
-                octara_gpu::capture(&projection.scene, width, height, 2.0, app.runtime().now().as_secs_f64()).unwrap()
+                capture_picture(&projection.scene, width, height, 2.0, app.runtime().now().as_secs_f64()).unwrap()
             })
             .unwrap();
         shots.push(shot);

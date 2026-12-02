@@ -5,12 +5,14 @@ use crate::input::CursorStyle;
 use crate::motion::{Motion, TranslationTrack};
 use crate::text::{TextAlign, Wrap};
 use crate::theme::{
-    BoxShadow, Breakpoint, Color, ColorToken, ColorValue, ContainerWidthToken, Family, FontSizeToken, Gradient, LeadingToken,
-    MaterialToken, RadiusToken, ResponsiveBreakpoint, ShadowToken, Theme,
+    BoxShadow, Breakpoint, Color, ColorToken, ColorValue, Family, FontSizeToken, Gradient, LeadingToken, MaterialToken, RadiusToken,
+    ResponsiveBreakpoint, ShadowToken, Theme,
 };
 use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
 
+mod length;
+pub use length::{LayoutLength, Length};
 mod compiled;
 pub use compiled::CompiledStyle;
 
@@ -129,19 +131,6 @@ pub enum GridPos {
     Line(i16),
     /// Span this many tracks.
     Span(u16),
-}
-
-/// A length with theme units resolved. A percentage is expressed as a fraction of its basis.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum LayoutLength {
-    Px(f32),
-    Pct(f32),
-}
-
-impl Default for LayoutLength {
-    fn default() -> Self {
-        Self::Px(0.0)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -323,63 +312,6 @@ impl From<Breakpoint> for When {
 impl From<ResponsiveBreakpoint> for When {
     fn from(breakpoint: ResponsiveBreakpoint) -> Self {
         Self::Responsive(breakpoint)
-    }
-}
-
-/// A length as written: pixels, a fraction of the parent, automatic, or theme steps.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Length {
-    Px(f32),
-    /// A fraction of the parent: `Pct(0.5)` is half.
-    Pct(f32),
-    Auto,
-    /// Steps of the theme's spacing unit, for example `p(sp(4.0))`.
-    Spacing(f32),
-    /// A container width from the theme, for example `max_w(ContainerWidthToken::Md)`.
-    Container(ContainerWidthToken),
-    /// Multiples of the theme's `rem` (16 px by default).
-    Rems(f32),
-}
-
-/// A plain number is a length in logical pixels.
-impl From<f32> for Length {
-    fn from(n: f32) -> Length {
-        Length::Px(n)
-    }
-}
-impl From<f64> for Length {
-    fn from(n: f64) -> Length {
-        Length::Px(n as f32)
-    }
-}
-impl From<i32> for Length {
-    fn from(n: i32) -> Length {
-        Length::Px(n as f32)
-    }
-}
-
-impl From<ContainerWidthToken> for Length {
-    fn from(step: ContainerWidthToken) -> Self {
-        Self::Container(step)
-    }
-}
-
-impl Length {
-    /// Pixels, or `None` for a fraction or `Auto`.
-    pub fn px(self, t: &Theme) -> Option<f32> {
-        match self {
-            Length::Px(n) => Some(n),
-            Length::Spacing(n) => Some(n * t.spacing_step()),
-            Length::Container(c) => Some(t.container_of(c)),
-            Length::Rems(n) => Some(n * t.rem),
-            Length::Pct(_) | Length::Auto => None,
-        }
-    }
-    pub fn resolved(self, theme: &Theme) -> Option<LayoutLength> {
-        match self {
-            Length::Pct(fraction) => Some(LayoutLength::Pct(fraction)),
-            value => value.px(theme).map(LayoutLength::Px),
-        }
     }
 }
 

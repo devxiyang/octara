@@ -14,7 +14,7 @@ use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::MTLBuffer;
 use octara_render::{
-    abi::{CurveTable, GlyphOutline, NO_TEXTURE, PrimPayload},
+    abi::{CurveTable, GlyphOutline, NO_TEXTURE},
     curves::{CurveBuf, GlyphBatchRequest},
     pages::{SceneFontInstance, SceneTexture},
 };
@@ -27,7 +27,6 @@ use crate::{
     target::{self, Buffer, Device},
 };
 
-pub(crate) const EMBEDDED_COLOR_GLYPH: u32 = 1 << 31;
 pub(super) const OUTLINE_CAPACITY: usize = 262_144;
 
 #[repr(C, align(16))]
@@ -158,27 +157,15 @@ impl OutlineCache {
         Ok(self.uploaded.clone())
     }
 
-    pub(crate) fn prepare_payload(&self, font: usize, glyph: octara_render::abi::GlyphPayload) -> (PrimPayload, u32) {
-        let index = self.ids[&(font, glyph.glyph_id)];
-        let record = self.outlines[index as usize];
-        let [x, y, _, _] = glyph.rect;
-        let [left, top, right, bottom] = record.bounds.map(|coordinate| coordinate * glyph.font_size);
+    pub(crate) fn binding(&self, font: usize, glyph: u32) -> (u32, u32) {
+        let index = self.ids[&(font, glyph)];
         let bitmap = self.bitmaps[index as usize].as_ref();
-        let handle = bitmap.map_or_else(|| if record.band_count == 0 { NO_TEXTURE } else { index }, |bitmap| bitmap.index);
-        let payload = PrimPayload {
-            words: [
-                (x + left).to_bits(),
-                (y + top).to_bits(),
-                (x + right).to_bits(),
-                (y + bottom).to_bits(),
-                glyph.color,
-                handle,
-                left.to_bits(),
-                top.to_bits(),
-            ],
-        };
-        let flags = if bitmap.is_some() { EMBEDDED_COLOR_GLYPH } else { 0 };
-        (payload, flags)
+        let record = self.outlines[index as usize];
+        if record.band_count == 0 && bitmap.is_none() {
+            (NO_TEXTURE, NO_TEXTURE)
+        } else {
+            (index, bitmap.map_or(NO_TEXTURE, |bitmap| bitmap.index))
+        }
     }
 }
 

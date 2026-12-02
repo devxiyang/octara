@@ -22,9 +22,14 @@ octara-kernel.workspace = true
 
 [dev-dependencies]
 octara.workspace = true
-octara-gpu.workspace = true
 octara-pipeline = { workspace = true, features = ["paint"] }
 octara-render.workspace = true
 octara-svg.workspace = true
 png.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
+octara-render-metal.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))'.dev-dependencies]
+octara-render-vulkan.workspace = true

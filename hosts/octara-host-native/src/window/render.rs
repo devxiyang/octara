@@ -1,19 +1,34 @@
 //! Admit, encode, and present a window's native frames.
 
 use super::{DrawTime, DrawTrigger, HostWindow, PendingDraw, acquisition_retry_deadline};
-use crate::os::{DrawableAcquisition, FrameClockActivity, NativeGpuDevice};
+use crate::os::{DrawableAcquisition, FrameClockActivity, NativeGpuContext};
 use octara::WindowRuntime;
-use octara_gpu::{DrawablePresent, DrawableTarget, FrameParameters, FrameProgress, GpuDevice, GpuError, SurfaceSession};
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use octara_model::telemetry::GpuTimingScope;
 use octara_model::{
     identity::FrameStamp,
-    telemetry::{FrameDisplayTick, GpuTimingScope, RenderWork},
+    telemetry::{FrameDisplayTick, RenderWork},
     window::WindowGeometryRequest,
 };
+use octara_pipeline::NativeEngine;
+use octara_render::{
+    device::DeviceGeneration,
+    presentation::{DrawablePresent, FrameParameters, FrameProgress, GpuError},
+};
+use std::sync::Arc;
 use std::time::Instant;
 
 impl HostWindow {
-    pub fn draw(&mut self, runtime: &WindowRuntime, device: &NativeGpuDevice, time: DrawTime) -> Result<Option<FrameStamp>, String> {
+    pub fn draw(
+        &mut self,
+        runtime: &WindowRuntime,
+        device: &Arc<NativeGpuContext>,
+        generation: &Arc<DeviceGeneration>,
+        time: DrawTime,
+    ) -> Result<Option<FrameStamp>, String> {
         let DrawTime { sample, now, started, trigger, interval, trace_stages } = time;
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let _ = trace_stages;
         self.pacing.poll(now);
         let display_target = match trigger {
             DrawTrigger::Display(pulse) => Some(pulse.target),
@@ -28,9 +43,14 @@ impl HostWindow {
         {
             return Ok(None);
         }
+        let Some(engine) = runtime.host_engine::<NativeEngine>() else { return Ok(None) };
         let externally_paced = self.externally_paced();
         let telemetry = runtime.frame_telemetry().map(|telemetry| {
-            let mut capabilities = device.frame_capabilities();
+            let mut capabilities = octara_model::telemetry::FrameCapabilities::for_backend(crate::shell::native_frame_backend());
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            {
+                capabilities.present = cfg!(target_os = "linux");
+            }
             capabilities.display_tick = externally_paced || matches!(trigger, DrawTrigger::Display(_));
             telemetry.set_capabilities(capabilities);
             (telemetry, capabilities)
@@ -44,9 +64,7 @@ impl HostWindow {
         }
         let Some(surface) = self.surface_info else { return Ok(None) };
         // Freeze the native deltas accumulated through this publication before admitting the draw.
-        let Some(frame) =
-            self.publication.latest().filter(|frame| self.synchronized == Some(frame.number) && frame.epoch == self.publication.epoch())
-        else {
+        let Some(frame) = engine.latest().filter(|frame| self.synchronized == Some(frame.number) && frame.epoch == engine.epoch()) else {
             return Ok(None);
         };
         let moving = self.gpu_tracks_active();
@@ -59,7 +77,7 @@ impl HostWindow {
                         if self.presented_gpu_frame != Some(index) {
                             return None;
                         }
-                        self.publication.with_gpu_scene(|projection, _| super::media_overlay::candidate(projection, world)).flatten()
+                        engine.with_gpu_scene(|projection, _| super::media_overlay::candidate(projection, world)).flatten()
                     })
                     .flatten()
             } else {
@@ -81,23 +99,25 @@ impl HostWindow {
         {
             return Ok(None);
         }
-        let outlines = &mut self.outlines;
-        let assets_ready = self
-            .publication
-            .with_gpu_scene(|projection, _| outlines.prepare(device, &self.surface, &projection.scene))
-            .transpose()
-            .map_err(|error| error.to_string())?
-            .unwrap_or(false);
-        if !assets_ready {
-            if externally_paced {
-                self.os.request_redraw();
-            } else {
-                self.redraw_at = Some(now + interval);
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        {
+            let outlines = &mut self.outlines;
+            let assets_ready = engine
+                .with_gpu_scene(|projection, _| outlines.prepare(device, generation, &self.surface, &projection.scene))
+                .transpose()
+                .map_err(|error| error.to_string())?
+                .unwrap_or(false);
+            if !assets_ready {
+                if externally_paced {
+                    self.os.request_redraw();
+                } else {
+                    self.redraw_at = Some(now + interval);
+                }
+                return Ok(None);
             }
-            return Ok(None);
         }
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
-        self.publication.with_gpu_scene(|projection, _| {
+        engine.with_gpu_scene(|projection, _| {
             #[cfg(target_os = "linux")]
             if let Some(presentation) = self.os.presentation() {
                 self.surface.with_completed_spatial(|_, world, _| presentation.update_native_input(projection, world));
@@ -123,8 +143,10 @@ impl HostWindow {
             None => self.surface.acquire(surface.color),
         };
         match target {
-            DrawableAcquisition::Ready(mut target) => {
-                let stamp = self.presentation.stamp(runtime.tree().id(), device.generation().number(), frame.number, sample);
+            DrawableAcquisition::Ready(target) => {
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                let mut target = target;
+                let stamp = self.presentation.stamp(runtime.tree().id(), generation.number(), frame.number, sample);
                 let ticket = telemetry.map(|(telemetry, _)| telemetry.begin_render(stamp));
                 if let (Some(((telemetry, _), ticket)), DrawTrigger::Display(pulse)) = (telemetry.zip(ticket), trigger) {
                     telemetry.record_display_tick(
@@ -136,18 +158,19 @@ impl HostWindow {
                         },
                     );
                 }
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
                 let presentation = telemetry
                     .zip(ticket)
                     .filter(|((_, capabilities), _)| capabilities.present)
                     .map(|((telemetry, _), ticket)| (telemetry.clone(), ticket));
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
                 if trace_stages || presentation.is_some() {
                     let id = self.id;
                     let tick_at = match trigger {
                         DrawTrigger::Display(pulse) => Some(pulse.received_at),
                         DrawTrigger::Redraw(_) | DrawTrigger::ResizeEnd(_) => None,
                     };
-                    DrawableTarget::report_stages(
-                        &mut target,
+                    target.report_stages(
                         tick_at,
                         Instant::now(),
                         Box::new(move |stages| {
@@ -167,8 +190,14 @@ impl HostWindow {
                         }),
                     );
                 }
-                let Some(result) = self.publication.with_gpu_scene(|projection, scene_revision| {
-                    device.draw(target, &projection.scene, FrameParameters { stamp, scene_revision, scale, pointer_px })
+                let Some(result) = engine.with_gpu_scene(|projection, scene_revision| {
+                    self.surface.draw(
+                        device,
+                        generation,
+                        target,
+                        &projection.scene,
+                        FrameParameters { stamp, scene_revision, scale, pointer_px },
+                    )
                 }) else {
                     self.abandon_native_view_frame();
                     return Ok(None);
@@ -189,7 +218,7 @@ impl HostWindow {
                     }
                     Err(GpuError::Busy) if !externally_paced => self.redraw_at = Some(now + interval),
                     Err(GpuError::Busy) => {}
-                    Err(_) if device.generation().is_lost() => self.invalidate_surface(true),
+                    Err(_) if generation.is_lost() => self.invalidate_surface(true),
                     Err(error) => return Err(error.to_string()),
                 }
             }
@@ -204,10 +233,10 @@ impl HostWindow {
         Ok(None)
     }
 
-    pub fn finish_draw(&mut self, runtime: &WindowRuntime, device: &NativeGpuDevice) -> Result<bool, String> {
+    pub fn finish_draw(&mut self, runtime: &WindowRuntime, generation: &DeviceGeneration) -> Result<bool, String> {
+        let Some(engine) = runtime.host_engine::<NativeEngine>() else { return Ok(false) };
         self.pacing.poll(Instant::now());
         let Some(pending) = self.draw.take() else { return Ok(false) };
-        let generation = device.generation();
         if generation.is_lost() {
             self.invalidate_surface(true);
             return Ok(false);
@@ -226,7 +255,7 @@ impl HostWindow {
                 },
             );
         }
-        self.presentation.fence(self.publication.epoch());
+        self.presentation.fence(engine.epoch());
         if (self.resize_supersedes_frame() && !self.can_present_coalesced_resize(pending.resizing))
             || !self.presentation.accepts(frame.stamp, runtime.tree().id(), generation.number())
         {
@@ -234,6 +263,9 @@ impl HostWindow {
             self.request_frame();
             return Ok(false);
         }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let suboptimal = false;
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let suboptimal = frame.target.suboptimal();
         self.os.pre_present_notify(frame.stamp);
         let mut commit_native_views = || {
@@ -287,7 +319,7 @@ impl HostWindow {
         if suboptimal {
             self.invalidate_surface(false);
         }
-        if let Some(latest) = self.publication.latest() {
+        if let Some(latest) = engine.latest() {
             if self.pending_resize || self.live_resize || self.configure_needed() || !self.presentation.presented_revision(latest.number) {
                 self.request_frame();
             } else if !self.continuous_input {

@@ -1,9 +1,10 @@
 //! Prepares missing font outlines on the host's utility lane before admission.
 
+use crate::os::{NativeGpuContext, NativeSurfaceSession};
 use octara::runtime::task::{WorkerJob, WorkerPool, WorkerQos};
-use octara_gpu::{GpuDevice, GpuError, SurfaceSession};
 use octara_render::{GpuScene, curves::GlyphBatch};
-use std::sync::mpsc;
+use octara_render::{device::DeviceGeneration, presentation::GpuError};
+use std::sync::{Arc, mpsc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RequestKey {
@@ -26,11 +27,17 @@ pub(super) struct OutlinePreparation {
 }
 
 impl OutlinePreparation {
-    pub(super) fn prepare<S: SurfaceSession>(&mut self, device: &S::Device, surface: &S, scene: &GpuScene) -> Result<bool, GpuError> {
+    pub(super) fn prepare(
+        &mut self,
+        device: &Arc<NativeGpuContext>,
+        generation: &DeviceGeneration,
+        surface: &NativeSurfaceSession,
+        scene: &GpuScene,
+    ) -> Result<bool, GpuError> {
         let key = RequestKey {
-            device: device.generation().number(),
+            device: generation.number(),
             scene: scene.id(),
-            pages: scene.page_data_revision(),
+            pages: scene.page_geometry_revision(),
             order: scene.order_revision(),
         };
         if let Some(pending) = self.pending.as_mut() {
@@ -44,7 +51,7 @@ impl OutlinePreparation {
                     Ok(batch) => {
                         let completed = pending.key;
                         self.pending = None;
-                        device.install_glyph_batch(batch)?;
+                        device.install_glyph_batch(batch).map_err(|error| GpuError::Encode(error.to_string()))?;
                         self.ready = Some(completed);
                     }
                     Err(mpsc::TryRecvError::Empty) => return Ok(false),
@@ -58,7 +65,7 @@ impl OutlinePreparation {
         if self.ready == Some(key) {
             return Ok(true);
         }
-        let Some(request) = surface.missing_glyphs(device, scene)? else {
+        let Some(request) = surface.missing_glyphs(device, generation, scene)? else {
             self.ready = Some(key);
             return Ok(true);
         };

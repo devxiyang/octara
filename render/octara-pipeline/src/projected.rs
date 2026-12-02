@@ -40,6 +40,11 @@ impl<T> DenseProjected<T> {
         self.stage_recorded.clear();
     }
 
+    #[cfg(feature = "paint")]
+    pub(crate) fn is_recording(&self) -> bool {
+        self.recording
+    }
+
     pub(crate) fn get(&self, node: NodeId) -> Option<&T> {
         self.entries.get(node)
     }

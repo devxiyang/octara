@@ -38,11 +38,11 @@ void main() {
     float scale=min(abs(world.world_scale[0]),abs(world.world_scale[1]));
     local_radii=vec4(0);
     adjustments=vec4(1,1,0,0);
-    detail=vec4(uintBitsToFloat(payload.words[5])*root.scale_factor*scale,0,0,world.world_opacity);
+    detail=vec4(unpackHalf2x16(payload.words[5]).x*root.scale_factor*scale,0,0,world.world_opacity);
     uint params=payload.words[7];
     if(params>0u) {
         BackdropParameters item=BackdropParams(root.backdrop_parameters_ptr).item[params-1u];
-        local_radii=v4(item.radii)*scale;
+        local_radii=vec4(unpackHalf2x16(item.radii[0]),unpackHalf2x16(item.radii[1]))*scale;
         adjustments=vec4(item.saturation,item.contrast,item.vibrancy,item.grain);
         detail.yz=vec2(item.highlight,item.chromatic);
     }

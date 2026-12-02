@@ -5,7 +5,6 @@ use octara::WindowOptions;
 use octara::module::{HostSurface, HostSurfaceKind};
 use octara::runtime::{Input, WindowId};
 use octara::tree::editor::{Composition, EditorSlot};
-use octara_gpu::{DeviceDrawnFrame, DrawablePresent, GpuBackend, GpuDevice};
 use octara_model::ask::{Ask, AskId, ClipboardItem, ClipboardKinds, Menu, ServiceError, ServiceId, ServiceRequest};
 use octara_model::geometry::{Rect, WindowViewport};
 use octara_model::identity::{EditorSessionId, FrameStamp, TargetGuard};
@@ -17,8 +16,9 @@ use octara_model::theme::ColorScheme;
 use octara_model::window::{
     StatusBarStyle, UserAttention, WindowChrome, WindowGeometry, WindowGeometryRequest, WindowLevel, WindowMaterial,
 };
-use octara_pipeline::NativePublication;
+use octara_pipeline::NativeEngine;
 use octara_render::OutputColor;
+use octara_render::presentation::{DrawablePresent, DrawnFrame};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -62,14 +62,11 @@ pub fn create_os_host() -> Box<dyn OsHost> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub(crate) type NativeGpuBackend = octara_gpu::MetalBackend;
+pub use octara_render_metal::{GpuContext as NativeGpuContext, MetalDrawableTarget as Drawable, MetalSurface as NativeSurfaceSession};
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-pub(crate) type NativeGpuBackend = octara_gpu::VulkanBackend;
-pub(crate) type NativeGpuDevice = <NativeGpuBackend as GpuBackend>::Device;
-pub(crate) type NativeDrawnFrame = DeviceDrawnFrame<NativeGpuDevice>;
-pub type NativeSurfaceSession = <NativeGpuBackend as GpuBackend>::Surface;
-pub type Drawable = <NativeGpuDevice as GpuDevice>::Drawable;
-pub type DrawableAcquisition = octara_gpu::DrawableAcquisition<Drawable>;
+pub use octara_render_vulkan::{GpuContext as NativeGpuContext, VulkanDrawableTarget as Drawable, VulkanSurface as NativeSurfaceSession};
+pub(crate) type NativeDrawnFrame = DrawnFrame<Drawable>;
+pub type DrawableAcquisition = octara_render::presentation::DrawableAcquisition<Drawable>;
 
 pub struct OsWindowContext<'a> {
     pub config: &'a ShellConfig,
@@ -250,9 +247,9 @@ pub unsafe trait OsWindow {
 
 /// Direct delivery for platform accessibility consumers.
 pub trait WindowAccessibility {
-    fn synchronize(&mut self, publication: &NativePublication);
+    fn synchronize(&mut self, publication: &NativeEngine);
     fn clear(&mut self);
-    fn accepts_action(&self, publication: &NativePublication, target: TargetGuard, action: &A11yAction) -> bool;
+    fn accepts_action(&self, publication: &NativeEngine, target: TargetGuard, action: &A11yAction) -> bool;
 }
 
 pub trait WindowTextInput {
@@ -347,7 +344,7 @@ pub trait WindowPresentation {
         _native_rev: u64,
         commit_native_views: &mut dyn FnMut(),
     ) -> Result<DrawablePresent, String> {
-        let presented = octara_gpu::DrawableTarget::present(drawable)?;
+        let presented = drawable.present()?;
         if presented == DrawablePresent::Presented {
             commit_native_views();
         }

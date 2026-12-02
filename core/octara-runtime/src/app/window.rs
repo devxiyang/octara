@@ -24,6 +24,17 @@ impl AppRuntime {
         self.windows.get(&id)
     }
 
+    #[doc(hidden)]
+    pub fn with_host_engine_mut<T: crate::HostEngine, R>(
+        &mut self,
+        id: WindowId,
+        run: impl FnOnce(&octara_tree::Tree, &mut T) -> R,
+    ) -> Option<R> {
+        let window = self.windows.get_mut(&id)?;
+        let engine = (&mut *window.engine as &mut dyn std::any::Any).downcast_mut()?;
+        Some(run(&window.tree, engine))
+    }
+
     /// Format a host-owned selection when the region supplies a custom clipboard representation.
     pub fn format_document_selection(&mut self, id: WindowId, region: NodeId, selection: DocSelection) -> Option<String> {
         let window = self.windows.get(&id)?;
@@ -154,5 +165,12 @@ impl AppRuntime {
         let window = self.windows.get_mut(&window).ok_or(AppError::UnknownWindow(window))?;
         window.force_project = true;
         Ok(())
+    }
+}
+
+impl WindowRuntime {
+    #[doc(hidden)]
+    pub fn host_engine<T: crate::HostEngine>(&self) -> Option<&T> {
+        (&*self.engine as &dyn std::any::Any).downcast_ref()
     }
 }

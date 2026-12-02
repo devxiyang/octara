@@ -145,7 +145,7 @@ mod macos {
                     self.effect = Some(verify_vibrancy(&native));
                     assert!(other.isOpaque());
                     assert!(standard_geometry.maximized && other.isZoomed());
-                    assert_eq!(background_pixel(frames, custom)[3], 0);
+                    assert_eq!(background_pixel(app, custom)[3], 0);
                     verify_geometry(&native, geometry);
                     assert_eq!(geometry.position, Some(POSITION));
                     assert_eq!(geometry.size, SIZE);
@@ -185,10 +185,7 @@ mod macos {
                 Phase::Opaque if native.isOpaque() => {
                     assert!(visual_effect(&native).is_none());
                     let runtime = app.runtime().window(custom).unwrap();
-                    assert_eq!(
-                        background_pixel(frames, custom),
-                        runtime.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array()
-                    );
+                    assert_eq!(background_pixel(app, custom), runtime.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array());
                     app.update_window(custom, |write| write.set_window_title(CUSTOM)).unwrap();
                     self.phase = Phase::Retitle;
                 }
@@ -250,15 +247,17 @@ mod macos {
         NSApplication::sharedApplication(mtm).windows().iter().find(|window| window.title().to_string() == title)
     }
 
-    fn background_pixel(frames: &ShellFrames<'_>, window: WindowId) -> [u8; 4] {
-        let publication = frames.publication(window).expect("window publishes a GPU scene");
-        let time = publication.latest().expect("published frame").sampled_at.as_secs_f64();
-        publication
+    fn background_pixel(app: &App, window: WindowId) -> [u8; 4] {
+        let engine =
+            app.runtime().window(window).expect("native window").host_engine::<octara_pipeline::NativeEngine>().expect("native engine");
+        let time = engine.latest().expect("published frame").sampled_at.as_secs_f64();
+        engine
             .with_gpu_scene(|projection, _| {
                 let viewport = projection.viewport;
                 let width = viewport.size.width.ceil().max(1.0) as u32;
                 let height = viewport.size.height.ceil().max(1.0) as u32;
-                let pixels = octara_gpu::capture(&projection.scene, width, height, 1.0, time).expect("Metal frame readback");
+                let pixels =
+                    octara_render_metal::capture_picture(&projection.scene, width, height, 1.0, time).expect("Metal frame readback");
                 pixels.pixel(width - 1, height - 1).expect("viewport background pixel")
             })
             .expect("GPU scene")

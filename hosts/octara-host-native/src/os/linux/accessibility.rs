@@ -2,7 +2,7 @@ use crate::os::{PlatformEvent, PlatformSender, WindowAccessibility};
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, TreeUpdate};
 use octara::WindowId;
 use octara_model::{geometry::Rect, identity::TargetGuard, semantics::A11yAction};
-use octara_pipeline::NativePublication;
+use octara_pipeline::NativeEngine;
 
 #[derive(Clone)]
 struct Handler {
@@ -57,7 +57,7 @@ impl Accessibility {
 }
 
 impl WindowAccessibility for Accessibility {
-    fn synchronize(&mut self, publication: &NativePublication) {
+    fn synchronize(&mut self, publication: &NativeEngine) {
         if let Some(previous) = self.published {
             for (version, update) in publication.take_accessibility_updates() {
                 if version >= previous {
@@ -80,7 +80,7 @@ impl WindowAccessibility for Accessibility {
         self.published = None;
     }
 
-    fn accepts_action(&self, _: &NativePublication, _: TargetGuard, _: &A11yAction) -> bool {
+    fn accepts_action(&self, _: &NativeEngine, _: TargetGuard, _: &A11yAction) -> bool {
         // The shell resolves AccessKit node IDs against the current publication.
         false
     }

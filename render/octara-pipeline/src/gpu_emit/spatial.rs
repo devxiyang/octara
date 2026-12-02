@@ -96,8 +96,8 @@ pub(super) fn update(
     }
     let opacity = if tree.is_shown(node) { visual.opacity } else { 0.0 };
     if let Some(previous) = previous {
-        let previous = old_opacity_track.map_or(previous.base_opacity, |track| track.to[0]);
-        if previous != opacity {
+        let previous = old_opacity_track.map_or_else(|| previous.base_opacity(), |track| track.to[0]);
+        if previous != opacity && (old_opacity_track.is_some() || pack_half2([previous, 0.0]) != pack_half2([opacity, 0.0])) {
             let curve = if options.reduced_motion { PropClass::Opacity.reduced(visual.motion.opacity) } else { visual.motion.opacity };
             draft.tracks[1] = motion(curve, options.now, [previous, 0.0, 0.0, 0.0], [opacity, 0.0, 0.0, 0.0], PropClass::Opacity);
         } else {
@@ -126,6 +126,11 @@ pub(super) fn update(
     if draft.anchor.is_some() {
         flags |= SPATIAL_ANCHORED;
     }
+    draft.spatial_extra = (flags & (SPATIAL_ROUNDED_CLIP | SPATIAL_TRANSFORM_2D | SPATIAL_STICKY) != 0).then(|| SpatialExtra {
+        sticky_limits,
+        local_scale: scale,
+        clip_radii: pack_half4(radii),
+    });
     draft.spatial = SpatialNode {
         parent: parent.map_or(NO_SPATIAL_NODE, NodeId::index),
         depth,
@@ -135,10 +140,7 @@ pub(super) fn update(
         local_origin: origin,
         local_scroll: [scroll.x, scroll.y],
         local_clip: edges(clip),
-        clip_radii: radii,
-        base_opacity: if draft.tracks[1].is_some() { 1.0 } else { opacity },
-        sticky_limits,
-        local_scale: scale,
+        opacity_elevation: pack_half2([if draft.tracks[1].is_some() { 1.0 } else { opacity }, 0.0]),
         ..SpatialNode::default()
     };
     if let Some(clip) = text.scroll_clip(node) {
@@ -301,6 +303,7 @@ fn scrollbar_descriptors(tree: &Tree, layout: &LayoutKernel, node: NodeId, optio
             viewport_extent: extent,
             last_active_time_s: active,
             track_insets: insets,
+            ..ScrollbarDesc::default()
         })
     })
 }
@@ -325,7 +328,12 @@ pub(super) fn reserve_scrollbars(writer: &mut Writer<'_>, tree: &Tree, layout: &
         };
         let rect = Rect::new(offset[0], offset[1], width, height);
         let color = ColorToken::TextSubtle.alpha(0.55).resolve(tree.theme_at(writer.node)).0;
-        let payload = QuadPayload { rect: edges(rect), radius: THICKNESS * 0.5, color: packed(color), ..QuadPayload::default() };
+        let payload = QuadPayload {
+            rect: edges(rect),
+            radius_and_border: pack_half2([THICKNESS * 0.5, 0.0]),
+            color: packed(color),
+            ..QuadPayload::default()
+        };
         writer.draft.bar_lanes[axis] = writer.emit(PrimKind::RoundedQuad, 0, payload.into(), client);
     }
 }
@@ -412,6 +420,21 @@ pub(super) fn commit(projection: &mut GpuProjection, node: NodeId, draft: &mut B
                 draft.spatial.track_opacity_id = slot as u32;
             }
         }
+    }
+    let previous_extra = scene.spatial_nodes[spatial].extra_id;
+    if let Some(extra) = draft.spatial_extra {
+        draft.spatial.extra_id = if previous_extra != NO_SPATIAL_EXTRA {
+            previous_extra
+        } else if let Some(index) = projection.free_spatial_extras.pop() {
+            index
+        } else {
+            let index = scene.spatial_extras.len() as u32;
+            scene.spatial_extras.push(SpatialExtra::default());
+            index
+        };
+        changed |= replace_if_different(&mut scene.spatial_extras[draft.spatial.extra_id as usize], extra);
+    } else if previous_extra != NO_SPATIAL_EXTRA {
+        projection.free_spatial_extras.push(previous_extra);
     }
     changed |= replace_if_different(&mut scene.spatial_nodes[spatial], draft.spatial);
     let invalid_anchor =
@@ -502,6 +525,9 @@ fn paragraph(projection: &mut GpuProjection, draft: &BuildNode, record: &mut Sce
 pub(super) fn retire(projection: &mut GpuProjection, node: NodeId, record: &SceneNode) {
     let scene = &mut projection.scene;
     if let Some(spatial) = scene.spatial_nodes.get_mut(node.index() as usize) {
+        if spatial.extra_id != NO_SPATIAL_EXTRA {
+            projection.free_spatial_extras.push(spatial.extra_id);
+        }
         *spatial = inactive_spatial();
     }
     for index in record.motion.into_iter().flatten().chain(record.reveal) {

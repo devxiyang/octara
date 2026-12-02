@@ -127,12 +127,11 @@ fn rounded_clip_uses_packed_corner_varyings() {
             flags: SPATIAL_HAS_CLIP | SPATIAL_ROUNDED_CLIP,
             track_offset_id: NO_TRACK,
             track_opacity_id: NO_TRACK,
-            local_scale: [1.0; 2],
             local_clip: bounds,
-            clip_radii: [10.0, 4.0, 8.0, 2.0],
-            base_opacity: 1.0,
+            extra_id: 0,
             ..SpatialNode::default()
         });
+        scene.spatial_extras.push(SpatialExtra { clip_radii: pack_half4([10.0, 4.0, 8.0, 2.0]), ..SpatialExtra::default() });
         append(&mut scene, bounds, &[quad(bounds, [200, 120, 40, 255], 1)]);
         let result = capture(context, &scene, 32, 32, 1.0, 0.0).unwrap();
         let alpha = |x: usize, y: usize| result.rgba[(y * 32 + x) * 4 + 3];
@@ -163,7 +162,7 @@ fn warm_cpu_encoding_has_constant_cost_and_zero_allocations() {
             };
             target_desc.setUsage(MTLTextureUsage::RenderTarget);
             let target = context.device().newTextureWithDescriptor(&target_desc).unwrap();
-            let mut scene = GpuScene::new();
+            let mut scene = GpuScene::with_segment_allocator(context.page_allocator());
             let primitives = (0..count)
                 .map(|index| {
                     let x = ((index % 128) * 4) as f32;

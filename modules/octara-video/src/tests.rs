@@ -10,7 +10,7 @@ impl HostEngine for Headless {
         Ok(ProjectFeedback::default())
     }
 
-    fn commit(&mut self) -> CommitOutput {
+    fn commit(&mut self, _: &mut Tree, _: WindowViewport, _: std::time::Duration) -> CommitOutput {
         CommitOutput::default()
     }
 

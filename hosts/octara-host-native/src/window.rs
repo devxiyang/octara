@@ -4,6 +4,7 @@ mod gpu_pressure;
 mod hit_routing;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod media_overlay;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod outlines;
 mod pacing;
 mod render;
@@ -11,8 +12,7 @@ mod render;
 mod surface;
 
 use crate::os::{
-    ActiveEditorView, DrawableAcquisition, FrameClockActivity, NativeDrawnFrame, NativeGpuBackend, NativeGpuDevice, NativeSurfaceSession,
-    OsWindow,
+    ActiveEditorView, DrawableAcquisition, FrameClockActivity, NativeDrawnFrame, NativeGpuContext, NativeSurfaceSession, OsWindow,
 };
 use crate::presentation::{PendingNativeViews, Presentation};
 use octara::module::{ModuleDispatcher, NativeViewInstance, NativeViewMounts};
@@ -20,7 +20,6 @@ use octara::runtime::engine::AccessibilityConsumer;
 use octara::runtime::{AppRuntime, WindowId, WindowRuntime};
 use octara::tree::editor::EditorSession;
 use octara::tree::resolve_cursor;
-use octara_gpu::{FrameProgress, SurfaceSession};
 use octara_model::geometry::{Point, Size, WindowViewport};
 use octara_model::identity::TargetGuard;
 use octara_model::input::{CursorStyle, DroppedFile, Modifiers};
@@ -28,8 +27,10 @@ use octara_model::native::NativeChange;
 use octara_model::telemetry::FrameTelemetryTicket;
 use octara_model::theme::{ColorToken, Theme};
 use octara_model::window::WindowChrome;
-use octara_pipeline::{NativeFrame, NativePublication};
+use octara_pipeline::{NativeEngine, NativeFrame};
 use octara_render::OutputColor;
+use octara_render::{device::DeviceGeneration, presentation::FrameProgress};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 struct PendingDraw {
@@ -93,7 +94,9 @@ pub(crate) struct HostWindow {
     surface: NativeSurfaceSession,
     pub os: Box<dyn OsWindow>,
     accessibility_active: bool,
-    pub publication: NativePublication,
+    native_changes: Vec<NativeChange>,
+    hit_regions: hit_routing::HitRegions,
+    scene_has_tracks: bool,
     pub synchronized: Option<u64>,
     pub presented: Option<FrameProgress>,
     pub pointer: Option<Point>,
@@ -113,6 +116,7 @@ pub(crate) struct HostWindow {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     color_space: octara_model::window::WindowColorSpace,
     draw: Option<PendingDraw>,
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     outlines: outlines::OutlinePreparation,
     pointer_px: [f32; 2],
     presented_gpu_frame: Option<u64>,
@@ -123,6 +127,7 @@ pub(crate) struct HostWindow {
     redraw_at: Option<Instant>,
     suspended: bool,
     application_active: bool,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     native_visible: bool,
 }
 
@@ -139,8 +144,18 @@ impl HostWindow {
         self.surface.clone()
     }
 
+    pub fn ready_for_scene_write(&self) -> bool {
+        self.surface.ready_for_scene_write()
+    }
+
     pub fn can_configure(&self, now: Instant) -> bool {
         self.draw.is_none() && self.configure_needed() && self.redraw_at.is_none_or(|deadline| deadline <= now)
+    }
+
+    pub fn install_world_reader(&self, runtime: &mut AppRuntime) {
+        runtime.with_host_engine_mut::<NativeEngine, _>(self.id, |_, engine| {
+            engine.set_world_reader(self.surface.spatial_reader());
+        });
     }
 
     pub fn needs_unpaced_frame(&mut self, now: Instant) -> bool {
@@ -148,10 +163,9 @@ impl HostWindow {
             && self.draw.is_none()
             && self.pacing.can_submit()
             && self.redraw_at.is_none_or(|deadline| deadline <= now)
-            && self
-                .publication
-                .latest()
-                .is_some_and(|frame| !self.presentation.presented_revision(frame.number) || self.gpu_tracks_active())
+            && self.synchronized.is_some_and(|revision| {
+                !self.presentation.presented_revision(revision) || self.gpu_tracks_active() || self.pointer_needs_frame()
+            })
     }
 
     pub fn externally_paced(&mut self) -> bool {
@@ -194,26 +208,31 @@ impl HostWindow {
         {
             return active != 0;
         }
-        self.publication.with_gpu_scene(|projection, _| !projection.scene.tracks.is_empty()).unwrap_or(false)
+        self.scene_has_tracks
     }
 
     pub fn poll_gpu_completion(&self) {
         self.surface.poll_completion();
     }
 
-    pub fn synchronize_completed_accessibility(&mut self) {
+    pub fn synchronize_completed_accessibility(&mut self, runtime: &WindowRuntime) {
+        let Some(engine) = runtime.host_engine::<NativeEngine>() else { return };
         let Some(progress) = &self.presented else { return };
         let stamp = progress.stamp();
-        if self.publication.latest().is_none_or(|frame| frame.number != stamp.native_rev) {
+        if engine.latest().is_none_or(|frame| frame.number != stamp.native_rev) {
             return;
         }
         let Some(completed) = self.surface.with_completed_spatial(|index, world, _| {
-            self.presented_gpu_frame == Some(index) && self.publication.update_accessibility_world(stamp.native_rev, stamp.frame, world)
+            if self.presented_gpu_frame != Some(index) {
+                return false;
+            }
+            self.hit_regions.update(index, engine.projection(), world);
+            self.accessibility_active && engine.update_accessibility_world(stamp.native_rev, stamp.frame, world)
         }) else {
             return;
         };
         if completed {
-            self.synchronize_accessibility();
+            self.synchronize_accessibility(runtime);
         }
     }
 
@@ -221,6 +240,12 @@ impl HostWindow {
         // A quiet tick marks the end of the burst. GPU completion can arrive
         // between packets and must keep the active cadence through that gap.
         self.continuous_input = dispatched_input;
+    }
+
+    fn pointer_needs_frame(&self) -> bool {
+        let scale = self.os.scale_factor().max(f32::EPSILON);
+        let pending = self.pointer.map_or([-1.0; 2], |point| [point.x * scale, point.y * scale]);
+        pending != self.pointer_px
     }
 
     pub fn idle_frame_clock_if_clean(&mut self) {
@@ -232,8 +257,9 @@ impl HostWindow {
             && !self.live_resize
             && !self.configure_needed()
             && !self.gpu_tracks_active()
+            && !self.pointer_needs_frame()
             && !self.native_mounts.wants_display_tick()
-            && self.publication.latest().is_none_or(|frame| self.presentation.presented_revision(frame.number))
+            && self.synchronized.is_none_or(|revision| self.presentation.presented_revision(revision))
         {
             self.set_frame_clock_activity(FrameClockActivity::Idle);
         }
@@ -356,7 +382,12 @@ impl HostWindow {
         }
     }
 
-    pub fn configure(&mut self, backend: &NativeGpuBackend, device: &NativeGpuDevice) -> Result<bool, String> {
+    pub fn configure(
+        &mut self,
+        device: &Arc<NativeGpuContext>,
+        generation: &Arc<DeviceGeneration>,
+        runtime: &mut AppRuntime,
+    ) -> Result<bool, String> {
         if !self.can_configure(Instant::now()) {
             return Ok(true);
         }
@@ -367,9 +398,10 @@ impl HostWindow {
                 return Ok(false);
             }
             if self.presentation.rebuild() {
-                self.replace_surface(backend)?;
+                self.replace_surface()?;
+                self.install_world_reader(runtime);
             }
-            let Some(color) = self.surface.configure(device, extent, self.transparent)? else {
+            let Some(color) = self.surface.configure(device, generation, extent, self.transparent)? else {
                 self.redraw_at = Some(Instant::now() + Duration::from_millis(8));
                 return Ok(false);
             };
@@ -381,13 +413,18 @@ impl HostWindow {
     }
 
     pub fn synchronize_native(&mut self, runtime: &mut AppRuntime, dispatcher: &ModuleDispatcher) {
-        let changes = self.publication.take_native_changes();
-        if !changes.is_empty() {
-            self.apply_native_changes(changes, runtime, dispatcher);
-        }
+        let mut changes = std::mem::take(&mut self.native_changes);
+        runtime.with_host_engine_mut::<NativeEngine, _>(self.id, |_, engine| engine.take_native_changes(&mut changes));
+        self.apply_native_changes(changes.drain(..), runtime, dispatcher);
+        self.native_changes = changes;
     }
 
-    fn apply_native_changes(&mut self, changes: Vec<NativeChange>, runtime: &mut AppRuntime, dispatcher: &ModuleDispatcher) {
+    fn apply_native_changes(
+        &mut self,
+        changes: impl Iterator<Item = NativeChange>,
+        runtime: &mut AppRuntime,
+        dispatcher: &ModuleDispatcher,
+    ) {
         let surface = self.os.host_surface();
         for change in changes {
             match change {
@@ -414,10 +451,10 @@ impl HostWindow {
 
     pub fn synchronize(&mut self, runtime: &WindowRuntime, frame: &NativeFrame) {
         self.synchronized = Some(frame.number);
-        let has_cutout = self
-            .publication
-            .with_gpu_scene(|projection, _| projection.scene.flags & octara_render::abi::SCENE_HAS_NATIVE_CUTOUT != 0)
-            .unwrap_or(false);
+        let Some(engine) = runtime.host_engine::<NativeEngine>() else { return };
+        let scene = &engine.projection().scene;
+        self.scene_has_tracks = !scene.tracks.is_empty();
+        let has_cutout = scene.flags & octara_render::abi::SCENE_HAS_NATIVE_CUTOUT != 0;
         let transparent = transparent_background(&runtime.presentation().theme) || has_cutout || self.os.window_is_vibrant();
         if transparent != self.transparent {
             self.transparent = transparent;
@@ -429,7 +466,7 @@ impl HostWindow {
         if let Some(scene) = self.os.scene() {
             scene.sync_back(runtime.back_target());
         }
-        self.synchronize_accessibility();
+        self.synchronize_accessibility(runtime);
         self.request_frame();
     }
 
@@ -440,26 +477,27 @@ impl HostWindow {
         runtime.set_accessibility_active(AccessibilityConsumer::Platform, active);
         self.accessibility_active = active;
         if active {
-            self.synchronize_accessibility();
+            self.synchronize_accessibility(runtime);
         } else if let Some(accessibility) = self.os.accessibility() {
             accessibility.clear();
         }
     }
 
-    fn synchronize_accessibility(&mut self) {
+    fn synchronize_accessibility(&mut self, runtime: &WindowRuntime) {
         if self.accessibility_active
+            && let Some(engine) = runtime.host_engine::<NativeEngine>()
             && let Some(accessibility) = self.os.accessibility()
         {
-            accessibility.synchronize(&self.publication);
+            accessibility.synchronize(engine);
         }
     }
 
     pub fn synchronize_editor(&mut self, runtime: &WindowRuntime) {
-        let frame = self.publication.latest();
+        let frame = runtime.host_engine::<NativeEngine>().and_then(NativeEngine::latest);
         let editor = EditorSession::active(runtime.tree());
         let active = editor.as_ref().map(|session| {
             let editor = session.editor();
-            let frame = frame.as_ref().filter(|frame| frame.editor_stamp.is_some_and(|(id, _)| id == session.id()));
+            let frame = frame.filter(|frame| frame.editor_stamp.is_some_and(|(id, _)| id == session.id()));
             ActiveEditorView {
                 session: session.id(),
                 document_rev: editor.document_rev(),
@@ -537,59 +575,4 @@ pub(crate) fn transparent_background(theme: &Theme) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use octara_model::identity::TreeId;
-    use octara_model::theme::{Color, Theme};
-
-    #[test]
-    fn overlapping_scroll_and_hover_keep_presenting_at_the_display_cadence() {
-        let size = [160, 120];
-        let tree = TreeId::new([1, 2], 3);
-        for hz in [60, 120, 144] {
-            let mut presentation = Presentation::default();
-            presentation.configure(size);
-            let start = Instant::now();
-            let interval = Duration::from_secs(1) / hz;
-            let mut latest = 1;
-            for tick in 0..hz {
-                let sample = interval * tick;
-                assert!(!presentation.presented_revision(latest));
-                let stamp = presentation.stamp(tree, 1, latest, sample);
-                // Both inputs publish while this tick's GPU work is still in flight.
-                let scroll = latest + 1;
-                latest = scroll + 1; // Hover
-                assert!(presentation.accepts(stamp, tree, 1));
-                presentation.did_present(stamp);
-                assert!(presentation.presented_revision(stamp.native_rev));
-                assert!(!presentation.presented_revision(latest));
-
-                let between_ticks = start + sample + interval / 2;
-                assert_eq!(acquisition_retry_deadline(&DrawableAcquisition::WaitingForClock, between_ticks, true, interval), None);
-                assert_eq!(acquisition_retry_deadline(&DrawableAcquisition::Retry, between_ticks, true, interval), None);
-            }
-            let final_frame = presentation.stamp(tree, 1, latest, interval * hz);
-            assert!(presentation.accepts(final_frame, tree, 1));
-            assert_eq!(final_frame.frame, u64::from(hz) + 1);
-        }
-    }
-
-    #[test]
-    fn drawable_retry_preserves_the_platform_cadence() {
-        let now = Instant::now();
-        let interval = Duration::from_secs(1) / 144;
-        assert_eq!(acquisition_retry_deadline(&DrawableAcquisition::Retry, now, false, interval), Some(now + interval));
-        assert_eq!(acquisition_retry_deadline(&DrawableAcquisition::WaitingForClock, now, false, interval), None);
-        let delay = Duration::from_millis(16);
-        assert_eq!(acquisition_retry_deadline(&DrawableAcquisition::RetryAfter(delay), now, true, interval), Some(now + delay));
-    }
-
-    #[test]
-    fn transparent_background_is_opt_in() {
-        assert!(!transparent_background(&Theme::default()));
-        for alpha in [0, 128] {
-            let background = Color::from_rgba8(10, 20, 30, alpha);
-            assert!(transparent_background(&Theme::default().color(ColorToken::Background, background)));
-        }
-    }
-}
+mod tests;

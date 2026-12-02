@@ -59,7 +59,7 @@ static uint checkpoint_region(device const uint2 *checkpoints, uint count, uint 
 
 static bool needs_checkpoint(Primitive prim, uint kind)
 {
-    return (kind == PRIM_BackdropEffect && as_type<float>(prim.payload.words[5]) > 0.0f && isfinite(as_type<float>(prim.payload.words[5]))) ||
+    return (kind == PRIM_BackdropEffect && float(as_type<half2>(prim.payload.words[5]).x) > 0.0f && isfinite(float(as_type<half2>(prim.payload.words[5]).x))) ||
            (kind == PRIM_CustomMaterialOrMesh && (prim.payload.words[5] & (EXTENSION_MESH | EXTENSION_TILE)));
 }
 
@@ -119,18 +119,19 @@ static bool contains(float4 bounds, float2 point)
     return all(point >= bounds.xy) && all(point < bounds.zw);
 }
 
-static bool page_visible(device const SceneRoot &root, device const PrimPageDesc &page, float4 view)
+static bool page_visible(device const SceneRoot &root, device const PrimPageDesc &page, uint page_id, float4 view)
 {
     device const WorldSpatial *world = reinterpret_cast<device const WorldSpatial *>(root.world_spatial_ptr);
     device const WorldSpatial &spatial_node = world[page.spatial_id];
     if (!(spatial_node.flags & WORLD_VISIBLE)) {
         return false;
     }
-    if (!(page.flags & PAGE_DYNAMIC_GEOMETRY) &&
+    bool dynamic = dynamic_primitive(root, page_id * primitives_per_page) != nullptr;
+    if (!dynamic &&
         !intersects(world_rect(spatial_node, float4(page.local_bounds)), intersection(float4(spatial_node.world_clip), view))) {
         return false;
     }
-    if (page.flags & PAGE_DYNAMIC_GEOMETRY) {
+    if (dynamic) {
         return true;
     }
     if (page.chunk_id == 0xffffffffu || root.chunk_bounds_ptr == 0) {
@@ -178,7 +179,7 @@ static uint classify(device const SceneRoot &root, Primitive prim, float4 view, 
     } else if (!painter_order && kind == PRIM_NativeCutout) {
         classes = cutout_class;
     } else if (!painter_order && kind == PRIM_RoundedQuad && opaque && (prim.payload.words[4] >> 24) == 255u &&
-               prim.payload.words[5] == NO_TEXTURE && prim.payload.words[7] == 0u) {
+               prim.payload.words[5] == NO_TEXTURE && as_type<half2>(prim.payload.words[6]).y == 0.0h) {
         float4 core = opaque_core(root, prim, rect);
         if (all((core.zw - core.xy) * root.scale_factor >= 64.0f)) {
             classes |= solid_class | core_class;
@@ -189,11 +190,11 @@ static uint classify(device const SceneRoot &root, Primitive prim, float4 view, 
         float2 point = float2(root.pointer_px) / root.scale_factor;
         bool inside = !has_rounded_clip || rounded_distance(point, float4(world.world_clip), float4(world.clip_radii)) <= 0.0f;
         if (kind == PRIM_NativeCutout) {
-            float4 radii = as_type<float4>(uint4(prim.payload.words[4], prim.payload.words[5], prim.payload.words[6], prim.payload.words[7]));
+            float4 radii = unpack_visual_half4(uint2(prim.payload.words[4], prim.payload.words[5]));
             inside &= rounded_distance(point, rect, radii) <= 0.0f;
         } else if (kind == PRIM_RoundedQuad) {
-            float distance = rounded_distance(point, rect, float4(as_type<float>(prim.payload.words[6])));
-            float border = (prim.header.kind_and_flags & PRIM_LINEAR_GRADIENT) ? 0.0f : as_type<float>(prim.payload.words[7]);
+            float distance = rounded_distance(point, rect, float4(float(as_type<half2>(prim.payload.words[6]).x)));
+            float border = (prim.header.kind_and_flags & PRIM_LINEAR_GRADIENT) ? 0.0f : float(as_type<half2>(prim.payload.words[6]).y);
             inside &= distance <= 0.0f && (border <= 0.0f || distance + border >= 0.0f);
         }
         classes |= inside ? hit_class : 0u;
@@ -222,7 +223,7 @@ kernel void octara_cull_pages(constant SceneRootPush &push [[buffer(0)]],
     threadgroup uint group_heads[2];
     uint classes = 0;
     uint key = 0;
-    if (slot < prim_count && page_visible(root, page, view)) {
+    if (slot < prim_count && page_visible(root, page, page_id, view)) {
         Primitive prim = get_primitive(root, page_id * primitives_per_page + slot);
         classes = classify(root, prim, view, configuration.painter_order != 0u, args.material_mask);
         if (classes & alpha_class) {

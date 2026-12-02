@@ -6,7 +6,7 @@ use super::{
 };
 use octara_model::{backdrop::BackdropFilter, custom::BackdropEffect, geometry::Rect, style::Visual};
 use octara_render::{
-    abi::{BackdropParameters, BackdropPayload, EXTENSION_MESH, EXTENSION_TILE, ExtensionPayload, PrimKind},
+    abi::{BackdropParameters, BackdropPayload, EXTENSION_MESH, EXTENSION_TILE, ExtensionPayload, PrimKind, pack_half2, pack_half4},
     extensions::{MaterialBinding, MeshBinding},
 };
 use octara_tree::{NodeId, Tree};
@@ -74,20 +74,19 @@ fn backdrop(writer: &mut Writer<'_>, rect: Rect, radii: [f32; 4], filter: Backdr
     let payload = BackdropPayload {
         rect: edges(rect),
         color: packed(filter.tint),
-        radius: finite(filter.radius, 0.0).max(0.0),
+        radius: pack_half2([finite(filter.radius, 0.0).max(0.0), 0.0]),
         operation: filter.blend_mode as u32,
         flags: 0,
     };
     if let Some(location) = writer.emit(PrimKind::BackdropEffect, 0, payload.into(), rect) {
         let value = BackdropParameters {
-            radii,
+            radii: pack_half4(radii),
             saturation: finite(filter.saturation, 1.0),
             contrast: finite(filter.contrast, 1.0),
             vibrancy: finite(filter.vibrancy, 0.0),
             grain: finite(filter.grain, 0.0),
             highlight: finite(filter.highlight, 0.0),
             chromatic: finite(filter.chromatic, 0.0),
-            _pad: [0; 2],
         };
         writer.draft.effects.backdrop = Some(ParameterUse { location, value });
     }
