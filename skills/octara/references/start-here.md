@@ -161,7 +161,7 @@ Use `octara::module` for typed platform calls. The first-party packages are `oct
 
 Register WebView with `.with_module(octara_webview::module())`. Apple hosts use WKWebView, and the browser uses a sandboxed iframe. macOS uses an underlay by default so Octara popups can receive clicks above the WebView. iOS defaults to an overlay. Within a window, use `octara_webview::send` and a mounted WebView’s `test_id` to send typed commands, and use `on_typed_native` to receive `WebViewEvent`. The Apple backend lets trusted documents call the app through Promise-based RPC. Use `WebViewProps::html` for app-owned documents and `trust_origin` to specify which external origins can use the bridge.
 
-For a custom native overlay, `octara::module::NativeViewFactory::airspace_policy` can return `AirspacePolicy::SnapshotOnOcclude`. The native pipeline can then display a snapshot while an Octara popup covers the view. The Apple WebView factory opts into this behavior.
+On Apple platforms, native views sit beneath the Metal surface. The renderer opens a cutout at each mounted view's paint position so an Octara popup can appear above the live view. The host uses the completed GPU frame to route input through uncovered cutouts.
 
 ```rust
 use octara::prelude::*;
@@ -482,7 +482,7 @@ my-app = { path = "../my-app" }
 octara-host-native = "0.1"
 ```
 
-Use `cargo test -p my-app` to run headless tests for the app library on its own. Use `HeadlessDriver::launch(startup())` to launch the same app definition or open a single view for testing. The driver uses `octara-pipeline` for layout and semantics and the `octara-render` CPU renderer for painted screenshots. Use `cargo tree -p my-app` to check for dependencies such as `octara-host-native`, `octara-gpu`, `wgpu`, and `objc2`. Building the app library by itself keeps desktop dependency features out of the test build. [Cargo tree reference](https://doc.rust-lang.org/cargo/commands/cargo-tree.html) · [Cargo feature resolution](https://doc.rust-lang.org/cargo/reference/resolver.html#features)
+Use `cargo test -p my-app` to run headless tests for the app library on its own. Use `HeadlessDriver::launch(startup())` to launch the same app definition or open a single view for testing. The driver uses `octara-pipeline` for layout and semantics. Tests that assert painted pixels use an offscreen capture from `octara-render-metal` or `octara-render-vulkan`. Use `cargo tree -p my-app` to check whether the app library dependency graph includes desktop packages such as `octara-host-native` or `objc2`. [Cargo tree reference](https://doc.rust-lang.org/cargo/commands/cargo-tree.html) · [Cargo feature resolution](https://doc.rust-lang.org/cargo/reference/resolver.html#features)
 
 Both the headless driver and live hosts accept observations and actions through `octara.inspect/2`. Get the complete target from an observation. Observe again after a node is recreated or moved to another window. Inspect receipts report delivery, the current tree revision, whether the window settled, and the committed frame. Hosts that report presentation also include the presented frame. When driving the runtime directly, `App::dispatch` and `App::advance_to` return `Result<CycleReceipt, AppError>`. The Cycle receipt reports delivery, handling, and the number of causal rounds.
 
@@ -531,7 +531,7 @@ Look up runtime diagnostics through `octara::diagnostics` or with `octara explai
 
 Run `octara dev -p my-app` to rebuild on source changes and relaunch the desktop app. The running window stays active during the build. Use `--web` to build with `wasm-bindgen` and serve a local browser preview, or `--ios` to relaunch on a booted iOS Simulator. Give windows a `persistence_key` and give scrollports and focusable nodes a unique `id` or `test_id` to restore them across development restarts. Editor selection restores only when the editor is eligible and the saved offsets fit the new value.
 
-In a native development session, send `inspect_devtools` to the Inspector socket with `octara run --connect SOCKET --json`. The receipt includes boxes, paint chunks, damage, frame stages, and the reactive graph. The optional native HUD uses the same request. Activate it with Cmd+Shift+D on macOS or Ctrl+Shift+D on Linux, and use **Detach** to inspect in a companion window. [Enable the HUD in the native examples](../examples/README.md)
+In a native development session, send `inspect_devtools` to the Inspector socket with `octara run --connect SOCKET --json`. The receipt includes boxes, GPU primitive pages, damage, frame stages, and the reactive graph. The optional native HUD uses the same request. Activate it with Cmd+Shift+D on macOS or Ctrl+Shift+D on Linux, and use **Detach** to inspect in a companion window. [Enable the HUD in the native examples](../examples/README.md)
 
 Send `live_patch` to try theme and layout edits in the running process. This request sets the accent color and spacing step on the only open window.
 

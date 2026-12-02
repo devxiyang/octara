@@ -102,6 +102,10 @@ impl MarkdownText {
             Some(LineHeight::Relative(ratio)) => ratio * scale.size,
             None => scale.line_height,
         } * base.text_scale;
+        let tracking = scale.tracking_pixels();
+        if base.letter_spacing == 0.0 && tracking.is_finite() {
+            base.letter_spacing = tracking * base.text_scale;
+        }
         base
     }
 }

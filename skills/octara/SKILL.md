@@ -61,7 +61,7 @@ Declare the app entry point in the library crate’s `Cargo.toml` (`[package.met
 - Handle touch and pointer interactions with `.on_gesture(...)`, `.scroll_dismisses_keyboard(...)`, `PullToRefresh`, `TextInput` keyboard traits, `.text_direction(...)`, `El::on_drag_start` / `El::draggable`, and `ServiceRequest::WriteClipboard { items }`.
 - Load native images with `image_source(ImageSource::File(path.into()))` (on Linux, supply a `MediaTransport` via `NativeAppOptions::with_media_transport` for HTTP fetches).
 - Add typed platform capabilities via `octara::module` packages (`octara-webview`, `octara-video`, `octara-picker`, `octara-haptics`, `octara-secure-store`, `octara-notifications`, `octara-desktop-shell`, etc.) registered with `AppDefinition::with_module`. Use each module’s `mock()` in headless tests (disable default features to omit platform bindings).
-- Register custom native views with `NativeViewFactory`, mount them with `typed_native_view`, communicate via `WriteCx::send_typed_native_command` / `El::on_typed_native`, and opt overlays into `AirspacePolicy::SnapshotOnOcclude` when needed. Set manifest variables in `octara.toml` and run `octara modules merge` before bundling.
+- Register custom native views with `NativeViewFactory`, mount them with `typed_native_view`, and communicate via `WriteCx::send_typed_native_command` / `El::on_typed_native`. Set manifest variables in `octara.toml` and run `octara modules merge` before bundling.
 
 ## Headless testing and live verification loop
 
@@ -74,7 +74,7 @@ Keep the app library (`my-app`, depending on `octara` and dev-depending on `octa
   2. Launch with `octara launch -p my-app --socket SOCKET --receipt FILE` (use a fresh socket + receipt after every source change; Cargo rebuilds do not replace an already-staged running process).
   3. Drive with `octara run --connect SOCKET --require-build FILE` using one `octara.inspect/2` JSON line per request (`list_windows` → `observe` → `act` passing the snapshot’s `target` verbatim; look up payloads with `octara vocab AgentRequest` and `octara vocab AgentAction`).
   4. Verify `delivery`, `progress.settled`, `progress.committed_frame`, and `progress.presented_frame`, then confirm state with a follow-up `observe` (or a `painted` capture for pixels). On `STALE_TARGET`, re-observe before retrying.
-- Native hosts render with direct Metal + unified `CADisplayLink` on macOS and iOS (`wgpu` feature optional on Apple, default on Linux) and DOM/WebGPU on Web. Use Release builds when measuring frame timing.
+- Native hosts render with Metal and `CAMetalDisplayLink` on macOS and iOS. The Web host uses DOM with optional WebGPU. Use Release builds when measuring frame timing.
 
 ## Fast debug and test builds
 
