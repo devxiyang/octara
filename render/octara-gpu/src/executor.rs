@@ -9,10 +9,10 @@ use octara_model::paint::SnapshotPool;
 use octara_render::plan::{FrameProfile, GpuTimings};
 use std::fmt;
 #[cfg(any(target_os = "macos", target_os = "ios", test))]
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 mod tests;
@@ -188,6 +188,18 @@ impl<T> GpuTask<T> {
         self.receiver = None;
         Some(result)
     }
+
+    /// Waits up to `timeout` for a pooled reply slot to become ready without consuming it.
+    pub fn wait_ready(&self, timeout: Duration) -> bool {
+        match self.receiver.as_ref() {
+            #[cfg(any(target_os = "macos", target_os = "ios", test))]
+            Some(TaskReceiver::Slot(slot)) => slot.wait_ready(timeout),
+            _ => {
+                let _ = timeout;
+                false
+            }
+        }
+    }
 }
 
 impl<T> Drop for GpuTask<T> {
@@ -271,6 +283,7 @@ impl<T> Reply<T> {
 #[cfg(any(target_os = "macos", target_os = "ios", test))]
 struct ReplySlot<T> {
     result: Mutex<Option<Result<T, GpuError>>>,
+    ready: Condvar,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -284,11 +297,21 @@ impl<T> ReplySlot<T> {
         }
         debug_assert!(pending.is_none());
         *pending = Some(result);
+        self.ready.notify_all();
         true
     }
 
     fn take(&self) -> Option<Result<T, GpuError>> {
         self.result.lock().expect("GPU draw reply slot").take()
+    }
+
+    fn wait_ready(&self, timeout: Duration) -> bool {
+        let pending = self.result.lock().expect("GPU draw reply slot");
+        let (pending, _) = self
+            .ready
+            .wait_timeout_while(pending, timeout, |slot| slot.is_none() && !self.cancelled.load(Ordering::Acquire))
+            .expect("GPU draw reply slot");
+        pending.is_some()
     }
 }
 
@@ -321,7 +344,7 @@ impl<T> ReplyPool<T> {
                 // Use the standard reply channel when the cached slots are full.
                 const MAX_CACHED: usize = 128;
                 (slots.len() < MAX_CACHED).then(|| {
-                    let slot = Arc::new(ReplySlot { result: Mutex::default(), cancelled: Arc::default() });
+                    let slot = Arc::new(ReplySlot { result: Mutex::default(), ready: Condvar::new(), cancelled: Arc::default() });
                     slots.push(slot.clone());
                     slot
                 })

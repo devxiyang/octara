@@ -32,7 +32,9 @@ fn controls_update_bindings_before_application_handlers() {
     mounted.commit("日本語");
     assert_eq!(mounted.update(|w| w.get(observed)), ["true", "true", "[日本語]"]);
     assert_eq!(mounted.tree().semantics(mounted.node("check")).unwrap().checked, Some(Checked::Checked));
-    assert_eq!(mounted.tree().semantics(mounted.node("copy")).unwrap().tooltip.as_deref(), Some("Copy"));
+    let copy_semantics = mounted.tree().semantics(mounted.node("copy")).unwrap();
+    assert_eq!(copy_semantics.label.as_deref(), Some("Copy"));
+    assert_eq!(copy_semantics.tooltip, None);
     assert_eq!(mounted.tree().provenance(mounted.node("primary")).unwrap().component.unwrap().name, "button");
     assert!(!mounted.a11y("disabled", A11yAction::Press));
 }

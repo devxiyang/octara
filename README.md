@@ -1,8 +1,8 @@
-# Octara 0.1.10
+# Octara 0.1.11
 
 Build native and Web interfaces in Rust. Explicit capability contexts let you compose views and update state. Direct AppKit, UIKit, Wayland, and X11 hosts render on the GPU. The Web host projects views into the DOM. Use the same target and editor session protocol to test interactions, track frame progress, and replay failures.
 
-Octara 0.1.10 replaces Lucide with the full MIT-licensed **Phosphor Icons** (`@phosphor-icons/core@2.1.1`, 1,512 icons in `Regular` and `Fill` weights) in `octara-icons`, polishes `octara-kit` controls (`IconButton::icon_size`, `Switch` dark thumb & `.style_track`/`.style_thumb`, `Segmented` intrinsic-width non-clipping & dark elevation, `EmptyState` & `CommandPalette` style slots + trailing shortcuts, sans-serif `Kbd`, `Slider`/`Progress` track contrast, and modern `Primary`/`Destructive` button parts), and updates built-in `Theme::dark()` (native system blue + crisp white `AccentText`) and `Theme::light()` (warm amber `Warning`) while passing WCAG AA 4.5:1 contrast gates. [Release roadmap](docs/ROADMAP.md)
+Octara 0.1.11 fixes macOS live-resize top-left anchoring (`kCAGravityBottomLeft` on flipped `CAMetalLayer` + exact viewport convergence on `windowDidEndLiveResize:`), adds synchronous transactional layout & Metal present during macOS live resize (`GpuTask::wait_ready`), eliminates transparent-to-hover black-flash color interpolation in `ColorTrack`, and makes `IconButton` tooltips strictly opt-in (decoupled from accessible `.label(...)`). [Release roadmap](docs/ROADMAP.md)
 
 - Start with the [Getting Started guide](docs/start-here.md).
 - Use themed controls from `octara-kit`, or compose behavior from `octara_kit::headless` with styles from `octara_kit::theme::parts`.
@@ -41,7 +41,7 @@ On a Mac with the iOS Simulator SDK and the matching Rust target, check the nati
 IPHONEOS_DEPLOYMENT_TARGET=18.4 cargo check --target aarch64-apple-ios-sim -p octara-host-native
 ```
 
-Preflight all 39 publishable Octara 0.1.10 crates together. Cargo resolves internal dependencies in the release batch and builds from the unpacked archives.
+Preflight all 39 publishable Octara 0.1.11 crates together. Cargo resolves internal dependencies in the release batch and builds from the unpacked archives.
 
 ```sh
 cargo publish --workspace --dry-run --locked

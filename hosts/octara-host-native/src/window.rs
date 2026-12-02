@@ -271,7 +271,14 @@ impl HostWindow {
         }
         let active = self.os.in_live_resize();
         let ending = self.live_resize && !active;
-        let trigger = if ending { Some(DrawTrigger::ResizeEnd(Instant::now())) } else { display_target.map(DrawTrigger::Display) };
+        let immediate = (active || ending) && self.os.presentation().is_some_and(|presentation| presentation.supports_immediate_present());
+        let trigger = if ending {
+            Some(DrawTrigger::ResizeEnd(Instant::now()))
+        } else if immediate {
+            Some(DrawTrigger::Wake(Instant::now()))
+        } else {
+            display_target.map(DrawTrigger::Display)
+        };
         if trigger.is_none() && self.externally_paced() {
             return false;
         }

@@ -159,6 +159,7 @@ impl OsHost for MacHost {
                 window: id,
                 view: view.clone(),
                 sender: sender.clone(),
+                application: self.application.clone(),
                 fullscreen: Rc::clone(&fullscreen),
                 closed: Rc::clone(&closed),
                 clock: clock.as_ref().map(Rc::downgrade).unwrap_or_default(),

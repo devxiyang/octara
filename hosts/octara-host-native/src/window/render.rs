@@ -16,6 +16,11 @@ impl HostWindow {
         self.pacing.set_adaptive(adaptive);
     }
 
+    pub fn wait_for_resizing_draw(&mut self, timeout: std::time::Duration) -> bool {
+        let immediate = self.os.presentation().is_some_and(|presentation| presentation.supports_immediate_present());
+        immediate && self.draw.as_ref().filter(|pending| pending.resizing).is_some_and(|pending| pending.task.wait_ready(timeout))
+    }
+
     pub fn needs_wake_frame(&mut self, now: Instant) -> bool {
         self.pacing.poll(now);
         !self.pending_resize

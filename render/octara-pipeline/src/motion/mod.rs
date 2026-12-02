@@ -23,25 +23,27 @@ struct RingMotion {
 
 impl ColorTrack {
     fn new(color: Option<Color>) -> Self {
+        let visible = color.filter(|color| color.components[3] > 0.0);
         Self {
-            components: color.unwrap_or(Color::TRANSPARENT).components.map(|part| Track::new(f64::from(part))),
-            transparent: color.is_none(),
+            components: visible.unwrap_or(Color::TRANSPARENT).components.map(|part| Track::new(f64::from(part))),
+            transparent: visible.is_none(),
         }
     }
 
     fn retarget(&mut self, color: Option<Color>, now: f64, curve: Curve) {
+        let visible = color.filter(|color| color.components[3] > 0.0);
         let old = self.sample(now).unwrap_or(Color::TRANSPARENT);
-        let next = color.unwrap_or_else(|| old.with_alpha(0.0));
+        let next = visible.unwrap_or_else(|| old.with_alpha(0.0));
         if self.transparent
             && !self.moving(now)
-            && let Some(color) = color
+            && let Some(color) = visible
         {
             self.components = color.with_alpha(0.0).components.map(|part| Track::new(f64::from(part)));
         }
         for (track, next) in self.components.iter_mut().zip(next.components) {
             track.retarget(f64::from(next), now, curve, PropClass::Color);
         }
-        self.transparent = color.is_none();
+        self.transparent = visible.is_none();
     }
 
     fn sample(&self, now: f64) -> Option<Color> {
@@ -293,5 +295,23 @@ mod tests {
         let reduced = NodeMotion::updated(None, entry, MotionOptions { reduced: true, ..options });
         assert_eq!(reduced.visual(0.0).opacity, 1.0);
         assert_eq!(reduced.visual(0.0).transform, None);
+    }
+
+    #[test]
+    fn transparent_color_track_interpolates_alpha_without_black_flash() {
+        let snap = Curve::Spring(octara_model::motion::Spring::SNAP);
+        let target = Color::new([0.8, 0.85, 0.9, 1.0]);
+        let mut track = ColorTrack::new(Some(Color::TRANSPARENT));
+        track.retarget(Some(target), 0.0, snap);
+        let mid = track.sample(0.05).expect("animated color");
+        assert!((mid.components[0] - 0.8).abs() < 1e-4);
+        assert!((mid.components[1] - 0.85).abs() < 1e-4);
+        assert!((mid.components[2] - 0.9).abs() < 1e-4);
+        assert!(mid.components[3] > 0.0 && mid.components[3] < 1.0);
+
+        track.retarget(Some(Color::TRANSPARENT), 0.5, snap);
+        let fade_out = track.sample(0.55).expect("fading color");
+        assert!((fade_out.components[0] - 0.8).abs() < 1e-4);
+        assert!(fade_out.components[3] > 0.0 && fade_out.components[3] < 1.0);
     }
 }

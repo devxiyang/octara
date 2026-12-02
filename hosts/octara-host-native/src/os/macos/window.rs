@@ -1,5 +1,6 @@
 //! AppKit window and delegate ownership.
 
+use super::application::Application;
 use super::chrome::Fullscreen;
 use super::view::OctaraView;
 use crate::os::apple_frame_clock::DisplayClock;
@@ -163,12 +164,17 @@ pub(super) struct DelegateState {
     pub(super) view: Retained<OctaraView>,
     pub(super) window: WindowId,
     pub(super) sender: PlatformSender,
+    pub(super) application: Weak<Application>,
     pub(super) clock: Weak<DisplayClock>,
 }
 
 impl DelegateState {
     fn resize(&self) {
-        self.sender.send_event(PlatformEvent::WindowResized(self.window));
+        if let Some(application) = self.application.upgrade() {
+            application.dispatch(PlatformEvent::WindowResized(self.window), None);
+        } else {
+            self.sender.send_event(PlatformEvent::WindowResized(self.window));
+        }
     }
 
     fn fullscreen(&self, fullscreen: Fullscreen) {

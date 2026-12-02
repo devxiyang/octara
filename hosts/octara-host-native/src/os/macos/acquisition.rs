@@ -7,7 +7,7 @@ use crate::os::{Drawable, DrawableAcquisition, NativeSurfaceSession};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLPixelFormat, MTLTexture};
-use objc2_quartz_core::{CALayer, CAMetalDrawable, CAMetalLayer, CATransaction, kCAGravityResize, kCAGravityTopLeft};
+use objc2_quartz_core::{CALayer, CAMetalDrawable, CAMetalLayer, CATransaction, kCAGravityBottomLeft, kCAGravityResize, kCAGravityTopLeft};
 use octara_gpu::SurfaceSession;
 use octara_render::OutputColor;
 use std::cell::Cell;
@@ -122,8 +122,8 @@ impl Acquisition {
     }
 
     pub(super) fn drawable_extent(&self, viewport: [u32; 2], previous: [u32; 2], live: bool, ending: bool) -> [u32; 2] {
-        if ending && viewport.into_iter().zip(previous).all(|(viewport, backing)| viewport <= backing) {
-            return previous;
+        if ending {
+            return viewport;
         }
         let now = Instant::now();
         let software_burst = !cfg!(feature = "wgpu")
@@ -220,14 +220,25 @@ fn drawable_target(
 }
 
 pub(super) fn align_contents(layer: &CALayer, live_resize: bool, scale: f64) {
-    // SAFETY: Core Animation exports both gravity constants for the process lifetime.
-    let gravity = unsafe { if live_resize { kCAGravityTopLeft } else { kCAGravityResize } };
-    if &*layer.contentsGravity() != gravity || layer.contentsScale() != scale {
+    // On a flipped CALayer (OctaraView::isFlipped == true), Y grows downward:
+    // kCAGravityBottomLeft anchors (0, 0) at the visual top-left, while
+    // kCAGravityTopLeft anchors maxY at the visual bottom and shifts oversized
+    // live-resize headroom upward into the titlebar.
+    // SAFETY: Core Animation exports these gravity constants for the process lifetime.
+    let gravity = unsafe {
+        if live_resize {
+            if layer.isGeometryFlipped() { kCAGravityBottomLeft } else { kCAGravityTopLeft }
+        } else {
+            kCAGravityResize
+        }
+    };
+    if &*layer.contentsGravity() != gravity || layer.contentsScale() != scale || !layer.masksToBounds() {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         let _transaction = std::mem::DropGuard::new((), |()| CATransaction::commit());
         layer.setContentsScale(scale);
         layer.setContentsGravity(gravity);
+        layer.setMasksToBounds(true);
     }
 }
 
@@ -245,4 +256,41 @@ fn matches_extent(layer: &CAMetalLayer, drawable: &ProtocolObject<dyn CAMetalDra
     let size = layer.drawableSize();
     let texture = drawable.texture();
     texture.width() == size.width as usize && texture.height() == size.height as usize && texture.pixelFormat() == layer.pixelFormat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_resize_adds_headroom_and_converges_on_end() {
+        let acquisition = Acquisition::new(Duration::ZERO, |_| {});
+        let grown = acquisition.drawable_extent([1200, 800], [1000, 700], true, false);
+        assert_eq!(grown, [1456, 1056]);
+        let shrunk_during_live = acquisition.drawable_extent([1100, 750], grown, true, false);
+        assert_eq!(shrunk_during_live, grown);
+        let ended = acquisition.drawable_extent([1100, 750], grown, false, true);
+        assert_eq!(ended, [1100, 750]);
+    }
+
+    #[test]
+    fn align_contents_anchors_top_left_for_flipped_and_unflipped_layers() {
+        let flipped = CALayer::new();
+        flipped.setGeometryFlipped(true);
+        align_contents(&flipped, true, 2.0);
+        // SAFETY: Core Animation exports these gravity constants for the process lifetime.
+        assert_eq!(&*flipped.contentsGravity(), unsafe { kCAGravityBottomLeft });
+        assert!(flipped.masksToBounds());
+        assert_eq!(flipped.contentsScale(), 2.0);
+
+        align_contents(&flipped, false, 2.0);
+        // SAFETY: Core Animation exports these gravity constants for the process lifetime.
+        assert_eq!(&*flipped.contentsGravity(), unsafe { kCAGravityResize });
+
+        let unflipped = CALayer::new();
+        unflipped.setGeometryFlipped(false);
+        align_contents(&unflipped, true, 2.0);
+        // SAFETY: Core Animation exports these gravity constants for the process lifetime.
+        assert_eq!(&*unflipped.contentsGravity(), unsafe { kCAGravityTopLeft });
+    }
 }

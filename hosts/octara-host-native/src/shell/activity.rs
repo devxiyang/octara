@@ -44,8 +44,13 @@ impl Shell {
         self.configure_surfaces(os, Instant::now())?;
         let resize_draws: Vec<_> =
             self.windows.values_mut().filter_map(|host| host.take_resize_draw().map(|trigger| (host.id, trigger))).collect();
-        for (window, trigger) in resize_draws {
-            self.draw(window, trigger)?;
+        if !resize_draws.is_empty() {
+            for (window, trigger) in resize_draws {
+                self.draw(window, trigger)?;
+            }
+            if self.windows.values_mut().any(|host| host.wait_for_resizing_draw(std::time::Duration::from_millis(16))) {
+                self.finish_frames()?;
+            }
         }
         self.capture(os)?;
         let now = Instant::now();

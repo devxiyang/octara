@@ -45,12 +45,13 @@ impl IconButton {
         self
     }
 
-    /// Names the action and supplies the default tooltip text.
+    /// Sets the accessible name of the action. Does not show a hover tooltip unless `.tooltip(...)` is also set.
     pub fn label(mut self, label: impl Into<Arc<str>>) -> Self {
         self.label = Some(label.into());
         self
     }
 
+    /// Sets an explicit hover tooltip independent from the accessible `.label(...)`.
     pub fn tooltip(mut self, tooltip: impl IntoProp<Arc<str>>) -> Self {
         self.tooltip = Some(tooltip.into_prop());
         self
@@ -88,11 +89,10 @@ impl IconButton {
             glyph = glyph.size(size);
         }
         let mut element = icon_target().child(glyph);
-        let default_tooltip = self.label.clone().map(Prop::Static);
         if let Some(label) = self.label {
             element = element.label(label);
         }
-        if let Some(tooltip) = self.tooltip.or(default_tooltip) {
+        if let Some(tooltip) = self.tooltip {
             element = element.tooltip(tooltip);
         }
         if self.has_press
