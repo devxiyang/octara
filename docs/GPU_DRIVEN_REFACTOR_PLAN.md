@@ -259,11 +259,17 @@ Each phase is a **vertical, self-contained cut** that leaves the entire workspac
    - Dedicated E-core worker pool (`QOS_CLASS_UTILITY` on Apple, low-priority worker pool on Linux) owns font outline extraction, offscreen initial Parley shaping, image container decoding, and AccessKit tree projection.
 4. **End-to-End Frame Arena Zero-Alloc**:
    - Persistent resettable arenas across `octara-runtime` (`TxBuilder`, `TreeDelta`) and `octara-pipeline` so steady-state scroll, hover, typing, and streaming token updates perform **0 `malloc` / 0 `free`** from OS event ingress through GPU command submission.
+5. **GPU VRAM & Cache-Line Footprint Polish (P0/P1)**:
+   - Switch `GpuScene` page segments to tiered sizing (**Segment 0 = 256 KB**, Segment 1 = 1 MB, Segments 2..15 = 4 MB) and write directly into UMA `StorageModeShared` buffers on Apple Silicon (deleting duplicate CPU `PageSegment` shadow copies).
+   - Make per-window transient `MTLHeap` lazily allocated (0 MB until an offscreen effect is active).
+   - Enforce power-of-two hot ABI strides (`16B` / `32B` / `64B` — zero 48B cache-line straddling), split `SpatialNode` into 64B hot + sparse `SpatialExtra` cold tables, and pack visual parameters (`radius`, `border`, `sigma`, `spread`, `opacity`) as `f16` inside the 32B `PrimPayload` while keeping all positions/dimensions `f32`.
+   - Suballocate small textures (`<= 128x128`) inside a shared `MTLHeap` or 2D Texture Array (eliminating 16 KB ARM64 page waste) and mark rebuildable GPU caches `MTLPurgeableState::Volatile` when windows minimize or receive OS `MemoryPressure` (with optional ASTC support for large static image assets).
 
 #### 4C. Phase 4 New Tests & Verification Gates
 - **Write new tests**:
   - `core/octara-tree/tests/hot_cold_soa.rs`: Dense topology traversal, spatial containment queries, generation reuse, and zero hot-path allocations.
   - `render/octara-pipeline/tests/containment_and_zero_alloc.rs`: Streaming Markdown token append dirties only the active block (never ancestor list); live resize & warm scroll achieve CPU P99 `< 1 ms` and `0` heap allocations end-to-end.
+  - `render/octara-render/tests/vram_budget.rs`: Static assertions verifying power-of-two hot ABI strides (`16B`/`32B`/`64B`), zero internal padding holes, `< 1.5 MB` resident memory for an idle/small window, small-texture `MTLHeap` suballocation, and `MTLPurgeableState::Volatile` recovery.
 - **Mandatory Zero-Legacy `git grep` Audit Gate**:
   ```sh
   ! git grep -nE '\bFlatTree\b' -- core render hosts tooling examples apps
