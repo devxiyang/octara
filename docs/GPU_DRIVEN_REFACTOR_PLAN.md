@@ -271,6 +271,31 @@ Each phase is a **vertical, self-contained cut** that leaves the entire workspac
 
 ---
 
+### Phase 5 — Metal 4 Primary Submission Shell (with Metal 3.2 Baseline Compatibility)
+
+**Goal**: Unlock Metal 4 (`MTL4CommandQueue`, `MTL4CommandAllocator`, `MTL4ArgumentTable`, unified `MTL4ComputeCommandEncoder`, `MTL4RenderCommandEncoder`) automatically on macOS 26+ / iOS 26+ while keeping macOS 15.4+ / iOS 18.4+ working via the Metal 3.2 baseline shell — sharing **100% of `octara-render` ABI, `.metallib` shaders, `MTLResidencySet`, Bindless tables, and GPU-encoded ICBs** with zero engine fork.
+
+#### 5A. Scope Boundary (No Fork, Thin Shell Only)
+- Confined strictly to `render/octara-render-metal/src/submit/` (each file `<= 600` lines; ~250 LOC per shell).
+- Zero changes to `octara-render` ABI, `.metal` shaders, `octara-pipeline`, `octara-render-vulkan`, or `octara-host-web`.
+
+#### 5B. Implement Clean Submission Shells
+1. **`SubmitBackend` selection once at `GpuContext::new`**:
+   - Detect Metal 4 queue creation once at startup (`SubmitBackend::Metal4` on macOS 26+ / iOS 26+, `SubmitBackend::Metal3` on macOS 15.4–25 / iOS 18.4–25), plus an explicit test constructor to exercise both shells on macOS 26+ hosts.
+2. **`render/octara-render-metal/src/submit/metal4.rs`**:
+   - `MTL4CommandQueue` + per-window double-buffered `MTL4CommandAllocator` (`reset()` once epoch fence completes — zero driver allocs, zero `retainedReferences` overhead, zero manual `pin_scene`).
+   - `MTL4ArgumentTable` binding `SceneRootPush` and global resource tables once per encoder.
+   - Unified `MTL4ComputeCommandEncoder` executing Stage 1, Stage 1.5, Stage 2, feedback clears, texture copies, and mipmaps in one encoder with explicit `barrier`s.
+   - `MTL4RenderCommandEncoder` executing the identical Stage 2 GPU-encoded ICB with `MTLSharedEvent` synchronization.
+3. **`render/octara-render-metal/src/submit/metal3.rs`**:
+   - Clean Metal 3.2 baseline shell executing the exact same `.metallib`, `MTLResidencySet`, and ICB.
+
+#### 5C. Phase 5 New Tests & Verification Gates
+- **Write new tests**:
+  - `render/octara-render-metal/tests/metal4_parity.rs`: Runs the full GPU-driven offscreen scene suite (Bindless 100-texture single draw, `Memoryless Depth16` Early-Z, Compute Stage 1/1.5/2 + ICB, GPU self-rasterized glyphs, Slug curves, Tile Shaders, `NativeCutout`) on **both** `SubmitBackend::Metal4` and `SubmitBackend::Metal3` on macOS 26+ hosts and asserts **bit-identical** RGBA readback (`max_channel_diff == 0`), plus zero allocator growth across 256 warm frames on `MTL4CommandAllocator`.
+
+---
+
 ## 4. Final Workspace Acceptance Checklist (Every Phase Must Pass Before Merging)
 
 Run and pass **all** of the following before completing any phase:
