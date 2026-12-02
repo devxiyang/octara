@@ -23,7 +23,9 @@ pub fn run(startup: fn() -> AppDefinition, _entry: &str) -> ExitCode {
         let bridge = Bridge {
             transport: UnixTransport::bind(&socket)?,
             inspector,
-            painted: PaintedCapture::default(),
+            painted: PaintedCapture::new(|scene, width, height, scale| {
+                octara_gpu::capture(scene, width, height, scale).map_err(|error| error.to_string())
+            }),
             build: BuildIdentity { digest, pid: std::process::id() },
             #[cfg(feature = "dev-restart")]
             shutdown: false,
@@ -130,6 +132,10 @@ impl InspectHost for NativeObservation<'_> {
 
     fn presented_frame(&self, window: WindowId) -> Option<u64> {
         (self.presented)(window).map(|frame| frame.stamp.native_rev)
+    }
+
+    fn supports_capture(&self, source: CaptureSource) -> bool {
+        self.painted.supports_capture(source)
     }
 
     fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {

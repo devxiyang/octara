@@ -1,4 +1,4 @@
-//! Renders icons to a PNG with the reference renderer:
+//! Renders icons to a PNG with the native GPU renderer:
 //!
 //! ```text
 //! cargo run -p octara-icons --example gallery -- gallery.png [query]
@@ -14,7 +14,7 @@ use octara_model::{
     text::Wrap,
     theme::{RadiusToken, rgb},
 };
-use octara_pipeline::{NativeEngine, NativeEngineConfig};
+use octara_pipeline::{GpuProjection, NativeEngine, NativeEngineConfig};
 
 fn tile(e: &'static icons::Entry) -> El {
     col()
@@ -113,7 +113,9 @@ fn main() {
             })
             .unwrap();
         let draw = app.runtime().window(window).unwrap().last_commit().unwrap().draw.as_deref().unwrap();
-        shots.push(octara_render::CpuRenderer::new().paint(draw, 2.0).unwrap());
+        let projection = GpuProjection::from_draw(draw).unwrap();
+        let (width, height) = octara_render::pixels::dimensions((draw.size.width, draw.size.height), 2.0).unwrap();
+        shots.push(octara_gpu::capture(&projection.scene, width, height, 2.0).unwrap());
     }
     // Light above dark.
     let mut writer = std::io::BufWriter::new(std::fs::File::create(&out).unwrap());

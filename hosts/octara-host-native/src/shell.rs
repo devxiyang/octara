@@ -13,17 +13,14 @@ mod tracing;
 use self::frame_input::FrameInput;
 #[cfg(target_os = "linux")]
 use crate::os;
-use crate::os::{
-    LoopState, NativeGpuBackend, NativeGpuDevice, NativeSurfaceLease, NativeSurfaceRendererFactory, OsHost, PlatformEvent, PlatformSender,
-    ShellDriver,
-};
+use crate::os::{LoopState, NativeGpuBackend, NativeGpuDevice, OsHost, PlatformEvent, PlatformSender, ShellDriver};
 use crate::window::HostWindow;
 use crate::{NativeAppOptions, ShellConfig, ShellHook, trace};
 use octara::module::HostLifecycleEvent;
 use octara::runtime::task::WorkerPool;
 use octara::runtime::{RestartState, WindowId};
 use octara::{App, AppDefinition, PreparedApp};
-use octara_gpu::{CaptureOutput, CapturePixels, CaptureWriter, FrameProgress, GpuTask, StagedCapture};
+use octara_gpu::{CaptureOutput, CaptureWriter, FrameProgress, StagedCapture};
 use octara_model::capture::FrameReceipt;
 use octara_pipeline::{NativeEngine, NativeEngineConfig, NativePublication};
 use std::cell::RefCell;
@@ -33,7 +30,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 enum CaptureStage {
-    Read(GpuTask<CapturePixels>, PathBuf),
     Write(CaptureOutput<StagedCapture>),
     Publish(CaptureOutput<PathBuf>),
 }
@@ -61,9 +57,7 @@ struct Shell {
     frame_input: FrameInput,
     backend: NativeGpuBackend,
     device: Option<NativeGpuDevice>,
-    surface_renderer: Option<NativeSurfaceRendererFactory>,
     generation: u64,
-    drain: Option<GpuTask<NativeSurfaceLease>>,
     started: Instant,
     frames: u64,
     capture_writer: Option<CaptureWriter>,
@@ -74,7 +68,7 @@ struct Shell {
 
 impl Shell {
     fn new(definition: AppDefinition, host: &dyn OsHost, sender: PlatformSender, options: NativeAppOptions) -> Result<Self, String> {
-        let NativeAppOptions { config, surface_renderer, media_transport, hook, first_frame, .. } = options;
+        let NativeAppOptions { config, media_transport, hook, first_frame, .. } = options;
         let config = config.unwrap_or_else(ShellConfig::from_env);
         let frame_sources = Rc::new(RefCell::new(BTreeMap::new()));
         let outputs = frame_sources.clone();
@@ -120,9 +114,7 @@ impl Shell {
             frame_input: FrameInput::default(),
             backend: NativeGpuBackend::default(),
             device: None,
-            surface_renderer,
             generation: 0,
-            drain: None,
             started: Instant::now(),
             frames: 0,
             capture_writer: None,
@@ -217,11 +209,5 @@ fn read_restart(config: &ShellConfig) -> Result<Option<RestartState>, String> {
 
 fn native_frame_backend() -> octara_model::telemetry::FrameBackend {
     use octara_model::telemetry::FrameBackend;
-    if cfg!(all(not(feature = "wgpu"), any(target_os = "macos", target_os = "ios"))) {
-        FrameBackend::NativeMetal
-    } else if cfg!(all(not(feature = "wgpu"), target_os = "linux")) {
-        FrameBackend::NativeVulkan
-    } else {
-        FrameBackend::NativeWgpu
-    }
+    if cfg!(any(target_os = "macos", target_os = "ios")) { FrameBackend::NativeMetal } else { FrameBackend::NativeVulkan }
 }

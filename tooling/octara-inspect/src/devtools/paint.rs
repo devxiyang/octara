@@ -2,16 +2,15 @@ use crate::protocol::devtools::{Chunk, DevtoolsSnapshot, HUD_ROOT, HUD_VISUALIZA
 use octara::WindowRuntime;
 use octara_model::geometry::Rect;
 use octara_model::identity::DirtyBitmap;
-use octara_model::paint::{ChunkId, FrameScene};
-use octara_model::telemetry::FrameBackend;
-use octara_render::glyphs::GlyphCache;
-use octara_render::plan::{Raster, SceneSnapshot};
-use std::collections::{HashMap, HashSet};
+use octara_pipeline::GpuProjection;
+use octara_render::{
+    GpuScene,
+    abi::{PRIMS_PER_PAGE, PrimHeader, PrimKind, PrimPageDesc, PrimPayload},
+};
 
 #[derive(Default)]
 pub(super) struct PaintObservation {
     revision: Option<u64>,
-    scene: Option<SceneSnapshot>,
     chunks: Vec<Chunk>,
     damage: Vec<Rect>,
     backdrop: Vec<Rect>,
@@ -33,79 +32,110 @@ impl PaintObservation {
 
     fn refresh(&mut self, window: &WindowRuntime) {
         self.revision = Some(window.observation_revision());
-        let Some(draw) = window.last_commit().and_then(|commit| commit.draw.as_deref()) else {
-            self.chunks.clear();
-            self.damage.clear();
-            self.backdrop.clear();
-            self.overdraw.clear();
-            self.scene = None;
-            return;
-        };
-        let viewport = window.options().viewport;
-        let scale = viewport.scale;
-        let to_logical = |r: Rect| Rect::new(r.x / scale, r.y / scale, r.w / scale, r.h / scale);
-        let extent = [(draw.size.width * scale).ceil() as u32, (draw.size.height * scale).ceil() as u32];
-        let bounds = Rect::new(0.0, 0.0, draw.size.width, draw.size.height);
-        let native = matches!(window.devtools_backend(), FrameBackend::NativeMetal | FrameBackend::NativeVulkan);
-        let mut glyphs = GlyphCache::default();
-        let previous = window
-            .previous_devtools_draw()
-            .map(|draw| SceneSnapshot::new(draw, scale, extent, &mut glyphs, native, native, self.scene.as_ref()));
-        let scene = SceneSnapshot::new(draw, scale, extent, &mut glyphs, native, native, previous.as_ref());
-        self.damage = match Raster::for_damage(previous.as_ref().and_then(|previous| scene.damage_since(previous)), extent) {
-            Raster::Full => vec![bounds],
-            Raster::Damage(region) => region.rectangles().iter().map(|rect| to_logical(rect.rect())).collect(),
-            Raster::Reuse => Vec::new(),
-        };
+        self.chunks.clear();
+        self.damage.clear();
         self.backdrop.clear();
-        let mut tiles = Tiles::new(bounds);
+        self.overdraw.clear();
+        let Some(draw) = window.last_commit().and_then(|commit| commit.draw.as_deref()) else { return };
+        let Ok(projection) = GpuProjection::from_draw(draw) else { return };
+        let prior = window.previous_devtools_draw().and_then(|draw| GpuProjection::from_draw(draw).ok());
+        let assets_match = prior.as_ref().is_some_and(|prior| same_assets(&prior.scene, &projection.scene));
+        let viewport = Rect::new(0.0, 0.0, draw.size.width, draw.size.height);
+        let mut tiles = Tiles::new(viewport);
         let tree = window.tree();
         let hud_nodes: DirtyBitmap =
             [HUD_ROOT, HUD_VISUALIZATION].into_iter().flat_map(|id| tree.test_ids(id)).flat_map(|&root| tree.subtree(root)).collect();
-        scene.inspect_coverage(
-            |source| hud_nodes.contains(&source),
-            |draw| tiles.add(to_logical(draw)),
-            |sample| self.backdrop.push(to_logical(sample)),
-        );
+
+        for &page in projection.scene.page_order() {
+            let index = page.index() as usize;
+            let desc = projection.scene.page_descs()[index];
+            let contents = page_contents(&projection.scene, desc);
+            let prior_desc = prior.as_ref().and_then(|prior| prior.scene.page_descs().get(index)).copied();
+            let spatial = projection.scene.spatial_nodes.get(desc.spatial_id as usize);
+            let reused = assets_match
+                && prior.as_ref().zip(prior_desc).is_some_and(|(prior, prior_desc)| {
+                    desc == prior_desc
+                        && spatial == prior.scene.spatial_nodes.get(prior_desc.spatial_id as usize)
+                        && contents == page_contents(&prior.scene, prior_desc)
+                });
+            let page_rect = rect(desc.local_bounds).intersect(&viewport);
+            if !reused {
+                if !page_rect.is_empty() {
+                    self.damage.push(page_rect);
+                }
+                if let Some(old) = prior_desc.map(|old| rect(old.local_bounds).intersect(&viewport))
+                    && !old.is_empty()
+                    && old != page_rect
+                {
+                    self.damage.push(old);
+                }
+            }
+            let clip = spatial.map_or(viewport, |spatial| rect(spatial.local_clip).intersect(&viewport));
+            let mut sources = DirtyBitmap::default();
+            for (primitive, (header, payload)) in contents.0.iter().zip(contents.1).enumerate() {
+                let Some(source) = projection.page_source(page, primitive).filter(|&source| tree.is_live(source)) else { continue };
+                if hud_nodes.contains(&source) {
+                    continue;
+                }
+                let kind = header.kind();
+                let region = primitive_bounds(kind, *payload).intersect(&clip);
+                tiles.add(region);
+                if kind == Some(PrimKind::BackdropEffect) && !region.is_empty() {
+                    self.backdrop.push(region);
+                }
+                if sources.insert(source)
+                    && let Some(bounds) = window.devtools_node_bounds(source).map(|bounds| bounds.intersect(&viewport))
+                    && !bounds.is_empty()
+                {
+                    self.chunks.push(Chunk { target: Some(tree.guard(source)), bounds, reused });
+                }
+            }
+        }
+        if let Some(prior) = prior {
+            for &old in prior.scene.page_order().iter().skip(projection.scene.page_order().len()) {
+                let region = rect(prior.scene.page_descs()[old.index() as usize].local_bounds).intersect(&viewport);
+                if !region.is_empty() {
+                    self.damage.push(region);
+                }
+            }
+        } else if !viewport.is_empty() {
+            self.damage.clear();
+            self.damage.push(viewport);
+        }
         self.overdraw = tiles.collect();
-        self.chunks = chunks(window, draw, bounds);
-        self.scene = Some(scene);
     }
 }
 
-fn chunks(window: &WindowRuntime, draw: &FrameScene, viewport: Rect) -> Vec<Chunk> {
-    let mut prior = HashSet::new();
-    if let Some(previous) = window.previous_devtools_draw() {
-        prior.extend(
-            previous
-                .placed_items_unculled_at(window.options().viewport.scale)
-                .filter_map(|item| item.chunk.map(|chunk| (chunk.id, chunk.content_rev))),
-        );
-    }
-    let mut chunks: Vec<Chunk> = Vec::new();
-    let mut positions: HashMap<ChunkId, usize> = HashMap::new();
-    let scale = window.options().viewport.scale;
-    for placed in draw.placed_items_at(scale) {
-        let Some(chunk) = placed.chunk else { continue };
-        let Some(source) = placed.item.inspection_source().filter(|&source| window.tree().is_live(source)) else { continue };
-        let Some(bounds) = window.devtools_node_bounds(source).map(|bounds| bounds.intersect(&viewport)).filter(|r| !r.is_empty()) else {
-            continue;
-        };
-        if let Some(&index) = positions.get(&chunk.id) {
-            let prior = &mut chunks[index];
-            let x = prior.bounds.x.min(bounds.x);
-            let y = prior.bounds.y.min(bounds.y);
-            prior.bounds = Rect::new(x, y, prior.bounds.right().max(bounds.right()) - x, prior.bounds.bottom().max(bounds.bottom()) - y);
-        } else {
-            positions.insert(chunk.id, chunks.len());
-            chunks.push(Chunk {
-                target: Some(window.tree().guard(source)),
-                bounds,
-                reused: prior.contains(&(chunk.id, chunk.content_rev)),
-            });
+fn same_assets(a: &GpuScene, b: &GpuScene) -> bool {
+    a.textures == b.textures
+        && a.fonts == b.fonts
+        && a.curves.curves == b.curves.curves
+        && a.curves.bands == b.curves.bands
+        && a.curves.indices == b.curves.indices
+}
+
+fn primitive_bounds(kind: Option<PrimKind>, payload: PrimPayload) -> Rect {
+    let [x0, y0, x1, y1, _, _, sigma, spread] = payload.words.map(f32::from_bits);
+    match kind {
+        Some(PrimKind::GlyphPrim) => Rect::new(x0, y0 - (y1 - y0), x1 - x0, y1 - y0),
+        Some(PrimKind::AnalyticShadow) => {
+            let reach = 3.0 * sigma + spread.max(0.0);
+            rect([x0 - reach, y0 - reach, x1 + reach, y1 + reach])
         }
+        _ => rect([x0, y0, x1, y1]),
     }
-    chunks
+}
+
+fn rect([x0, y0, x1, y1]: [f32; 4]) -> Rect {
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+fn page_contents(scene: &GpuScene, desc: PrimPageDesc) -> (&[PrimHeader], &[PrimPayload]) {
+    let segment = scene.segment(desc.segment_index()).expect("an active page has a resident segment");
+    let header_start = desc.page_in_segment as usize * PRIMS_PER_PAGE;
+    let payload_start = desc.payload_page_slot as usize * PRIMS_PER_PAGE;
+    let count = desc.primitive_count();
+    (&segment.headers()[header_start..header_start + count], &segment.payloads()[payload_start..payload_start + count])
 }
 
 const TILES: usize = 16;

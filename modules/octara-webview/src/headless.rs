@@ -2,11 +2,9 @@ use crate::protocol::{INLINE_ORIGIN, RpcCall};
 use crate::{
     CookieId, DownloadDecision, DownloadId, DownloadOutcome, NavigationDecision, NavigationRequest, NavigationState, ScriptInjectionTime,
     WebViewCommand, WebViewCookie, WebViewEvent, WebViewProfile, WebViewProps, WebViewScript, WebViewSource, WebsiteDataKind, emit,
-    emit_result, unavailable_snapshot, unsupported_command,
+    emit_result, unsupported_command,
 };
-use octara::module::{
-    CallTicket, ModuleDispatcher, ModuleError, NativePlacement, NativeSnapshotRequest, NativeViewEmitter, NativeViewInstance,
-};
+use octara::module::{CallTicket, ModuleDispatcher, ModuleError, NativePlacement, NativeViewEmitter, NativeViewInstance};
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -261,10 +259,6 @@ impl NativeViewInstance for Mock {
                 }
             }
         }
-    }
-
-    fn snapshot(&mut self, request: NativeSnapshotRequest, _reply: ModuleDispatcher) {
-        unavailable_snapshot(&self.emitter, request, "The headless web view mock has no pixels".into());
     }
 }
 

@@ -1,143 +1,103 @@
-//! Direct Vulkan surfaces and their GPU command worker.
-
-mod worker;
+//! Vulkan capability discovery before native window setup.
 
 use crate::{
-    BackendCapabilities, DeviceGeneration, DeviceOptions, DrawableAcquisition, DrawablePresent, DrawableTarget, GpuBackend, SurfaceSession,
+    DeviceDrawnFrame, DeviceGeneration, DrawableAcquisition, DrawablePresent, DrawableTarget, FrameParameters, GpuBackend, GpuDevice,
+    GpuError, SurfaceSession,
 };
-use octara_render::OutputColor;
-use octara_render_vulkan::{Acquire, Acquired, Device, Instance, Surface};
+use octara_model::{
+    paint::Picture,
+    telemetry::{FrameBackend, FrameCapabilities},
+};
+use octara_render::{GpuScene, OutputColor};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
-use std::convert::Infallible;
-use std::sync::{Arc, Mutex};
-
-pub use worker::{VulkanGpuDevice, VulkanSurfaceLease};
+use std::sync::Arc;
 
 #[derive(Default)]
-pub struct VulkanBackend {
-    instance: Mutex<Option<Arc<Instance>>>,
+pub struct VulkanBackend;
+
+#[derive(Clone)]
+pub struct VulkanSurfaceSession {
+    _private: (),
 }
 
-impl VulkanBackend {
-    fn instance(&self) -> Result<Arc<Instance>, String> {
-        let mut cached = self.instance.lock().expect("Vulkan backend instance");
-        if let Some(instance) = cached.as_ref() {
-            return Ok(instance.clone());
-        }
-        let instance = Instance::new()?;
-        *cached = Some(instance.clone());
-        Ok(instance)
-    }
+pub struct VulkanGpuDevice {
+    generation: Arc<DeviceGeneration>,
+}
+
+pub struct VulkanDrawableTarget {
+    _private: (),
 }
 
 impl GpuBackend for VulkanBackend {
     type Device = VulkanGpuDevice;
     type Surface = VulkanSurfaceSession;
-    type RendererFactory = Infallible;
 
-    fn capabilities(&self) -> BackendCapabilities {
-        BackendCapabilities::default()
+    unsafe fn create_surface(&self, _: RawDisplayHandle, _: RawWindowHandle) -> Result<Self::Surface, String> {
+        Err(unavailable())
     }
 
-    unsafe fn create_surface(&self, display: RawDisplayHandle, window: RawWindowHandle) -> Result<VulkanSurfaceSession, String> {
-        let instance = self.instance()?;
-        // SAFETY: The host keeps the display and window valid for the session and its drawables.
-        let raw = unsafe { instance.create_surface(display, window)? };
-        Ok(VulkanSurfaceSession { raw, active: Arc::default() })
+    fn create_device(&self, _: &Self::Surface, _: Arc<DeviceGeneration>) -> Result<Self::Device, String> {
+        Err(RENDERER_UNAVAILABLE.into())
     }
-
-    fn create_device(
-        &self,
-        compatible_surface: &VulkanSurfaceSession,
-        generation: Arc<DeviceGeneration>,
-        profile: bool,
-        _surface_renderer: Option<&Infallible>,
-        thread_setup: fn(),
-    ) -> Result<VulkanGpuDevice, String> {
-        self.create_device_with_options(compatible_surface, generation, None, DeviceOptions::new(profile, thread_setup))
-    }
-
-    fn create_device_with_options(
-        &self,
-        compatible_surface: &VulkanSurfaceSession,
-        generation: Arc<DeviceGeneration>,
-        _surface_renderer: Option<&Infallible>,
-        options: DeviceOptions,
-    ) -> Result<VulkanGpuDevice, String> {
-        let device = Device::new(self.instance()?, Some(&compatible_surface.raw))?;
-        VulkanGpuDevice::spawn(device, generation, options)
-    }
-}
-
-struct SurfaceDevice {
-    raw: Arc<Device>,
-    generation: Arc<DeviceGeneration>,
-}
-
-impl SurfaceDevice {
-    fn report_loss(&self) {
-        if self.raw.is_lost() {
-            self.generation.mark_vulkan_lost();
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct VulkanSurfaceSession {
-    raw: Arc<Surface>,
-    active: Arc<Mutex<Option<Arc<SurfaceDevice>>>>,
 }
 
 impl SurfaceSession for VulkanSurfaceSession {
     type Device = VulkanGpuDevice;
 
-    fn configure(
-        &self,
-        device: &VulkanGpuDevice,
-        lease: &VulkanSurfaceLease,
-        size: [u32; 2],
-        transparent: bool,
-    ) -> Result<OutputColor, String> {
-        if !device.owns_surface_lease(lease) {
-            return Err("the surface lease belongs to a different Vulkan device".into());
-        }
-        let active = SurfaceDevice { raw: device.device.clone(), generation: device.generation.clone() };
-        let mut current = self.active.lock().expect("Vulkan surface device");
-        let color = self.raw.configure(&active.raw, size, transparent).inspect_err(|_| active.report_loss())?;
-        *current = Some(Arc::new(active));
-        Ok(color)
+    fn configure(&self, _: &Self::Device, _: [u32; 2], _: bool) -> Result<OutputColor, String> {
+        Err(RENDERER_UNAVAILABLE.into())
     }
 
-    fn acquire(&self, _color: OutputColor) -> DrawableAcquisition<VulkanDrawableTarget> {
-        let Some(device) = self.active.lock().expect("Vulkan surface device").clone() else {
-            return DrawableAcquisition::Reconfigure;
-        };
-        match self.raw.acquire() {
-            Acquire::Ready(acquired) => DrawableAcquisition::Ready(Box::new(VulkanDrawableTarget { acquired, device })),
-            Acquire::Retry => DrawableAcquisition::Retry,
-            Acquire::Reconfigure => DrawableAcquisition::Reconfigure,
-            Acquire::Lost => {
-                device.report_loss();
-                DrawableAcquisition::Lost
-            }
-            Acquire::Suspended => DrawableAcquisition::Suspended,
-        }
+    fn acquire(&self, _: OutputColor) -> DrawableAcquisition<VulkanDrawableTarget> {
+        DrawableAcquisition::Lost
     }
 }
 
-pub struct VulkanDrawableTarget {
-    acquired: Acquired,
-    device: Arc<SurfaceDevice>,
+impl GpuDevice for VulkanGpuDevice {
+    type Drawable = VulkanDrawableTarget;
+
+    fn generation(&self) -> &Arc<DeviceGeneration> {
+        &self.generation
+    }
+
+    fn frame_capabilities(&self) -> FrameCapabilities {
+        FrameCapabilities::for_backend(FrameBackend::NativeVulkan)
+    }
+
+    fn draw(&self, _: Box<VulkanDrawableTarget>, _: &GpuScene, _: FrameParameters) -> Result<DeviceDrawnFrame<Self>, GpuError> {
+        Err(GpuError::Unavailable)
+    }
+
+    fn capture(&self, _: &GpuScene, _: u32, _: u32, _: f32) -> Result<Picture, GpuError> {
+        Err(GpuError::Unavailable)
+    }
+
+    fn shutdown(self) {}
 }
 
 impl DrawableTarget for VulkanDrawableTarget {
     fn present(self: Box<Self>) -> Result<DrawablePresent, String> {
-        let Self { acquired, device } = *self;
-        let presented = acquired.present().inspect_err(|_| device.report_loss())?;
-        Ok(if presented { DrawablePresent::Presented } else { DrawablePresent::Reconfigure })
+        Err(RENDERER_UNAVAILABLE.into())
     }
+}
 
-    fn suboptimal(&self) -> bool {
-        self.acquired.suboptimal()
+pub fn capture(_: &GpuScene, _: u32, _: u32, _: f32) -> Result<Picture, GpuError> {
+    Err(GpuError::Readback(unavailable()))
+}
+
+const RENDERER_UNAVAILABLE: &str = "the Vulkan 1.3 renderer is unavailable";
+
+fn unavailable() -> String {
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
+    {
+        use octara_render_vulkan::Probe;
+        if let Err(error) = Probe::new().and_then(|probe| probe.select_adapter()) {
+            return format!("{}: {}", error.code, error.message);
+        }
+        RENDERER_UNAVAILABLE.into()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+    {
+        "UNSUPPORTED_GPU_HARDWARE: this platform has no native renderer".into()
     }
 }

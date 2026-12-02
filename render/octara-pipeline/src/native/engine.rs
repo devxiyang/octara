@@ -104,7 +104,6 @@ impl HostEngine for NativeEngine {
         self.flat.project(tree, delta, &self.layout);
         #[cfg(feature = "a11y")]
         self.accessibility.project(tree, delta, &self.layout, &self.text, viewport.scale, self.config.check_a11y_cache);
-        let airspace = self.publication.state.lock().expect("native publication").airspace.project(tree, &self.layout);
         let editor = tree.focus().filter(|&node| tree.editor(node).is_some());
         #[cfg(feature = "a11y")]
         let access_active = self.publication.accessibility.active();
@@ -126,7 +125,6 @@ impl HostEngine for NativeEngine {
                 verify: self.config.check_paint_cache,
                 transparent_window: self.config.transparent_window || self.vibrant_window,
                 window_active: self.window_active,
-                native_snapshots: &airspace.images,
             },
         );
         if let (Some(profile), Some(paint_time)) = (&mut self.profile, paint_time.and_then(CpuTimer::elapsed)) {
@@ -151,7 +149,7 @@ impl HostEngine for NativeEngine {
         } else {
             None
         };
-        self.native.project(tree, &self.layout, &frame.draw, viewport);
+        self.native.project(tree, &self.layout, viewport);
         self.staged = Some(StagedFrame {
             draw: frame.draw,
             scene: frame.scene,
@@ -160,7 +158,6 @@ impl HostEngine for NativeEngine {
             editor_stamp: octara_tree::editor::EditorSession::active(tree).map(|session| (session.id(), session.editor().document_rev())),
             editor_caret,
             editor_geometry: editor.and_then(|node| self.text.geometry(node, &self.layout)),
-            airspace,
         });
         let interval = self.frame_interval.unwrap_or(Duration::from_nanos(16_666_667));
         let resize_deadline = self.layout.resize_reconciliation_deadline(sampled_at, interval);
@@ -187,10 +184,15 @@ impl HostEngine for NativeEngine {
         let mut publication = self.publication.state.lock().expect("native publication");
         let epoch = self.publication.clock.advance();
         let (native_changes, measurements) = self.native.commit(epoch);
-        publication.airspace.commit(&staged.airspace);
         if let Some(pending) = &mut publication.pending_native_changes {
             pending.extend(native_changes.iter().cloned());
         }
+        let gpu = publication
+            .frame
+            .as_ref()
+            .filter(|previous| Arc::ptr_eq(&previous.draw, &staged.draw))
+            .map(|previous| previous.gpu.clone())
+            .unwrap_or_default();
         let frame = self.frame_pool.store(NativeFrame {
             number: self.frame,
             epoch,
@@ -205,7 +207,7 @@ impl HostEngine for NativeEngine {
             editor_stamp: staged.editor_stamp,
             editor_caret: staged.editor_caret,
             editor_geometry: staged.editor_geometry,
-            airspace: staged.airspace,
+            gpu,
         });
         publication.frame = Some(frame);
         CommitOutput { draw: Some(staged.draw), frame: Some(self.frame) }
@@ -341,10 +343,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn accept_native_reply(&mut self, reply: &HostReply) -> bool {
-        let mut publication = self.publication.state.lock().expect("native publication");
+        let publication = self.publication.state.lock().expect("native publication");
         let floor = publication.geometry_floor;
         match reply {
-            HostReply::NativeSnapshot { request, snapshot } if request.epoch >= floor => publication.airspace.resolve(*request, snapshot),
             HostReply::NativeMeasurement { ticket, size } if ticket.epoch >= floor && self.native.accept_measurement(*ticket) => {
                 self.layout.set_native_measure(ticket.node, *size);
                 true

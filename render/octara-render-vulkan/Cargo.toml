@@ -1,6 +1,6 @@
 [package]
 name = "octara-render-vulkan"
-description = "Direct Vulkan 1.3 rendering for Octara on Linux."
+description = "Native Vulkan 1.3 rendering for Octara."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,15 +12,7 @@ keywords.workspace = true
 categories.workspace = true
 publish = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))'.dependencies]
 ash = "0.38.0"
-octara-kernel.workspace = true
 octara-model.workspace = true
 octara-render.workspace = true
-raw-window-handle = "0.6.2"
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-octara.workspace = true
-octara-fonts = { workspace = true, features = ["cjk"] }
-octara-shader-macros.workspace = true
-swash.workspace = true

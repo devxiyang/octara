@@ -768,11 +768,6 @@ fn touch_fling_interrupt_rehits_the_point_on_the_analytic_trajectory() {
     driver.advance_to(click_at).unwrap();
     let sampled_hit = driver.app().runtime().window(id).unwrap().hit_test(click).unwrap();
     assert_eq!(sampled_hit.hit.node(), Some(expected));
-    let capture = super::run(&mut driver, id, super::AgentCommand::Capture { source: super::CaptureSource::Painted, settle_ms: 0 })
-        .capture
-        .expect("painted trajectory");
-    assert_eq!(capture.sample.sampled_at, click_at);
-    assert_eq!(capture.picture.pixel(click.x as u32, click.y as u32), Some([0x12, row as u8, 0, 255]));
     let tap = PointerId(9);
     pointer(
         &mut driver,

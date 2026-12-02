@@ -1,14 +1,14 @@
-//! Asynchronously renders committed custom paint plans onto browser WebGPU canvases.
+//! Asynchronously renders committed custom paint onto browser WebGPU canvases.
+
+mod paint;
 
 use crate::dom::DomHandle;
 use octara::tree::tables::CustomPaintBinding;
 use octara_model::capture::{PaintFallback, PaintOutcome};
 use octara_model::geometry::{LayoutBox, Rect};
 use octara_model::identity::NodeId;
-use octara_model::paint::{CustomPaint, Quad};
-use octara_model::theme::Color;
-use octara_render::gpu::{DeviceLoss, ErrorScopes, SurfaceRendererFactory, local};
-use octara_render::wgpu::{self, CurrentSurfaceTexture, Surface};
+use paint::{DeviceLoss, ErrorScopes, Paint, Painter};
+pub use paint::{WebGpuPass, WebGpuPassEncoder, WebGpuRenderer, WebGpuRendererFactory};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -18,10 +18,11 @@ use std::time::Duration;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{HtmlCanvasElement, HtmlElement, MessageChannel, MessageEvent, MessagePort};
+use wgpu::{CurrentSurfaceTexture, Surface};
 
 pub(crate) struct Plan {
     element: HtmlElement,
-    frame: local::Frame,
+    frame: Paint,
     animated: bool,
 }
 
@@ -29,7 +30,6 @@ pub(crate) const HIDE_FALLBACK_DECLARATIONS: &str = "--octara-gpu-background:tra
 
 impl Plan {
     pub(crate) fn new(
-        node: NodeId,
         paint: &CustomPaintBinding,
         element: &HtmlElement,
         layout: LayoutBox,
@@ -47,17 +47,7 @@ impl Plan {
         if inner.is_empty() {
             return Err(PaintFallback::InvalidSize);
         }
-        let fallback =
-            Quad { source: node, rect: inner, radius, fill: None, gradient: None, border: [0.0; 4], border_color: Color::TRANSPARENT };
-        let paint = CustomPaint {
-            fallback,
-            program: paint.program.clone(),
-            mount: paint.mount.clone(),
-            exiting: false,
-            input: paint.input.clone(),
-            opacity: 1.0,
-        };
-        let frame = local::Frame::new(paint, scale, now).ok_or(PaintFallback::UnsupportedProgram)?;
+        let frame = Paint::new(paint, inner, radius, scale, now).ok_or(PaintFallback::UnsupportedProgram)?;
         let animated = frame.uses_time();
         Ok(Self { element: element.clone(), frame, animated })
     }
@@ -67,7 +57,7 @@ pub(crate) struct Canvases {
     dom: DomHandle,
     state: RefCell<State>,
     messages: Option<WakeChannel>,
-    surface_renderer: Option<SurfaceRendererFactory>,
+    surface_renderer: Option<WebGpuRendererFactory>,
 }
 
 struct WakeChannel {
@@ -83,7 +73,7 @@ impl WakeChannel {
         let sender = pair.port2();
         let on_message = Closure::new(move |_: MessageEvent| {
             if let Some(owner) = owner.upgrade() {
-                owner.schedule(false);
+                owner.schedule();
             }
         });
         receiver.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
@@ -113,13 +103,13 @@ struct State {
 }
 
 impl Canvases {
-    pub(crate) fn new(surface_renderer: Option<SurfaceRendererFactory>, dom: DomHandle) -> Rc<Self> {
+    pub(crate) fn new(surface_renderer: Option<WebGpuRendererFactory>, dom: DomHandle) -> Rc<Self> {
         Rc::new_cyclic(|owner| Self { dom, state: RefCell::default(), messages: WakeChannel::new(owner.clone()), surface_renderer })
     }
 
     pub(crate) fn set_memory_pressure(self: &Rc<Self>, pressure: octara::MemoryPressure) {
         self.state.borrow_mut().pressure = Some(pressure);
-        self.schedule(true);
+        self.schedule();
     }
 
     pub(crate) fn animating(&self) -> bool {
@@ -141,7 +131,7 @@ impl Canvases {
                 }
             }
         }
-        self.schedule(false);
+        self.schedule();
     }
 
     pub(crate) fn publish(self: &Rc<Self>, revision: u64, changes: impl IntoIterator<Item = (NodeId, Option<Plan>)>) {
@@ -210,13 +200,14 @@ impl Canvases {
             // Paint program destructors run outside the active runtime cycle.
             spawn_local(async move { drop((retired, replaced, device)) });
         }
-        self.schedule(prune);
+        self.schedule();
     }
 
-    fn schedule(self: &Rc<Self>, prune: bool) {
+    fn schedule(self: &Rc<Self>) {
         let mut state = self.state.borrow_mut();
         let lost = state.device.as_ref().is_some_and(Device::lost);
-        if state.running || state.unavailable || state.mounts.is_empty() || (state.pending.is_empty() && !lost && !prune) {
+        if state.running || state.unavailable || state.mounts.is_empty() || (state.pending.is_empty() && !lost && state.pressure.is_none())
+        {
             return;
         }
         state.running = true;
@@ -251,18 +242,8 @@ impl Canvases {
                     state.recovering = true;
                 }
                 if state.pending.is_empty() {
-                    drop(state);
-                    if let Some(device) = &mut device {
-                        device.renderer.prune();
-                    }
-                    {
-                        let mut state = host.state.borrow_mut();
-                        if !state.mounts.is_empty() {
-                            state.device = device.take();
-                        }
-                        state.running = false;
-                    }
-                    host.schedule(false);
+                    state.device = device.take();
+                    state.running = false;
                     return;
                 }
                 device.as_ref().map(|_| {
@@ -312,16 +293,12 @@ impl Canvases {
         owner: &Weak<Self>,
         gpu: &mut Device,
         key: NodeId,
-        frame: &Rc<local::Frame>,
-        sample: &local::Frame,
+        frame: &Rc<Paint>,
+        sample: &Paint,
         revision: u64,
     ) -> Option<Result<(), (PaintFallback, String)>> {
         let output = match sample.extent(gpu.device.limits().max_texture_dimension_2d) {
-            Some(size) => gpu
-                .renderer
-                .draw(&gpu.device, &gpu.queue, sample, size, revision)
-                .await
-                .map_err(|error| (PaintFallback::EncodingFailed, error)),
+            Some(size) => gpu.renderer.draw(&gpu.device, &gpu.queue, key, sample, size, revision).await,
             None => Err((PaintFallback::InvalidSize, "the Canvas size exceeds this WebGPU device's texture limit".into())),
         };
         let report = match output {
@@ -358,7 +335,7 @@ fn pending_outcome(unavailable: bool) -> PaintOutcome {
 }
 
 impl State {
-    fn current(&mut self, key: NodeId, frame: &Rc<local::Frame>) -> Option<&mut Target> {
+    fn current(&mut self, key: NodeId, frame: &Rc<Paint>) -> Option<&mut Target> {
         self.mounts.get_mut(&key).filter(|target| Rc::ptr_eq(&target.frame, frame))
     }
 
@@ -390,13 +367,13 @@ impl State {
 struct Target {
     element: HtmlElement,
     canvas: HtmlCanvasElement,
-    frame: Rc<local::Frame>,
+    frame: Rc<Paint>,
     revision: u64,
     surface: Option<Surface<'static>>,
 }
 
 impl Target {
-    fn new(element: HtmlElement, frame: local::Frame, revision: u64) -> Result<Self, JsValue> {
+    fn new(element: HtmlElement, frame: Paint, revision: u64) -> Result<Self, JsValue> {
         let document = element.owner_document().ok_or("the canvas mount must belong to a document")?;
         let canvas: HtmlCanvasElement = document.create_element("canvas")?.unchecked_into();
         canvas.set_attribute("aria-hidden", "true")?;
@@ -487,7 +464,7 @@ struct Device {
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    renderer: local::Renderer,
+    renderer: Painter,
     loss: Arc<DeviceLoss>,
 }
 
@@ -505,21 +482,21 @@ impl Device {
         let (device, queue) = adapter.request_device(&descriptor).await.map_err(|error| error.to_string())?;
         let loss = Arc::new(DeviceLoss::default());
         let live = Arc::downgrade(&loss);
-        device.set_device_lost_callback(move |reason, message| {
+        device.set_device_lost_callback(move |_, _| {
             if let Some(loss) = live.upgrade()
-                && loss.record(reason, message)
+                && loss.record()
                 && let Some(sender) = &sender
             {
                 let _ = sender.post_message(&JsValue::UNDEFINED);
             }
         });
         let factory = owner.upgrade().and_then(|host| host.surface_renderer.clone());
-        let renderer = factory.map_or_else(local::Renderer::default, |factory| local::Renderer::with_surface_renderer(factory(&device)));
+        let renderer = Painter::new(factory.map(|factory| factory(&device)));
         Ok(Some(Self { instance, adapter, device, queue, renderer, loss }))
     }
 
     fn lost(&self) -> bool {
-        self.loss.get().is_some()
+        self.loss.is_lost()
     }
 
     async fn complete(&self) {

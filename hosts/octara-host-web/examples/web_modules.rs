@@ -6,14 +6,13 @@ fn main() {}
 mod browser {
     use js_sys::{Function, Promise};
     use octara::module::{
-        AirspacePolicy, CallTicket, HostLifecycleEvent, HostSurface, HostSurfaceKind, ModuleCallCx, ModuleDispatcher, ModuleError,
-        ModuleId, ModuleInstallCx, ModuleLifecycleCx, NativeViewEmitter, NativeViewFactory, NativeViewInstance, OctaraModule,
-        TypedNativeProps,
+        CallTicket, HostLifecycleEvent, HostSurface, HostSurfaceKind, ModuleCallCx, ModuleDispatcher, ModuleError, ModuleId,
+        ModuleInstallCx, ModuleLifecycleCx, NativeViewEmitter, NativeViewFactory, NativeViewInstance, OctaraModule, TypedNativeProps,
     };
     use octara::prelude::*;
     use octara_host_web::WebApp;
     use octara_model::identity::NativeId;
-    use octara_model::native::{NativePlacement, NativeSlot, NativeSnapshotRequest};
+    use octara_model::native::{NativePlacement, NativeSlot};
     use std::any::Any;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -64,10 +63,6 @@ mod browser {
             KIND
         }
 
-        fn airspace_policy(&self) -> AirspacePolicy {
-            AirspacePolicy::SnapshotOnOcclude
-        }
-
         fn create(
             &mut self,
             surface: HostSurface<'_>,
@@ -112,14 +107,6 @@ mod browser {
 
         fn call(&mut self, _: CallTicket, command: Box<dyn Any>, _: ModuleDispatcher) {
             self.emitter.emit("value", *command.downcast::<u32>().unwrap(), None).unwrap();
-        }
-
-        fn snapshot(&mut self, _: NativeSnapshotRequest, _: ModuleDispatcher) {
-            panic!("Browser overlays use the DOM paint order");
-        }
-
-        fn set_occluded_by_snapshot(&mut self, _: bool) {
-            panic!("The browser keeps this DOM element mounted and visible");
         }
     }
 

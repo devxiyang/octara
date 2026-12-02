@@ -1,0 +1,67 @@
+//! Validation shared by native device initialization and GPU smoke tests.
+
+use octara_model::diagnostics::{Diagnostic, codes};
+
+/// The native GPU initialization error retained by hosts and inspection tools.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsupportedGpuHardware(pub Diagnostic);
+
+impl std::fmt::Display for UnsupportedGpuHardware {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.0.code, self.0.message)
+    }
+}
+
+impl std::error::Error for UnsupportedGpuHardware {}
+
+impl UnsupportedGpuHardware {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self(Diagnostic::new(&codes::UNSUPPORTED_GPU_HARDWARE, reason))
+    }
+}
+
+pub fn require_apple7(supports_apple7: bool) -> Result<(), UnsupportedGpuHardware> {
+    if supports_apple7 {
+        return Ok(());
+    }
+    Err(UnsupportedGpuHardware::new("Metal rendering requires Apple7 or later (M1 or A14) and macOS 15.4 or iOS 18.4 or later."))
+}
+
+/// The Vulkan capabilities queried before creating a logical device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VulkanCapabilities {
+    pub vulkan_1_3: bool,
+    pub descriptor_indexing: bool,
+    pub runtime_descriptor_array: bool,
+    pub descriptor_binding_partially_bound: bool,
+    pub buffer_device_address: bool,
+    pub subgroup_arithmetic: bool,
+    pub subgroup_ballot: bool,
+    pub shader_float16: bool,
+    pub dynamic_rendering: bool,
+    pub draw_indirect_count: bool,
+    pub timeline_semaphore: bool,
+}
+
+impl VulkanCapabilities {
+    pub fn validate(self) -> Result<(), UnsupportedGpuHardware> {
+        let capabilities = [
+            (self.vulkan_1_3, "Vulkan 1.3"),
+            (self.descriptor_indexing, "descriptorIndexing"),
+            (self.runtime_descriptor_array, "runtimeDescriptorArray"),
+            (self.descriptor_binding_partially_bound, "descriptorBindingPartiallyBound"),
+            (self.buffer_device_address, "bufferDeviceAddress"),
+            (self.subgroup_arithmetic, "subgroup arithmetic"),
+            (self.subgroup_ballot, "subgroup ballot"),
+            (self.shader_float16, "shaderFloat16"),
+            (self.dynamic_rendering, "dynamicRendering"),
+            (self.draw_indirect_count, "drawIndirectCount"),
+            (self.timeline_semaphore, "timelineSemaphore"),
+        ];
+        if capabilities.iter().all(|(supported, _)| *supported) {
+            return Ok(());
+        }
+        let missing = capabilities.into_iter().filter_map(|(supported, name)| (!supported).then_some(name)).collect::<Vec<_>>().join(", ");
+        Err(UnsupportedGpuHardware::new(format!("Missing required Vulkan capabilities: {missing}.")))
+    }
+}

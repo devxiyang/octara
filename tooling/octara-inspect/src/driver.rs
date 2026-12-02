@@ -20,10 +20,10 @@ use octara_model::{
     capture::{CaptureSource, PaintSample},
     identity::WindowId,
     input::HostReply,
-    paint::FrameScene,
+    paint::{FrameScene, Picture},
 };
 use octara_pipeline::NativeEngineConfig;
-use octara_render::CpuRenderer;
+use octara_render::GpuScene;
 use std::time::Duration;
 
 pub struct HeadlessDriver {
@@ -55,6 +55,12 @@ impl HeadlessDriver {
     pub fn with_inspector(mut self, inspector: Inspector) -> Self {
         self.inspector = inspector;
         self.inspector.attach_module_trace(&mut self.app);
+        self
+    }
+
+    /// Install an offscreen GPU readback provider for painted captures.
+    pub fn with_capture(mut self, capture: PaintedCapture) -> Self {
+        self.host.capture = Some(capture);
         self
     }
 
@@ -168,7 +174,7 @@ impl HeadlessDriver {
 #[derive(Default)]
 struct HeadlessHost {
     native: NativeHost,
-    capture: PaintedCapture,
+    capture: Option<PaintedCapture>,
 }
 
 impl InspectHost for HeadlessHost {
@@ -180,35 +186,46 @@ impl InspectHost for HeadlessHost {
         self.native.sync(app)
     }
 
+    fn supports_capture(&self, source: CaptureSource) -> bool {
+        self.capture.as_ref().is_some_and(|capture| capture.supports_capture(source))
+    }
+
     fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {
+        let capture = self.capture.as_mut().ok_or("the headless driver has no GPU readback provider")?;
         if source == CaptureSource::Painted
             && let Some((draw, sample)) = self.native.sample_scene(window.id(), now)
         {
-            return self.capture.paint(&draw, window.options().viewport.scale, sample);
+            return capture.paint(&draw, window.options().viewport.scale, sample);
         }
-        self.capture.capture(window, source, now)
+        capture.capture(window, source, now)
     }
 }
 
-/// CPU paint capture for an inspection bridge with a native frame scene.
+type Readback = dyn FnMut(&GpuScene, u32, u32, f32) -> Result<Picture, String>;
+
+/// Offscreen GPU capture for an inspection bridge.
 pub struct PaintedCapture {
-    renderer: CpuRenderer,
-}
-
-impl Default for PaintedCapture {
-    fn default() -> Self {
-        Self { renderer: CpuRenderer::new() }
-    }
+    readback: Box<Readback>,
 }
 
 impl PaintedCapture {
+    pub fn new(readback: impl FnMut(&GpuScene, u32, u32, f32) -> Result<Picture, String> + 'static) -> Self {
+        Self { readback: Box::new(readback) }
+    }
+
     fn paint(&mut self, draw: &FrameScene, scale: f32, sample: PaintSample) -> Result<Capture, String> {
-        let painted = self.renderer.paint_with_receipts(draw, scale, Some(sample))?;
-        Ok(Capture { source: CaptureSource::Painted, sample, picture: painted.picture, effects: painted.effects })
+        let (width, height) = octara_render::pixels::dimensions((draw.size.width, draw.size.height), scale)?;
+        let projected = octara_pipeline::GpuProjection::from_draw(draw).map_err(|error| error.to_string())?;
+        let picture = (self.readback)(&projected.scene, width, height, scale)?;
+        Ok(Capture { source: CaptureSource::Painted, sample, picture, effects: Vec::new() })
     }
 }
 
 impl InspectHost for PaintedCapture {
+    fn supports_capture(&self, source: CaptureSource) -> bool {
+        source == CaptureSource::Painted
+    }
+
     fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, _now: Duration) -> Result<Capture, String> {
         if source != CaptureSource::Painted {
             return Err("this inspection bridge supplies painted capture only".into());

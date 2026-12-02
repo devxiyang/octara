@@ -11,11 +11,10 @@ mod mock;
 mod web;
 
 use octara::module::{
-    AirspacePolicy, CallTicket, HostSurface, HostSurfaceKind, ModuleCallCx, ModuleDispatcher, ModuleError, ModuleId, ModuleInstallCx,
-    NativeId, NativeSlot, NativeSnapshot, NativeSnapshotRequest, NativeViewEmitter, NativeViewFactory, NativeViewInstance, OctaraModule,
-    TypedNativeProps,
+    CallTicket, HostSurface, HostSurfaceKind, ModuleCallCx, ModuleError, ModuleId, ModuleInstallCx, NativeId, NativeSlot,
+    NativeViewEmitter, NativeViewFactory, NativeViewInstance, OctaraModule, TypedNativeProps,
 };
-use octara::{Picture, VideoAdapter, WriteCx};
+use octara::{VideoAdapter, WriteCx};
 use std::any::Any;
 
 pub use octara::{VideoSource, video};
@@ -82,10 +81,6 @@ impl NativeViewFactory for Factory {
         ID.0
     }
 
-    fn airspace_policy(&self) -> AirspacePolicy {
-        AirspacePolicy::SnapshotOnOcclude
-    }
-
     fn supports_slot(&self, surface: HostSurfaceKind, slot: NativeSlot) -> bool {
         self.0 == surface && slot == NativeSlot::Overlay
     }
@@ -108,11 +103,6 @@ impl NativeViewFactory for Factory {
             _ => Err(ModuleError::Unavailable),
         }
     }
-}
-
-fn snapshot_unavailable(request: NativeSnapshotRequest, reply: ModuleDispatcher) {
-    let picture = Picture::new(1, 1, vec![0; 4]).expect("one transparent pixel");
-    let _ = reply.resolve_native_snapshot(request, NativeSnapshot { picture, misses: vec!["Video frame was not captured".into()] });
 }
 
 #[cfg(test)]

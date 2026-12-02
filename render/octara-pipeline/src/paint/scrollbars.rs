@@ -55,7 +55,7 @@ impl Scrollbars {
         tree: &Tree,
         delta: &TreeDelta,
         layout: &LayoutKernel,
-        options: &CompileOptions<'_>,
+        options: &CompileOptions,
         local: &mut DirtyBitmap,
     ) -> Option<Duration> {
         self.previous.get_or_insert(self.projected);

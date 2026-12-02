@@ -1,118 +1,47 @@
 //! Device and surface lifecycle used by the native host.
 
-use crate::{CapturePixels, DeviceGeneration, DrawWork, DrawnFrame, GpuError, GpuTask};
-use octara_model::capture::PaintSample;
+use crate::{DeviceGeneration, DrawnFrame, FrameParameters, GpuError};
 use octara_model::memory::MemoryPressure;
-use octara_model::paint::FrameScene;
-use octara_render::{OutputColor, RenderOptFlags};
+use octara_model::paint::Picture;
+use octara_render::{GpuScene, OutputColor};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::sync::Arc;
 use std::time::Instant;
-
-/// Platform presentation support for the selected adapter, or for the backend before device selection.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct BackendCapabilities {
-    pub metal: bool,
-}
-
-/// Configuration for a native GPU worker.
-pub struct DeviceOptions {
-    pub profile: bool,
-    pub thread_setup: fn(),
-    pub optimizations: RenderOptFlags,
-}
-
-impl DeviceOptions {
-    pub fn new(profile: bool, thread_setup: fn()) -> Self {
-        Self { profile, thread_setup, optimizations: RenderOptFlags::ALL }
-    }
-}
 
 /// Creates a device and its compatible native surface sessions.
 pub trait GpuBackend {
     type Device: GpuDevice;
     type Surface: SurfaceSession<Device = Self::Device> + Clone;
-    type RendererFactory;
-
-    fn capabilities(&self) -> BackendCapabilities;
 
     /// Open a session on a native window.
     ///
     /// # Safety
     ///
-    /// Both handles must be valid and remain valid until every clone of the surface and
-    /// every drawable acquired from it have been released.
+    /// Both handles must remain valid while referenced by the surface and its drawables.
     unsafe fn create_surface(&self, display: RawDisplayHandle, window: RawWindowHandle) -> Result<Self::Surface, String>;
 
-    fn create_device(
-        &self,
-        compatible_surface: &Self::Surface,
-        generation: Arc<DeviceGeneration>,
-        profile: bool,
-        surface_renderer: Option<&Self::RendererFactory>,
-        thread_setup: fn(),
-    ) -> Result<Self::Device, String>;
-
-    /// Apply the selected passes on native backends that provide optimization controls.
-    fn create_device_with_options(
-        &self,
-        compatible_surface: &Self::Surface,
-        generation: Arc<DeviceGeneration>,
-        surface_renderer: Option<&Self::RendererFactory>,
-        options: DeviceOptions,
-    ) -> Result<Self::Device, String> {
-        self.create_device(compatible_surface, generation, options.profile, surface_renderer, options.thread_setup)
-    }
+    fn create_device(&self, compatible_surface: &Self::Surface, generation: Arc<DeviceGeneration>) -> Result<Self::Device, String>;
 }
 
-pub type DeviceDrawnFrame<D> = DrawnFrame<Box<<D as GpuDevice>::Drawable>, <D as GpuDevice>::Presentation>;
+pub type DeviceDrawnFrame<D> = DrawnFrame<Box<<D as GpuDevice>::Drawable>>;
 
 pub trait GpuDevice: Sized {
     type Drawable: DrawableTarget + ?Sized;
-    type SurfaceLease: Send + 'static;
-    type Presentation: Send + 'static;
 
-    fn capabilities(&self) -> BackendCapabilities;
     fn generation(&self) -> &Arc<DeviceGeneration>;
-    /// Reclaim optional resources on the device owner at its next command boundary.
-    fn set_memory_pressure(&self, pressure: MemoryPressure);
-    /// Telemetry supported by the selected native renderer and device features.
+    fn set_memory_pressure(&self, _pressure: MemoryPressure) {}
     fn frame_capabilities(&self) -> octara_model::telemetry::FrameCapabilities;
-    fn draw(&self, work: DrawWork<Box<Self::Drawable>>) -> Result<GpuTask<DeviceDrawnFrame<Self>>, GpuError>;
-    /// Draws a window whose host consumes frame progress without author-paint receipts.
-    fn draw_window(&self, work: DrawWork<Box<Self::Drawable>>) -> Result<GpuTask<DeviceDrawnFrame<Self>>, GpuError> {
-        self.draw(work)
-    }
-    fn drain_surfaces(&self) -> Result<GpuTask<Self::SurfaceLease>, GpuError>;
-    /// Make an accepted frame's retained output available to subsequent draws.
-    fn accept_presentation(&self, presentation: Self::Presentation) -> Result<(), GpuError>;
-    fn capture(&self, list: Arc<FrameScene>, scale: f32, sample: Option<PaintSample>) -> Result<GpuTask<CapturePixels>, GpuError>;
+    fn draw(&self, target: Box<Self::Drawable>, scene: &GpuScene, parameters: FrameParameters) -> Result<DeviceDrawnFrame<Self>, GpuError>;
+    fn capture(&self, scene: &GpuScene, width: u32, height: u32, scale: f32) -> Result<Picture, GpuError>;
 
-    /// Wait for the worker to release its drawables before the host drops the native windows.
+    /// Retire commands before releasing native surfaces.
     fn shutdown(self);
 }
 
 pub trait SurfaceSession {
     type Device: GpuDevice;
 
-    /// Whether the surface can change its drawable configuration while submitted work finishes.
-    fn supports_configure_without_drain(&self) -> bool {
-        false
-    }
-
-    /// Reconfigure in place if the backend manages drawable allocation independently of the queue.
-    fn configure_without_drain(&self, _device: &Self::Device, _size: [u32; 2], _transparent: bool) -> Option<Result<OutputColor, String>> {
-        None
-    }
-
-    /// Configure the surface using the lease returned by the device's drain operation.
-    fn configure(
-        &self,
-        device: &Self::Device,
-        lease: &<Self::Device as GpuDevice>::SurfaceLease,
-        size: [u32; 2],
-        transparent: bool,
-    ) -> Result<OutputColor, String>;
+    fn configure(&self, device: &Self::Device, size: [u32; 2], transparent: bool) -> Result<OutputColor, String>;
 
     fn acquire(&self, color: OutputColor) -> DrawableAcquisition<<Self::Device as GpuDevice>::Drawable>;
 
@@ -125,8 +54,8 @@ pub trait SurfaceSession {
     }
 }
 
-/// A drawable travels to the worker for rendering and returns to the host for frame acceptance.
-pub trait DrawableTarget: Send + 'static {
+/// A drawable stays on the window thread from acquisition through command submission.
+pub trait DrawableTarget: 'static {
     /// Complete any remaining presentation work on the host.
     fn present(self: Box<Self>) -> Result<DrawablePresent, String>;
 

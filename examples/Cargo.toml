@@ -1,6 +1,6 @@
 [package]
 name = "octara-examples"
-description = "Example apps, headless acceptance tests and CPU tools."
+description = "Example apps, headless acceptance tests, and offscreen GPU capture."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,6 +22,7 @@ system-fonts = ["octara-pipeline/system-fonts"]
 [dependencies]
 octara.workspace = true
 octara-fonts.workspace = true
+octara-gpu.workspace = true
 octara-icons.workspace = true
 octara-inspect.workspace = true
 octara-kit.workspace = true

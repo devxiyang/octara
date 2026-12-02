@@ -22,7 +22,10 @@ pub struct Reference {
 pub struct WindowReference {
     pub id: WindowId,
     pub layout: [u8; 32],
-    pub pixels: [u8; 32],
+    pub observation: [u8; 32],
+    /// Pixel digest from the capture host's offscreen GPU readback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pixels: Option<[u8; 32]>,
     /// Wall-clock stage timings and host admission data retained for diagnosis.
     pub telemetry: Option<FrameTelemetrySnapshot>,
 }
@@ -40,19 +43,30 @@ impl Reference {
             .filter(|&(&id, _)| include(id))
             .map(|(&id, window)| {
                 let sampled_at = window.committed_at().unwrap_or(at);
-                let capture = host
-                    .capture(window, CaptureSource::Painted, sampled_at)
-                    .map_err(|reason| ReproError::Capture { window: id, reason })?;
+                let pixels = if host.supports_capture(CaptureSource::Painted) {
+                    let capture = host
+                        .capture(window, CaptureSource::Painted, sampled_at)
+                        .map_err(|reason| ReproError::Capture { window: id, reason })?;
+                    Some(pixel_digest(&capture.picture))
+                } else {
+                    None
+                };
                 Ok(WindowReference {
                     id,
                     layout: layout_digest(window),
-                    pixels: pixel_digest(&capture.picture),
+                    observation: observed_digest(window)?,
+                    pixels,
                     telemetry: window.frame_telemetry().map(|history| history.snapshot()),
                 })
             })
             .collect::<Result<_, ReproError>>()?;
         Ok(Self { at, windows })
     }
+}
+
+fn observed_digest(window: &WindowRuntime) -> Result<[u8; 32], ReproError> {
+    let observation = crate::inspector::snapshot(window, false);
+    Ok(Sha256::digest(serde_json::to_vec(&observation)?).into())
 }
 
 fn pixel_digest(picture: &Picture) -> [u8; 32] {

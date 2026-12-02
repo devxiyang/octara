@@ -78,6 +78,6 @@ impl DomEngine {
         layout.rect.h = size.height;
         let element = self.dom.element(node).ok_or(PaintFallback::UnsupportedRegion)?;
         let now = Duration::try_from_secs_f64(now).unwrap_or_default();
-        crate::gpu::Plan::new(node, paint, &element, layout, tree.visual(node).radius, scale, now)
+        crate::gpu::Plan::new(paint, &element, layout, tree.visual(node).radius, scale, now)
     }
 }

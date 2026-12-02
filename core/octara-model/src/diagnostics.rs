@@ -200,6 +200,10 @@ pub mod codes {
             "The host cannot capture the requested frame.",
             "The requested capture has no available presentation or painting source.",
             "docs/ARCHITECTURE.md#inspection-simulation-and-releases";
+        UNSUPPORTED_GPU_HARDWARE: Error,
+            "The GPU or operating system does not meet Octara's rendering requirements.",
+            "Apple requires Apple7 or later and macOS 15.4 or iOS 18.4 or later. Vulkan requires 1.3, bindless descriptor indexing, buffer device addresses, subgroup arithmetic and ballot, native FP16, dynamic rendering, indirect draw counts, and timeline semaphores.",
+            "docs/GPU_DRIVEN_ARCHITECTURE.md#12-mandatory-hardware-floor-zero-fallback-branches";
         NOT_SETTLED: Warning,
             "The requested window has an incomplete update.",
             "Pending work or a failed projection prevented publication of a new settled frame.",

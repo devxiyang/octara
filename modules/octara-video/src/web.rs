@@ -1,5 +1,5 @@
-use crate::{VideoCommand, VideoSource, snapshot_unavailable};
-use octara::module::{CallTicket, HostSurface, ModuleDispatcher, ModuleError, NativePlacement, NativeSnapshotRequest, NativeViewInstance};
+use crate::{VideoCommand, VideoSource};
+use octara::module::{CallTicket, HostSurface, ModuleDispatcher, ModuleError, NativePlacement, NativeViewInstance};
 use std::any::Any;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -69,14 +69,6 @@ impl NativeViewInstance for Video {
             }
             VideoCommand::Play => {}
         }
-    }
-
-    fn snapshot(&mut self, request: NativeSnapshotRequest, reply: ModuleDispatcher) {
-        snapshot_unavailable(request, reply);
-    }
-
-    fn set_occluded_by_snapshot(&mut self, hidden: bool) {
-        self.element.set_hidden(hidden);
     }
 }
 

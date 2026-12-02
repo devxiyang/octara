@@ -146,7 +146,7 @@ mod modal_native {
         NativeViewFactory, NativeViewInstance, OctaraModule,
     };
     use octara_model::identity::NativeId;
-    use octara_model::native::{NativePlacement, NativeSlot, NativeSnapshotRequest};
+    use octara_model::native::{NativePlacement, NativeSlot};
     use std::any::Any;
     use web_sys::HtmlElement;
 
@@ -196,7 +196,6 @@ mod modal_native {
         fn update(&mut self, _: Box<dyn Any>) {}
         fn place(&mut self, _: &NativePlacement) {}
         fn call(&mut self, _: CallTicket, _: Box<dyn Any>, _: ModuleDispatcher) {}
-        fn snapshot(&mut self, _: NativeSnapshotRequest, _: ModuleDispatcher) {}
     }
 }
 

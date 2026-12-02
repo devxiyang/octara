@@ -1,0 +1,58 @@
+use std::mem::{align_of, offset_of, size_of};
+
+use octara_model::diagnostics::{Severity, codes};
+use octara_render::abi::*;
+use octara_render::capabilities::{VulkanCapabilities, require_apple7};
+use octara_render::extensions::{ShaderBinary, ShaderEntry};
+
+#[test]
+fn scene_root_and_primitive_layout_match_the_shader_abi() {
+    assert_eq!((size_of::<SceneRootPush>(), align_of::<SceneRootPush>()), (8, 8));
+    assert_eq!((size_of::<SceneRoot>(), align_of::<SceneRoot>()), (256, 16));
+    assert_eq!(offset_of!(SceneRoot, frame_time_s), 152);
+    assert_eq!(offset_of!(SceneRoot, frame_index), 160);
+    assert_eq!(offset_of!(SceneRoot, scale_factor), 192);
+    assert_eq!(offset_of!(SceneRoot, flags), 240);
+    assert_eq!((size_of::<PrimHeader>(), align_of::<PrimHeader>()), (16, 16));
+    assert_eq!((size_of::<PrimPayload>(), align_of::<PrimPayload>()), (32, 16));
+    assert_eq!((size_of::<PrimPageDesc>(), align_of::<PrimPageDesc>()), (48, 16));
+    assert_eq!((size_of::<WorldSpatial>(), align_of::<WorldSpatial>()), (64, 16));
+    assert_eq!(offset_of!(SpatialNode, depth), 4);
+    assert_eq!(offset_of!(SpatialNode, flags), 6);
+    assert_eq!(offset_of!(CodeGridDesc, cells_ptr), 8);
+    assert_eq!(offset_of!(MotionTrack, start_time_s), 8);
+
+    let solid = SolidPayload { rect: [1.0, 2.0, 3.0, 4.0], color: 0xff23_4567, ..SolidPayload::default() };
+    let packed = PrimPayload::from(solid);
+    assert_eq!(packed.words[4], solid.color);
+    assert_eq!(packed.words[5], NO_TEXTURE);
+    assert_eq!(SolidPayload::from(packed), solid);
+}
+
+#[test]
+fn abi_version_fingerprints_both_shader_headers_and_validates_extensions() {
+    assert_eq!(GPU_SCENE_ABI_VERSION, 0x41d4_7145_b23d_ef97);
+    assert!(ABI_METAL_HEADER.contains("0x41d47145b23def97ul"));
+    assert!(ABI_GLSL_HEADER.contains("uvec2(0xb23def97u, 0x41d47145u)"));
+    assert!(ABI_METAL_HEADER.contains("ulong frame_time_s;"));
+    assert!(ABI_GLSL_HEADER.contains("uvec2 frame_time_s;"));
+    let entry = ShaderEntry { binary: ShaderBinary::Spirv(&[]), entry: "main", scene_abi: GPU_SCENE_ABI_VERSION };
+    assert_eq!(entry.validate_abi(), Ok(()));
+    assert_ne!(ShaderEntry { scene_abi: 0, ..entry }.validate_abi().unwrap_err().shader, GPU_SCENE_ABI_VERSION);
+}
+
+#[test]
+fn hardware_floor_uses_the_registered_structured_diagnostic() {
+    let code = codes::lookup("UNSUPPORTED_GPU_HARDWARE").unwrap();
+    let apple = require_apple7(false).unwrap_err().0;
+    assert_eq!(apple.code, code);
+    assert_eq!(apple.severity(), Severity::Error);
+    assert!(apple.message.contains("Apple7"));
+    assert!(require_apple7(true).is_ok());
+
+    let vulkan = VulkanCapabilities::default().validate().unwrap_err().0;
+    assert_eq!(vulkan.code, code);
+    for feature in ["Vulkan 1.3", "runtimeDescriptorArray", "bufferDeviceAddress", "shaderFloat16", "timelineSemaphore"] {
+        assert!(vulkan.message.contains(feature));
+    }
+}

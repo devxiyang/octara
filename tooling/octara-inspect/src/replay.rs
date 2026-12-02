@@ -508,10 +508,9 @@ fn private_interaction(app: &App, window: WindowId, event: &InteractionEvent) ->
 
 fn private_reply(app: &App, window: WindowId, reply: &HostReply) -> bool {
     match reply {
-        HostReply::FilesDropped { .. }
-        | HostReply::Paste(_)
-        | HostReply::ServiceReply { outcome: ServiceOutcome::Clipboard(_), .. }
-        | HostReply::NativeSnapshot { .. } => true,
+        HostReply::FilesDropped { .. } | HostReply::Paste(_) | HostReply::ServiceReply { outcome: ServiceOutcome::Clipboard(_), .. } => {
+            true
+        }
         HostReply::AccessibilityAction { target, action: A11yAction::SetValue(_) } => app.runtime().window(window).is_none_or(|window| {
             !window.tree().contains_target(*target)
                 || target.node().is_none_or(|node| window.tree().editor(node).is_some_and(|editor| editor.is_secure()))

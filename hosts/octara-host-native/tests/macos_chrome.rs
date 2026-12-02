@@ -131,6 +131,14 @@ mod macos {
             let (geometry, chrome) = app.update_window(custom, |write| (write.get(metrics.0), write.get(metrics.1))).unwrap();
             let standard_geometry = app.runtime().window(standard).unwrap().window_geometry();
             match self.phase {
+                Phase::FirstFrame
+                    if presented(custom).is_none()
+                        && presented(standard).is_some_and(|frame| frame.gpu_complete)
+                        && !native.isKeyWindow() =>
+                {
+                    // The maximized window can fully cover the custom window before its first display update.
+                    app.update_window(custom, |write| write.focus_window(custom)).unwrap();
+                }
                 Phase::FirstFrame if [custom, standard].into_iter().all(|id| presented(id).is_some_and(|frame| frame.gpu_complete)) => {
                     verify_chrome(&native, chrome);
                     self.effect = Some(verify_vibrancy(&native));

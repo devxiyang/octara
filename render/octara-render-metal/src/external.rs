@@ -108,12 +108,7 @@ fn iosurface(device: &Device, surface: &IOSurfaceRef, format: MTLPixelFormat) ->
     // The surface supplies validated 2D dimensions and its compatible color format.
     let descriptor =
         unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, width, height, false) };
-    let storage = if cfg!(target_os = "macos") && !device.supportsFamily(MTLGPUFamily::Apple1) {
-        MTLStorageMode::Managed
-    } else {
-        MTLStorageMode::Shared
-    };
-    descriptor.setStorageMode(storage);
+    descriptor.setStorageMode(MTLStorageMode::Shared);
     descriptor.setUsage(MTLTextureUsage::ShaderRead);
     device
         .newTextureWithDescriptor_iosurface_plane(&descriptor, surface, 0)
@@ -262,11 +257,6 @@ fn image(texture: Texture, video: Option<VideoBacking>, ready: Option<MetalTextu
     Ok(handle)
 }
 
-pub(crate) fn compatible(handle: &ExternalTextureHandle, device: &Device) -> bool {
-    handle.kind() == ExternalTextureKind::Metal
-        && handle.downcast_ref::<MetalImage>().is_some_and(|image| ptr::eq(&*image.texture.device(), device))
-}
-
 struct PublishedFrame {
     revision: NonZeroU64,
     ready: MetalTextureFence,
@@ -288,7 +278,7 @@ struct PublishedFrame {
 /// The returned waits cover the previous producer writes and every compositor
 /// command that acquired the previous pixels. Submit or discard each of those
 /// compositor commands so the next producer write can proceed. Reads on multiple
-/// queues are tracked independently. See [`crate::MetalRenderer::encode`] for
+/// queues are tracked independently. See [`crate::WindowGpuState::encode`] for
 /// the lifetime of an unsubmitted recording.
 pub fn publish_metal_texture_frame(
     textures: &[&ExternalTextureHandle],
@@ -347,7 +337,6 @@ fn add_wait(waits: &mut Vec<MetalTextureFence>, fence: MetalTextureFence) {
 #[derive(Default)]
 pub(crate) struct Frame {
     completion: Option<MetalTextureFence>,
-    revisions: Vec<Option<NonZeroU64>>,
 }
 
 impl Frame {
@@ -364,9 +353,8 @@ impl Frame {
             Some(MetalTextureFence::new(event, NonZeroU64::MIN))
         };
         let mut waits = Vec::new();
-        let revisions = {
+        {
             let mut states = lock_states(states);
-            let revisions = images.iter().map(ExternalTextureHandle::frame_revision).collect();
             if let Some(completion) = &completion {
                 for state in &mut states {
                     state.readers.retain(|reader| !reader.is_signaled());
@@ -374,7 +362,6 @@ impl Frame {
                     add_wait(&mut waits, state.ready.clone());
                 }
             }
-            revisions
         };
         let in_flight = Mutex::new(Some(InFlight { _images: images, completion: completion.clone() }));
         let completed = RcBlock::new(move |_: NonNull<Command>| {
@@ -385,11 +372,7 @@ impl Frame {
         for wait in &waits {
             wait.encode_wait(command);
         }
-        Ok(Self { completion, revisions })
-    }
-
-    pub(crate) fn matches_revisions(&self, expected: &[Option<NonZeroU64>]) -> bool {
-        self.revisions == expected
+        Ok(Self { completion })
     }
 
     pub(crate) fn finish(self, command: &Command) {

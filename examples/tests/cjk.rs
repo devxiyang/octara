@@ -1,7 +1,7 @@
-//! With the CJK subset installed, hanzi, kana and CJK punctuation render from it (no missing
+//! With the CJK subset installed, hanzi, kana and CJK punctuation shape from it (no missing
 //! glyphs), in the right weight, next to Latin text in the theme's family.
 
-use octara::model::paint::{FrameScene, GlyphRun};
+use octara::model::paint::GlyphRun;
 use octara::prelude::*;
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
 
@@ -11,10 +11,6 @@ fn runs(app: &App, id: &str) -> Vec<GlyphRun> {
     let window = app.runtime().windows().next().unwrap().1;
     let node = window.tree().test_ids(id)[0];
     window.last_commit().unwrap().draw.as_ref().unwrap().glyph_runs().filter(|run| run.source == node).collect()
-}
-
-fn drawing(app: &App) -> &FrameScene {
-    app.runtime().windows().next().unwrap().1.last_commit().unwrap().draw.as_deref().unwrap()
 }
 
 fn is(run: &GlyphRun, font: &[u8]) -> bool {
@@ -63,11 +59,11 @@ fn cjk_falls_back_to_the_subset_on_the_first_frame() {
 }
 
 #[test]
-fn screenshots_are_deterministic_with_it() {
-    let shot = || {
-        let app = configured_window(true);
-        octara_render::CpuRenderer::new().render(drawing(&app), 2.0)
-    };
-    let (a, b) = (shot(), shot());
-    assert!(a == b, "the same pixels every time");
+fn shaping_is_deterministic_with_bundled_fonts() {
+    let first = configured_window(true);
+    let second = configured_window(true);
+    for id in ["mixed", "bold", "field"] {
+        let metrics = |app: &App| runs(app, id).into_iter().map(|run| (run.origin, run.glyphs)).collect::<Vec<_>>();
+        assert_eq!(metrics(&first), metrics(&second));
+    }
 }

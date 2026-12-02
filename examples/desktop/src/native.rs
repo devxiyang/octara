@@ -41,7 +41,10 @@ mod unix {
         let inspector = Inspector::default();
         #[cfg(debug_assertions)]
         let inspector = if let Some(entry) = _entry { inspector.with_repro_app(entry) } else { inspector };
-        run_app_with_hook(app, Bridge { transport, build, inspector, paint: PaintedCapture::default() })
+        let paint = PaintedCapture::new(|scene, width, height, scale| {
+            octara_gpu::capture(scene, width, height, scale).map_err(|error| error.to_string())
+        });
+        run_app_with_hook(app, Bridge { transport, build, inspector, paint })
     }
 
     struct Bridge {
@@ -111,6 +114,10 @@ mod unix {
 
         fn presented_frame(&self, window: WindowId) -> Option<u64> {
             (self.presented)(window).map(|frame| frame.stamp.frame)
+        }
+
+        fn supports_capture(&self, source: CaptureSource) -> bool {
+            self.paint.supports_capture(source)
         }
 
         fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {

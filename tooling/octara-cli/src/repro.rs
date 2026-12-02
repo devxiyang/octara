@@ -119,8 +119,7 @@ impl ReplayArgs {
         if self.json {
             json_to(out, &result);
         } else {
-            writeln!(out, "Verified layout, cycle receipts, and CPU reference pixels across {} replays", self.runs)
-                .expect("writing to a String");
+            writeln!(out, "Verified reproduction across {} replays", self.runs).expect("writing to a String");
         }
         Ok(())
     }

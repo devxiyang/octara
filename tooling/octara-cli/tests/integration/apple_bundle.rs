@@ -29,9 +29,6 @@ if program == "cargo-fixture":
     if args[0] == "metadata":
         print((root / "metadata.json").read_text())
     else:
-        assert os.environ["OCTARA_BUILD_METALLIB"] == "1"
-        metal = root / "octara-render-metal" / "fixture-hash" / "out"
-        print(json.dumps({"reason": "build-script-executed", "package_id": "path+file:///octara-render-metal#0.0.15", "out_dir": str(metal)}))
         manifest = Path(value("--manifest-path"))
         target = manifest.parent.name
         if "--bin" in args:
@@ -47,8 +44,6 @@ if program == "cargo-fixture":
         }))
 elif program == "sips":
     Path(value("--out")).write_bytes(b"icon source")
-elif program == "xcrun" and args[0] == "--sdk" and args[2] == "metal":
-    assert args[3:] == ["--version"]
 elif program == "xcrun" and args[0] == "--sdk":
     catalog = Path(value("--compile"))
     (catalog / "Assets.car").write_bytes(b"compiled catalog")
@@ -84,14 +79,12 @@ impl Fixture {
         let module = fixture.path("module/Cargo.toml");
         fs::create_dir(root.join("module")).unwrap();
         fs::create_dir(root.join("resources")).unwrap();
-        fs::create_dir_all(root.join("octara-render-metal/fixture-hash/out")).unwrap();
         fs::write(&app, "").unwrap();
         fs::write(root.join("executable"), b"app executable").unwrap();
         set_executable(&root.join("executable"));
         fs::write(root.join("resources/picture.png"), b"asset").unwrap();
         fs::write(root.join("icon.png"), b"icon").unwrap();
         fs::write(root.join("paint.metallib"), b"custom library").unwrap();
-        fs::write(root.join("octara-render-metal/fixture-hash/out/OctaraCore.metallib"), b"built-in library").unwrap();
         fs::write(
             root.join("module/octara-module.toml"),
             r#"[module]
@@ -216,7 +209,7 @@ metallibs = ["paint.metallib"]
         assert!(info["NSCameraUsageDescription"].as_string().is_some());
         assert!(fixture.path(root).join(archive).is_file());
         let resources = app.join(resources);
-        for path in ["OctaraCore.metallib", "paint.metallib", "assets/picture.png", "Assets.car"] {
+        for path in ["paint.metallib", "assets/picture.png", "Assets.car"] {
             assert!(resources.join(path).is_file(), "{root} {path}");
         }
     }
@@ -272,7 +265,7 @@ provisioning_profile = "fixture.mobileprovision"
 }
 
 #[test]
-fn apple_entries_keep_frameworks_and_compiled_metal() {
+fn apple_entries_keep_requested_frameworks() {
     let fixture = Fixture::create();
     fs::write(fixture.path("octara.toml"), "[application]\nshell_hook = 'fixture::hook'\n").unwrap();
     fixture.command(&["bundle", "macos"], "hook-mac");
@@ -286,15 +279,6 @@ fn apple_entries_keep_frameworks_and_compiled_metal() {
     fixture.command(&["bundle", "macos"], "bin-mac");
     fixture.command(&["bundle", "ios"], "bin-ios");
     assert!(fixture.command(&["run", "ios", "--simulator"], "bin-sim").contains("Fixture Simulator"));
-    for path in [
-        "hook-mac/fixture.app/Contents/Resources/OctaraCore.metallib",
-        "hook-ios/fixture.app/OctaraCore.metallib",
-        "bin-mac/fixture.app/Contents/Resources/OctaraCore.metallib",
-        "bin-ios/fixture.app/OctaraCore.metallib",
-        "bin-sim/fixture.app/OctaraCore.metallib",
-    ] {
-        assert!(fixture.path(path).is_file());
-    }
     let commands = fixture.commands();
     for (triple, framework) in [("aarch64-apple-darwin", "AVFoundation"), ("aarch64-apple-ios", "UIKit")] {
         assert_eq!(

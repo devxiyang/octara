@@ -10,7 +10,6 @@ use crate::text::PaintKey;
 use octara_model::geometry::{LayoutBox, Point, Rect, Size, Vec2};
 use octara_model::image::{ExternalTextureHandle, MediaAsset, ObjectFit};
 use octara_model::motion::TextRevealTrack;
-use octara_model::native::NativeSlot;
 use octara_model::paint::{
     CanvasOp, ChunkRef, ExternalTexturePaint, Image, ImagePaint, Item, Part, PathPaint, Quad, Sample, ScrollPlacements, Transform,
     TransitionPaint,
@@ -37,7 +36,6 @@ pub(super) struct DrawKey {
     text: Option<PaintKey>,
     window_active: bool,
     pub(super) images: ImageVersions,
-    native_snapshot: Option<u64>,
 }
 
 pub(super) type ImageVersions = SmallVec<[(u64, u64); 2]>;
@@ -118,7 +116,6 @@ impl Compile<'_> {
             text: self.text.paint_key(node),
             window_active: self.options.window_active,
             images: images.iter().map(|sample| (sample.source().id(), sample.frame().version)).collect(),
-            native_snapshot: self.options.native_snapshots.get(node).map(|image| image.source().id()),
         }
     }
 
@@ -242,24 +239,7 @@ impl Compile<'_> {
             if !native.live {
                 out.push(Item::Quad(solid(node, rect, self.tree.theme_at(node).get(ColorToken::Surface))));
             }
-            if let Some(image) = self.options.native_snapshots.get(node) {
-                out.push(Item::Image(ImagePaint {
-                    source: node,
-                    image: image.clone(),
-                    rect,
-                    bounds: rect,
-                    radius: radius(visual, rect),
-                    opacity: 1.0,
-                }));
-            } else {
-                out.push(Item::Native {
-                    source: node,
-                    rect,
-                    radius: radius(visual, rect),
-                    slot: native.slot,
-                    cut: native.live && native.slot == NativeSlot::Underlay,
-                });
-            }
+            out.push(Item::Native { source: node, rect, radius: radius(visual, rect), slot: native.slot, cut: native.live });
         }
         if let Some(ops) = self.tree.canvas(node) {
             self.canvas(node, ops, content, visual, &mut images, out);

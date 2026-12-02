@@ -43,6 +43,7 @@ pub struct Target {
     pub octara: String,
     /// `octara-inspect` from the same source as the app's facade.
     pub inspect: String,
+    pub(super) gpu: String,
     pub(super) native: String,
     pub(super) web: String,
 }
@@ -198,6 +199,7 @@ impl Project {
             options,
             octara: dependency(dep, None),
             inspect: dependency(dep, Some("tooling/octara-inspect")),
+            gpu: dependency(dep, Some("render/octara-gpu")),
             native: dependency(dep, Some("hosts/octara-host-native")),
             web: dependency(dep, Some("hosts/octara-host-web")),
         })

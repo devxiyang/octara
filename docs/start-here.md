@@ -164,7 +164,7 @@ Use `octara::module` for typed platform calls. The first-party packages are `oct
 
 Register WebView with `.with_module(octara_webview::module())`. Apple hosts use WKWebView, and the browser uses a sandboxed iframe. macOS uses an underlay by default so Octara popups can receive clicks above the WebView. iOS defaults to an overlay. Within a window, use `octara_webview::send` and a mounted WebView’s `test_id` to send typed commands, and use `on_typed_native` to receive `WebViewEvent`. The Apple backend lets trusted documents call the app through Promise-based RPC. Use `WebViewProps::html` for app-owned documents and `trust_origin` to specify which external origins can use the bridge.
 
-For a custom native overlay, `octara::module::NativeViewFactory::airspace_policy` can return `AirspacePolicy::SnapshotOnOcclude`. The native pipeline can then display a snapshot while an Octara popup covers the view. The Apple WebView factory opts into this behavior.
+On Apple platforms, native views sit beneath the Metal surface. The renderer opens a cutout at each mounted view's paint position so an Octara popup can appear above the live view. The host uses the completed GPU frame to route input through uncovered cutouts.
 
 ```rust,ignore
 use octara::prelude::*;

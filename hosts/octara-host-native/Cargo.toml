@@ -12,10 +12,6 @@ keywords.workspace = true
 categories.workspace = true
 publish = true
 
-[features]
-default = []
-wgpu = ["octara-gpu/wgpu", "octara-render/wgpu"]
-
 [[test]]
 name = "native_window"
 harness = false
@@ -44,6 +40,9 @@ serde.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
 raw-window-handle = "0.6.2"
+
+[dev-dependencies]
+pollster = "1.0.3"
 
 [target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
@@ -75,7 +74,7 @@ objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
 objc2-foundation.workspace = true
 objc2-metal = { workspace = true, features = ["MTLTexture"] }
-objc2-quartz-core = { workspace = true, features = ["CADisplayLink", "CAFrameRateRange", "CAMetalLayer", "objc2-metal", "objc2-core-foundation"] }
+objc2-quartz-core = { workspace = true, features = ["CAMetalDisplayLink", "CATransaction", "CAFrameRateRange", "CAMetalLayer", "objc2-metal", "objc2-core-foundation"] }
 objc2-ui-kit = { workspace = true, features = [
     "std", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
     "NSLayoutAnchor", "NSLayoutConstraint", "UIKeyboardLayoutGuide", "UITrackingLayoutGuide",
@@ -100,4 +99,4 @@ objc2-metal = { workspace = true, features = [
     "std", "block2", "objc2-core-foundation", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice",
     "MTLDrawable", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLResource", "MTLTexture",
 ] }
-objc2-quartz-core = { workspace = true, features = ["CADisplayLink", "CAFrameRateRange", "CAMetalLayer", "objc2-metal", "objc2-core-foundation"] }
+objc2-quartz-core = { workspace = true, features = ["CAMetalDisplayLink", "CATransaction", "CAFrameRateRange", "CAMetalLayer", "objc2-metal", "objc2-core-foundation"] }

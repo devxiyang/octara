@@ -14,11 +14,11 @@ pub mod paint;
 pub mod text;
 
 #[cfg(feature = "paint")]
-mod airspace;
-#[cfg(feature = "paint")]
 mod flat_tree;
 #[cfg(feature = "paint")]
 mod frame_arena;
+#[cfg(feature = "paint")]
+mod gpu_emit;
 #[cfg(feature = "text")]
 mod icon;
 #[cfg(feature = "paint")]
@@ -34,6 +34,8 @@ mod telemetry;
 pub use a11y::{AccessibilityCommit, AccessibilityContext, AccessibilityWork};
 #[cfg(feature = "paint")]
 pub use flat_tree::{FlatNode, FlatTreeMetrics};
+#[cfg(feature = "paint")]
+pub use gpu_emit::{GpuProjection, NativeCutoutGeometry};
 #[cfg(feature = "paint")]
 pub use native::{NativeEngine, NativeEngineConfig, NativeFrame, NativePublication};
 

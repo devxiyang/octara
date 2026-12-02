@@ -73,7 +73,6 @@ parley = { version = "0.13.0", default-features = false, features = ["std", "com
 icu_segmenter = { version = "~2.3.0", default-features = false, features = ["compiled_data"] }
 png = "0.18.1"
 taffy = { version = "0.15.1", default-features = false, features = ["std", "flexbox", "grid", "content_size"] }
-zeno = { version = "0.3.3", default-features = false, features = ["std", "eval"] }
 bitflags = { version = "2.13.2", features = ["serde"] }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 clap = { version = "4.6.9", features = ["derive"] }
@@ -119,7 +118,7 @@ octara-model = { path = "core/octara-model", version = "0.1.12" }
 octara-pipeline = { path = "render/octara-pipeline", version = "0.1.12", default-features = false }
 octara-picker = { path = "modules/octara-picker", version = "0.1.12", default-features = false }
 octara-release = { path = "tooling/octara-release", version = "0.1.12" }
-octara-render = { path = "render/octara-render", version = "0.1.12", default-features = false, features = ["plan"] }
+octara-render = { path = "render/octara-render", version = "0.1.12" }
 octara-render-metal = { path = "render/octara-render-metal", version = "0.1.12", default-features = false }
 octara-render-vulkan = { path = "render/octara-render-vulkan", version = "0.1.12" }
 octara-runtime = { path = "core/octara-runtime", version = "0.1.12" }

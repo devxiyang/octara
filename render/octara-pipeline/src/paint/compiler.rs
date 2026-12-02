@@ -18,7 +18,7 @@ use octara_model::geometry::{Point, Rect, Size, Vec2, WindowViewport};
 use octara_model::identity::EntityMap;
 use octara_model::input::HostReply;
 use octara_model::motion::{PropClass, TextRevealTrack, Track};
-use octara_model::paint::{FrameScene, Image, Item, Sample, ScrollPlacement, ScrollPlacements};
+use octara_model::paint::{FrameScene, Image, Item, ScrollPlacement, ScrollPlacements};
 use octara_model::telemetry::PaintMetrics;
 use octara_model::theme::{Color, ColorToken};
 use octara_tree::{DirtyBitmap, ExitTicket, NodeFlags, NodeId, RetiredNode, Tree, TreeDelta};
@@ -43,7 +43,6 @@ struct Stage {
     window_active: bool,
     image_generation: u64,
     reduced_motion: bool,
-    native_snapshots: Arc<EntityMap<Sample>>,
 }
 
 #[derive(Default)]
@@ -72,7 +71,6 @@ pub(crate) struct PaintCompiler {
     last_scene: Option<Arc<PaintScene>>,
     resting_draw: Option<Arc<FrameScene>>,
     sampling: SampleScratch,
-    native_snapshots: Arc<EntityMap<Sample>>,
     invalidations: FrameInvalidations,
 }
 
@@ -84,7 +82,7 @@ pub(crate) struct PaintFrame {
     pub next_deadline: Option<Duration>,
 }
 
-pub(crate) struct CompileOptions<'a> {
+pub(crate) struct CompileOptions {
     pub viewport: WindowViewport,
     pub now: f64,
     pub frame_interval: Option<Duration>,
@@ -93,10 +91,9 @@ pub(crate) struct CompileOptions<'a> {
     pub window_active: bool,
     pub verify: bool,
     pub transparent_window: bool,
-    pub native_snapshots: &'a EntityMap<Sample>,
 }
 
-impl CompileOptions<'_> {
+impl CompileOptions {
     pub(super) fn frame_deadline(&self, end: f64) -> Duration {
         let end = Duration::from_secs_f64(end);
         self.frame_interval.map_or(end, |interval| end.min(Duration::from_secs_f64(self.now).saturating_add(interval)))
@@ -110,7 +107,7 @@ impl PaintCompiler {
         delta: &TreeDelta,
         layout: &LayoutKernel,
         text: &mut TextEngine,
-        options: CompileOptions<'_>,
+        options: CompileOptions,
     ) -> PaintFrame {
         self.invalidations.clear();
         if self.stage.is_none() {
@@ -125,7 +122,6 @@ impl PaintCompiler {
                 window_active: self.window_active,
                 image_generation: self.image_generation,
                 reduced_motion: self.reduced_motion,
-                native_snapshots: self.native_snapshots.clone(),
             });
         }
 
@@ -147,17 +143,6 @@ impl PaintCompiler {
             if change.placement_changed {
                 placement_changes.push((node, change.placement));
             }
-        }
-        if self.native_snapshots.len() != options.native_snapshots.len()
-            || self.native_snapshots.iter().any(|(node, image)| options.native_snapshots.get(node) != Some(image))
-        {
-            local.extend(
-                self.native_snapshots
-                    .keys()
-                    .chain(options.native_snapshots.keys())
-                    .filter(|&node| self.native_snapshots.get(node) != options.native_snapshots.get(node)),
-            );
-            self.native_snapshots = Arc::new(options.native_snapshots.clone());
         }
         let scrollbar_deadline = self.scrollbars.step(tree, delta, layout, &options, &mut scroll_updates);
         if self.window_active != options.window_active {
@@ -538,7 +523,6 @@ impl PaintCompiler {
         self.window_active = stage.window_active;
         self.image_generation = stage.image_generation;
         self.reduced_motion = stage.reduced_motion;
-        self.native_snapshots = stage.native_snapshots;
         // The tree retains speculative writes. Completed local drawings remain usable by key on retry.
     }
 

@@ -7,7 +7,7 @@ pub(in crate::paint) struct Compile<'a> {
     pub(in crate::paint) tree: &'a Tree,
     pub(in crate::paint) layout: &'a LayoutKernel,
     pub(in crate::paint) text: &'a mut TextEngine,
-    pub(in crate::paint) options: &'a CompileOptions<'a>,
+    pub(in crate::paint) options: &'a CompileOptions,
     pub(super) local: DirtyBitmap,
     pub(super) branches: DirtyBitmap,
     pub(super) topology_dirty: &'a DirtyBitmap,

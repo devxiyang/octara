@@ -15,23 +15,15 @@ publish = false
 [features]
 default = []
 devtools = ["dep:octara-devtools"]
-wgpu = ["octara-render/wgpu", "octara-host-native/wgpu"]
-
-[[bin]]
-name = "gpu_bench"
-required-features = ["wgpu"]
 
 [[test]]
 name = "native_webview"
 harness = false
 
-[[test]]
-name = "gpu_lab"
-required-features = ["wgpu"]
-
 [dependencies]
 octara.workspace = true
 octara-examples = { path = ".." }
+octara-gpu.workspace = true
 octara-host-native.workspace = true
 octara-icons.workspace = true
 octara-inspect.workspace = true
@@ -45,7 +37,6 @@ octara-webview = { workspace = true, features = ["platform"] }
 [dev-dependencies]
 octara-fonts.workspace = true
 octara-markdown = { workspace = true, features = ["composer", "math", "media"] }
-octara-render = { workspace = true, features = ["wgpu"] }
 
 [target.'cfg(unix)'.dependencies]
 octara-devtools = { workspace = true, optional = true }
@@ -69,7 +60,7 @@ objc2-app-kit.workspace = true
 objc2-web-kit.workspace = true
 objc2-metal = { workspace = true, features = [
     "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLEvent",
-    "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLResource", "MTLTexture",
+    "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-core-foundation",
 ] }
 octara-render-metal.workspace = true
 octara-shader-macros.workspace = true

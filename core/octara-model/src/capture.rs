@@ -35,7 +35,6 @@ pub enum PaintOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaintFallback {
-    ReferenceRenderer,
     UnsupportedProgram,
     /// The asynchronous renderer is still preparing the effect for presentation.
     Pending,
@@ -75,7 +74,7 @@ pub struct FrameReceipt {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptureSource {
-    /// Octara's composed drawing, with snapshots of native content when available.
+    /// The GPU-rendered Octara surface, including transparent native cutouts.
     #[default]
     Painted,
     /// The platform's capture of the currently displayed window.

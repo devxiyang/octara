@@ -160,11 +160,8 @@ impl Context<'_> {
     ) -> Result<PathBuf, String> {
         let frameworks: Vec<_> = frameworks.into_iter().collect();
         let build = BundleBuild { target, minimum_os, frameworks: &frameworks, entry: self.config.entry.build(), locked: self.locked };
-        harness::build_bundle(self.app, build, |binary, metal| {
+        harness::build_bundle(self.app, build, |binary| {
             stage_file(&binary, destination)?;
-            if let Some(metal) = metal {
-                stage_file(&metal, &self.work.join("OctaraCore.metallib"))?;
-            }
             Ok(destination.to_path_buf())
         })
     }

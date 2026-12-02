@@ -10,7 +10,7 @@ use ios::PlatformView;
 #[cfg(target_os = "macos")]
 use macos::PlatformView;
 
-use crate::{VideoCommand, VideoSource, snapshot_unavailable};
+use crate::{VideoCommand, VideoSource};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{MainThreadMarker, msg_send};
@@ -18,7 +18,7 @@ use objc2_core_graphics::CGMutablePath;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CALayer, CAShapeLayer};
 use octara::Rect;
-use octara::module::{CallTicket, HostSurface, ModuleDispatcher, ModuleError, NativePlacement, NativeSnapshotRequest, NativeViewInstance};
+use octara::module::{CallTicket, HostSurface, ModuleDispatcher, ModuleError, NativePlacement, NativeViewInstance};
 use std::any::Any;
 
 #[link(name = "AVFoundation", kind = "framework")]
@@ -31,7 +31,6 @@ pub(super) struct Video {
     player: Player,
     platform: PlatformView,
     visible: bool,
-    snapshot_hidden: bool,
 }
 
 impl Video {
@@ -40,7 +39,7 @@ impl Video {
         let platform = PlatformView::new(surface, mtm)?;
         let mut player = Player::default();
         player.update(platform.player_view(), source);
-        Ok(Self { player, platform, visible: false, snapshot_hidden: false })
+        Ok(Self { player, platform, visible: false })
     }
 }
 
@@ -54,7 +53,7 @@ impl NativeViewInstance for Video {
     fn place(&mut self, placement: &NativePlacement) {
         self.platform.place(placement);
         self.visible = placement.visible;
-        self.platform.set_hidden(self.snapshot_hidden || !self.visible);
+        self.platform.set_hidden(!self.visible);
         if !self.visible {
             self.player.command(VideoCommand::Pause);
         }
@@ -66,15 +65,6 @@ impl NativeViewInstance for Video {
         {
             self.player.command(*command);
         }
-    }
-
-    fn snapshot(&mut self, request: NativeSnapshotRequest, reply: ModuleDispatcher) {
-        snapshot_unavailable(request, reply);
-    }
-
-    fn set_occluded_by_snapshot(&mut self, hidden: bool) {
-        self.snapshot_hidden = hidden;
-        self.platform.set_hidden(hidden || !self.visible);
     }
 }
 

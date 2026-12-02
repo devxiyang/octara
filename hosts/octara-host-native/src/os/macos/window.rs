@@ -7,10 +7,10 @@ use crate::os::apple_frame_clock::DisplayClock;
 use crate::os::{PlatformEvent, PlatformSender};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSFloatingWindowLevel, NSNormalWindowLevel, NSPanel, NSStatusWindowLevel, NSView, NSWindow, NSWindowDelegate,
-    NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSFloatingWindowLevel, NSNormalWindowLevel, NSPanel, NSStatusWindowLevel, NSView,
+    NSWindow, NSWindowDelegate, NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, NSString};
 use octara::{TitlebarStyle, WindowId, WindowOptions};
@@ -101,13 +101,19 @@ pub(super) fn set_level(window: &NSWindow, level: WindowLevel) {
     }
 }
 
+pub(super) struct ContentState {
+    render: Retained<OctaraView>,
+    native: Retained<NSView>,
+    hit_test: std::cell::RefCell<Option<crate::os::NativeHitTest>>,
+}
+
 define_class!(
     // SAFETY: The content container and its render view are owned by the main thread.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
     #[name = "OctaraWindowContentView"]
-    #[ivars = Retained<OctaraView>]
-    struct ContentView;
+    #[ivars = ContentState]
+    pub(super) struct ContentView;
 
     impl ContentView {
         #[unsafe(method(isFlipped))]
@@ -125,32 +131,47 @@ define_class!(
 );
 
 impl ContentView {
+    pub(super) fn set_native_hit_test(&self, hit_test: crate::os::NativeHitTest) {
+        self.ivars().hit_test.replace(Some(hit_test));
+    }
+
+    pub(super) fn native_container(&self) -> &NSView {
+        &self.ivars().native
+    }
+
     fn native_hit(&self, point: NSPoint, hit: Retained<NSView>) -> Retained<NSView> {
-        let render = self.ivars().as_super();
-        if !std::ptr::eq(&*hit, render) {
+        let render = self.ivars().render.as_super();
+        let native = self.native_container();
+        if !std::ptr::eq(&*hit, render) && !std::ptr::eq(&*hit, native) && !hit.isDescendantOf(native) {
             return hit;
         }
-        // The Metal layer visually covers its native siblings. Their clip views decide when
-        // a point lies in their transparent opening and should reach a native responder.
-        // SAFETY: The view hierarchy is stable while AppKit performs main-thread hit testing.
+        // SAFETY: AppKit keeps the view hierarchy stable through main-thread hit testing.
         let parent = unsafe { self.superview() };
         let point = self.convertPoint_fromView(point, parent.as_deref());
-        let views = self.subviews();
-        (0..views.len())
-            .rev()
-            .map(|index| views.objectAtIndex(index))
-            .filter(|view| !std::ptr::eq(&**view, render) && !view.isHidden())
-            .find_map(|view| view.hitTest(point))
-            .unwrap_or(hit)
+        let logical = octara_model::geometry::Point::new(point.x as f32, point.y as f32);
+        if self.ivars().hit_test.borrow().as_ref().is_some_and(|hit| hit(logical))
+            && let Some(hit) = native.hitTest(point).filter(|hit| !std::ptr::eq(&**hit, native))
+        {
+            return hit;
+        }
+        render.retain()
     }
 }
 
-pub(super) fn attach(window: &NSWindow, render: &Retained<OctaraView>) -> Retained<NSView> {
-    let parent = MainThreadMarker::from(window).alloc::<ContentView>().set_ivars(render.clone());
+pub(super) fn attach(window: &NSWindow, render: &Retained<OctaraView>) -> Retained<ContentView> {
+    let mtm = MainThreadMarker::from(window);
+    let native = NSView::initWithFrame(mtm.alloc::<NSView>(), render.frame());
+    native.setWantsLayer(true);
+    native.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+    let parent = mtm.alloc::<ContentView>().set_ivars(ContentState {
+        render: render.clone(),
+        native: native.clone(),
+        hit_test: std::cell::RefCell::default(),
+    });
     // SAFETY: This initializes the NSView subclass on the main thread.
     let parent: Retained<ContentView> = unsafe { msg_send![super(parent), initWithFrame: render.frame()] };
-    let parent = parent.into_super();
     parent.setWantsLayer(true);
+    parent.addSubview(&native);
     parent.addSubview(render);
     window.setContentView(Some(&parent));
     window.setInitialFirstResponder(Some(render));
@@ -228,11 +249,7 @@ define_class!(
 
         #[unsafe(method(windowWillStartLiveResize:))]
         fn will_start_live_resize(&self, _: &NSNotification) {
-            let state = self.ivars();
-            if let (Some(layer), Some(window)) = (state.view.layer(), state.view.window()) {
-                super::acquisition::align_contents(&layer, true, window.backingScaleFactor());
-            }
-            state.resize();
+            self.ivars().resize();
         }
 
         #[unsafe(method(windowDidEndLiveResize:))]

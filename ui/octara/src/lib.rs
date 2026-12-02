@@ -16,8 +16,7 @@ pub mod module {
     //! Explicit application modules and platform view extension points.
     pub use octara_model::identity::NativeId;
     pub use octara_model::native::{
-        NativeChange, NativeMeasureRequest, NativePlacement, NativeSlot, NativeSnapshot, NativeSnapshotRequest, TypedNativeCommand,
-        TypedNativeEvent, TypedNativeProps,
+        NativeChange, NativeMeasureRequest, NativePlacement, NativeSlot, TypedNativeCommand, TypedNativeEvent, TypedNativeProps,
     };
     pub use octara_runtime::module::*;
 }

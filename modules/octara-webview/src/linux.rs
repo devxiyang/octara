@@ -7,13 +7,10 @@ mod store;
 use crate::protocol::{INLINE_ORIGIN, INLINE_SCHEME, RpcCall, canonical_origin};
 use crate::{
     HostSurface, NavigationDecision, NavigationRequest, NavigationState, SchemeRequest, SchemeResponse, ScriptInjectionTime,
-    WebViewCommand, WebViewEvent, WebViewProps, WebViewSource, emit, unavailable_snapshot,
+    WebViewCommand, WebViewEvent, WebViewProps, WebViewSource, emit,
 };
 use gtk::{cairo, gdk, prelude::*};
-use octara::module::{
-    CallTicket, ModuleDispatcher, ModuleError, NativePlacement, NativeSnapshot, NativeSnapshotRequest, NativeViewEmitter,
-    NativeViewInstance, RawNativeSurface,
-};
+use octara::module::{CallTicket, ModuleDispatcher, ModuleError, NativePlacement, NativeViewEmitter, NativeViewInstance, RawNativeSurface};
 use serde_json::json;
 use std::any::Any;
 use std::collections::{BTreeSet, VecDeque};
@@ -23,10 +20,10 @@ use url::Url;
 use webkit2gtk::glib::translate::{ToGlibPtr, from_glib_full};
 use webkit2gtk::{
     FileChooserRequestExt, FindControllerExt, FindOptions, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt,
-    PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt, SnapshotOptions,
-    SnapshotRegion, URIRequestExt, URIResponseExt, URISchemeRequest, URISchemeRequestExt, URISchemeResponse, URISchemeResponseExt,
-    UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext, WebContextExt,
-    WebView, WebViewExt, gio, glib,
+    PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt, URIRequestExt,
+    URIResponseExt, URISchemeRequest, URISchemeRequestExt, URISchemeResponse, URISchemeResponseExt, UserContentInjectedFrames,
+    UserContentManager, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext, WebContextExt, WebView, WebViewExt, gio,
+    glib,
 };
 
 const INLINE_HISTORY: usize = 32;
@@ -149,7 +146,6 @@ pub(crate) fn create(
         download_handler: Some(download_handler),
         cancel,
         visible: false,
-        snapshot_hidden: false,
         placement: None,
     };
     web.apply(props, true);
@@ -328,7 +324,6 @@ struct GtkView {
     download_handler: Option<glib::SignalHandlerId>,
     cancel: gio::Cancellable,
     visible: bool,
-    snapshot_hidden: bool,
     placement: Option<NativePlacement>,
 }
 
@@ -516,7 +511,7 @@ impl GtkView {
     fn apply_placement(&mut self) {
         let Some(placement) = self.placement.as_ref() else { return };
         let clip = placement.rect.intersect(&placement.clip);
-        let visible = placement.visible && placement.opacity > 0.0 && !clip.is_empty() && !self.snapshot_hidden;
+        let visible = placement.visible && placement.opacity > 0.0 && !clip.is_empty();
         if visible {
             let rect = placement.rect;
             let width = rect.w.round().max(1.0) as i32;
@@ -569,26 +564,8 @@ impl NativeViewInstance for GtkView {
         }
     }
 
-    fn snapshot(&mut self, request: NativeSnapshotRequest, _reply: ModuleDispatcher) {
-        let emitter = self.emitter.clone();
-        self.view.snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, Some(&self.cancel), move |result| {
-            let picture = result.ok().and_then(|surface| cairo::ImageSurface::try_from(surface).ok()).and_then(picture);
-            if let Some(picture) = picture {
-                let snapshot = NativeSnapshot { picture, misses: vec!["WebKit snapshots may omit hardware-decoded video".into()] };
-                let _ = emitter.finish_snapshot(request, snapshot);
-            } else {
-                unavailable_snapshot(&emitter, request, "WebKitGTK snapshot failed".into());
-            }
-        });
-    }
-
     fn busy_reason(&self) -> Option<String> {
         self.view.is_loading().then(|| "WebKitGTK is loading".into())
-    }
-
-    fn set_occluded_by_snapshot(&mut self, hidden: bool) {
-        self.snapshot_hidden = hidden;
-        self.apply_placement();
     }
 }
 
@@ -603,32 +580,4 @@ impl Drop for GtkView {
         // SAFETY: The mount owns the container and no later code uses its widgets.
         unsafe { self.window.destroy() };
     }
-}
-
-fn picture(surface: cairo::ImageSurface) -> Option<octara::Picture> {
-    let (width, height, stride) = (surface.width() as u32, surface.height() as u32, surface.stride() as usize);
-    if width == 0 || height == 0 || stride == 0 {
-        return None;
-    }
-    let has_alpha = match surface.format() {
-        cairo::Format::ARgb32 => true,
-        cairo::Format::Rgb24 => false,
-        _ => return None,
-    };
-    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
-    surface
-        .with_data(|data| {
-            for row in data.chunks_exact(stride).take(height as usize) {
-                for pixel in row.as_chunks::<4>().0.iter().take(width as usize) {
-                    let [alpha, red, green, blue] = u32::from_ne_bytes(*pixel).to_be_bytes();
-                    let alpha = if has_alpha { alpha } else { 255 };
-                    let straight = |component: u8| {
-                        if alpha == 0 { 0 } else { ((u32::from(component) * 255 + u32::from(alpha) / 2) / u32::from(alpha)).min(255) as u8 }
-                    };
-                    rgba.extend_from_slice(&[straight(red), straight(green), straight(blue), alpha]);
-                }
-            }
-        })
-        .ok()?;
-    octara::Picture::new(width, height, rgba)
 }

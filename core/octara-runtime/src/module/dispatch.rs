@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, Weak};
 
 use octara_model::identity::{NativeId, WindowId};
-use octara_model::native::{NativeSnapshot, NativeSnapshotRequest, TypedNativeEvent};
+use octara_model::native::TypedNativeEvent;
 use octara_model::system::SystemEvent;
 
 use super::{CallTicket, EventMetadata, HostLifecycleEvent, ModuleCall, ModuleError, ModuleEvent};
@@ -20,7 +20,6 @@ pub(super) enum Message {
     Lifecycle(HostLifecycleEvent),
     System { preferred: Option<WindowId>, event: SystemEvent },
     NativeEvent { window: WindowId, id: NativeId, event: TypedNativeEvent, mount: Option<Weak<()>> },
-    NativeSnapshot { request: NativeSnapshotRequest, snapshot: NativeSnapshot },
 }
 
 #[derive(Default)]
@@ -97,10 +96,6 @@ impl ModuleDispatcher {
             return Err(ModuleError::Cancelled);
         }
         self.push(Message::NativeEvent { window, id, event, mount: Some(mount) })
-    }
-
-    pub fn resolve_native_snapshot(&self, request: NativeSnapshotRequest, snapshot: NativeSnapshot) -> Result<(), ModuleError> {
-        self.push(Message::NativeSnapshot { request, snapshot })
     }
 
     fn push(&self, message: Message) -> Result<(), ModuleError> {

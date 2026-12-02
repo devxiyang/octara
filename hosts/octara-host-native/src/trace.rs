@@ -33,18 +33,6 @@ pub(crate) fn frame_input(window: WindowId, packets: &[InteractionEvent], work: 
     eprintln!("{record}");
 }
 
-pub(crate) fn input_lead(window: WindowId, stamp: FrameStamp, received: Instant, started: Instant) {
-    let record = serde_json::json!({
-        "event": "input_lead",
-        "window": window,
-        "frame": stamp.frame,
-        "received_ns": received.saturating_duration_since(started).as_nanos(),
-        "enqueued_ns": started.elapsed().as_nanos(),
-        "sampled_ns": stamp.sample.sampled_at.as_nanos(),
-    });
-    eprintln!("{record}");
-}
-
 pub(crate) fn presented(window: WindowId, receipt: FrameReceipt) {
     let frame = receipt.stamp.frame;
     let record = serde_json::json!({

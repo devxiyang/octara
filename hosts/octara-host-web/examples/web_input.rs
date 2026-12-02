@@ -180,17 +180,20 @@ mod browser {
     #[cfg(feature = "webgpu")]
     fn gpu_canvas() -> El {
         use octara::{CustomPass, CustomPassMode, PaintInput};
-        use octara_render::gpu::WgpuPassEncoder;
-        use octara_render::wgpu;
+        use octara_host_web::{WebGpuPassEncoder, wgpu};
 
-        let encoder = WgpuPassEncoder::new(|frame| {
+        let encoder = WebGpuPassEncoder::new(|frame| {
             let target = [Some(wgpu::RenderPassColorAttachment {
                 view: frame.target,
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::GREEN), store: wgpu::StoreOp::Store },
             })];
-            frame.begin_render_pass("fixture canvas", &wgpu::RenderPassDescriptor { color_attachments: &target, ..Default::default() });
+            drop(frame.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("fixture canvas"),
+                color_attachments: &target,
+                ..Default::default()
+            }));
         });
         let program = CustomPass::new(CustomPassMode::Retained).with_backend(encoder);
         el().w(96).h(48).test_id("gpu-canvas").paint(program, PaintInput::default())

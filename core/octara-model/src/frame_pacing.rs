@@ -2,9 +2,6 @@
 
 use std::time::Duration;
 
-const LIGHT: Duration = Duration::from_millis(3);
-const HEAVY: Duration = Duration::from_millis(6);
-const LIGHT_SAMPLES: u8 = 8;
 const OVERRUN_SAMPLES: u8 = 3;
 const RECOVERY_SAMPLES: u8 = 6;
 
@@ -55,8 +52,6 @@ pub struct FrameObservation {
 
 #[derive(Default)]
 pub struct FramePacer {
-    wide: bool,
-    light: u8,
     overruns: u8,
     recovery: u8,
     backpressure: FrameBackpressure,
@@ -64,10 +59,6 @@ pub struct FramePacer {
 }
 
 impl FramePacer {
-    pub const fn in_flight_limit(&self) -> usize {
-        if self.wide { 2 } else { 1 }
-    }
-
     pub const fn backpressure(&self) -> FrameBackpressure {
         self.backpressure
     }
@@ -88,18 +79,6 @@ impl FramePacer {
     }
 
     pub fn observe(&mut self, sample: FrameObservation) {
-        if sample.missed_deadline || sample.gpu.is_some_and(|gpu| gpu > HEAVY) {
-            self.wide = true;
-            self.light = 0;
-        } else if sample.gpu.is_none_or(|gpu| gpu < LIGHT) {
-            self.light = self.light.saturating_add(1);
-            if self.light >= LIGHT_SAMPLES {
-                self.wide = false;
-            }
-        } else {
-            self.light = 0;
-        }
-
         let overrun = sample.missed_deadline || sample.gpu.is_some_and(|gpu| gpu > sample.budget);
         if overrun {
             self.recovery = 0;
@@ -122,7 +101,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn adaptive_depth_and_ecn_recover_on_independent_windows() {
+    fn backpressure_recovers_on_independent_windows() {
         let mut pacer = FramePacer::default();
         let mut other = FramePacer::default();
         let sample = |ms, missed_deadline| FrameObservation {
@@ -130,28 +109,16 @@ mod tests {
             budget: Duration::from_nanos(8_333_333),
             missed_deadline,
         };
-        for _ in 0..20 {
-            pacer.observe(sample(2, false));
-        }
-        assert_eq!(pacer.in_flight_limit(), 1);
-        pacer.observe(sample(7, false));
-        assert_eq!(pacer.in_flight_limit(), 2);
-        assert_eq!(pacer.backpressure(), FrameBackpressure::Normal);
         for _ in 0..3 {
             pacer.observe(sample(2, true));
             other.observe(sample(2, false));
         }
         assert_eq!(pacer.backpressure(), FrameBackpressure::Congested);
-        assert_eq!(other.in_flight_limit(), 1);
         assert_eq!(other.backpressure(), FrameBackpressure::Normal);
         for _ in 0..6 {
             pacer.observe(sample(2, false));
         }
         assert_eq!(pacer.backpressure(), FrameBackpressure::Normal);
-        assert_eq!(pacer.in_flight_limit(), 2);
-        pacer.observe(sample(2, false));
-        pacer.observe(sample(2, false));
-        assert_eq!(pacer.in_flight_limit(), 1);
     }
 
     #[test]

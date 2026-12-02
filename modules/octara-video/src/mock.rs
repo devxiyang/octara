@@ -1,5 +1,5 @@
-use crate::{VideoCommand, VideoSource, snapshot_unavailable};
-use octara::module::{CallTicket, ModuleDispatcher, NativePlacement, NativeSnapshotRequest, NativeViewInstance};
+use crate::{VideoCommand, VideoSource};
+use octara::module::{CallTicket, ModuleDispatcher, NativePlacement, NativeViewInstance};
 use std::any::Any;
 
 pub(super) struct Video {
@@ -34,10 +34,6 @@ impl NativeViewInstance for Video {
             self.playing = self.visible && *command == VideoCommand::Play;
         }
     }
-
-    fn snapshot(&mut self, request: NativeSnapshotRequest, reply: ModuleDispatcher) {
-        snapshot_unavailable(request, reply);
-    }
 }
 
 #[cfg(test)]
@@ -59,7 +55,6 @@ mod tests {
             clip_radius: 0.0,
             opacity: 1.0,
             visible: true,
-            covered: Vec::new(),
         };
         view.place(&placement);
         command(&mut view, VideoCommand::Play);

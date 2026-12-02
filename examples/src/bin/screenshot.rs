@@ -1,9 +1,8 @@
-//! Reference capture with the native projection and CPU renderer.
+//! Offscreen GPU capture of the native example applications.
 
 use octara::{Picture, prelude::*};
-use octara_examples::{apps, design_gallery, showcase, window_options};
+use octara_examples::{apps, capture, design_gallery, showcase, window_options};
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
-use octara_render::CpuRenderer;
 use std::{path::Path, time::Duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -54,7 +53,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect()
     };
-    let mut renderer = CpuRenderer::new();
     for (name, view) in cases {
         let mut app = App::new(move |_, _| {
             let mut engine = NativeEngine::new(NativeEngineConfig { system_fonts: !bundled, ..Default::default() });
@@ -69,14 +67,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if gallery {
             app.advance_to(Duration::from_millis(500))?;
         }
-        let frame = app
-            .runtime()
-            .window(id)
-            .and_then(|window| window.last_commit())
-            .and_then(|frame| frame.draw.as_deref())
-            .ok_or("missing published drawing")?;
+        let window = app.runtime().window(id).ok_or("missing published window")?;
         let path = dir.join(format!("{name}.png"));
-        write_png(&path, &renderer.render(frame, scale))?;
+        let pixels = capture::window(window, scale)?;
+        write_png(&path, &pixels)?;
         println!("{}", path.display());
     }
     Ok(())

@@ -1,13 +1,15 @@
 //! Per-window negotiation of surfaces, frame admission and native publication.
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod hit_routing;
 mod pacing;
 mod render;
 #[path = "os/surface_session.rs"]
 mod surface;
 
 use crate::os::{
-    ActiveEditorView, DrawableAcquisition, FrameClockActivity, NativeDrawnFrame, NativeGpuBackend, NativeGpuDevice, NativeSurfaceLease,
-    NativeSurfaceSession, OsWindow,
+    ActiveEditorView, DrawableAcquisition, FrameClockActivity, NativeDrawnFrame, NativeGpuBackend, NativeGpuDevice, NativeSurfaceSession,
+    OsWindow,
 };
 use crate::presentation::{PendingNativeViews, Presentation};
 use octara::module::{ModuleDispatcher, NativeViewInstance, NativeViewMounts};
@@ -15,7 +17,7 @@ use octara::runtime::engine::AccessibilityConsumer;
 use octara::runtime::{AppRuntime, WindowId, WindowRuntime};
 use octara::tree::editor::EditorSession;
 use octara::tree::resolve_cursor;
-use octara_gpu::{FrameProgress, GpuTask, SurfaceSession};
+use octara_gpu::{FrameProgress, SurfaceSession};
 use octara_model::geometry::{Point, Size, WindowViewport};
 use octara_model::identity::TargetGuard;
 use octara_model::input::{CursorStyle, DroppedFile, Modifiers};
@@ -29,7 +31,9 @@ use octara_render::OutputColor;
 use std::time::{Duration, Instant};
 
 struct PendingDraw {
-    task: GpuTask<NativeDrawnFrame>,
+    frame: NativeDrawnFrame,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    projection: std::sync::Arc<octara_pipeline::GpuProjection>,
     telemetry: Option<FrameTelemetryTicket>,
     budget: Duration,
     deadline: Option<Instant>,
@@ -54,15 +58,13 @@ pub(crate) struct DisplayPulse {
 pub(crate) enum DrawTrigger {
     Redraw(Instant),
     ResizeEnd(Instant),
-    Wake(Instant),
     Display(DisplayPulse),
-    Lead { target: Instant, received_at: Instant },
 }
 
 impl DrawTrigger {
     pub fn target(self) -> Instant {
         match self {
-            Self::Redraw(target) | Self::ResizeEnd(target) | Self::Wake(target) | Self::Lead { target, .. } => target,
+            Self::Redraw(target) | Self::ResizeEnd(target) => target,
             Self::Display(pulse) => pulse.target,
         }
     }
@@ -86,7 +88,8 @@ pub(crate) struct HostWindow {
     pub id: WindowId,
     pub native_mounts: NativeViewMounts,
     pending_module_views: PendingNativeViews<Box<dyn NativeViewInstance>>,
-    module_dispatcher: Option<ModuleDispatcher>,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    hit_routing: hit_routing::HitRouting,
     // Drop the surface before releasing the native handles it borrows.
     surface: NativeSurfaceSession,
     pub os: Box<dyn OsWindow>,
@@ -108,7 +111,7 @@ pub(crate) struct HostWindow {
     live_resize: bool,
     resize_draw: Option<DrawTrigger>,
     transparent: bool,
-    #[cfg(all(any(target_os = "macos", target_os = "ios"), not(feature = "wgpu")))]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     color_space: octara_model::window::WindowColorSpace,
     draw: Option<PendingDraw>,
     sample_scratch: SampleScratch,
@@ -203,6 +206,7 @@ impl HostWindow {
 
     pub fn idle_frame_clock_if_clean(&mut self) {
         if self.draw.is_none()
+            && self.presented.as_ref().is_none_or(|progress| progress.presented_at_ns().is_some())
             && !self.suspended
             && !self.continuous_input
             && !self.pending_resize
@@ -271,21 +275,18 @@ impl HostWindow {
         }
         let active = self.os.in_live_resize();
         let ending = self.live_resize && !active;
-        let immediate = (active || ending) && self.os.presentation().is_some_and(|presentation| presentation.supports_immediate_present());
-        let trigger = if ending {
+        let externally_paced = self.externally_paced();
+        let trigger = if ending && !externally_paced {
             Some(DrawTrigger::ResizeEnd(Instant::now()))
-        } else if immediate {
-            Some(DrawTrigger::Wake(Instant::now()))
         } else {
             display_target.map(DrawTrigger::Display)
         };
-        if trigger.is_none() && self.externally_paced() {
+        if trigger.is_none() && externally_paced {
             return false;
         }
         self.pending_resize = false;
         let size = self.os.physical_size();
         if size != self.requested_size || active != self.live_resize {
-            self.publication.invalidate_geometry();
             self.requested_size = size;
             self.requested_extent =
                 self.os.presentation().map_or(size, |presentation| presentation.drawable_extent(size, self.requested_extent, ending));
@@ -308,7 +309,6 @@ impl HostWindow {
         if !self.live_resize {
             self.requested_extent = self.requested_size;
         }
-        // The worker retains any target until abandoned job cleanup. Reconfiguration waits on the drain barrier.
         self.draw = None;
         if rebuild {
             self.pacing.reset();
@@ -338,16 +338,7 @@ impl HostWindow {
         }
     }
 
-    pub fn configures_without_drain(&self) -> bool {
-        self.surface.supports_configure_without_drain() || self.surface_info.is_some_and(|info| info.extent == self.requested_extent)
-    }
-
-    pub fn configure(
-        &mut self,
-        backend: &NativeGpuBackend,
-        device: &NativeGpuDevice,
-        lease: Option<&NativeSurfaceLease>,
-    ) -> Result<bool, String> {
+    pub fn configure(&mut self, backend: &NativeGpuBackend, device: &NativeGpuDevice) -> Result<bool, String> {
         if !self.can_configure(Instant::now()) {
             return Ok(true);
         }
@@ -360,13 +351,7 @@ impl HostWindow {
             if self.presentation.rebuild() {
                 self.replace_surface(backend)?;
             }
-            let color = match lease {
-                Some(lease) => self.surface.configure(device, lease, extent, self.transparent)?,
-                None => self
-                    .surface
-                    .configure_without_drain(device, extent, self.transparent)
-                    .ok_or("the GPU surface needs a configuration lease")??,
-            };
+            let color = self.surface.configure(device, extent, self.transparent)?;
             self.surface_info = Some(SurfaceInfo { color, extent });
         }
         self.presentation.configure(self.requested_size);
@@ -374,21 +359,19 @@ impl HostWindow {
         Ok(true)
     }
 
+    pub fn sample_gpu(
+        &mut self,
+        frame: &NativeFrame,
+        seconds: f64,
+    ) -> Result<std::sync::Arc<octara_pipeline::GpuProjection>, octara_render::pages::PageError> {
+        frame.sample_gpu(seconds, &mut self.sample_scratch)
+    }
+
     pub fn synchronize_native(&mut self, runtime: &mut AppRuntime, dispatcher: &ModuleDispatcher) {
-        self.module_dispatcher.get_or_insert_with(|| dispatcher.clone());
         let changes = self.publication.take_native_changes();
         if !changes.is_empty() {
             self.apply_native_changes(changes, runtime, dispatcher);
         }
-        if let Some(frame) = self.publication.latest() {
-            for (id, hidden) in self.native_mounts.snapshot_visibility_changes(|id| frame.contains_native_snapshot(id)) {
-                self.pending_module_views.set_snapshot_visibility(id, hidden);
-                if hidden {
-                    self.publication.retain_native_snapshot(id);
-                }
-            }
-        }
-        self.capture_native_airspace();
     }
 
     fn apply_native_changes(&mut self, changes: Vec<NativeChange>, runtime: &mut AppRuntime, dispatcher: &ModuleDispatcher) {
@@ -403,7 +386,6 @@ impl HostWindow {
                     }
                 }
                 NativeChange::Destroy { id } => {
-                    self.publication.forget_native_snapshot(id);
                     if let Some((view, placed)) = self.native_mounts.retire(id) {
                         self.pending_module_views.retire(id, view, placed);
                     }
@@ -417,18 +399,11 @@ impl HostWindow {
         }
     }
 
-    fn capture_native_airspace(&mut self) {
-        if !self.suspended
-            && let Some(dispatcher) = &self.module_dispatcher
-        {
-            self.publication.capture_native_airspace(&mut self.native_mounts, dispatcher);
-        }
-    }
-
     pub fn synchronize(&mut self, runtime: &WindowRuntime, frame: &NativeFrame) {
         self.synchronized = Some(frame.number);
-        let transparent =
-            transparent_background(&runtime.presentation().theme) || self.native_mounts.has_underlay() || self.os.window_is_vibrant();
+        let has_cutout =
+            frame.gpu_projection().is_ok_and(|projection| projection.scene.flags & octara_render::abi::SCENE_HAS_NATIVE_CUTOUT != 0);
+        let transparent = transparent_background(&runtime.presentation().theme) || has_cutout || self.os.window_is_vibrant();
         if transparent != self.transparent {
             self.transparent = transparent;
             self.os.set_transparent(transparent);

@@ -1,6 +1,5 @@
 //! Mapped capture buffers and off-thread PNG encoding and publication.
 
-use crate::generation::ReadbackLease;
 use octara_model::capture::{PaintReceipt, PaintedPicture};
 use octara_model::paint::Picture;
 use std::collections::{HashMap, VecDeque};
@@ -12,33 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak, mpsc};
 use std::thread;
 use tempfile::NamedTempFile;
-
-/// A mapped readback and the device capacity it still occupies.
-pub struct CapturePixels {
-    size: [u32; 2],
-    // Drop the readback storage before releasing its capacity, including on cancellation.
-    unpack: Prepare,
-    _lease: Arc<ReadbackLease>,
-}
-
-impl CapturePixels {
-    pub(super) fn new(
-        size: [u32; 2],
-        unpack: impl FnOnce() -> Result<PaintedPicture, String> + Send + 'static,
-        lease: Arc<ReadbackLease>,
-    ) -> Self {
-        Self { size, unpack: Box::new(unpack), _lease: lease }
-    }
-
-    pub fn size(&self) -> [u32; 2] {
-        self.size
-    }
-
-    /// Unpack aligned GPU rows into the model's contiguous picture.
-    pub fn finish(self) -> Result<PaintedPicture, String> {
-        (self.unpack)()
-    }
-}
 
 /// A single worker for capture preparation, PNG compression, and file I/O.
 pub struct CaptureWriter {

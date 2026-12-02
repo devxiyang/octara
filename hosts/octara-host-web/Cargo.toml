@@ -13,7 +13,7 @@ categories.workspace = true
 publish = true
 
 [features]
-webgpu = ["dep:octara-render", "octara-render/wgpu"]
+webgpu = ["dep:bytemuck", "dep:wgpu"]
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
 octara-headless.workspace = true
@@ -21,7 +21,8 @@ octara-headless.workspace = true
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 octara = { workspace = true, features = ["preset-web-lite"] }
 octara-model.workspace = true
-octara-render = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true, features = ["webgpu"] }
 js-sys = "0.3.107"
 rustc-hash.workspace = true
 serde_json.workspace = true

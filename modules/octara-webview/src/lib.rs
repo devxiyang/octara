@@ -16,8 +16,8 @@
 
 use octara::WriteCx;
 use octara::module::{
-    AirspacePolicy, CallTicket, HostSurface, HostSurfaceKind, ModuleCallCx, ModuleError, ModuleId, ModuleInstallCx, NativeId, NativeSlot,
-    NativeSnapshot, NativeSnapshotRequest, NativeViewEmitter, NativeViewFactory, NativeViewInstance, OctaraModule, TypedNativeProps,
+    CallTicket, HostSurface, HostSurfaceKind, ModuleCallCx, ModuleError, ModuleId, ModuleInstallCx, NativeId, NativeSlot,
+    NativeViewEmitter, NativeViewFactory, NativeViewInstance, OctaraModule, TypedNativeProps,
 };
 use octara::{El, IntoProp, Prop, typed_native_view};
 use std::any::Any;
@@ -47,7 +47,7 @@ pub const KIND: &str = ID.0;
 
 /// Builds a web view in the platform's default stacking slot. Override with `El::native_slot`.
 pub fn view(props: impl IntoProp<WebViewProps>) -> El {
-    let slot = if cfg!(any(target_os = "ios", target_os = "linux")) { NativeSlot::Overlay } else { NativeSlot::Underlay };
+    let slot = if cfg!(target_os = "linux") { NativeSlot::Overlay } else { NativeSlot::Underlay };
     typed_native_view(KIND, props.into_prop().map(|props| TypedNativeProps::new(props, Some(serde_json::json!({ "kind": KIND })))))
         .native_slot(slot)
 }
@@ -119,21 +119,11 @@ impl NativeViewFactory for Factory {
         KIND
     }
 
-    fn airspace_policy(&self) -> AirspacePolicy {
-        if cfg!(any(target_os = "macos", target_os = "ios", target_os = "linux")) && self.mock.is_none() {
-            AirspacePolicy::SnapshotOnOcclude
-        } else {
-            AirspacePolicy::UnderlayPreferred
-        }
-    }
-
     fn supports_slot(&self, surface: HostSurfaceKind, slot: NativeSlot) -> bool {
         match surface {
             HostSurfaceKind::Headless => self.mock.is_some(),
             HostSurfaceKind::MacOs => self.mock.is_none() && cfg!(feature = "platform") && cfg!(target_os = "macos"),
-            HostSurfaceKind::Ios => {
-                self.mock.is_none() && cfg!(feature = "platform") && cfg!(target_os = "ios") && slot == NativeSlot::Overlay
-            }
+            HostSurfaceKind::Ios => self.mock.is_none() && cfg!(feature = "platform") && cfg!(target_os = "ios"),
             HostSurfaceKind::Linux => {
                 self.mock.is_none() && cfg!(feature = "platform") && cfg!(target_os = "linux") && slot == NativeSlot::Overlay
             }
@@ -160,7 +150,7 @@ impl NativeViewFactory for Factory {
                 Ok(Box::new(headless::Mock::new(*props, emitter, control)))
             }
             #[cfg(all(feature = "platform", any(target_os = "macos", target_os = "ios")))]
-            HostSurfaceKind::MacOs | HostSurfaceKind::Ios => apple::create(surface, slot, *props, emitter),
+            HostSurfaceKind::MacOs | HostSurfaceKind::Ios => apple::create(surface, *props, emitter),
             #[cfg(all(feature = "platform", target_os = "linux"))]
             HostSurfaceKind::Linux => linux::create(surface, *props, emitter),
             #[cfg(all(feature = "platform", target_arch = "wasm32", target_os = "unknown"))]
@@ -178,11 +168,6 @@ fn emit_result(emitter: &NativeViewEmitter, event: WebViewEvent) -> Result<(), M
     let inspect = matches!(&event, WebViewEvent::Cookies(_) | WebViewEvent::CookieChanged | WebViewEvent::DownloadRequested { .. })
         .then(|| serde_json::Value::from("<redacted>"));
     emitter.emit(event.name(), event, inspect)
-}
-
-fn unavailable_snapshot(emitter: &NativeViewEmitter, request: NativeSnapshotRequest, reason: String) {
-    let picture = octara::Picture::new(1, 1, vec![0; 4]).expect("one transparent pixel");
-    let _ = emitter.finish_snapshot(request, NativeSnapshot { picture, misses: vec![reason] });
 }
 
 fn unsupported_command(emitter: &NativeViewEmitter, command: WebViewCommand) {

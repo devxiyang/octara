@@ -5,10 +5,10 @@ use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{MainThreadMarker, extern_class, extern_methods};
 use objc2_foundation::{NSDictionary, NSError, NSRect, NSString, NSURL, NSURLRequest};
-use objc2_ui_kit::{UIImage, UIResponder, UIView};
+use objc2_ui_kit::{UIResponder, UIView};
 use objc2_web_kit::{
-    WKContentWorld, WKFindConfiguration, WKFindResult, WKFrameInfo, WKNavigation, WKNavigationDelegate, WKSnapshotConfiguration,
-    WKUIDelegate, WKWebViewConfiguration,
+    WKContentWorld, WKFindConfiguration, WKFindResult, WKFrameInfo, WKNavigation, WKNavigationDelegate, WKUIDelegate,
+    WKWebViewConfiguration,
 };
 use std::ptr::NonNull;
 
@@ -111,14 +111,6 @@ impl WKWebView {
             query: &NSString,
             configuration: Option<&WKFindConfiguration>,
             completion: &DynBlock<dyn Fn(NonNull<WKFindResult>)>,
-        );
-
-        #[unsafe(method(takeSnapshotWithConfiguration:completionHandler:))]
-        #[unsafe(method_family = none)]
-        pub(crate) unsafe fn takeSnapshotWithConfiguration_completionHandler(
-            &self,
-            configuration: Option<&WKSnapshotConfiguration>,
-            completion: &DynBlock<dyn Fn(*mut UIImage, *mut NSError)>,
         );
     );
 }

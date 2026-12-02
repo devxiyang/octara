@@ -2,7 +2,7 @@ use super::{apply_corners, rect, video_frame};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSApplication, NSEventType, NSView};
+use objc2_app_kit::{NSApplication, NSEventType, NSView, NSWindowOrderingMode};
 use objc2_foundation::{NSPoint, NSRect};
 use octara::module::{HostSurface, ModuleError, NativePlacement, RawNativeSurface};
 
@@ -65,10 +65,10 @@ impl PlatformView {
         clip.setWantsLayer(true);
         clip.addSubview(&view);
         clip.setHidden(true);
-        parent.addSubview(&clip);
+        parent.addSubview_positioned_relativeTo(&clip, NSWindowOrderingMode::Below, None);
         if let Some(layer) = clip.layer() {
             layer.setMasksToBounds(true);
-            layer.setZPosition(2.0);
+            layer.setZPosition(0.0);
         }
         Ok(Self { parent, clip, view })
     }

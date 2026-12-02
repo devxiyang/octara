@@ -15,20 +15,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn worker_threads_receive_the_requested_class() {
+    fn capture_worker_uses_background_qos() {
         unsafe extern "C" {
             fn qos_class_self() -> u32;
         }
 
-        for (setup, expected) in [(interactive as fn(), 0x21), (background, 0x09)] {
-            let actual = std::thread::spawn(move || {
-                setup();
-                // SAFETY: The function reads the calling thread's QoS and takes no arguments.
-                unsafe { qos_class_self() }
-            })
-            .join()
-            .unwrap();
-            assert_eq!(actual, expected);
-        }
+        let actual = std::thread::spawn(move || {
+            background();
+            // SAFETY: The function reads the calling thread's QoS and takes no arguments.
+            unsafe { qos_class_self() }
+        })
+        .join()
+        .unwrap();
+        assert_eq!(actual, 0x09);
     }
 }

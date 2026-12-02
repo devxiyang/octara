@@ -12,7 +12,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_foundation::{NSArray, NSRect, NSSet};
 use objc2_ui_kit::{
     UIEvent, UIEventButtonMask, UIKey, UIKeyModifierFlags, UIPress, UIPressPhase, UIPressesEvent, UIStatusBarStyle, UITouch, UITouchType,
-    UITraitCollection, UIViewController, UIWindow, UIWindowScene,
+    UITraitCollection, UIView, UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
 };
 use octara::runtime::WindowId;
 use octara_model::geometry::Point;
@@ -26,23 +26,30 @@ pub(super) struct ViewState {
     pub(super) sender: PlatformSender,
     pub(super) editor: EditorState,
     pub(super) accessibility_elements: RefCell<Option<Retained<NSArray>>>,
+    pub(super) native_container: Retained<UIView>,
+    pub(super) native_hit_test: RefCell<Option<crate::os::NativeHitTest>>,
     contacts: RefCell<HashMap<PointerId, Button>>,
     extent: Cell<Option<([u32; 2], f32)>>,
 }
 
 impl ContentView {
     pub(super) fn new(main: MainThreadMarker, frame: NSRect, id: WindowId, sender: PlatformSender) -> Retained<Self> {
+        let native_container = UIView::initWithFrame(main.alloc::<UIView>(), frame);
+        native_container.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
         let state = ViewState {
             id,
             sender,
             editor: EditorState::default(),
             accessibility_elements: RefCell::default(),
+            native_container: native_container.clone(),
+            native_hit_test: RefCell::default(),
             contacts: RefCell::default(),
             extent: Cell::default(),
         };
         // SAFETY: Initialize the UIView superclass with its frame on the UIKit thread.
         let view: Retained<Self> = unsafe { msg_send![super(main.alloc::<Self>().set_ivars(state)), initWithFrame: frame] };
         view.setMultipleTouchEnabled(true);
+        view.addSubview(&native_container);
         view
     }
 

@@ -1,4 +1,4 @@
-//! Verifies the bundled Phosphor shapes and their rendering through the v2 native pipeline.
+//! Verifies the bundled Phosphor shapes and their native rendering.
 
 use octara::prelude::*;
 use octara_icons::{self as icons, IconWeight};
@@ -64,8 +64,13 @@ fn icons_draw_in_the_text_color() {
     assert!(blue.iter().all(|p| p.color == rgb(0x0000ff)));
     assert_eq!(blue[0].style, PathStyle::Fill(FillRule::NonZero));
 
-    let shot = octara_render::CpuRenderer::new().paint(display, 2.0).unwrap();
-    let r = window.geometry(x).unwrap().rect;
-    let c = shot.pixel(((r.x + r.w / 2.0) * 2.0) as u32, ((r.y + r.h / 2.0) * 2.0) as u32).unwrap();
-    assert!(c[0] > 200 && c[1] < 60 && c[2] < 60, "{c:?}");
+    #[cfg(target_os = "macos")]
+    {
+        let projection = octara_pipeline::GpuProjection::from_draw(display).unwrap();
+        let (width, height) = octara_render::pixels::dimensions((display.size.width, display.size.height), 2.0).unwrap();
+        let shot = octara_gpu::capture(&projection.scene, width, height, 2.0).unwrap();
+        let r = window.geometry(x).unwrap().rect;
+        let c = shot.pixel(((r.x + r.w / 2.0) * 2.0) as u32, ((r.y + r.h / 2.0) * 2.0) as u32).unwrap();
+        assert!(c[0] > 200 && c[1] < 60 && c[2] < 60, "{c:?}");
+    }
 }

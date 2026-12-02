@@ -7,8 +7,7 @@ mod work;
 pub use crate::task::WorkerQos;
 pub use dispatch::ModuleDispatcher;
 pub use octara_model::module::{
-    AirspacePolicy, CallTicket, HostLifecycleEvent, HostSurfaceKind, ModuleError, ModuleId, PermissionStatus, RemotePushRegistration,
-    SubscriptionId,
+    CallTicket, HostLifecycleEvent, HostSurfaceKind, ModuleError, ModuleId, PermissionStatus, RemotePushRegistration, SubscriptionId,
 };
 pub use views::*;
 pub(crate) use work::{ModuleWork, PendingUrl};

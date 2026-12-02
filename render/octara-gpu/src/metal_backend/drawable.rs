@@ -1,122 +1,138 @@
-//! Ownership transfer and presentation of a Core Animation drawable.
+//! Submission and scanout for a drawable delivered to the window thread.
 
-use crate::{DrawableTarget, FrameProgress, MetalFrameReport, MetalFrameTimestamps};
+use super::device::Window;
+use crate::{DeviceGeneration, DeviceNotice, DrawablePresent, DrawableTarget, FrameProgress, MetalFrameReport, MetalFrameTimestamps};
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2::{MainThreadMarker, sel};
-use objc2_metal::{MTLCommandBuffer, MTLCommandBufferStatus, MTLDrawable};
+use objc2::runtime::ProtocolObject;
+use objc2_metal::{MTLCommandBuffer, MTLCommandBufferError, MTLCommandBufferErrorDomain, MTLCommandBufferStatus, MTLDrawable};
 use objc2_quartz_core::{CACurrentMediaTime, CAMetalDrawable};
 use octara_render::OutputColor;
-use octara_render_metal::MetalSurfaceId;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::cell::RefCell;
 use std::ptr::NonNull;
-use std::sync::{Arc, Mutex, Weak};
-use std::time::Instant;
+use std::rc::Rc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
 
 type Command = ProtocolObject<dyn MTLCommandBuffer>;
 type Drawable = ProtocolObject<dyn CAMetalDrawable>;
 
 pub struct MetalDrawableTarget {
-    state: DrawableState,
-    transactional: bool,
+    pub(super) drawable: Retained<Drawable>,
     pub(super) color: OutputColor,
-    pub(super) surface_id: MetalSurfaceId,
+    pub(super) window: Rc<RefCell<Option<Window>>>,
+    transactional: bool,
+    awaiting_scanout: Arc<AtomicBool>,
+    encoded: Option<Encoded>,
     stages: Option<StageRequest>,
-    pool: Weak<DrawablePool>,
 }
 
-#[derive(Default)]
-pub(super) struct DrawablePool(Mutex<Option<Box<MetalDrawableTarget>>>);
+struct Encoded {
+    command: Retained<Command>,
+    progress: FrameProgress,
+    generation: Arc<DeviceGeneration>,
+}
 
-impl DrawablePool {
-    pub(super) fn wrap(
-        self: &Arc<Self>,
+impl MetalDrawableTarget {
+    pub(super) fn new(
         drawable: Retained<Drawable>,
         color: OutputColor,
         transactional: bool,
-        surface_id: &MetalSurfaceId,
-    ) -> Box<MetalDrawableTarget> {
-        let spare = self.0.lock().expect("Metal drawable pool").take();
-        if let Some(mut spare) = spare {
-            spare.state = DrawableState::Acquired(drawable);
-            spare.transactional = transactional;
-            spare.color = color;
-            return spare;
-        }
-        Box::new(MetalDrawableTarget {
-            state: DrawableState::Acquired(drawable),
-            transactional,
-            color,
-            surface_id: surface_id.clone(),
-            stages: None,
-            pool: Arc::downgrade(self),
-        })
+        window: Rc<RefCell<Option<Window>>>,
+        awaiting_scanout: Arc<AtomicBool>,
+    ) -> Self {
+        Self { drawable, color, window, transactional, awaiting_scanout, encoded: None, stages: None }
+    }
+
+    pub(super) fn encode(&mut self, command: Retained<Command>, progress: FrameProgress, generation: Arc<DeviceGeneration>) {
+        self.encoded = Some(Encoded { command, progress, generation });
     }
 }
 
-enum DrawableState {
-    Acquired(Retained<Drawable>),
-    Transaction(Retained<Drawable>, Retained<Command>),
-    Submitted,
-}
-
-// SAFETY: Only the owner uses the drawable and its command buffer. Metal's queue and
-// handlers have their own retained ownership. A transactional present is main-thread only.
-unsafe impl Send for MetalDrawableTarget {}
-
-impl MetalDrawableTarget {
-    pub(super) fn requires_transaction(&self) -> bool {
-        self.transactional
-    }
-
-    pub(super) fn drawable(&self) -> Option<&Drawable> {
-        match &self.state {
-            DrawableState::Acquired(drawable) => Some(drawable),
-            _ => None,
+impl Drop for MetalDrawableTarget {
+    fn drop(&mut self) {
+        if self.encoded.is_some()
+            && let Some(window) = self.window.borrow_mut().as_mut()
+        {
+            window.state.discard_unsubmitted();
         }
-    }
-
-    /// Record presentation on the rendering buffer, or transfer it to the host transaction.
-    pub(super) fn record_presentation(&mut self, command: &Retained<Command>, progress: &FrameProgress) -> Option<Arc<StageProbe>> {
-        let DrawableState::Acquired(drawable) = std::mem::replace(&mut self.state, DrawableState::Submitted) else {
-            unreachable!("only an acquired drawable can be submitted");
-        };
-        let stages = self.stages.take().map(|request| StageProbe::attach(request, &drawable, progress.clone()));
-        if self.transactional {
-            self.state = DrawableState::Transaction(drawable, command.clone());
-        } else {
-            command.presentDrawable(ProtocolObject::from_ref(&*drawable));
-        }
-        stages
     }
 }
 
 impl DrawableTarget for MetalDrawableTarget {
-    fn present(mut self: Box<Self>) -> Result<crate::DrawablePresent, String> {
-        match std::mem::replace(&mut self.state, DrawableState::Submitted) {
-            DrawableState::Acquired(_) => return Err("the Metal drawable was not rendered".into()),
-            DrawableState::Submitted => {}
-            DrawableState::Transaction(drawable, command) => {
-                let _main = MainThreadMarker::new().ok_or("transactional Metal presentation requires the main thread")?;
-                command.waitUntilScheduled();
-                if command.status() == MTLCommandBufferStatus::Error {
-                    return Err(command.error().map_or_else(|| "Metal could not schedule the frame".into(), |error| error.to_string()));
+    fn present(mut self: Box<Self>) -> Result<DrawablePresent, String> {
+        let Encoded { command, progress, generation } = self.encoded.take().ok_or("the Metal drawable has no commands")?;
+        self.awaiting_scanout.store(true, Ordering::Release);
+        let stages = self.stages.take().map(StageProbe::new).map(Arc::new);
+        let scanout = self.awaiting_scanout.clone();
+        let scanout_progress = progress.clone();
+        let scanout_stages = stages.clone();
+        let present = RcBlock::new(move |value: NonNull<ProtocolObject<dyn MTLDrawable>>| {
+            // SAFETY: Metal holds the drawable alive across the callback.
+            let drawable = unsafe { value.as_ref() };
+            let time = drawable.presentedTime();
+            scanout_progress.record_presented_time(time);
+            if let Some(stages) = &scanout_stages {
+                stages.update(None, Some(time));
+            }
+            scanout.store(false, Ordering::Release);
+        });
+        // SAFETY: Metal copies the block and all captured values are thread-safe.
+        unsafe { self.drawable.addPresentedHandler(RcBlock::as_ptr(&present)) };
+        let complete = {
+            let generation = generation.clone();
+            let awaiting_scanout = self.awaiting_scanout.clone();
+            let submission = Mutex::new(Some(generation.begin_submission()));
+            RcBlock::new(move |value: NonNull<Command>| {
+                // SAFETY: Metal holds the command buffer alive across the callback.
+                let command = unsafe { value.as_ref() };
+                let start = command.GPUStartTime();
+                let end = command.GPUEndTime();
+                let gpu = if start > 0.0 { Duration::try_from_secs_f64(end - start).ok() } else { None };
+                progress.complete(gpu);
+                if let Some(stages) = &stages {
+                    stages.update(Some((start, end)), (command.status() == MTLCommandBufferStatus::Error).then_some(0.0));
                 }
-                drawable.present();
+                if command.status() == MTLCommandBufferStatus::Error {
+                    progress.record_presented_time(0.0);
+                    awaiting_scanout.store(false, Ordering::Release);
+                    report_failure(&generation, command);
+                }
+                submission.lock().expect("Metal submission is finished once").take();
+            })
+        };
+        // SAFETY: The callback owns only thread-safe state and Metal copies the block.
+        unsafe { command.addCompletedHandler(RcBlock::as_ptr(&complete)) };
+        command.commit();
+        if self.transactional {
+            command.waitUntilScheduled();
+            if command.status() == MTLCommandBufferStatus::Error {
+                return Err(command.error().map_or_else(|| "Metal could not schedule the frame".into(), |error| error.to_string()));
             }
         }
-        if let Some(pool) = self.pool.upgrade() {
-            let mut spare = pool.0.lock().expect("Metal drawable pool");
-            if spare.is_none() {
-                *spare = Some(self);
-            }
-        }
-        Ok(crate::DrawablePresent::Presented)
+        self.drawable.present();
+        Ok(DrawablePresent::Presented)
     }
 
     fn report_stages(&mut self, tick_at: Option<Instant>, cpu_done_at: Instant, report: MetalFrameReport) {
         self.stages = Some(StageRequest { tick_at, cpu_done_at, report });
+    }
+}
+
+fn report_failure(generation: &DeviceGeneration, command: &Command) {
+    let error = command.error();
+    // SAFETY: Metal exports a constant NSError domain for the lifetime of the process.
+    let removed = error.as_ref().is_some_and(|error| {
+        &*error.domain() == unsafe { MTLCommandBufferErrorDomain } && error.code() == MTLCommandBufferError::DeviceRemoved.0 as isize
+    });
+    if removed {
+        generation.mark_lost();
+    } else {
+        generation
+            .notify(DeviceNotice::Failed(error.map_or_else(|| "Metal failed to execute the frame".into(), |error| error.to_string())));
     }
 }
 
@@ -126,115 +142,51 @@ struct StageRequest {
     report: MetalFrameReport,
 }
 
-pub(super) struct StageProbe {
-    cpu: StageCpuTimes,
-    state: Mutex<StageState>,
-}
-
-struct StageCpuTimes {
+struct StageProbe {
     tick_at: Option<Instant>,
     cpu_done_at: Instant,
     encode_done_at: Instant,
-    clock_at: Instant,
     clock_media_s: f64,
+    state: Mutex<StageState>,
 }
 
 struct StageState {
     report: Option<MetalFrameReport>,
     gpu: Option<(f64, f64)>,
-    presented: Option<Presentation>,
-}
-
-#[derive(Clone, Copy)]
-enum Presentation {
-    Scanout(f64),
-    Cancelled,
-    Unavailable,
-}
-
-impl Presentation {
-    fn from_timestamp(time: f64) -> Self {
-        if time == 0.0 {
-            Self::Cancelled
-        } else if time.is_finite() && time > 0.0 {
-            Self::Scanout(time)
-        } else {
-            Self::Unavailable
-        }
-    }
+    presented: Option<f64>,
 }
 
 impl StageProbe {
-    fn attach(request: StageRequest, drawable: &Drawable, progress: FrameProgress) -> Arc<Self> {
-        let encode_done_at = Instant::now();
-        let clock_media_s = CACurrentMediaTime();
-        let clock_at = encode_done_at + encode_done_at.elapsed() / 2;
-        let cpu = StageCpuTimes { tick_at: request.tick_at, cpu_done_at: request.cpu_done_at, encode_done_at, clock_at, clock_media_s };
-        let responds = drawable.respondsToSelector(sel!(addPresentedHandler:)) && drawable.respondsToSelector(sel!(presentedTime));
-        let probe = Arc::new(Self {
-            cpu,
-            state: Mutex::new(StageState {
-                report: Some(request.report),
-                gpu: None,
-                presented: (!responds).then_some(Presentation::Unavailable),
-            }),
-        });
-        if !responds {
-            return probe;
+    fn new(request: StageRequest) -> Self {
+        Self {
+            tick_at: request.tick_at,
+            cpu_done_at: request.cpu_done_at,
+            encode_done_at: Instant::now(),
+            clock_media_s: CACurrentMediaTime(),
+            state: Mutex::new(StageState { report: Some(request.report), gpu: None, presented: None }),
         }
-        let on_presented = probe.clone();
-        let callback = RcBlock::new(move |drawable: NonNull<ProtocolObject<dyn MTLDrawable>>| {
-            // SAFETY: Metal keeps its drawable alive through the presented callback.
-            let drawable = unsafe { drawable.as_ref() };
-            let presented = Presentation::from_timestamp(drawable.presentedTime());
-            if let Presentation::Scanout(time) = presented {
-                progress.record_presented_at_ns(((time * 1_000_000_000.0).round() as u64).max(1));
-            }
-            on_presented.record(|state| state.presented = Some(presented));
-        });
-        // SAFETY: Metal copies the block. It captures only thread-safe timing state.
-        unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&callback)) };
-        probe
     }
 
-    pub(super) fn completed(&self, gpu_start_s: f64, gpu_end_s: f64) {
-        self.record(|state| state.gpu = Some((gpu_start_s, gpu_end_s)));
-    }
-
-    fn record(&self, update: impl FnOnce(&mut StageState)) {
+    fn update(&self, gpu: Option<(f64, f64)>, presented: Option<f64>) {
         let mut state = self.state.lock().expect("Metal frame stage timings");
-        update(&mut state);
+        state.gpu = gpu.or(state.gpu);
+        state.presented = presented.or(state.presented);
         if let (Some((gpu_start_s, gpu_end_s)), Some(presented)) = (state.gpu, state.presented)
             && let Some(report) = state.report.take()
         {
             let times = MetalFrameTimestamps {
-                tick_at: self.cpu.tick_at,
-                cpu_done_at: self.cpu.cpu_done_at,
-                encode_done_at: self.cpu.encode_done_at,
-                clock_at: self.cpu.clock_at,
-                clock_media_s: self.cpu.clock_media_s,
+                tick_at: self.tick_at,
+                cpu_done_at: self.cpu_done_at,
+                encode_done_at: self.encode_done_at,
+                clock_at: self.encode_done_at,
+                clock_media_s: self.clock_media_s,
                 gpu_start_s,
                 gpu_end_s,
-                presented_at_s: match presented {
-                    Presentation::Scanout(time) => Some(time),
-                    _ => None,
-                },
-                presentation_cancelled: matches!(presented, Presentation::Cancelled),
+                presented_at_s: (presented.is_finite() && presented > 0.0).then_some(presented),
+                presentation_cancelled: presented == 0.0,
             };
             drop(state);
-            let _ = catch_unwind(AssertUnwindSafe(|| report(times)));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| report(times)));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Presentation;
-
-    #[test]
-    fn distinguishes_dropped_drawables_from_scanouts_and_invalid_timestamps() {
-        assert!(matches!(Presentation::from_timestamp(0.0), Presentation::Cancelled));
-        assert!(matches!(Presentation::from_timestamp(2.0), Presentation::Scanout(2.0)));
-        assert!(matches!(Presentation::from_timestamp(f64::NAN), Presentation::Unavailable));
     }
 }

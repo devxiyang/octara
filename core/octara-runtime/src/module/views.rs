@@ -3,13 +3,9 @@
 use super::ModuleDispatcher;
 use octara_model::geometry::{Size, WindowViewport};
 use octara_model::identity::{NativeId, WindowId};
-use octara_model::module::{AirspacePolicy, CallTicket, HostSurfaceKind, ModuleError};
-use octara_model::native::{
-    NativeChange, NativeMeasureRequest, NativePlacement, NativeSlot, NativeSnapshot, NativeSnapshotRequest, TypedNativeCommand,
-    TypedNativeEvent,
-};
+use octara_model::module::{CallTicket, HostSurfaceKind, ModuleError};
+use octara_model::native::{NativeChange, NativeMeasureRequest, NativePlacement, NativeSlot, TypedNativeCommand, TypedNativeEvent};
 use serde_json::Value;
-use slotmap::Key as _;
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -86,24 +82,10 @@ impl NativeViewEmitter {
     pub fn emit<E: Send + 'static>(&self, name: &'static str, payload: E, inspect: Option<Value>) -> Result<(), ModuleError> {
         self.dispatcher.emit_mounted_event(self.window, self.id, TypedNativeEvent::new(name, payload, inspect), self.mount.clone())
     }
-
-    pub fn finish_snapshot(&self, request: NativeSnapshotRequest, snapshot: NativeSnapshot) -> Result<(), ModuleError> {
-        if self.mount.strong_count() == 0 {
-            return Err(ModuleError::Cancelled);
-        }
-        if request.id != self.id || request.tree.window != self.window.data().as_ffi() {
-            return Err(ModuleError::InvalidArgs("snapshot request belongs to another native view".into()));
-        }
-        self.dispatcher.resolve_native_snapshot(request, snapshot)
-    }
 }
 
 pub trait NativeViewFactory: 'static {
     fn kind(&self) -> &'static str;
-
-    fn airspace_policy(&self) -> AirspacePolicy {
-        AirspacePolicy::UnderlayPreferred
-    }
 
     fn supports_slot(&self, _surface: HostSurfaceKind, _slot: NativeSlot) -> bool {
         true
@@ -128,13 +110,9 @@ pub trait NativeViewInstance: 'static {
         None
     }
 
-    fn snapshot(&mut self, request: NativeSnapshotRequest, reply: ModuleDispatcher);
-
     fn busy_reason(&self) -> Option<String> {
         None
     }
-
-    fn set_occluded_by_snapshot(&mut self, _hidden: bool) {}
 }
 
 /// Factories installed by the application's modules, owned by its runtime.
@@ -163,12 +141,9 @@ impl NativeViewRegistry {
 }
 
 struct MountedView {
-    slot: NativeSlot,
     instance: Box<dyn NativeViewInstance>,
     _mount: Arc<()>,
-    placed: Option<bool>,
-    snapshot_target: Option<bool>,
-    snapshot_hidden: bool,
+    placed: bool,
 }
 
 /// Host-owned native views for a single window. Dropping a mount releases its instance.
@@ -199,13 +174,8 @@ impl NativeViewMounts {
                 let payload = props.boxed_payload().ok_or_else(|| ModuleError::InvalidArgs("missing typed native props".into()))?;
                 let mount = Arc::new(());
                 let emitter = NativeViewEmitter { window, id: *id, dispatcher: dispatcher.clone(), mount: Arc::downgrade(&mount) };
-                let snapshot_target =
-                    (*slot == NativeSlot::Overlay && factory.airspace_policy() == AirspacePolicy::SnapshotOnOcclude).then_some(false);
                 let instance = factory.create(surface, *id, *slot, payload, emitter)?;
-                self.views.insert(
-                    *id,
-                    MountedView { slot: *slot, instance, _mount: mount, placed: None, snapshot_target, snapshot_hidden: false },
-                );
+                self.views.insert(*id, MountedView { instance, _mount: mount, placed: false });
             }
             NativeChange::Update { id, props } => {
                 if let Some(view) = self.views.get_mut(id) {
@@ -230,19 +200,15 @@ impl NativeViewMounts {
     /// End command, measurement and event delivery now. The host can keep the
     /// instance mounted until presentation and knows whether it received a placement.
     pub fn retire(&mut self, id: NativeId) -> Option<(Box<dyn NativeViewInstance>, bool)> {
-        self.views.remove(&id).map(|view| (view.instance, view.placed.is_some()))
+        self.views.remove(&id).map(|view| (view.instance, view.placed))
     }
 
     /// Apply a placement to its mounted view during host presentation.
     pub fn place(&mut self, placement: &NativePlacement) {
         if let Some(view) = self.views.get_mut(&placement.id) {
             view.instance.place(placement);
-            view.placed = Some(placement.visible);
+            view.placed = true;
         }
-    }
-
-    pub fn has_underlay(&self) -> bool {
-        self.views.values().any(|view| view.slot == NativeSlot::Underlay)
     }
 
     pub fn measure(&mut self, request: &NativeMeasureRequest) -> Option<Size> {
@@ -253,40 +219,6 @@ impl NativeViewMounts {
         let Some(view) = self.views.get_mut(&command.id) else { return false };
         view.instance.call(command.ticket, command.payload, dispatcher.clone());
         true
-    }
-
-    pub fn snapshot(&mut self, request: NativeSnapshotRequest, dispatcher: &ModuleDispatcher) -> bool {
-        let Some(view) = self.views.get_mut(&request.id) else { return false };
-        view.instance.snapshot(request, dispatcher.clone());
-        true
-    }
-
-    /// Airspace captures require an opted-in overlay with a visible committed placement.
-    pub fn can_snapshot_on_occlude(&self, id: NativeId) -> bool {
-        self.views.get(&id).is_some_and(|view| view.snapshot_target == Some(false) && !view.snapshot_hidden && view.placed == Some(true))
-    }
-
-    /// Stage visibility deltas against the last synchronized frame. The caller
-    /// applies them to the corresponding instances when the frame is presented.
-    pub fn snapshot_visibility_changes<'a>(
-        &'a mut self,
-        contains_snapshot: impl Fn(NativeId) -> bool + 'a,
-    ) -> impl Iterator<Item = (NativeId, bool)> + 'a {
-        self.views.iter_mut().filter_map(move |(&id, view)| {
-            let target = view.snapshot_target.as_mut()?;
-            let hidden = contains_snapshot(id);
-            (std::mem::replace(target, hidden) != hidden).then_some((id, hidden))
-        })
-    }
-
-    pub fn set_occluded_by_snapshot(&mut self, id: NativeId, hidden: bool) {
-        if let Some(view) = self.views.get_mut(&id)
-            && view.snapshot_target.is_some()
-            && view.snapshot_hidden != hidden
-        {
-            view.snapshot_hidden = hidden;
-            view.instance.set_occluded_by_snapshot(hidden);
-        }
     }
 
     pub fn busy_reason(&self) -> Option<String> {

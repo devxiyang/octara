@@ -5,7 +5,7 @@
 use crate::ask::{Answer, AskId, ClipboardItem, ServiceId, ServiceOutcome};
 use crate::geometry::{Point, Size, Vec2, WindowViewport};
 use crate::identity::{EditorSessionId, ExitTicket, TargetGuard};
-use crate::native::{NativeMeasureTicket, NativeSnapshot, NativeSnapshotRequest};
+use crate::native::NativeMeasureTicket;
 use crate::semantics::A11yAction;
 pub use crate::text::{CommitKind, TextEdit};
 use crate::window::{SystemPreferences, WindowChrome, WindowGeometry};
@@ -492,7 +492,6 @@ pub enum HostReply {
     ServiceReply { id: ServiceId, outcome: ServiceOutcome },
     NativeLive { target: TargetGuard, live: bool },
     NativeMeasurement { ticket: NativeMeasureTicket, size: Size },
-    NativeSnapshot { request: NativeSnapshotRequest, snapshot: Result<NativeSnapshot, String> },
     ExitFinished(ExitTicket),
     AccessibilityAction { target: TargetGuard, action: A11yAction },
 }

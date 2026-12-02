@@ -14,11 +14,9 @@ pub use config::{LaunchCapture, ShellConfig};
 pub use media::{DiskMediaCache, MediaCancelRegistration, MediaFetchRequest, MediaFetchResponse, MediaTransport};
 #[cfg(debug_assertions)]
 pub use octara::runtime::engine::{HostTraceEvent as ShellTraceEvent, HostTraceStartup as ShellTraceStartup};
-#[cfg(any(feature = "wgpu", not(any(target_os = "macos", target_os = "ios", target_os = "linux"))))]
-pub use octara_gpu::{SurfaceFrame, SurfaceRenderer, SurfaceRendererFactory};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use os::apple_media::AppleImageSource;
-pub use os::{HostWake, NativeSurfaceRendererFactory, PlatformEvent};
+pub use os::{HostWake, PlatformEvent};
 
 #[cfg(debug_assertions)]
 use octara::runtime::cycle::CycleReceipt;
@@ -50,12 +48,6 @@ pub fn run_app(application: AppDefinition) -> Result<(), ShellError> {
 
 pub fn run_app_with_config(application: AppDefinition, config: ShellConfig) -> Result<(), ShellError> {
     run_app_with_options(application, NativeAppOptions { config: Some(config), ..Default::default() })
-}
-
-/// Launches the application with a surface backend shared by its native windows.
-#[cfg(any(feature = "wgpu", not(any(target_os = "macos", target_os = "ios", target_os = "linux"))))]
-pub fn run_app_with_surface_renderer(application: AppDefinition, factory: SurfaceRendererFactory) -> Result<(), ShellError> {
-    run_app_with_options(application, NativeAppOptions { surface_renderer: Some(factory), ..Default::default() })
 }
 
 pub fn run_app_with_first_frame(application: AppDefinition, first_frame: impl FnOnce(FrameReceipt) + 'static) -> Result<(), ShellError> {
@@ -114,7 +106,6 @@ pub struct NativeAppOptions {
     pub config: Option<ShellConfig>,
     /// Defaults to the platform's built-in host.
     pub os_host: Option<Box<dyn OsHost>>,
-    pub surface_renderer: Option<NativeSurfaceRendererFactory>,
     /// Overrides the platform's default HTTP image transport.
     pub media_transport: Option<Arc<dyn MediaTransport>>,
     pub hook: Option<Box<dyn ShellHook>>,
@@ -129,7 +120,7 @@ impl NativeAppOptions {
     }
 }
 
-/// Runs a native app with the supplied OS host, renderer and event-loop hook.
+/// Runs a native app with the supplied OS host and event-loop hook.
 pub fn run_app_with_options(application: AppDefinition, mut options: NativeAppOptions) -> Result<(), ShellError> {
     #[cfg(target_os = "linux")]
     let launch = {

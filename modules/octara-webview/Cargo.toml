@@ -48,7 +48,7 @@ objc2-app-kit = { workspace = true, optional = true }
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-ui-kit = { workspace = true, optional = true, features = [
     "std", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
-    "UIEvent", "UIGeometry", "UIImage", "UIResponder", "UIView",
+    "UIEvent", "UIGeometry", "UIResponder", "UIView",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -1,6 +1,6 @@
 use super::{Shell, frame_input, trace, tracing};
 use crate::os::{FileDropPhase, OsHost, PlatformKey, PointerPhase};
-use crate::window::{DrawTrigger, FileDrop, HostWindow};
+use crate::window::{FileDrop, HostWindow};
 use octara::runtime::cycle::AppError;
 use octara::runtime::{Input, WindowId, WindowRuntime};
 use octara::tree::editor::EditorSession;
@@ -217,14 +217,13 @@ impl Shell {
         if frame_input::continuous(event) {
             return self.queue_frame_input(os, id, event, None);
         }
-        let received_at = Instant::now();
         let lead = matches!(
             event,
             InteractionEvent::Wheel { phase: WheelPhase::Direct(WheelStage::Start) | WheelPhase::Momentum(WheelStage::Start), .. }
         ) && self.windows.get_mut(&id).is_some_and(HostWindow::begin_frame_input);
         let handled = self.dispatch(id, Input::Interaction(event))?;
         if lead {
-            self.submit_lead_frame(os, id, received_at)?;
+            self.drain_commands(os)?;
         }
         Ok(handled)
     }
@@ -281,17 +280,11 @@ impl Shell {
         self.frame_input
             .push_at(event, event_time, |pos| self.app.runtime().window(id).is_some_and(|runtime| runtime.can_coalesce_wheel(pos)));
         if lead {
-            let received_at = Instant::now();
             let handled = self.flush_frame_input(None)?.unwrap_or(false);
-            self.submit_lead_frame(os, id, received_at)?;
+            self.drain_commands(os)?;
             return Ok(handled);
         }
         Ok(false)
-    }
-
-    fn submit_lead_frame(&mut self, os: &mut dyn OsHost, id: WindowId, received_at: Instant) -> Result<(), String> {
-        self.drain_commands(os)?;
-        self.draw(id, DrawTrigger::Lead { target: Instant::now(), received_at })
     }
 
     pub(super) fn flush_frame_input(&mut self, display_target: Option<Instant>) -> Result<Option<bool>, String> {

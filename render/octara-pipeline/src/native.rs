@@ -4,8 +4,8 @@ mod engine;
 
 #[cfg(feature = "a11y")]
 use crate::a11y::{AccessKitProjector, AccessPublication, AccessibilityCommit, AccessibilityContext, AccessibilityWork};
-use crate::airspace::{Airspace, AirspaceFrame};
 use crate::flat_tree::{FlatTree, FlatTreeMetrics, InputProjection};
+use crate::gpu_emit::GpuProjection;
 use crate::layout::LayoutKernel;
 use crate::paint::{self, CompileOptions, PaintCompiler, PaintScene, SampleScratch};
 use crate::telemetry::{ProjectionProfile, WorkCounters};
@@ -13,22 +13,22 @@ use crate::text::TextEngine;
 use octara_model::geometry::{LayoutBox, Point, Rect, WindowViewport};
 use octara_model::identity::{EntityMap, FencingClock, FencingEpoch, MeasureTicket, NativeId, ViewportRev, WindowRev};
 use octara_model::input::{ContactTarget, HostReply};
-use octara_model::native::{NativeChange, NativeMeasureRequest, NativeMeasureTicket, NativePlacement, NativeSlot, TypedNativeProps};
-use octara_model::paint::{FontData, FrameScene, Item, SnapshotPool};
+use octara_model::native::{NativeChange, NativeMeasureRequest, NativeMeasureTicket, NativePlacement, TypedNativeProps};
+use octara_model::paint::{FontData, FrameScene, SnapshotPool};
 use octara_model::semantics::TextClip;
 use octara_model::telemetry::{
     CpuTimer, FrameBackend, FrameCapabilities, FrameStageTimings, FrameWork, LayoutWork, PaintMetrics, TextWork,
 };
 use octara_model::text::{TextGeometry, TextPreShaper};
 use octara_model::window::WindowMaterial;
+use octara_render::pages::PageError;
 #[cfg(feature = "a11y")]
 use octara_runtime::engine::AccessibilityConsumer;
 use octara_runtime::engine::ScrollRange;
-use octara_runtime::module::{ModuleDispatcher, NativeViewMounts};
 use octara_runtime::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
 use octara_tree::arbiter::{ScrollbarHit, ScrollbarKey};
 use octara_tree::{NodeId, NodeKind, Tree, TreeDelta};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -62,7 +62,7 @@ pub struct NativeFrame {
     pub editor_caret: Option<Rect>,
     pub editor_geometry: Option<TextGeometry>,
     pub measurements: Vec<NativeMeasureRequest>,
-    airspace: AirspaceFrame,
+    gpu: OnceLock<Result<Arc<GpuProjection>, PageError>>,
 }
 
 impl NativeFrame {
@@ -82,8 +82,15 @@ impl NativeFrame {
         )
     }
 
-    pub fn contains_native_snapshot(&self, id: NativeId) -> bool {
-        self.airspace.images.contains_key(id.node())
+    /// Project the committed paint into logical GPU pages.
+    pub fn gpu_projection(&self) -> Result<Arc<GpuProjection>, PageError> {
+        self.gpu.get_or_init(|| GpuProjection::from_draw(&self.draw).map(Arc::new)).as_ref().map(Arc::clone).map_err(|&error| error)
+    }
+
+    /// Project sampled motion at the presentation clock.
+    pub fn sample_gpu(&self, time: f64, scratch: &mut SampleScratch) -> Result<Arc<GpuProjection>, PageError> {
+        let draw = self.sample(time, scratch);
+        if Arc::ptr_eq(&draw, &self.draw) { self.gpu_projection() } else { GpuProjection::from_draw(&draw).map(Arc::new) }
     }
 }
 
@@ -100,7 +107,6 @@ pub struct NativePublication {
 struct NativePublicationState {
     frame: Option<Arc<NativeFrame>>,
     pending_native_changes: Option<Vec<NativeChange>>,
-    airspace: Airspace,
     geometry_floor: FencingEpoch,
 }
 
@@ -132,44 +138,11 @@ impl NativePublication {
         let mut state = self.state.lock().expect("native publication");
         let epoch = self.clock.advance();
         state.geometry_floor = epoch;
-        state.airspace.invalidate_pending();
         epoch
     }
 
     pub fn take_native_changes(&self) -> Vec<NativeChange> {
         self.state.lock().expect("native publication").pending_native_changes.as_mut().map(std::mem::take).unwrap_or_default()
-    }
-
-    /// Request captures for the latest committed geometry after its views have mounted.
-    pub fn capture_native_airspace(&self, mounts: &mut NativeViewMounts, dispatcher: &ModuleDispatcher) -> bool {
-        let requests = {
-            let mut state = self.state.lock().expect("native publication");
-            let NativePublicationState { frame, airspace, .. } = &mut *state;
-            let Some(frame) = frame.as_deref().filter(|frame| frame.epoch == self.epoch()) else { return false };
-            airspace.start(&frame.airspace, mounts, frame.epoch)
-        };
-        let mut started = false;
-        for request in requests {
-            started |= mounts.snapshot(request, dispatcher);
-        }
-        started
-    }
-
-    /// Retain a snapshot once the host can include it in a submitted frame.
-    pub fn retain_native_snapshot(&self, id: NativeId) {
-        self.state.lock().expect("native publication").airspace.retain_for_presentation(id);
-    }
-
-    /// Release the image after a frame physically restores the native view.
-    pub fn did_restore_native_snapshot(&self, id: NativeId) {
-        let mut state = self.state.lock().expect("native publication");
-        if state.frame.as_ref().is_none_or(|frame| !frame.contains_native_snapshot(id)) {
-            state.airspace.remove(id);
-        }
-    }
-
-    pub fn forget_native_snapshot(&self, id: NativeId) {
-        self.state.lock().expect("native publication").airspace.remove(id);
     }
 }
 
@@ -226,7 +199,6 @@ struct StagedFrame {
     editor_stamp: Option<(octara_model::identity::EditorSessionId, u64)>,
     editor_caret: Option<Rect>,
     editor_geometry: Option<TextGeometry>,
-    airspace: AirspaceFrame,
 }
 
 pub struct NativeEngine {
@@ -445,7 +417,7 @@ struct NativeViews {
 }
 
 impl NativeViews {
-    fn project(&mut self, tree: &Tree, layout: &LayoutKernel, draw: &FrameScene, viewport: WindowViewport) {
+    fn project(&mut self, tree: &Tree, layout: &LayoutKernel, viewport: WindowViewport) {
         if self.viewport != Some(viewport) {
             if self.viewport.is_some() {
                 self.viewport_rev.0 = self.viewport_rev.0.checked_add(1).expect("native viewport identity exhausted");
@@ -454,12 +426,6 @@ impl NativeViews {
         }
         self.staged.clear();
         self.staged_measurements.clear();
-        // Only underlays need paint coverage. Overlay-only windows keep the
-        // frame scene's shared spans through native placement.
-        let underlays = tree
-            .native_nodes()
-            .any(|node| tree.native(node).is_some_and(|native| native.slot == NativeSlot::Underlay && native.props.is_some()));
-        let items = if underlays { draw.items() } else { Vec::new() };
         for node in tree.native_nodes() {
             let native = tree.native(node).expect("indexed native content");
             let Some(props) = &native.props else { continue };
@@ -482,11 +448,6 @@ impl NativeViews {
                         clip_radius: 0.0,
                         opacity: visual.opacity,
                         visible: tree.is_shown(node) && !rect.intersect(&clip).is_empty() && visual.opacity > 0.0,
-                        covered: if native.slot == NativeSlot::Underlay {
-                            covered(node, rect.intersect(&clip), &items)
-                        } else {
-                            Vec::new()
-                        },
                     },
                 },
             );
@@ -568,23 +529,4 @@ impl NativeViews {
         self.staged.clear();
         self.staged_measurements.clear();
     }
-}
-
-fn covered(node: NodeId, rect: Rect, items: &[Item]) -> Vec<Rect> {
-    items
-        .iter()
-        .skip_while(|item| !matches!(item, Item::Native { source, .. } if *source == node))
-        .skip(1)
-        .filter_map(|item| {
-            let own = match item {
-                Item::Quad(quad) => quad.rect,
-                Item::Custom(paint) => paint.fallback.rect,
-                Item::Image(image) => image.rect.intersect(&image.bounds),
-                Item::Path(path) => path.bounds,
-                _ => return None,
-            };
-            let overlap = own.intersect(&rect);
-            (!overlap.is_empty()).then_some(overlap)
-        })
-        .collect()
 }

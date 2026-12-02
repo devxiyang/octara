@@ -1,6 +1,6 @@
 [package]
 name = "octara-render"
-description = "Device-free frame planning, a CPU reference renderer, and an optional wgpu renderer for Octara."
+description = "Shared native GPU scene ABI, primitive pages, and renderer extension contracts."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,45 +11,10 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 publish = true
-
-[features]
-default = ["plan"]
-plan = ["dep:octara-kernel", "dep:octara-model", "dep:bytemuck", "dep:half", "dep:color", "dep:rustc-hash", "dep:smallvec", "dep:swash", "dep:kurbo", "dep:zeno"]
-wgpu = ["plan", "dep:wgpu", "dep:web-time"]
+links = "octara_gpu_scene"
 
 [dependencies]
-bitflags.workspace = true
-bytemuck = { workspace = true, optional = true }
-color = { workspace = true, optional = true }
-half = { version = "2.7.1", optional = true }
-octara-kernel = { workspace = true, optional = true }
-octara-model = { workspace = true, optional = true }
-rustc-hash = { workspace = true, optional = true }
-smallvec = { workspace = true, optional = true }
-swash = { workspace = true, optional = true }
-kurbo = { workspace = true, optional = true }
-zeno = { workspace = true, optional = true }
-
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
-wgpu = { workspace = true, optional = true, features = ["metal"] }
-
-[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
-wgpu = { workspace = true, optional = true, features = ["vulkan"] }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-wgpu = { workspace = true, optional = true, features = ["dx12"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-web-time = { version = "1.1.0", optional = true }
-wgpu = { workspace = true, optional = true, features = ["webgpu"] }
-
-[target.'cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux", target_os = "android", target_os = "windows", target_arch = "wasm32")))'.dependencies]
-wgpu = { workspace = true, optional = true, features = ["vulkan"] }
-
-[dev-dependencies]
-octara-fonts = { workspace = true, features = ["cjk"] }
-
-[[test]]
-name = "integration"
-path = "tests/integration/main.rs"
-required-features = ["plan"]
+bytemuck.workspace = true
+kurbo.workspace = true
+skrifa = "0.44.0"
+octara-model.workspace = true

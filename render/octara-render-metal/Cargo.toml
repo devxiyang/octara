@@ -1,6 +1,6 @@
 [package]
 name = "octara-render-metal"
-description = "Native Metal encoding for Octara's device-free render plans."
+description = "Apple7 and Metal 3.2 renderer for Octara's persistent GPU scene."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,19 +12,13 @@ keywords.workspace = true
 categories.workspace = true
 publish = true
 
-[features]
-default = []
-live-shaders = ["octara-model/live-shaders", "octara-inspect/live-shaders"]
-wgpu = ["octara-render/wgpu"]
-
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
-octara-kernel.workspace = true
+bytemuck.workspace = true
+swash.workspace = true
 octara-model.workspace = true
-octara-render = { workspace = true, features = ["plan"] }
+octara-render.workspace = true
 block2.workspace = true
-libc = "0.2"
-sha2.workspace = true
-tempfile.workspace = true
+dispatch2 = { version = "0.3.1", features = ["block2"] }
 objc2.workspace = true
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = [
@@ -36,18 +30,11 @@ objc2-io-surface = { version = "0.3.2", default-features = false, features = [
     "std", "objc2", "objc2-core-foundation", "IOSurfaceRef",
 ] }
 objc2-metal = { workspace = true, features = [
-    "std", "block2", "MTLAllocation", "MTLBinaryArchive", "MTLBlitCommandEncoder", "MTLBuffer",
-    "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePipeline", "MTLDepthStencil", "MTLDevice",
+    "std", "block2", "dispatch2", "MTLAllocation", "MTLBinaryArchive", "MTLBlitCommandEncoder", "MTLBuffer",
+    "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePipeline", "MTLDepthStencil", "MTLDevice", "objc2-core-foundation",
     "MTLDrawable", "MTLEvent", "MTLFence", "MTLHeap", "MTLLibrary", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder",
     "MTLRenderPass", "MTLRenderPipeline", "MTLResidencySet", "MTLResource", "MTLSampler", "MTLTexture", "MTLTypes", "objc2-io-surface",
 ] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFNumber"] }
-octara-fonts = { workspace = true, features = ["cjk"] }
-swash.workspace = true
-octara.workspace = true
-octara-inspect.workspace = true
-octara-pipeline.workspace = true
-octara-shader-macros.workspace = true
-serde_json.workspace = true
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDictionary", "CFNumber"] }

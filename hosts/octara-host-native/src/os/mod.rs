@@ -5,7 +5,7 @@ use octara::WindowOptions;
 use octara::module::{HostSurface, HostSurfaceKind};
 use octara::runtime::{Input, WindowId};
 use octara::tree::editor::{Composition, EditorSlot};
-use octara_gpu::{BackendCapabilities, DeviceDrawnFrame, DrawablePresent, GpuBackend, GpuDevice};
+use octara_gpu::{DeviceDrawnFrame, DrawablePresent, GpuBackend, GpuDevice};
 use octara_model::ask::{Ask, AskId, ClipboardItem, ClipboardKinds, Menu, ServiceError, ServiceId, ServiceRequest};
 use octara_model::geometry::{Rect, WindowViewport};
 use octara_model::identity::{EditorSessionId, TargetGuard};
@@ -31,8 +31,6 @@ pub use events::{FileDropPhase, HostWake, LoopState, PlatformEvent, PlatformKey,
 mod apple_frame_clock;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod apple_media;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-mod apple_metal;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_preferences;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -63,22 +61,17 @@ pub fn create_os_host() -> Box<dyn OsHost> {
     platform::create()
 }
 
-#[cfg(all(any(target_os = "macos", target_os = "ios"), not(feature = "wgpu")))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) type NativeGpuBackend = octara_gpu::MetalBackend;
-#[cfg(all(target_os = "linux", not(feature = "wgpu")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub(crate) type NativeGpuBackend = octara_gpu::VulkanBackend;
-#[cfg(any(feature = "wgpu", not(any(target_os = "macos", target_os = "ios", target_os = "linux"))))]
-pub(crate) type NativeGpuBackend = octara_gpu::WgpuBackend;
 pub(crate) type NativeGpuDevice = <NativeGpuBackend as GpuBackend>::Device;
-pub type NativeSurfaceRendererFactory = <NativeGpuBackend as GpuBackend>::RendererFactory;
-pub(crate) type NativeSurfaceLease = <NativeGpuDevice as GpuDevice>::SurfaceLease;
 pub(crate) type NativeDrawnFrame = DeviceDrawnFrame<NativeGpuDevice>;
 pub type NativeSurfaceSession = <NativeGpuBackend as GpuBackend>::Surface;
 pub type Drawable = <NativeGpuDevice as GpuDevice>::Drawable;
 pub type DrawableAcquisition = octara_gpu::DrawableAcquisition<Drawable>;
 
 pub struct OsWindowContext<'a> {
-    pub backend: BackendCapabilities,
     pub config: &'a ShellConfig,
     pub sender: PlatformSender,
     pub transparent: bool,
@@ -91,6 +84,8 @@ pub struct HostEvent {
 
 pub type WindowHostEvent = Input;
 pub type ServiceCleanup = Box<dyn FnOnce()>;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub type NativeHitTest = Box<dyn Fn(octara_model::geometry::Point) -> bool>;
 
 /// Current editor state is borrowed from the tree only for the duration of synchronization.
 pub struct ActiveEditorView<'a> {
@@ -171,10 +166,6 @@ pub trait OsHost {
     }
     fn write_clipboard_image(&mut self, _image: &Image) {}
     fn drain_platform_events(&mut self, _out: &mut Vec<HostEvent>) {}
-    /// Configure the thread that encodes and submits interactive frames.
-    fn frame_thread_setup(&self) -> Option<fn()> {
-        None
-    }
     fn background_thread_setup(&self) -> Option<fn()> {
         None
     }
@@ -197,6 +188,8 @@ pub unsafe trait OsWindow {
     fn pre_present_notify(&mut self) {}
     fn set_cursor(&mut self, _style: CursorStyle) {}
     fn set_transparent(&mut self, _transparent: bool) {}
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn set_native_hit_test(&mut self, _hit_test: NativeHitTest) {}
     fn is_focused(&self) -> bool {
         false
     }
@@ -304,7 +297,7 @@ pub struct FrameTick {
 pub enum FrameClockActivity {
     /// Stop issuing ticks immediately, for example when a window is suspended.
     Paused,
-    /// Keep ticking at a low rate through a short idle grace period.
+    /// Pause until the window publishes new work.
     Idle,
     /// Keep ticking at a low rate while motion is active.
     Low,
@@ -328,9 +321,6 @@ impl FrameClockActivity {
 
 pub trait WindowPresentation {
     fn externally_paced(&self) -> bool;
-    fn supports_immediate_present(&self) -> bool {
-        false
-    }
     fn set_frame_clock_activity(&mut self, activity: FrameClockActivity);
     fn surface_will_reconfigure(&mut self) -> bool;
     /// Physical drawable storage may cover a larger area than the current viewport.
@@ -339,7 +329,12 @@ pub trait WindowPresentation {
     }
     fn set_transactional_presentation(&mut self, _native_rev: u64, _transactional: bool, _resizing: bool) {}
     fn abandon_native_view_frame(&mut self) {}
-    fn try_acquire_drawable(&mut self, surface: &NativeSurfaceSession, color: OutputColor, from_clock: bool) -> DrawableAcquisition;
+    fn try_acquire_drawable(
+        &mut self,
+        surface: &NativeSurfaceSession,
+        color: OutputColor,
+        display_target: Option<Instant>,
+    ) -> DrawableAcquisition;
 
     /// Present the drawable and commit native view placements for its revision.
     /// Backends with a platform transaction call the callback inside that transaction.

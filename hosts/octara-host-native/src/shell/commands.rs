@@ -5,7 +5,6 @@ use octara::WindowOptions;
 use octara::module::HostLifecycleEvent;
 use octara::runtime::cycle::AppError;
 use octara::runtime::{HostCommand, Input, WindowId};
-use octara_gpu::{GpuBackend, GpuDevice};
 use octara_model::ask::{Answer, ServiceError, ServiceOutcome, ServiceRequest};
 use octara_model::geometry::Size;
 use octara_model::input::{HostReply, InteractionEvent};
@@ -20,9 +19,8 @@ impl Shell {
         let transparent = transparent_background(&presentation.theme)
             || (os.supports_window_vibrancy() && matches!(presentation.material, WindowMaterial::Vibrancy(_)));
         let initial_fullscreen = runtime.window_geometry().fullscreen;
-        let backend = self.device.as_ref().map_or_else(|| self.backend.capabilities(), GpuDevice::capabilities);
         let mut window =
-            os.create_window(id, &options, OsWindowContext { backend, config: &self.config, sender: self.sender.clone(), transparent })?;
+            os.create_window(id, &options, OsWindowContext { config: &self.config, sender: self.sender.clone(), transparent })?;
         window.configure_chrome(&options);
         window.apply_presentation(
             &presentation.title,
@@ -33,9 +31,8 @@ impl Shell {
         );
         let publication = self.frame_sources.borrow().get(&id).cloned().ok_or("missing native publication")?;
         let mut host = HostWindow::new(id, window, &self.backend, publication, transparent, options.color_space)?;
-        host.set_adaptive_pacing(self.config.render_optimizations.contains(octara_render::RenderOptFlags::ADAPTIVE_PACING));
         if self.device.is_none() {
-            self.create_device(os, &host.surface())?;
+            self.create_device(&host.surface())?;
         }
         if let Some(active) = os.platform_accessibility_active()
             && let Some(runtime) = self.app.runtime().window(id)
@@ -43,6 +40,9 @@ impl Shell {
             host.set_accessibility_active(runtime, active);
         }
         host.initial_fullscreen = initial_fullscreen;
+        if host.externally_paced() {
+            host.os.show();
+        }
         self.windows.insert(id, host);
         self.register_module_surface(id);
         self.lifecycle(HostLifecycleEvent::WindowAttached { window: id })?;
@@ -54,8 +54,8 @@ impl Shell {
         self.frame_sources.borrow_mut().remove(&id);
         self.app.runtime_mut().clear_module_native_surface(id);
         if let Some(host) = self.windows.remove(&id) {
-            // A canceled draw can still own a surface texture on the GPU worker. Keep the window
-            // under shell ownership before calling any native cleanup that may unwind.
+            // Submitted commands can still refer to this window's surface. Retain it until
+            // the shared queue reports completion.
             self.retired.push(host);
             self.retired.last_mut().expect("retiring window").retire();
             self.lifecycle(HostLifecycleEvent::WindowDetached { window: id })?;
@@ -207,8 +207,14 @@ impl Shell {
             let chrome_changed = std::mem::replace(&mut host.chrome, chrome) != chrome;
             let Some(runtime) = self.app.runtime().window(window) else { return Ok(()) };
             let geometry_changed = runtime.window_geometry() != geometry;
+            let viewport_changed = runtime.options().viewport != viewport;
+            if viewport_changed {
+                // Fence the prior publication only when the runtime is about to receive new geometry.
+                // AppKit can report a settled viewport again when the display tick configures its surface.
+                host.publication.invalidate_geometry();
+            }
             if active || runtime.in_live_resize() {
-                let viewport_changed = runtime.options().viewport != viewport || runtime.in_live_resize() != active;
+                let viewport_changed = viewport_changed || runtime.in_live_resize() != active;
                 let keyboard_open = host.os.scene().is_some_and(|scene| scene.keyboard_open());
                 let inputs = [
                     geometry_changed.then_some(HostReply::GeometryChanged(geometry)),

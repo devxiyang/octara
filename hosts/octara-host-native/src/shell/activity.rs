@@ -41,16 +41,14 @@ impl Shell {
             }
             self.drain_commands(os)?;
         }
-        self.configure_surfaces(os, Instant::now())?;
+        self.configure_surfaces(Instant::now())?;
         let resize_draws: Vec<_> =
             self.windows.values_mut().filter_map(|host| host.take_resize_draw().map(|trigger| (host.id, trigger))).collect();
         if !resize_draws.is_empty() {
             for (window, trigger) in resize_draws {
                 self.draw(window, trigger)?;
             }
-            if self.windows.values_mut().any(|host| host.wait_for_resizing_draw(std::time::Duration::from_millis(16))) {
-                self.finish_frames()?;
-            }
+            self.finish_frames()?;
         }
         self.capture(os)?;
         let now = Instant::now();
@@ -82,14 +80,7 @@ impl Shell {
         let ready: Vec<_> = self
             .windows
             .iter_mut()
-            .filter_map(|(&id, host)| {
-                let on_display_tick = display_tick.is_some_and(|(window, _)| window == id);
-                if !on_display_tick && host.needs_wake_frame(now) {
-                    Some((id, DrawTrigger::Wake(now)))
-                } else {
-                    host.needs_unpaced_frame(now).then_some((id, DrawTrigger::Redraw(now)))
-                }
-            })
+            .filter_map(|(&id, host)| host.needs_unpaced_frame(now).then_some((id, DrawTrigger::Redraw(now))))
             .collect();
         for (id, trigger) in ready {
             self.draw(id, trigger)?;

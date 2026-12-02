@@ -6,8 +6,8 @@ mod scrolling;
 #[path = "headless/native_views.rs"]
 mod native_views;
 
-#[path = "headless/airspace.rs"]
-mod airspace;
+#[path = "headless/cutouts.rs"]
+mod cutouts;
 
 #[path = "headless/text_selection.rs"]
 mod text_selection;
@@ -43,6 +43,7 @@ use octara_model::{
     style::{Overflow, StyleProp},
 };
 use octara_pipeline::NativeEngineConfig;
+use std::time::Duration;
 
 fn driver() -> HeadlessDriver {
     HeadlessDriver::with_namespace(
@@ -78,53 +79,12 @@ fn target(driver: &HeadlessDriver, id: WindowId, test_id: &str) -> TargetRef {
 }
 
 #[test]
-fn four_author_rendering_tiers_replay_their_reference_pixels_and_receipts() {
-    use octara::{PaintFallback, PaintOutcome};
-
-    fn open(driver: &mut HeadlessDriver) -> WindowId {
-        driver
-            .app_mut()
-            .open_window(options(), |_| {
-                row()
-                    .child(
-                        canvas(|_, drawings| {
-                            drawings.fill(&Path::rect(Rect::new(0.0, 0.0, 24.0, 24.0)), rgb(0x0066ff));
-                        })
-                        .w(24)
-                        .h(24),
-                    )
-                    .child(el().w(24).h(24).bg(rgb(0xffff00)).paint(
-                        ShaderMaterial::new(ShaderArtifact::Wgsl(
-                            "fn octara_material(uv: vec2f, params: vec4f, time: f32) -> vec4f { return params; }",
-                        )),
-                        PaintInput::default(),
-                    ))
-                    .child(el().w(24).h(24).bg(rgb(0xff0044)).paint(CustomPass::new(CustomPassMode::Retained), PaintInput::default()))
-                    .child(
-                        image_source(ImageSource::External(ExternalTextureHandle::new(ExternalTextureKind::Metal, (24, 24), ())))
-                            .w(24)
-                            .h(24)
-                            .bg(rgb(0x00cc33)),
-                    )
-            })
-            .unwrap()
-    }
-
-    let mut source = driver();
-    let id = open(&mut source);
-    let mut recording = Replay::new([11, 29]);
-    let request = AgentRequest::new(Some(id), AgentCommand::Capture { source: CaptureSource::Painted, settle_ms: 0 });
-    recording.record_request(source.app(), &request);
-    let result = source.execute(request);
-    let capture = result.capture.as_ref().expect("reference render");
-    assert_eq!(capture.effects.len(), 2);
-    assert!(capture.effects.iter().all(|effect| effect.outcome == PaintOutcome::Fallback { reason: PaintFallback::ReferenceRenderer }));
-    for (x, expected) in [(12, [0, 102, 255, 255]), (36, [255, 255, 0, 255]), (60, [255, 0, 68, 255]), (84, [0, 204, 51, 255])] {
-        assert_eq!(capture.picture.pixel(x, 12), Some(expected));
-    }
-    let mut replay = driver();
-    assert_eq!(open(&mut replay), id);
-    assert_eq!(replay.replay(&recording).unwrap(), [Step::Agent(Box::new(result))]);
+fn painted_capture_reports_when_no_gpu_provider_is_installed() {
+    let mut driver = driver();
+    let window = driver.app_mut().open_window(options(), |_| el().bg(rgb(0x0066ff))).unwrap();
+    let receipt = run(&mut driver, window, AgentCommand::Capture { source: CaptureSource::Painted, settle_ms: 0 });
+    assert_eq!(receipt.code.as_deref(), Some("CAPTURE_UNAVAILABLE"));
+    assert!(receipt.capture.is_none());
 }
 
 #[test]
@@ -655,7 +615,7 @@ fn record_input(replay: &mut Replay, driver: &mut HeadlessDriver, id: WindowId, 
 }
 
 #[test]
-fn input_and_agent_recording_replays_to_identical_receipts_and_pixels() {
+fn input_and_agent_recording_replays_to_identical_receipts_and_geometry() {
     let mut original = driver();
     let id = editor_window(&mut original, false);
     let mut recording = Replay::new([11, 29]);
@@ -675,13 +635,13 @@ fn input_and_agent_recording_replays_to_identical_receipts_and_pixels() {
         id,
         Input::System(SystemEvent::MemoryPressure(octara_model::memory::MemoryPressure::Normal)),
     );
-    let request = AgentRequest::new(Some(id), AgentCommand::Capture { source: CaptureSource::Painted, settle_ms: 7 });
+    let request = AgentRequest::new(Some(id), AgentCommand::AdvanceClock { ms: 7 });
     recording.record_request(original.app(), &request);
     let expected = original.execute(request);
     assert!(expected.ok && expected.progress.settled, "{expected:?}");
-    let frame = expected.capture.as_ref().unwrap();
-    assert_eq!((frame.picture.width(), frame.picture.height()), (170, 90));
-    assert_eq!(expected.progress.committed_frame, Some(frame.sample.revision));
+    let window = original.app().runtime().window(id).unwrap();
+    assert_eq!(window.options().viewport, viewport);
+    assert_eq!(expected.progress.committed_frame, window.last_commit().unwrap().frame);
     assert!(expected.progress.presented_frame.is_none());
 
     let serialized = serde_json::to_vec(&recording).unwrap();
@@ -838,7 +798,7 @@ fn per_corner_styles_compose_and_descendant_z_indices_stay_local() {
 }
 
 #[test]
-fn text_reveal_replays_to_identical_reference_pixels() {
+fn text_reveal_replays_to_identical_clock_receipts() {
     fn open(driver: &mut HeadlessDriver) -> WindowId {
         driver
             .app_mut()
@@ -856,19 +816,14 @@ fn text_reveal_replays_to_identical_reference_pixels() {
     let id = open(&mut original);
     let mut recording = Replay::new([11, 29]);
     let mut expected = Vec::new();
-    for settle_ms in [0, 125, 375] {
-        let request = AgentRequest::new(Some(id), AgentCommand::Capture { source: CaptureSource::Painted, settle_ms });
+    for ms in [0, 125, 250] {
+        let request = AgentRequest::new(Some(id), AgentCommand::AdvanceClock { ms });
         recording.record_request(original.app(), &request);
         let receipt = original.execute(request);
         assert!(receipt.ok && receipt.progress.settled);
         expected.push(Step::Agent(Box::new(receipt)));
     }
-    let picture = |step: &Step| {
-        let Step::Agent(receipt) = step else { unreachable!() };
-        receipt.capture.as_ref().unwrap().picture.clone()
-    };
-    assert!(picture(&expected[0]) != picture(&expected[1]));
-    assert!(picture(&expected[1]) != picture(&expected[2]));
+    assert_eq!(original.app().runtime().now(), Duration::from_millis(375));
 
     let mut fresh = driver();
     assert_eq!(open(&mut fresh), id);
