@@ -415,10 +415,24 @@ Skipped completely (`0 us`) on steady scroll frames when dirty counts are zero a
 
 ## 5. Layer 1 CPU Control Plane, Input Consistency & Native View Airspace
 
-### 5.1 CPU Control Plane & P/E-Core Topology
-1. **`octara-tree` In-Place Hot/Cold SoA (Absorbing `FlatTree`)**: Built directly on `NodeArena`'s dense index table, packing frame-hot columns (topology, layout rects, dirty bits, `spatial_id`, page handles) into contiguous 32B/64B arrays while keeping cold metadata (a11y labels, tooltips, rare style details) in sparse side tables. Eliminates hot-path `HashMap` lookups and deletes `octara-pipeline/src/flat_tree/*`.
-2. **Strict Layout Containment & Virtualization**: Scroll containers, fixed-size cards, and virtual rows establish hard layout boundaries so streaming text or local edits never invalidate ancestor Taffy trees; independent subtrees lay out in parallel across P-cores.
-3. **Explicit P-Core / E-Core QoS Isolation**: P-core main thread executes deterministic control work with persistent Frame Arenas (**0 steady-state `malloc`/`free`**); E-core workers (`QOS_CLASS_UTILITY`) handle font outline extraction, offscreen initial text shaping, image container decoding, and AccessKit projection.
+### 5.1 Kernel-to-GPU Control Plane & P/E-Core Topology (Zero Mirror Trees, Zero Thread-Bridge Mutexes)
+1. **Direct Single-Thread Scene Publication & Zero-Cycle Physical Fast-Lane**:
+   - Abolish `NativePublication`'s `Arc<Mutex<NativePublicationState>>`, `StagedFrame`, and `Arc<NativeFrame>` middleman (left over from deleted background Metal worker threads). `NativeEngine` writes directly into the window's `GpuScene` on the main thread.
+   - Pure physical ticks (momentum scroll, spring motion, `TextReveal`, caret blink) and non-crossing pointer moves (with no `on_pointer_move` handler) bypass `octara-runtime` Cycle → `Tree` → `Layout` → `Pipeline` completely, updating only `SceneRoot.frame_time_s` or `SceneRoot.pointer_px` (only waking a light Cycle when crossing virtualized prefetch margins or firing `on_scroll`).
+2. **Bitwise Dirty Short-Circuiting (`SPATIAL_ONLY` & `PAINT_ONLY` In-Place Hot Patching)**:
+   - `TreeDelta` aggregates a global 4-bit dirty mask (`STRUCTURE | LAYOUT | SPATIAL_ONLY | PAINT_ONLY`) from `NodeCore`'s revision counters (`layout_rev`, `paint_rev`, `style_rev`).
+   - `SPATIAL_ONLY` (scroll/transform/opacity with unchanged `layout_rev`) patches `SpatialNode` / `MotionTrack` in place (16B UMA write), skipping Layout and primitive emission.
+   - `PAINT_ONLY` (e.g., button hover background/border color with unchanged `layout_rev`) patches the 4-byte `color: u32` inside its existing `PrimPage` in place (`< 5 us`), skipping Taffy and page reallocation.
+3. **Eliminate All Mirror Trees — Single Dense `NodeId::index()` & Direct Taffy on `NodeArena`**:
+   - **`octara-tree` In-Place Hot/Cold SoA (Absorbing `FlatTree`)**: Pack frame-hot columns (topology, layout rects, dirty bits, `spatial_id`, page handles) into contiguous 32B/64B arrays indexed by `NodeId::index()`; keep cold metadata (a11y labels, tooltips, rare styles) in sparse side tables. Delete `octara-pipeline/src/flat_tree/*` and all hot-path `HashMap` / `EntityMap` lookups.
+   - **Direct Taffy on `NodeArena` (Deleting Mirrored `TaffyTree`)**: Implement Taffy's `LayoutPartialTree` / `TraversePartialTree` directly over `octara-tree`'s dense arrays, deleting the mirrored `TaffyTree` and `layout/kernel/sync.rs`.
+   - **Single-Pass `DirtyBitmap` Emission**: Primitive emission iterates strictly over set bits in `DirtyBitmap` (never traversing clean subtrees).
+4. **Purge Dead CPU-Era Kernel Modules & Collapse `octara-gpu` Middleman**:
+   - Delete superseded CPU-rendering modules from `octara-kernel` (`band_atlas.rs`, `scanline.rs`, `vm_arena.rs`, `tile_mask.rs`, `ring.rs`, `block_tree.rs`).
+   - Fold the thin surface/swapchain glue (~250 LOC) from `octara-gpu` directly into `octara-render-metal` and `octara-render-vulkan` (removing the redundant `octara-gpu` crate hop so `octara-host-native` talks directly to the native GPU backend).
+5. **Strict Layout Containment, P-Core Parallelism & E-Core QoS Isolation**:
+   - Scroll containers, fixed-size cards, and virtual rows establish hard containment boundaries so streaming text or local edits never invalidate ancestor subtrees; independent dirty subtrees lay out in parallel across P-cores.
+   - P-core main thread maintains persistent resettable Frame Arenas (**0 steady-state `malloc`/`free`**); E-core workers (`QOS_CLASS_UTILITY`) handle font outline extraction, offscreen initial text shaping, image container decoding, and AccessKit projection.
 
 ### 5.2 Zero-Stall CPU Hit-Test & AccessKit Consistency
 - `WorldSpatial` and `GpuFrameFeedback` are double-buffered in UMA `StorageModeShared`.

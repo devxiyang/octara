@@ -241,39 +241,48 @@ Each phase is a **vertical, self-contained cut** that leaves the entire workspac
 
 ---
 
-### Phase 4 — Layer 1 CPU Control-Plane Reduction (`octara-tree` Absorbs `FlatTree`, Layout Containment, E-Core Isolation & End-to-End 0 Alloc)
+### Phase 4 — Deep Kernel-to-GPU Control-Plane Refactor (Eliminate Mirror Trees, `Mutex` Bridges, Dead `octara-kernel` Modules & `octara-gpu` Hop + VRAM Polish)
 
-**Goal**: Eliminate the remaining CPU bottlenecks in Layer 1 so streaming Markdown, live resize, and 10,000-row lists sustain CPU P99 `< 1 ms` with zero steady-state allocations end-to-end.
+**Goal**: Completely streamline the Layer 1 kernel-to-GPU spine while preserving `octara-runtime`'s public reactive authoring API (`El`, `Styled`, `App`, `octara-kit`, `octara-markdown`, deterministic replay). Streaming Markdown, live resize, hover, and 10,000-row lists sustain CPU P99 `< 1 ms` (hover/spatial hot patches `< 5 us`) with zero steady-state allocations and `< 1.5 MB` small-window VRAM.
 
 #### 4A. Delete First
 - **Delete from `render/octara-pipeline/src/`**:
   - Entire `flat_tree.rs` and `flat_tree/` directory (including `flat_tree/tests.rs` and `flat_tree/grid/tests.rs`).
+  - Mirrored `TaffyTree` sync layer (`layout/kernel/sync.rs` and mirrored `TaffyTree` state).
+  - `NativePublication`'s `Arc<Mutex<NativePublicationState>>`, `StagedFrame`, and `Arc<NativeFrame>` wrapper.
+- **Delete dead CPU-rendering modules from `core/octara-kernel/src/`**:
+  - `band_atlas.rs`, `scanline.rs`, `vm_arena.rs`, `tile_mask.rs`, `ring.rs`, and `block_tree.rs` (plus their obsolete unit tests).
+- **Collapse and delete redundant `render/octara-gpu/` crate**:
+  - Move the ~250 LOC of `CAMetalLayer`/drawable and `VkSwapchainKHR` surface lifecycle directly into `octara-render-metal` and `octara-render-vulkan`; remove `render/octara-gpu` from workspace `Cargo.toml` and `tools/check_layers.py` so `octara-host-native` calls the native GPU backend directly with zero middleman hop.
 
 #### 4B. Implement Clean Target Architecture
-1. **`core/octara-tree/` In-Place Hot/Cold SoA**:
+1. **`core/octara-tree/` In-Place Hot/Cold SoA + Single Dense `NodeId::index()`**:
    - Extend `NodeArena`'s dense index columns with cache-line-packed hot arrays (topology `parent/first_child/next_sibling`, layout rects, clip/scroll flags, dirty bitmap, `spatial_id`, `page_ids`); keep cold fields (a11y labels, tooltips, rare style details) in sparse side tables.
-   - Replace every hot-path `HashMap` lookup across `octara-tree` and `octara-pipeline` with dense `u32` / `NodeId::index()` direct indexing.
-2. **Strict Layout Containment & Multi-Core P-Core Layout**:
-   - Enforce hard containment boundaries on scroll containers, fixed-size cards, and virtualized list rows so streaming token appends or single-row edits stop dirty propagation at the nearest boundary.
-   - Dispatch independent dirty subtrees in parallel across P-cores (`layout/parallel.rs`).
-3. **Explicit P-Core / E-Core QoS Offloading**:
+   - Replace every hot-path `HashMap` / `EntityMap` lookup across `octara-tree` and `octara-pipeline` with dense `u32` / `NodeId::index()` direct indexing.
+2. **Direct Taffy on `NodeArena` + Strict Layout Containment + Multi-Core P-Core Layout**:
+   - Implement Taffy 0.15 `LayoutPartialTree` / `TraversePartialTree` directly over `octara-tree`'s dense arrays (zero mirror `TaffyTree`, zero sync copy).
+   - Enforce hard containment boundaries on scroll containers, fixed-size cards, and virtualized list rows so streaming token appends or single-row edits stop dirty propagation at the nearest boundary; dispatch independent dirty subtrees in parallel across P-cores (`layout/parallel.rs`).
+3. **Zero-Cycle Physical Fast-Lane + Bitwise Dirty Short-Circuiting + Single-Pass `DirtyBitmap` Emission**:
+   - Pure animation/momentum/caret ticks and non-crossing pointer moves bypass `octara-runtime` Cycle → `Tree` → `Layout` → `Pipeline`, updating only `SceneRoot` scalars.
+   - `TreeDelta` carries a 4-bit dirty mask (`STRUCTURE | LAYOUT | SPATIAL_ONLY | PAINT_ONLY`): `SPATIAL_ONLY` patches `SpatialNode`/`MotionTrack` in place (16B UMA); `PAINT_ONLY` (e.g., hover color/border) patches the 4B `color: u32` in its `PrimPage` in place (`< 5 us`), skipping Taffy and page reallocation.
+   - Primitive emission scans strictly set bits in `DirtyBitmap` (never traversing clean subtrees).
+4. **Explicit P-Core / E-Core QoS Offloading & End-to-End Frame Arena Zero-Alloc**:
    - Dedicated E-core worker pool (`QOS_CLASS_UTILITY` on Apple, low-priority worker pool on Linux) owns font outline extraction, offscreen initial Parley shaping, image container decoding, and AccessKit tree projection.
-4. **End-to-End Frame Arena Zero-Alloc**:
-   - Persistent resettable arenas across `octara-runtime` (`TxBuilder`, `TreeDelta`) and `octara-pipeline` so steady-state scroll, hover, typing, and streaming token updates perform **0 `malloc` / 0 `free`** from OS event ingress through GPU command submission.
+   - Persistent resettable arenas across `octara-runtime` (`TxBuilder`, `TreeDelta`) and `octara-pipeline` achieve **0 `malloc` / 0 `free`** end-to-end on steady scroll, hover, typing, and streaming updates.
 5. **GPU VRAM & Cache-Line Footprint Polish (P0/P1)**:
    - Switch `GpuScene` page segments to exact **`1:2` hardware-page-aligned tiered sizing** (single combined buffer sub-sliced at 16 KB boundaries: **Segment 0 = `48 KB` (`16 KB` headers + `32 KB` payloads, 1,024 prims)**, Segment 1 = `192 KB`, Segment 2 = `768 KB`, Segments 3..15 = `3 MB` each — eliminating 50% dead header space) and write directly into UMA `StorageModeShared` buffers on Apple Silicon (deleting duplicate CPU `PageSegment` shadow copies).
    - Make per-window transient `MTLHeap` lazily allocated (0 MB until an offscreen effect is active).
    - Enforce power-of-two hot ABI strides (`16B` / `32B` / `64B` — zero 48B cache-line straddling), split `SpatialNode` into 64B hot + sparse `SpatialExtra` cold tables, and pack visual parameters (`radius`, `border`, `sigma`, `spread`, `opacity`) as `f16` inside the 32B `PrimPayload` while keeping all positions/dimensions `f32`.
-   - Suballocate small textures (`<= 128x128`) inside a shared `MTLHeap` or 2D Texture Array (eliminating 16 KB ARM64 page waste) and mark rebuildable GPU caches `MTLPurgeableState::Volatile` when windows minimize or receive OS `MemoryPressure` (with optional ASTC support for large static image assets).
+   - Verify small-texture `MTLHeap`/2D-Array suballocation, `MTLPurgeableState::Volatile` recovery, and optional ASTC/BC7 support.
 
 #### 4C. Phase 4 New Tests & Verification Gates
 - **Write new tests**:
   - `core/octara-tree/tests/hot_cold_soa.rs`: Dense topology traversal, spatial containment queries, generation reuse, and zero hot-path allocations.
-  - `render/octara-pipeline/tests/containment_and_zero_alloc.rs`: Streaming Markdown token append dirties only the active block (never ancestor list); live resize & warm scroll achieve CPU P99 `< 1 ms` and `0` heap allocations end-to-end.
-  - `render/octara-render/tests/vram_budget.rs`: Static assertions verifying power-of-two hot ABI strides (`16B`/`32B`/`64B`), zero internal padding holes, `< 1.5 MB` resident memory for an idle/small window, small-texture `MTLHeap` suballocation, and `MTLPurgeableState::Volatile` recovery.
+  - `render/octara-pipeline/tests/containment_and_zero_alloc.rs`: Streaming Markdown token append dirties only the active block (never ancestor list); `SPATIAL_ONLY` and `PAINT_ONLY` short-circuits skip Taffy & page realloc (`< 5 us` hover patch); Zero-Cycle physical fast-lane skips `octara-runtime` Cycle; live resize & warm scroll achieve CPU P99 `< 1 ms` and `0` heap allocations end-to-end.
+  - `render/octara-render/tests/vram_budget.rs`: Static assertions verifying power-of-two hot ABI strides (`16B`/`32B`/`64B`), zero internal padding holes, `< 1.5 MB` resident memory for an idle/small window (`48 KB` Segment 0), small-texture `MTLHeap` suballocation, and `MTLPurgeableState::Volatile` recovery.
 - **Mandatory Zero-Legacy `git grep` Audit Gate**:
   ```sh
-  ! git grep -nE '\bFlatTree\b' -- core render hosts tooling examples apps
+  ! git grep -nE '\b(FlatTree|BandAtlas|Scanline|TileMask64|ShadowRing128|BlockFlatTree|VmArena|TaffyTree)\b|octara_gpu' -- core render hosts tooling examples apps
   ```
 
 ---
