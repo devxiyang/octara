@@ -194,6 +194,7 @@ pub struct Tree {
     style_group_revision: u64,
     reduced_motion: bool,
     reduced_transparency: bool,
+    system_preferences: crate::model::window::SystemPreferences,
     style_interner: StyleInterner,
     #[cfg(debug_assertions)]
     layout_probes: EntityMap<LayoutProbe>,
@@ -263,6 +264,7 @@ impl Tree {
             style_group_revision: 0,
             reduced_motion: false,
             reduced_transparency: false,
+            system_preferences: Default::default(),
             style_interner,
             #[cfg(debug_assertions)]
             layout_probes: EntityMap::new(),

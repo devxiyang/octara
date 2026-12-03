@@ -284,6 +284,7 @@ unsafe impl OsWindow for WaylandWindow {
             scale: viewport.scale,
             maximized: self.native.maximized.get(),
             fullscreen: self.native.fullscreen.get(),
+            ..WindowGeometry::default()
         }
     }
 

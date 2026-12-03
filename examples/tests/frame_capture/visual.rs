@@ -3,16 +3,16 @@ use octara_inspect::driver::PaintedCapture;
 use octara_render::frame::{assets::FrameAssets, *};
 
 const TRANSPARENT: [u8; 4] = [0; 4];
-const RED: u32 = u32::from_le_bytes([255, 0, 0, 255]);
-const GREEN: u32 = u32::from_le_bytes([0, 255, 0, 255]);
-const BLUE: u32 = u32::from_le_bytes([0, 0, 255, 255]);
+const RED: octara_render::frame::PackedColor = pack_half4([1.0, 0.0, 0.0, 1.0]);
+const GREEN: octara_render::frame::PackedColor = pack_half4([0.0, 1.0, 0.0, 1.0]);
+const BLUE: octara_render::frame::PackedColor = pack_half4([0.0, 0.0, 1.0, 1.0]);
 
 pub(super) fn render(provider: &mut PaintedCapture, writer: RamFrameWriter, assets: &FrameAssets) -> Picture {
     let frame = writer.finish().unwrap();
     provider.render(frame.view(), assets).unwrap()
 }
 
-fn quad(writer: &mut RamFrameWriter, rect: [f32; 4], transform: u32, clip: u32, color: u32) -> u32 {
+fn quad(writer: &mut RamFrameWriter, rect: [f32; 4], transform: u32, clip: u32, color: octara_render::frame::PackedColor) -> u32 {
     writer.push_draw(DrawItem::new(rect, clip, transform, color, DrawPayload::Quad(QuadDraw::default()))).unwrap()
 }
 
@@ -42,9 +42,8 @@ pub(super) fn isolated_group(provider: &mut PaintedCapture) {
             flags: 0,
         })
         .unwrap();
-    // Encode the premultiplied linear-light channels into sRGB bytes.
-    quad(&mut writer, [10.0, 10.0, 34.0, 28.0], transform, CLIP_ROOT, u32::from_le_bytes([188, 0, 0, 128]));
-    quad(&mut writer, [20.0, 16.0, 44.0, 34.0], transform, CLIP_ROOT, u32::from_le_bytes([0, 0, 188, 128]));
+    quad(&mut writer, [10.0, 10.0, 34.0, 28.0], transform, CLIP_ROOT, pack_half4([0.5, 0.0, 0.0, 0.5]));
+    quad(&mut writer, [20.0, 16.0, 44.0, 34.0], transform, CLIP_ROOT, pack_half4([0.0, 0.0, 0.5, 0.5]));
     span(&mut writer, 1, 3);
     writer.push_pass_op(PassOp::EndGroup).unwrap();
 
@@ -143,7 +142,7 @@ pub(super) fn interleaved_backdrop_blurs(provider: &mut PaintedCapture) {
     writer.push_pass_op(blur([8.0, 8.0, 56.0, 40.0], 2.0, BLUE)).unwrap();
     quad(&mut writer, [30.0, 10.0, 34.0, 38.0], transform, CLIP_ROOT, GREEN);
     span(&mut writer, 1, 2);
-    writer.push_pass_op(blur([12.0, 12.0, 52.0, 36.0], 3.0, 0)).unwrap();
+    writer.push_pass_op(blur([12.0, 12.0, 52.0, 36.0], 3.0, [0; 2])).unwrap();
 
     let image = render(provider, writer, &FrameAssets::default());
     check_pixel(&image, 4, 24, [255, 0, 0, 255], 0);
@@ -202,7 +201,7 @@ pub(super) fn backdrop_uses_current_group_unless_parent_is_requested(provider: &
                 rect: [19.0, 13.0, 37.0, 27.0],
                 sigma_px: 1.0,
                 clip_chain_id: CLIP_ROOT,
-                tint: 0,
+                tint: [0; 2],
                 style: BackdropStyle::default(),
                 flags,
             })

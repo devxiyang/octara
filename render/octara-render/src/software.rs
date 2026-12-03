@@ -11,7 +11,6 @@ mod draw;
 mod geometry;
 
 use self::{
-    atlas::Atlas,
     color::Pixel,
     draw::Prepared,
     geometry::{Geometry, Rect, Region, SAMPLE_WEIGHT, contains, samples},
@@ -96,12 +95,10 @@ pub fn rasterize(frame: FrameView<'_>, assets: &FrameAssets) -> Result<CaptureOu
         frame,
         assets,
         geometry: Geometry::new(frame.streams, frame.header.scale),
-        atlas: Atlas::default(),
         allocated: surface.pixels.len(),
         layers: vec![Layer { surface, rect: [0.0; 4], clip: CLIP_ROOT, opacity: 1.0 }],
         unsupported: BTreeSet::new(),
     };
-    renderer.atlas.rasterize_jobs(frame, assets)?;
     renderer.render()?;
     let picture = renderer.layers.pop().expect("the root target remains active").surface.into_picture()?;
     Ok(if renderer.unsupported.is_empty() {
@@ -130,7 +127,7 @@ impl Surface {
 
     fn blend(&mut self, x: u32, y: u32, source: Pixel) {
         let index = self.bounds.pixel(x, y);
-        self.pixels[index] = source.over(self.pixels[index]);
+        self.pixels[index] = source.sdr().over(self.pixels[index]);
     }
 
     fn into_picture(self) -> Result<Picture, SoftwareError> {
@@ -155,7 +152,6 @@ struct Renderer<'a> {
     frame: FrameView<'a>,
     assets: &'a FrameAssets,
     geometry: Geometry<'a>,
-    atlas: Atlas,
     allocated: usize,
     layers: Vec<Layer>,
     unsupported: BTreeSet<UnsupportedFeature>,
@@ -189,7 +185,7 @@ impl Renderer<'_> {
     }
 
     fn draw(&mut self, draw: crate::frame::DrawItem) -> Result<(), SoftwareError> {
-        let paint = match draw::prepare(draw, self.frame, self.assets, &mut self.atlas)? {
+        let paint = match draw::prepare(draw, self.frame, self.assets)? {
             Prepared::Unsupported(feature) => {
                 self.unsupported.insert(feature);
                 return Ok(());
@@ -203,13 +199,18 @@ impl Renderer<'_> {
         let bounds = layer.surface.bounds.within(transform.project(local), self.geometry.scale);
         for y in bounds.top..bounds.bottom {
             for x in bounds.left..bounds.right {
-                let mut source = Pixel::default();
-                for point in samples(x, y, self.geometry.scale) {
-                    if self.geometry.clipped_in(draw.clip_chain_id, layer.clip, point) {
-                        source = source.add(paint.sample(local, transform.to_local(point)));
-                    }
-                }
-                layer.surface.blend(x, y, source.scaled(opacity * SAMPLE_WEIGHT));
+                let pixel_samples =
+                    samples(x, y, self.geometry.scale).filter(|&point| self.geometry.clipped_in(draw.clip_chain_id, layer.clip, point));
+                let source = if paint.uses_center_sample() {
+                    let point = [(f64::from(x) + 0.5) / self.geometry.scale, (f64::from(y) + 0.5) / self.geometry.scale];
+                    let visible = pixel_samples.count() as f32 * SAMPLE_WEIGHT;
+                    paint.center_sample(local, transform, point, self.geometry.scale).scaled(visible * opacity)
+                } else {
+                    pixel_samples
+                        .fold(Pixel::default(), |source, point| source.add(paint.sample(local, transform.to_local(point))))
+                        .scaled(opacity * SAMPLE_WEIGHT)
+                };
+                layer.surface.blend(x, y, source);
             }
         }
         Ok(())

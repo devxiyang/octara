@@ -8,7 +8,7 @@ use crate::{GpuContext, VulkanError, context::Device, memory::Buffer};
 use bytemuck::Pod;
 use octara_render::frame::{
     abi::{ClipNode, ClipShape, CurveBand, DrawItem, FrameHeader, FrameStream, ParamRecord, QuadraticBezier, Transform2D},
-    ops::{GlyphRasterJob, PassOp},
+    ops::PassOp,
     writer::{FrameError, FrameWriter, NullFrameWriter},
 };
 use std::{
@@ -167,7 +167,6 @@ struct CommandStorage {
     clip_nodes: Vec<ClipNode>,
     draws: Vec<DrawCommand>,
     pass_ops: Vec<PassOp>,
-    raster_jobs: Vec<GlyphRasterJob>,
 }
 
 /// An exclusive typed append lease for coherent, device-local Vulkan storage.
@@ -207,7 +206,6 @@ impl MappedVulkanFrame {
             clip_nodes: &self.commands.clip_nodes,
             draws: DrawCommands::Mapped(&self.commands.draws),
             pass_ops: &self.commands.pass_ops,
-            raster_jobs: &self.commands.raster_jobs,
         }
     }
 }
@@ -238,6 +236,10 @@ impl MappedVulkanFrameWriter {
 }
 
 impl FrameWriter for MappedVulkanFrameWriter {
+    fn set_text_contrast(&mut self, value: f32) -> Result<(), FrameError> {
+        self.validator.set_text_contrast(value)
+    }
+
     fn push_transform(&mut self, value: Transform2D) -> Result<u32, FrameError> {
         let index = self.validator.push_transform(value)?;
         self.write_one(FrameStream::Transform, index, value);
@@ -305,14 +307,6 @@ impl FrameWriter for MappedVulkanFrameWriter {
         let index = self.validator.push_pass_op(value.clone())?;
         if !self.overflowed {
             self.commands.pass_ops.push(value);
-        }
-        Ok(index)
-    }
-
-    fn push_raster_job(&mut self, value: GlyphRasterJob) -> Result<u32, FrameError> {
-        let index = self.validator.push_raster_job(value)?;
-        if !self.overflowed {
-            self.commands.raster_jobs.push(value);
         }
         Ok(index)
     }

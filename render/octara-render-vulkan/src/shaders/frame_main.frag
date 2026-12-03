@@ -18,8 +18,10 @@ layout(location=0) out vec4 color;
 
 float rectangle_coverage(vec4 bounds) {
     vec2 half_pixel = local_pixel_span * 0.5;
-    vec2 overlap = min(bounds.zw, local_position + half_pixel) - max(bounds.xy, local_position - half_pixel);
-    vec2 coverage = clamp(overlap / local_pixel_span, 0.0, 1.0);
+    // Measuring only the uncovered part keeps interior coverage exactly one.
+    vec2 before = max(bounds.xy - (local_position - half_pixel), 0.0);
+    vec2 after = max((local_position + half_pixel) - bounds.zw, 0.0);
+    vec2 coverage = 1.0 - clamp((before + after) / local_pixel_span, 0.0, 1.0);
     return coverage.x * coverage.y;
 }
 
@@ -38,7 +40,8 @@ vec4 gradient_ink(DrawItem draw) {
         GradientStop next = stops.values[gradient.first_stop + index];
         vec4 next_ink = decode_ink(next.color);
         if (factor < next.position) {
-            return mix(ink, next_ink, clamp((factor - previous.position) / max(next.position - previous.position, 1.e-5), 0.0, 1.0));
+            float t = clamp((factor - previous.position) / max(next.position - previous.position, 1.e-5), 0.0, 1.0);
+            return interpolate_ink(ink, next_ink, t, gradient.interpolation);
         }
         previous = next;
         ink = next_ink;
@@ -51,6 +54,19 @@ float approximate_erf(float value) {
     float t = 1.0 / (1.0 + 0.3275911 * x);
     float curve = (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
     return sign(value) * (1.0 - curve * exp(-x * x));
+}
+
+float text_coverage(float coverage, vec4 ink, float contrast, uint flags) {
+    if (coverage <= 0.0 || coverage >= 1.0 || contrast == 0.0) {
+        return coverage;
+    }
+    vec3 rgb = ink.rgb / max(ink.a, 1e-5);
+    float luma = clamp(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    float ppem = float(flags >> TEXT_PPEM_SHIFT) / 256.0;
+    float fade = 1.0 - smoothstep(14.0, 42.0, ppem);
+    float strength = (1.10 - 1.75 * sqrt(luma)) * contrast * fade;
+    strength = unpackHalf2x16(packHalf2x16(vec2(strength, 0.0))).x;
+    return coverage * (1.0 + max(strength, 0.0)) / (1.0 + max(-strength, 0.0) + strength * coverage);
 }
 
 void main() {
@@ -69,9 +85,13 @@ void main() {
         CurveTable table = curve_table(octara_draw_curve_curve_space_id(draw));
         vec4 curve_bounds = octara_draw_curve_curve_bounds(draw);
         vec2 coordinate = mix(curve_bounds.xy, curve_bounds.zw, uv);
-        coverage *= curve_coverage(table, curve_bounds, octara_draw_curve_first_band(draw),
-            octara_draw_curve_band_count(draw), octara_draw_curve_fill_flags(draw), coordinate, fwidth(coordinate));
-        color = ink * (coverage * opacity);
+        uint flags = octara_draw_curve_fill_flags(draw);
+        float mask = curve_coverage(table, curve_bounds, octara_draw_curve_first_band(draw),
+            octara_draw_curve_band_count(draw), flags, coordinate, fwidth(coordinate), (flags & CURVE_TEXT_STEM_DARKEN) != 0u);
+        if ((flags & CURVE_TEXT_STEM_DARKEN) != 0u) {
+            mask = text_coverage(mask, ink, DirectHeader(frame.header).value.text_contrast, flags);
+        }
+        color = output_ink(ink * (coverage * mask * opacity));
         return;
     }
     if (draw.kind == FRAME_DRAW_Glyph) {
@@ -79,14 +99,21 @@ void main() {
         vec2 lo = octara_draw_glyph_uv_min(draw);
         vec2 hi = octara_draw_glyph_uv_max(draw);
         vec2 coordinate = clamp(mix(lo, hi, uv), lo - 0.5 / 2048.0, hi + 0.5 / 2048.0);
-        coverage *= texture(sampler2D(images[nonuniformEXT(atlas)], image_sampler), coordinate).r;
-        color = ink * (coverage * opacity);
+        uint flags = octara_draw_glyph_flags(draw);
+        float mask = texelFetch(sampler2D(images[nonuniformEXT(atlas)], image_sampler),
+            ivec2(clamp(coordinate * 2048.0, 0.0, 2047.0)), 0).r;
+        if ((flags & GLYPH_STEM_DARKEN) != 0u) {
+            mask = text_coverage(mask, ink, DirectHeader(frame.header).value.text_contrast, flags);
+        }
+        color = output_ink(ink * (coverage * mask * opacity));
         return;
     }
     if (draw.kind == FRAME_DRAW_Image) {
         uint slot = octara_draw_image_texture_slot(draw);
         vec2 coordinate = mix(octara_draw_image_uv_min(draw), octara_draw_image_uv_max(draw), clamp(uv, 0.0, 1.0));
-        vec4 source = texture(sampler2D(images[nonuniformEXT(slot)], image_sampler), coordinate);
+        vec4 source = (octara_draw_image_sampler_flags(draw) & IMAGE_COLOR_GLYPH) != 0u
+            ? textureLod(sampler2D(images[nonuniformEXT(slot)], image_sampler), coordinate, 0.0)
+            : texture(sampler2D(images[nonuniformEXT(slot)], image_sampler), coordinate);
         uvec2 video = DirectMedia(frame.media).values[slot];
         if (video.x != 0xffffffffu) {
             vec2 chroma = texture(sampler2D(images[nonuniformEXT(video.x)], image_sampler), coordinate).rg;
@@ -105,7 +132,7 @@ void main() {
             }
         }
         coverage *= edge_coverage(rounded_distance(local_position, bounds, vec4(0.0)));
-        color = source * ink * (coverage * opacity);
+        color = output_ink(source * ink * (coverage * opacity));
         return;
     }
     vec4 radii = octara_draw_quad_radii(draw);
@@ -136,5 +163,5 @@ void main() {
             coverage *= edge_coverage(distance);
         }
     }
-    color = ink * (coverage * opacity);
+    color = output_ink(ink * (coverage * opacity));
 }

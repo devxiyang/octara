@@ -17,6 +17,13 @@ pub struct SystemPreferences {
     /// Preferred text size relative to the platform's default.
     pub text_scale: f32,
     pub high_contrast: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bold_text: bool,
+    /// Normalized contrast strength for glyph coverage.
+    #[serde(skip_serializing_if = "is_default_font_contrast")]
+    pub font_contrast: f32,
+    #[serde(skip_serializing_if = "TextHintingPreference::is_auto")]
+    pub font_hinting: TextHintingPreference,
 }
 
 impl Default for SystemPreferences {
@@ -28,7 +35,31 @@ impl Default for SystemPreferences {
             locale: Arc::from("en-US"),
             text_scale: 1.0,
             high_contrast: false,
+            bold_text: false,
+            font_contrast: 1.0,
+            font_hinting: TextHintingPreference::Auto,
         }
+    }
+}
+
+fn is_default_font_contrast(value: &f32) -> bool {
+    *value == 1.0
+}
+
+/// Host preference for grayscale font grid fitting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextHintingPreference {
+    #[default]
+    Auto,
+    None,
+    Slight,
+    Full,
+}
+
+impl TextHintingPreference {
+    fn is_auto(&self) -> bool {
+        *self == Self::Auto
     }
 }
 
@@ -66,7 +97,7 @@ pub enum WindowMaterial {
 pub enum WindowColorSpace {
     #[default]
     Srgb,
-    /// Extended linear Display P3 on Apple Metal. SDR white remains at 1.0.
+    /// Wide-gamut output with extended headroom when the surface supports it.
     DisplayP3Extended,
 }
 
@@ -132,7 +163,7 @@ pub struct WindowChrome {
 }
 
 /// Live window bounds and presentation state.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowGeometry {
     /// Top-left of the outer window in screen coordinates, when available.
     pub position: Option<Point>,
@@ -140,8 +171,25 @@ pub struct WindowGeometry {
     pub size: Size,
     /// Device pixels per logical pixel.
     pub scale: f32,
+    /// Maximum available luminance relative to SDR white on the current display.
+    #[serde(default = "sdr_headroom", skip_serializing_if = "has_sdr_headroom")]
+    pub edr_headroom: f32,
     pub maximized: bool,
     pub fullscreen: bool,
+}
+
+fn sdr_headroom() -> f32 {
+    1.0
+}
+
+fn has_sdr_headroom(value: &f32) -> bool {
+    *value == sdr_headroom()
+}
+
+impl Default for WindowGeometry {
+    fn default() -> Self {
+        Self { position: None, size: Size::default(), scale: 0.0, edr_headroom: sdr_headroom(), maximized: false, fullscreen: false }
+    }
 }
 
 /// Updates only the supplied window properties. Hosts report the accepted

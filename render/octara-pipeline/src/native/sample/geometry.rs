@@ -164,6 +164,7 @@ pub(super) struct NodeGeometry {
     pub(super) reveal: Option<TextRevealSample>,
     pub(super) scroll_offset: Vec2,
     pub(super) scrolling_text: bool,
+    pub(super) animated_transform: bool,
     base: Point,
     shift: Vec2,
     pub(super) inverse: [f32; 6],
@@ -295,6 +296,7 @@ impl Geometry {
         let translation = visual.translation.filter(|_| !reduced_motion).map_or_else(Vec2::default, |track| track.offset(now_s));
         let mut local_transform = [1.0, 0.0, 0.0, 1.0, base.x - parent_base.x + translation.x, base.y - parent_base.y + translation.y];
         let flip = interaction.sample_flip(node, rect, now_s);
+        let animated_transform = flip.is_some() || parent.is_some_and(|parent| parent.animated_transform);
         if let Some(flip) = flip {
             local_transform = compose(local_transform, matrix(flip.transform.device_matrix(rect, 1.0))?);
         }
@@ -423,6 +425,7 @@ impl Geometry {
             reveal,
             scroll_offset,
             scrolling_text: text_clip.is_some(),
+            animated_transform,
             base,
             shift,
             inverse,

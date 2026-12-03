@@ -5,7 +5,7 @@ use super::{
         ClipNode, ClipShape, CurveBand, DrawItem, FrameHeader, FrameStream, GradientParam, GradientStop, ParamRecord, QuadraticBezier,
         ShadowParam, Transform2D, VideoColorParam,
     },
-    ops::{GlyphRasterJob, PassOp},
+    ops::PassOp,
     writer::{FrameError, FrameWriter, NullFrameWriter, stream_offsets},
 };
 
@@ -30,13 +30,12 @@ pub struct FrameStreams<'a> {
     pub bands: &'a [CurveBand],
     pub curve_indices: &'a [u32],
     pub pass_ops: &'a [PassOp],
-    pub raster_jobs: &'a [GlyphRasterJob],
 }
 
 impl<'a> FrameView<'a> {
     /// Checks canonical stream ranges and validates records before consuming an external view.
     pub fn validate(&self) -> Result<(), FrameError> {
-        if self.header._pad != [0; 3] {
+        if self.header._pad != [0; 2] {
             return Err(FrameError::Invalid("frame header has nonzero reserved padding"));
         }
         if self.header.offsets != stream_offsets(self.header.counts)? {
@@ -44,6 +43,7 @@ impl<'a> FrameView<'a> {
         }
         let streams = self.streams;
         let mut validator = NullFrameWriter::new(self.header.viewport_px, self.header.scale);
+        validator.set_text_contrast(self.header.text_contrast)?;
         for &transform in streams.transforms {
             validator.push_transform(transform)?;
         }
@@ -71,9 +71,6 @@ impl<'a> FrameView<'a> {
         }
         for op in streams.pass_ops {
             validator.push_op(op)?;
-        }
-        for &job in streams.raster_jobs {
-            validator.push_raster_job(job)?;
         }
         let validated = validator.seal()?;
         if self.header.counts != validated.counts {

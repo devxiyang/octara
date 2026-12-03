@@ -30,7 +30,7 @@ fn formula_node(mounted: &Mounted, row: &str) -> NodeId {
     descendant(mounted, block(mounted, row), |node| mounted.tree().text(node).is_some_and(|text| !text.attachments.is_empty()))
 }
 
-fn paint_color(mounted: &mut Mounted, node: NodeId) -> [u8; 4] {
+fn paint_color(mounted: &mut Mounted, node: NodeId) -> octara_render::frame::PackedColor {
     let observed = mounted.driver.with_sampled_frame(mounted.id, |sample| sample.observe()).unwrap().unwrap();
     observed
         .draws_for(node)
@@ -38,7 +38,6 @@ fn paint_color(mounted: &mut Mounted, node: NodeId) -> [u8; 4] {
         .expect("formula uses an analytic curve")
         .item
         .color
-        .to_le_bytes()
 }
 
 #[test]
@@ -62,9 +61,9 @@ fn inline_math_keeps_exact_source_and_updates_vector_color() {
     assert_eq!(slot.attachments[0].align, InlineAlign::Baseline);
     assert!(matches!(slot.attachments[0].content, InlineContent::Vector { .. }));
     let before = slot.attachments[0].clone();
-    assert_eq!(paint_color(&mut mounted, node), green.to_rgba8().to_u8_array());
+    assert_eq!(paint_color(&mut mounted, node), octara_render::frame::pack_color(green));
     mounted.update(|w| w.set(color, red));
-    assert_eq!(paint_color(&mut mounted, node), red.to_rgba8().to_u8_array());
+    assert_eq!(paint_color(&mut mounted, node), octara_render::frame::pack_color(red));
     assert_eq!(mounted.tree().text(node).unwrap().attachments[0], before);
     assert_copied(&mut mounted, TextPosition { node, offset: range.start }, TextPosition { node, offset: range.end }, formula);
 }

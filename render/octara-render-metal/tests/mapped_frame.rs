@@ -4,7 +4,9 @@ use octara_core::model::{
     geometry::point,
     image::Image,
     paint::{FillRule, Path, PathStyle, Transform},
+    theme::rgb,
 };
+use octara_render::frame::{pack_color, pack_half4};
 use octara_render::{
     curves::CurveBuf,
     frame::{
@@ -26,7 +28,7 @@ fn parity_scene(writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) 
 
     let quad = DrawPayload::Quad(QuadDraw::default());
     for _ in 0..300 {
-        writer.push_draw(DrawItem::new([0., 0., 80., 64.], CLIP_ROOT, 0, 0xff88_4422, quad)).unwrap();
+        writer.push_draw(DrawItem::new([0., 0., 80., 64.], CLIP_ROOT, 0, pack_color(rgb(0x224488)), quad)).unwrap();
     }
     writer.push_pass_op(PassOp::DrawSpan(0..300)).unwrap();
     writer
@@ -34,16 +36,16 @@ fn parity_scene(writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) 
         .unwrap();
 
     let stop = |position, color| ParamRecord::GradientStop(GradientStop { position, color, ..GradientStop::default() });
-    let first_stop = writer.push_param(stop(0.0, 0xffff_0000)).unwrap();
-    writer.push_param(stop(0.45, 0xff00_ffff)).unwrap();
-    writer.push_param(stop(1.0, 0xff00_ff00)).unwrap();
+    let first_stop = writer.push_param(stop(0.0, pack_half4([0.0, 0.0, 1.0, 1.0]))).unwrap();
+    writer.push_param(stop(0.45, pack_half4([1.0, 1.0, 0.0, 1.0]))).unwrap();
+    writer.push_param(stop(1.0, pack_half4([0.0, 1.0, 0.0, 1.0]))).unwrap();
     let param_offset = writer
         .push_param(ParamRecord::Gradient(GradientParam {
             geometry: [8.0, 5.0, 48.0, 40.0],
             kind: GRADIENT_LINEAR,
             first_stop,
             stop_count: 3,
-            _pad: 0,
+            interpolation: GRADIENT_SPACE_LINEAR,
         }))
         .unwrap();
     writer
@@ -51,7 +53,7 @@ fn parity_scene(writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) 
             [8., 7., 62., 53.],
             clip,
             0,
-            u32::MAX,
+            pack_half4([1.0, 1.0, 1.0, 1.0]),
             DrawPayload::Quad(QuadDraw { param_offset, flags: QUAD_GRADIENT, radii: [3.0; 4], ..QuadDraw::default() }),
         ))
         .unwrap();
@@ -62,7 +64,7 @@ fn parity_scene(writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) 
             rect: [10.0, 11.0, 48.0, 38.0],
             sigma_px: 2.0,
             clip_chain_id: clip,
-            tint: 0,
+            tint: [0; 2],
             style: BackdropStyle::default(),
             flags: 0,
         })
@@ -73,7 +75,7 @@ fn parity_scene(writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) 
             offset: [1.0, 2.0],
             sigma: 2.0,
             spread: 1.0,
-            color: 0x7700_0000,
+            color: pack_half4([0.0, 0.0, 0.0, 119.0 / 255.0]),
             ..ShadowParam::default()
         }))
         .unwrap();
@@ -82,7 +84,7 @@ fn parity_scene(writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) 
             [12.0, 12.0, 37.0, 33.0],
             clip,
             0,
-            0x7700_0000,
+            pack_half4([0.0, 0.0, 0.0, 119.0 / 255.0]),
             DrawPayload::Quad(QuadDraw { param_offset: shadow, flags: QUAD_SHADOW, blur_sigma: 2.0, ..QuadDraw::default() }),
         ))
         .unwrap();
@@ -95,7 +97,7 @@ fn parity_scene(writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) 
             [13., 14., 36., 32.],
             clip,
             0,
-            u32::MAX,
+            pack_half4([1.0, 1.0, 1.0, 1.0]),
             DrawPayload::Image(ImageDraw { texture_slot, uv_max: [1.0; 2], ..ImageDraw::default() }),
         ))
         .unwrap();
@@ -110,7 +112,7 @@ fn parity_scene(writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) 
                 curve.bounds,
                 clip,
                 0,
-                0xff99_6633,
+                pack_color(rgb(0x336699)),
                 DrawPayload::Curve(CurveDraw {
                     curve_space_id: CurveSpaceId::TRANSIENT,
                     first_band: range.start + curve.first_band,
@@ -126,7 +128,7 @@ fn parity_scene(writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) 
             [16., 17., 22., 24.],
             clip,
             0,
-            0,
+            [0; 2],
             DrawPayload::Cutout(CutoutDraw { radii: [2.0; 4], ..CutoutDraw::default() }),
         ))
         .unwrap();

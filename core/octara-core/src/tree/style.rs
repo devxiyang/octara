@@ -325,7 +325,7 @@ impl Unresolved {
             Some(Fill::Linear(g)) => {
                 let from = (paint(g.from.color), g.from.percentage);
                 let to = (paint(g.to.color), g.to.percentage);
-                (None, Some(Gradient { angle: g.angle, from, to }))
+                (None, Some(Gradient { angle: g.angle, from, to, space: g.space }))
             }
         };
         let text = paint(self.text);

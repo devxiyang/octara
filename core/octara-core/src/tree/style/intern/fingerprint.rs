@@ -138,7 +138,9 @@ impl Fingerprint for Visual {
         user_select.as_ref().map(discriminant).hash(&mut hash);
         cursor.as_ref().map(discriminant).hash(&mut hash);
         gradient
-            .map(|Gradient { angle, from: (start, from), to: (end, to) }| ([angle, from, to].map(float_bits), [start, end].map(color_key)))
+            .map(|Gradient { angle, from: (start, from), to: (end, to), space }| {
+                ([angle, from, to].map(float_bits), [start, end].map(color_key), space)
+            })
             .hash(&mut hash);
         enter_from.map(|transform| transform.map(float_bits)).hash(&mut hash);
         [layout, color, opacity_curve].map(curve_key).hash(&mut hash);

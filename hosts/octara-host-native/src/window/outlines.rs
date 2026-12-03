@@ -117,7 +117,7 @@ pub(crate) mod tests {
     use super::*;
     use octara::WindowId;
     use octara_core::model::paint::{FontFace, FontId};
-    use octara_render::frame::assets::{AssetResolver, FontInstanceKey, GlyphBinding};
+    use octara_render::frame::assets::{AssetResolver, FontInstanceKey, GlyphBinding, GlyphRequest};
 
     fn font() -> FontInstanceKey {
         FontInstanceKey {
@@ -131,7 +131,7 @@ pub(crate) mod tests {
     pub(crate) fn cold_batch() -> (OutlinePreparation, DeviceAssets, WakeRegistration, mpsc::Receiver<PlatformEvent>) {
         let assets = DeviceAssets::new(2, 1);
         let mut resolver = assets.begin().unwrap();
-        assert_eq!(resolver.resolve_glyph(&font(), 351, 32.0).unwrap(), GlyphBinding::Missing);
+        assert_eq!(resolver.resolve_glyph(&font(), GlyphRequest::new(351, 32.0)).unwrap(), GlyphBinding::Missing);
         let request = resolver.finish().missing.unwrap();
         let registration = WakeRegistration { window: WindowId::default(), device_generation: 2, surface_generation: 3, request_seq: 4 };
         let (wake, events) = mpsc::channel();
@@ -153,7 +153,7 @@ pub(crate) mod tests {
 
     pub(crate) fn glyph_after_wake(preparation: &mut OutlinePreparation, assets: &DeviceAssets) -> GlyphBinding {
         assert!(preparation.poll(assets).unwrap().is_none());
-        assets.begin().unwrap().resolve_glyph(&font(), 351, 32.0).unwrap()
+        assets.begin().unwrap().resolve_glyph(&font(), GlyphRequest::new(351, 32.0)).unwrap()
     }
 
     #[test]

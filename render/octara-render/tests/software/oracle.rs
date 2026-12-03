@@ -3,6 +3,7 @@ use octara_core::model::{
     geometry::point,
     paint::{FillRule, LineCap, LineJoin, Path, PathStyle, Stroke, Transform},
 };
+use octara_render::frame::pack_half4;
 use octara_render::{
     curves::{CURVE_FILL_EVEN_ODD, CurveBuf},
     frame::{
@@ -47,25 +48,6 @@ fn winding(curves: &[QuadraticBezier], x: f64, y: f64) -> i32 {
     winding
 }
 
-pub(super) fn normalized_alpha(chunk: &CurveChunk, width: u32, height: u32) -> Vec<u8> {
-    let [x0, y0, x1, y1] = chunk.range.bounds.map(f64::from);
-    let mut alpha = Vec::new();
-    for y in 0..height {
-        for x in 0..width {
-            let mut count = 0;
-            for row in 0..8 {
-                for column in 0..8 {
-                    let u = (f64::from(x) + (f64::from(column) + 0.5) / 8.0) / f64::from(width);
-                    let v = (f64::from(y) + (f64::from(row) + 0.5) / 8.0) / f64::from(height);
-                    count += usize::from(winding(&chunk.curves.curves, x0 + u * (x1 - x0), y0 + v * (y1 - y0)) != 0);
-                }
-            }
-            alpha.push((count as f64 * 255.0 / 64.0).round() as u8);
-        }
-    }
-    alpha
-}
-
 fn check(style: &PathStyle, path: &Path, dpi: f32) {
     let mut curves = CurveBuf::default();
     let range = curves.add_path(path, style, Transform::translate(0.27, 0.14)).expect("the fixture has a finite visible outline");
@@ -74,7 +56,9 @@ fn check(style: &PathStyle, path: &Path, dpi: f32) {
     let binding = resolver.resolve_curve(chunk.clone()).unwrap();
     let mut writer = RamFrameWriter::new([32.0 * dpi; 2], dpi);
     writer.push_transform(Transform2D::IDENTITY).unwrap();
-    writer.push_draw(DrawItem::new(range.bounds, CLIP_ROOT, 0, u32::MAX, DrawPayload::Curve(binding.into()))).unwrap();
+    writer
+        .push_draw(DrawItem::new(range.bounds, CLIP_ROOT, 0, pack_half4([1.0, 1.0, 1.0, 1.0]), DrawPayload::Curve(binding.into())))
+        .unwrap();
     span(&mut writer, 0, 1);
     let picture = complete(writer, &resolver.finish());
 

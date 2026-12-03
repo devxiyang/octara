@@ -14,7 +14,7 @@ use octara_core::model::semantics::A11yAction;
 use octara_core::model::text::TextGeometry;
 use octara_core::model::theme::ColorScheme;
 use octara_core::model::window::{
-    StatusBarStyle, UserAttention, WindowChrome, WindowGeometry, WindowGeometryRequest, WindowLevel, WindowMaterial,
+    StatusBarStyle, TextHintingPreference, UserAttention, WindowChrome, WindowGeometry, WindowGeometryRequest, WindowLevel, WindowMaterial,
 };
 use octara_pipeline::NativeEngine;
 use octara_render::OutputColor;
@@ -138,6 +138,15 @@ pub trait OsHost {
         None
     }
     fn high_contrast(&self) -> Option<bool> {
+        None
+    }
+    fn bold_text(&self) -> Option<bool> {
+        None
+    }
+    fn font_contrast(&self) -> Option<f32> {
+        None
+    }
+    fn font_hinting(&self) -> Option<TextHintingPreference> {
         None
     }
     /// Demand reported directly by the OS. Other platforms use AccessKit's demand events.

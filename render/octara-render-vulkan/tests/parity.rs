@@ -1,6 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
 
 use octara_core::model::image::Image;
+use octara_render::frame::pack_half4;
 use octara_render::frame::{
     abi::{CLIP_ROOT, DrawItem, DrawPayload, ImageDraw, QuadDraw, Transform2D},
     assets::{AssetResolver, CpuAssetResolver, FrameAssets, ImageBindingSource},
@@ -44,7 +45,7 @@ fn one_draw_span_samples_distinct_image_slots() {
                 [x, 0.0, x + 2.0, 4.0],
                 CLIP_ROOT,
                 transform,
-                u32::MAX,
+                pack_half4([1.0, 1.0, 1.0, 1.0]),
                 DrawPayload::Image(ImageDraw { texture_slot: slot, uv_max: [1.0; 2], ..ImageDraw::default() }),
             ))
             .unwrap();
@@ -63,20 +64,12 @@ fn twenty_thousand_overlapping_instances_preserve_painter_order() {
     let mut session = VulkanFrameCapture::new(context).unwrap();
     let mut writer = RamFrameWriter::new([4.0; 2], 1.0);
     let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
-    let opaque_red = [255, 0, 0, 255];
-    let half_blue = [0, 0, 188, 128];
-    let opaque_green = [0, 255, 0, 255];
-    let half_red = [188, 0, 0, 128];
+    let opaque_red = pack_half4([1.0, 0.0, 0.0, 1.0]);
+    let half_blue = pack_half4([0.0, 0.0, 0.5, 0.5]);
+    let opaque_green = pack_half4([0.0, 1.0, 0.0, 1.0]);
+    let half_red = pack_half4([0.5, 0.0, 0.0, 0.5]);
     for color in [opaque_red, half_blue].into_iter().cycle().take(19_998).chain([opaque_green, half_red]) {
-        writer
-            .push_draw(DrawItem::new(
-                [0.0, 0.0, 4.0, 4.0],
-                CLIP_ROOT,
-                transform,
-                u32::from_le_bytes(color),
-                DrawPayload::Quad(QuadDraw::default()),
-            ))
-            .unwrap();
+        writer.push_draw(DrawItem::new([0.0, 0.0, 4.0, 4.0], CLIP_ROOT, transform, color, DrawPayload::Quad(QuadDraw::default()))).unwrap();
     }
     writer.push_pass_op(PassOp::DrawSpan(0..20_000)).unwrap();
     let frame = writer.finish().unwrap();

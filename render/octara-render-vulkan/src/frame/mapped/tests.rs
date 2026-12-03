@@ -8,7 +8,7 @@ use octara_render::{
     curves::CurveBuf,
     frame::{
         abi::{CLIP_ROOT, CurveDraw, CurveSpaceId, DrawPayload, GRADIENT_LINEAR, GradientParam, GradientStop, QUAD_GRADIENT, QuadDraw},
-        assets::{FontInstanceKey, FrameAssets, GlyphAtlasPolicy, GlyphKey, GlyphReservation, ResolutionTier},
+        assets::{FontInstanceKey, FrameAssets, GlyphAtlasPolicy, GlyphHintMode, GlyphKey, GlyphReservation, HintSpec, ResolutionTier},
         writer::RamFrameWriter,
     },
 };
@@ -22,8 +22,8 @@ fn capture_if_mapped() -> Option<VulkanFrameCapture> {
     context.supports_mapped_frames().then(|| VulkanFrameCapture::new(context).unwrap())
 }
 
-fn rgba(r: u8, g: u8, b: u8) -> u32 {
-    u32::from_le_bytes([r, g, b, 255])
+fn rgba(r: u8, g: u8, b: u8) -> octara_render::frame::PackedColor {
+    octara_render::frame::pack_color(octara_core::model::theme::Color::from_rgb8(r, g, b))
 }
 
 fn paint(writer: &mut dyn FrameWriter) {
@@ -52,7 +52,7 @@ fn paint(writer: &mut dyn FrameWriter) {
             [0.0, 0.0, 64.0, 48.0],
             clip,
             identity,
-            0,
+            [0; 2],
             DrawPayload::Quad(QuadDraw { flags: QUAD_GRADIENT, param_offset: param, ..QuadDraw::default() }),
         ))
         .unwrap();
@@ -111,10 +111,11 @@ fn mapped_vulkan_overflow_grows_next_lease_and_rolls_back_prepared_glyph() {
             skew: 0.0,
         },
         glyph_id: 1,
+        spec: HintSpec { ppem_px: 20, subpixel_x: 0, mode: GlyphHintMode::None },
         tier: ResolutionTier::Px32,
     };
     let mut reservation = glyphs.begin().unwrap();
-    assert!(matches!(reservation.reserve_glyph(key.clone()).unwrap(), GlyphReservation::Rasterize(_)));
+    assert!(matches!(reservation.reserve_glyph(key.clone()).unwrap(), GlyphReservation::Upload(_)));
     let draws = START_COUNTS[FrameStream::Draw as usize] + 1;
     let emit = |writer: &mut dyn FrameWriter| {
         let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
@@ -137,7 +138,7 @@ fn mapped_vulkan_overflow_grows_next_lease_and_rolls_back_prepared_glyph() {
     drop(reservation);
 
     let mut retry = glyphs.begin().unwrap();
-    assert!(matches!(retry.reserve_glyph(key).unwrap(), GlyphReservation::Rasterize(_)));
+    assert!(matches!(retry.reserve_glyph(key).unwrap(), GlyphReservation::Upload(_)));
     let mut writer = capture.mapped_writer([16.0; 2], 1.0).unwrap();
     emit(&mut writer);
     let mapped = writer.finish().unwrap();

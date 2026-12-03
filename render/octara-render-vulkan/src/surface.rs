@@ -1,5 +1,6 @@
 use crate::{GpuContext, Probe, Submission, VulkanError, memory::image_view};
 use ash::{khr, vk};
+use octara_core::model::window::WindowColorSpace;
 use octara_render::OutputColor;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::sync::{Arc, Mutex};
@@ -46,7 +47,13 @@ impl Surface {
         unsafe { self.native.api.get_physical_device_surface_support(physical, queue, self.native.raw) }.unwrap_or(false)
     }
 
-    pub fn configure(&self, context: &Arc<GpuContext>, size: [u32; 2], transparent: bool) -> Result<OutputColor, VulkanError> {
+    pub fn configure(
+        &self,
+        context: &Arc<GpuContext>,
+        size: [u32; 2],
+        transparent: bool,
+        color_space: WindowColorSpace,
+    ) -> Result<OutputColor, VulkanError> {
         if size.contains(&0) {
             return Err(VulkanError::OutOfDate);
         }
@@ -56,9 +63,10 @@ impl Surface {
             return Err(VulkanError::Invalid("the device queue cannot present this Vulkan surface"));
         }
         let mut current = self.current.lock().unwrap();
-        let swapchain = Swapchain::new(context.clone(), self.native.clone(), current.as_deref(), size, transparent)?;
+        let swapchain = Swapchain::new(context.clone(), self.native.clone(), current.as_deref(), size, transparent, color_space)?;
+        let color = swapchain.color;
         *current = Some(Arc::new(swapchain));
-        Ok(if transparent { OutputColor::SrgbPremultiplied } else { OutputColor::SrgbOpaque })
+        Ok(color)
     }
 
     pub fn acquire(&self) -> Result<Option<AcquiredImage>, VulkanError> {
@@ -116,10 +124,64 @@ struct Swapchain {
     raw: vk::SwapchainKHR,
     extent: vk::Extent2D,
     format: vk::Format,
+    color: OutputColor,
+    transparent: bool,
     acquire: vk::Semaphore,
     acquire_fence: vk::Fence,
     slots: Vec<Slot>,
     state: Mutex<SwapchainState>,
+}
+
+fn format_for_window(
+    formats: &[vk::SurfaceFormatKHR],
+    requested: WindowColorSpace,
+    transparent: bool,
+) -> Option<(vk::SurfaceFormatKHR, OutputColor)> {
+    let choose = |space, preference: &[vk::Format]| {
+        preference.iter().find_map(|&format| {
+            formats
+                .iter()
+                .copied()
+                .find(|candidate| {
+                    candidate.color_space == space && (candidate.format == format || candidate.format == vk::Format::UNDEFINED)
+                })
+                .map(|candidate| candidate.format(format))
+        })
+    };
+    if requested == WindowColorSpace::DisplayP3Extended {
+        if let Some(format) = choose(vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT, &[vk::Format::R16G16B16A16_SFLOAT]) {
+            return Some((format, OutputColor::Linear));
+        }
+        let p3 = [vk::Format::A2B10G10R10_UNORM_PACK32, vk::Format::R8G8B8A8_UNORM, vk::Format::B8G8R8A8_UNORM];
+        if let Some(format) = choose(vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT, &p3) {
+            return Some((format, OutputColor::DisplayP3Nonlinear));
+        }
+    }
+    let srgb = [vk::Format::B8G8R8A8_SRGB, vk::Format::R8G8B8A8_SRGB];
+    let color = if transparent { OutputColor::SrgbPremultiplied } else { OutputColor::SrgbOpaque };
+    choose(vk::ColorSpaceKHR::SRGB_NONLINEAR, &srgb).map(|format| (format, color))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extended_requests_prefer_linear_then_p3_then_srgb() {
+        let formats = [
+            vk::SurfaceFormatKHR::default().format(vk::Format::B8G8R8A8_SRGB).color_space(vk::ColorSpaceKHR::SRGB_NONLINEAR),
+            vk::SurfaceFormatKHR::default().format(vk::Format::R8G8B8A8_UNORM).color_space(vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT),
+            vk::SurfaceFormatKHR::default()
+                .format(vk::Format::R16G16B16A16_SFLOAT)
+                .color_space(vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT),
+        ];
+        let request = WindowColorSpace::DisplayP3Extended;
+        let selected = |count| format_for_window(&formats[..count], request, false).map(|(format, color)| (format.format, color));
+        assert_eq!(selected(3), Some((vk::Format::R16G16B16A16_SFLOAT, OutputColor::Linear)));
+        assert_eq!(selected(2), Some((vk::Format::R8G8B8A8_UNORM, OutputColor::DisplayP3Nonlinear)));
+        assert_eq!(selected(1), Some((vk::Format::B8G8R8A8_SRGB, OutputColor::SrgbOpaque)));
+        assert_eq!(format_for_window(&formats, WindowColorSpace::Srgb, true).unwrap().1, OutputColor::SrgbPremultiplied);
+    }
 }
 
 impl Swapchain {
@@ -129,25 +191,14 @@ impl Swapchain {
         previous: Option<&Self>,
         size: [u32; 2],
         transparent: bool,
+        color_space: WindowColorSpace,
     ) -> Result<Self, VulkanError> {
         let physical = context.device.adapter.physical_device;
         // SAFETY: The physical device and surface belong to the same live instance.
         let caps = unsafe { surface.api.get_physical_device_surface_capabilities(physical, surface.raw) }?;
         let formats = unsafe { surface.api.get_physical_device_surface_formats(physical, surface.raw) }?;
-        let preference = [vk::Format::B8G8R8A8_SRGB, vk::Format::R8G8B8A8_SRGB];
-        let format = preference
-            .into_iter()
-            .find_map(|format| {
-                formats
-                    .iter()
-                    .copied()
-                    .find(|candidate| {
-                        (candidate.format == format || candidate.format == vk::Format::UNDEFINED)
-                            && candidate.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR
-                    })
-                    .map(|candidate| candidate.format(format))
-            })
-            .ok_or(VulkanError::Invalid("the Vulkan surface has no compatible sRGB color format"))?;
+        let (format, color) = format_for_window(&formats, color_space, transparent)
+            .ok_or(VulkanError::Invalid("the Vulkan surface has no compatible color format"))?;
         let extent = if caps.current_extent.width == u32::MAX {
             vk::Extent2D {
                 width: size[0].clamp(caps.min_image_extent.width, caps.max_image_extent.width),
@@ -193,6 +244,8 @@ impl Swapchain {
             raw,
             extent,
             format: format.format,
+            color,
+            transparent,
             acquire: vk::Semaphore::null(),
             acquire_fence: vk::Fence::null(),
             slots: Vec::new(),
@@ -249,6 +302,10 @@ struct PresentReleaseToken {
 }
 
 impl AcquiredImage {
+    pub(crate) fn is_transparent(&self) -> bool {
+        self.release.swapchain.transparent
+    }
+
     pub fn suboptimal(&self) -> bool {
         self.suboptimal
     }

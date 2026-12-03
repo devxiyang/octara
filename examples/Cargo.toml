@@ -36,6 +36,7 @@ octara-render-vulkan.workspace = true
 
 [dev-dependencies]
 octara-core.workspace = true
+octara-render = { workspace = true, features = ["software"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dev-dependencies]
 ash = "0.38.0"

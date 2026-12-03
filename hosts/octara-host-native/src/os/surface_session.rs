@@ -9,13 +9,11 @@ impl HostWindow {
         id: WindowId,
         os: Box<dyn OsWindow>,
         transparent: bool,
-        _color_space: octara_core::model::window::WindowColorSpace,
+        color_space: octara_core::model::window::WindowColorSpace,
     ) -> Result<Self, String> {
         let mut os = os;
         let requested_size = os.physical_size();
-        let surface = create_surface(os.as_ref())?;
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let surface = surface.with_color_space(_color_space);
+        let surface = create_surface(os.as_ref())?.with_color_space(color_space);
         let hit_regions = super::hit_routing::HitRegions::install(os.as_mut());
         Ok(Self {
             id,
@@ -44,8 +42,7 @@ impl HostWindow {
             live_resize: false,
             resize_draw: None,
             transparent,
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            color_space: _color_space,
+            color_space,
             outlines: Default::default(),
             prepared: None,
             motion_at: None,
@@ -63,9 +60,7 @@ impl HostWindow {
     }
 
     pub(super) fn replace_surface(&mut self) -> Result<(), String> {
-        let surface = create_surface(self.os.as_ref())?;
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let surface = surface.with_color_space(self.color_space);
+        let surface = create_surface(self.os.as_ref())?.with_color_space(self.color_space);
         self.hit_regions = super::hit_routing::HitRegions::install(&mut *self.os);
         self.surface = surface;
         Ok(())

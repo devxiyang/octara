@@ -1,15 +1,17 @@
 //! Write ordered direct frame records from immutable logical geometry.
 use super::SampledFrame;
 use super::geometry::{NodeGeometry, edges, rect_bounds, union};
+use super::glyph::PixelGrid;
 use super::observation::{DrawObservation, DrawRole, Observer};
-use super::paint::{LocalClip, PaintOp, conservative_glyph_bounds, pack, shadow_bounds};
+use super::paint::{LocalClip, PaintOp, conservative_glyph_bounds, shadow_bounds};
 use super::retire::ExitPaint;
 use crate::text::TextBand;
 use octara_core::model::geometry::{Point, Rect};
 use octara_core::model::identity::EntityMap;
 use octara_core::model::theme::{Color, ColorToken, Gradient};
+use octara_render::frame::abi::pack_color as pack;
 use octara_render::frame::abi::*;
-use octara_render::frame::assets::{AssetError, AssetResolver, CurveBinding, GlyphBinding};
+use octara_render::frame::assets::{AssetError, AssetResolver, CurveBinding, GlyphBinding, GlyphRequest};
 use octara_render::frame::ops::{CustomPassBinding, PassOp};
 use octara_render::frame::writer::{FrameError, FrameWriter, MAX_GROUP_DEPTH};
 use smallvec::SmallVec;
@@ -58,7 +60,12 @@ pub(super) fn frame<'a>(
     observe: Option<&'a mut dyn FnMut(DrawObservation)>,
 ) -> Result<(), EmitError> {
     let observer = observe.map(|observe| Observer::new(observe, sample.geometry.viewport));
-    let mut emitter = Emitter { writer, resolver, observer, span: None, scale: sample.viewport.scale };
+    let prefs = sample.tree.system_preferences();
+    let contrast = if prefs.font_contrast.is_finite() { prefs.font_contrast.clamp(0.0, 2.0) } else { 1.0 };
+    let contrast =
+        if prefs.high_contrast && (0.0..1.4).contains(&contrast) && contrast != 0.0 { (contrast + 0.2).min(1.4) } else { contrast };
+    writer.set_text_contrast(contrast)?;
+    let mut emitter = Emitter { writer, resolver, observer, span: None, scale: sample.viewport.scale, hinting: prefs.font_hinting };
     if let Some(background) = sample.background.filter(|_| !sample.geometry.viewport.is_empty()) {
         let transform = emitter.writer.push_transform(Transform2D::IDENTITY)?;
         emitter.draw(sample.geometry.viewport, CLIP_ROOT, transform, pack(background), DrawPayload::Quad(QuadDraw::default()))?;
@@ -224,10 +231,11 @@ struct Emitter<'a> {
     observer: Option<Observer<'a>>,
     span: Option<Range<u32>>,
     scale: f32,
+    hinting: octara_core::model::window::TextHintingPreference,
 }
 
 impl Emitter<'_> {
-    fn draw(&mut self, rect: Rect, clip: u32, transform: u32, color: u32, payload: DrawPayload) -> Result<(), FrameError> {
+    fn draw(&mut self, rect: Rect, clip: u32, transform: u32, color: PackedColor, payload: DrawPayload) -> Result<(), FrameError> {
         let item = DrawItem::new(edges(rect), clip, transform, color, payload);
         let id = self.writer.push_draw(item)?;
         if let Some(observer) = &mut self.observer {
@@ -345,7 +353,7 @@ impl Emitter<'_> {
                         *rect,
                         clip,
                         transform,
-                        if *border == 0.0 { pack(*color) } else { 0 },
+                        if *border == 0.0 { pack(*color) } else { [0; 2] },
                         DrawPayload::Quad(QuadDraw {
                             radii: *radii,
                             border_width: *border,
@@ -360,7 +368,7 @@ impl Emitter<'_> {
                         *rect,
                         clip,
                         transform,
-                        0,
+                        [0; 2],
                         DrawPayload::Quad(QuadDraw { radii: *radii, flags: QUAD_GRADIENT, param_offset, ..QuadDraw::default() }),
                     )?;
                 }
@@ -412,16 +420,21 @@ impl Emitter<'_> {
                 PaintOp::Glyphs { font, run } => {
                     let [xx, yx, xy, yy, _, _] = matrix;
                     let size = run.size * self.scale * xx.hypot(yx).max(xy.hypot(yy));
+                    let pixel_grid = PixelGrid::for_glyph_run(matrix, self.scale, run.size, geometry.animated_transform, self.hinting);
                     for (glyph, color) in run.placed_colored() {
                         let point = Point::new(glyph.x, glyph.y);
                         if !glyph_visible(leaf.band.as_ref(), point, run.size, visible) {
                             continue;
                         }
-                        let color = pack(geometry.reveal.map_or(color, |reveal| reveal.color(glyph.source_end, color)));
-                        if color >> 24 == 0 {
+                        let ink = geometry.reveal.map_or(color, |reveal| reveal.color(glyph.source_end, color));
+                        let color = pack(ink);
+                        if color[1] >> 16 == 0 {
                             continue;
                         }
-                        let binding = self.resolver.resolve_glyph(font, glyph.id, size)?;
+                        let pixel = pixel_grid.map(|grid| grid.spec(point));
+                        let request =
+                            GlyphRequest { glyph_id: glyph.id, physical_size: size, pixel, foreground: ink.to_rgba8().to_u8_array() };
+                        let binding = self.resolver.resolve_glyph(font, request)?;
                         if let Some(observer) = &mut self.observer {
                             observer.glyph(DrawRole::Glyph {
                                 font: run.font.id,
@@ -433,10 +446,10 @@ impl Emitter<'_> {
                         }
                         match binding {
                             GlyphBinding::Missing => {}
-                            GlyphBinding::Image { texture_slot, bounds } => {
+                            GlyphBinding::Image { texture_slot, bounds, color_glyph } => {
                                 let rect = glyph_bounds(point, run.size, bounds);
                                 if visible(rect) {
-                                    let alpha = f32::from((color >> 24) as u8) / 255.0;
+                                    let alpha = ink.components[3];
                                     self.draw(
                                         rect,
                                         clip,
@@ -446,6 +459,7 @@ impl Emitter<'_> {
                                             texture_slot,
                                             uv_min: [0.0; 2],
                                             uv_max: [1.0; 2],
+                                            sampler_flags: if color_glyph { IMAGE_COLOR_GLYPH } else { 0 },
                                             ..ImageDraw::default()
                                         }),
                                     )?;
@@ -454,14 +468,14 @@ impl Emitter<'_> {
                             GlyphBinding::Outline(binding) => {
                                 let rect = glyph_bounds(point, run.size, binding.bounds);
                                 if visible(rect) {
-                                    self.draw(rect, clip, transform, color, DrawPayload::Curve(binding.into()))?;
+                                    let mut curve: CurveDraw = binding.into();
+                                    curve.fill_flags |= CURVE_TEXT_STEM_DARKEN | text_ppem_flags(size);
+                                    self.draw(rect, clip, transform, color, DrawPayload::Curve(curve))?;
                                 }
                             }
-                            GlyphBinding::Atlas { page, uv: [u0, v0, u1, v1], bounds, outline_ref, raster_job } => {
-                                if let Some(job) = raster_job {
-                                    self.writer.push_raster_job(job)?;
-                                }
-                                let rect = glyph_bounds(point, run.size, bounds);
+                            GlyphBinding::Atlas { page, uv: [u0, v0, u1, v1], bounds, pixel } => {
+                                let snapped = pixel_grid.map(|grid| grid.rect(point, pixel));
+                                let rect = snapped.unwrap_or_else(|| glyph_bounds(point, run.size, bounds));
                                 if visible(rect) {
                                     self.draw(
                                         rect,
@@ -472,8 +486,7 @@ impl Emitter<'_> {
                                             atlas_page: page,
                                             uv_min: [u0, v0],
                                             uv_max: [u1, v1],
-                                            outline_ref,
-                                            flags: 0,
+                                            flags: GLYPH_STEM_DARKEN | text_ppem_flags(size),
                                         }),
                                     )?;
                                 }
@@ -487,13 +500,13 @@ impl Emitter<'_> {
                             *rect,
                             clip,
                             transform,
-                            u32::MAX,
+                            pack(Color::WHITE),
                             DrawPayload::Image(ImageDraw { texture_slot, uv_min: [0.0; 2], uv_max: [1.0; 2], ..ImageDraw::default() }),
                         )?;
                     }
                 }
                 PaintOp::Cutout { rect, radii } if visible(*rect) => {
-                    self.draw(*rect, clip, transform, 0, DrawPayload::Cutout(CutoutDraw { radii: *radii, depth: 0.0, flags: 0 }))?;
+                    self.draw(*rect, clip, transform, [0; 2], DrawPayload::Cutout(CutoutDraw { radii: *radii, depth: 0.0, flags: 0 }))?;
                 }
                 PaintOp::Custom { rect, program, input, mount } if visible(*rect) => {
                     let binding = CustomPassBinding {
@@ -547,7 +560,7 @@ impl Emitter<'_> {
             kind: GRADIENT_LINEAR,
             first_stop,
             stop_count: 2,
-            _pad: 0,
+            interpolation: gradient.space as u32,
         }))
     }
 }

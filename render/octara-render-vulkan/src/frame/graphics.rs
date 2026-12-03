@@ -128,9 +128,16 @@ pub(super) fn graphics_pipeline(
     color: vk::PipelineColorBlendAttachmentState,
     depth_write: Option<bool>,
 ) -> Result<vk::Pipeline, VulkanError> {
+    let srgb = u32::from(matches!(format, vk::Format::B8G8R8A8_SRGB | vk::Format::R8G8B8A8_SRGB));
+    let constants = [vk::SpecializationMapEntry::default().constant_id(0).offset(0).size(size_of::<u32>())];
+    let specialization = vk::SpecializationInfo::default().map_entries(&constants).data(bytemuck::bytes_of(&srgb));
     let stages = [
         vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vert).name(c"main"),
-        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(frag).name(c"main"),
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(frag)
+            .name(c"main")
+            .specialization_info(&specialization),
     ];
     let vertex = vk::PipelineVertexInputStateCreateInfo::default();
     let assembly = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);

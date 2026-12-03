@@ -1,12 +1,12 @@
 use super::{
-    AssetError, AssetResolver, AtlasSlot, CurveBinding, CurveChunk, CurveStore, FontInstanceKey, FrameAssetBindings, FrameAssets,
-    FrameReservation, GlyphAtlasPolicy, GlyphBinding, GlyphKey, GlyphReservation, GpuCompletionToken, ImageBindingSource, OutlineBatch,
-    OutlineRequest, ResolutionTier, TextureStore,
-    outlines::{CachedGlyph, Face, MissingGlyphs, OutlineCache, PreparedGlyph},
+    AssetError, AssetResolver, CurveBinding, CurveChunk, CurveStore, FontInstanceKey, FrameAssetBindings, FrameAssets, FrameReservation,
+    GlyphAtlasPolicy, GlyphBinding, GlyphKey, GlyphMask, GlyphPixels, GlyphRequest, GlyphReservation, GpuCompletionToken,
+    ImageBindingSource, OutlineBatch, OutlineRequest, ResolutionTier, TextureStore,
+    outlines::{CachedGlyph, Face, GlyphCacheKey, MissingGlyphs, OutlineCache, PreparedGlyph},
 };
-use crate::frame::{
-    abi::CurveSpaceId,
-    ops::{CustomPassBinding, GlyphRasterJob},
+use crate::{
+    curves::SharedGlyphStyles,
+    frame::{abi::CurveSpaceId, ops::CustomPassBinding},
 };
 use octara_core::model::memory::MemoryPressure;
 use std::{
@@ -28,6 +28,23 @@ pub(super) struct State {
     device_gen: u64,
     outlines: OutlineCache,
     curves: CurveStore,
+    glyph_styles: HashMap<FontInstanceKey, SharedGlyphStyles>,
+    glyph_style_font_bytes: usize,
+}
+
+impl State {
+    pub(super) fn styles(&mut self, font: &FontInstanceKey) -> SharedGlyphStyles {
+        if let Some(styles) = self.glyph_styles.get(font) {
+            return styles.clone();
+        }
+        let styles = SharedGlyphStyles::default();
+        let bytes = self.glyph_style_font_bytes.saturating_add(font.face.data.as_ref().len());
+        if self.glyph_styles.len() < 128 && bytes <= 32 * 1024 * 1024 {
+            self.glyph_styles.insert(font.clone(), styles.clone());
+            self.glyph_style_font_bytes = bytes;
+        }
+        styles
+    }
 }
 
 pub(super) type DeviceOwner = Weak<Mutex<State>>;
@@ -36,7 +53,13 @@ impl DeviceAssets {
     pub fn new(device_gen: u64, max_atlas_pages: u32) -> Self {
         Self {
             atlas: GlyphAtlasPolicy::new(device_gen, max_atlas_pages),
-            state: Arc::new(Mutex::new(State { device_gen, outlines: OutlineCache::default(), curves: CurveStore::new(MAX_CURVE_SPACES) })),
+            state: Arc::new(Mutex::new(State {
+                device_gen,
+                outlines: OutlineCache::default(),
+                curves: CurveStore::new(MAX_CURVE_SPACES),
+                glyph_styles: HashMap::new(),
+                glyph_style_font_bytes: 0,
+            })),
         }
     }
 
@@ -82,9 +105,11 @@ impl DeviceAssets {
             reservation,
             textures: TextureStore::default(),
             glyphs: HashMap::new(),
+            color_fonts: HashMap::new(),
             missing: MissingGlyphs::new(),
             missing_count: 0,
             synchronous,
+            pressure: self.atlas.pressure(),
         })
     }
 
@@ -145,7 +170,7 @@ pub struct PreparedFrameAssets {
     pub missing: Option<OutlineRequest>,
 }
 
-type GlyphBindings = HashMap<(u32, Option<ResolutionTier>), GlyphBinding>;
+type GlyphBindings = HashMap<GlyphCacheKey, GlyphBinding>;
 
 /// Resolves a frame against the current device and writes no GPU resources.
 pub struct DeviceAssetResolver {
@@ -155,9 +180,11 @@ pub struct DeviceAssetResolver {
     reservation: FrameReservation,
     textures: TextureStore,
     glyphs: HashMap<FontInstanceKey, GlyphBindings>,
+    color_fonts: HashMap<FontInstanceKey, super::ColorFont>,
     missing: MissingGlyphs,
     missing_count: usize,
     synchronous: bool,
+    pressure: MemoryPressure,
 }
 
 impl DeviceAssetResolver {
@@ -173,7 +200,7 @@ impl DeviceAssetResolver {
         }
     }
 
-    fn lookup_glyph(&mut self, font: &FontInstanceKey, glyph: u32) -> Result<PreparedGlyph, AssetError> {
+    fn lookup_glyph(&mut self, font: &FontInstanceKey, glyph: GlyphCacheKey) -> Result<PreparedGlyph, AssetError> {
         let state = self.device.state.lock().unwrap();
         if state.device_gen != self.device_gen {
             return Err(AssetError::StaleDevice);
@@ -184,13 +211,15 @@ impl DeviceAssetResolver {
         }
         // An unusually large working set may exceed the cache. Resolve that overflow
         // directly so repeated worker installs cannot keep displacing a pending glyph.
-        let synchronous = self.synchronous
-            || cached.is_some()
-            || state.outlines.near_capacity()
-            || !OutlineCache::accepts_font(font)
-            || self.missing_count >= MAX_PENDING_GLYPHS;
+        let request_full = !OutlineCache::accepts_font(font) || self.missing_count >= MAX_PENDING_GLYPHS;
+        let outline_pressure = glyph.spec.is_none() && state.outlines.near_capacity();
+        let synchronous = self.synchronous || (glyph.spec.is_none() && (cached.is_some() || request_full || outline_pressure));
+        let queue = !request_full && !outline_pressure && cached.is_none();
         drop(state);
         if !synchronous {
+            if !queue {
+                return Ok(PreparedGlyph::Missing);
+            }
             match self.missing.get_mut(font) {
                 Some(missing) => {
                     self.missing_count += usize::from(missing.insert(glyph));
@@ -202,7 +231,11 @@ impl DeviceAssetResolver {
             }
             return Ok(PreparedGlyph::Missing);
         }
-        let prepared = Face::new(font).glyph(glyph);
+        let mut face = Face::new(font);
+        if glyph.spec.is_some_and(|spec| spec.mode != super::GlyphHintMode::None) {
+            face = face.with_styles(self.device.state.lock().unwrap().styles(font));
+        }
+        let prepared = face.glyph(glyph);
         let mut state = self.device.state.lock().unwrap();
         if state.device_gen != self.device_gen {
             return Err(AssetError::StaleDevice);
@@ -211,69 +244,96 @@ impl DeviceAssetResolver {
         Ok(prepared)
     }
 
-    fn resolve_outline(
-        &mut self,
-        font: &FontInstanceKey,
-        glyph: u32,
-        tier: Option<ResolutionTier>,
-        chunk: Arc<CurveChunk>,
-    ) -> Result<GlyphBinding, AssetError> {
-        let outline = self.resolve_curve(chunk)?;
-        let Some(tier) = tier else { return Ok(GlyphBinding::Outline(outline)) };
-        let (slot, raster_job) = match self.reservation.reserve_glyph(GlyphKey { font: font.clone(), glyph_id: glyph, tier })? {
-            GlyphReservation::Rasterize(slot) => (slot, Some(raster_job(slot, outline))),
-            GlyphReservation::Sample(slot) => (slot, None),
-            GlyphReservation::Outline => return Ok(GlyphBinding::Outline(outline)),
-        };
-        let [x, y, w, h] = slot.rect_px;
-        let page_size = GlyphAtlasPolicy::page_size() as f32;
-        let uv = [x + 1, y + 1, x + w - 1, y + h - 1].map(|texel| texel as f32 / page_size);
-        self.assets.atlas_pages.insert(slot.page);
-        Ok(GlyphBinding::Atlas { page: slot.page, uv, bounds: outline.bounds, outline_ref: outline.space_id.0, raster_job })
+    fn resolve_scalable(&mut self, font: &FontInstanceKey, glyph: u32) -> Result<GlyphBinding, AssetError> {
+        match self.lookup_glyph(font, GlyphCacheKey { glyph, spec: None, color: None })? {
+            PreparedGlyph::Missing => Ok(GlyphBinding::Missing),
+            PreparedGlyph::Outline(chunk) => self.resolve_curve(chunk).map(GlyphBinding::Outline),
+            PreparedGlyph::Mask { .. } => unreachable!("a scalable glyph has no pixel grid"),
+            PreparedGlyph::Image { image, bounds, color_glyph, .. } => {
+                let texture_slot = self.textures.bind(&ImageBindingSource::Pixels(image))?;
+                Ok(GlyphBinding::Image { texture_slot, bounds, color_glyph })
+            }
+        }
     }
 }
 
-fn raster_job(slot: AtlasSlot, outline: CurveBinding) -> GlyphRasterJob {
-    GlyphRasterJob { atlas_page: slot.page, rect_px: slot.rect_px, outline: outline.into() }
+pub(super) fn reserve_mask(
+    assets: &mut FrameAssetBindings,
+    reservation: &mut FrameReservation,
+    key: GlyphKey,
+    pixels: Arc<[u8]>,
+    pixel: GlyphPixels,
+    bounds: [f32; 4],
+) -> Result<Option<GlyphBinding>, AssetError> {
+    let reserved = reservation.reserve_glyph(key)?;
+    let (GlyphReservation::Upload(slot) | GlyphReservation::Sample(slot)) = reserved else {
+        return Ok(None);
+    };
+    let [x, y, _, _] = slot.rect_px;
+    let [w, h] = pixel.size;
+    let rect_px = [x, y, w + 2, h + 2];
+    let tile = GlyphMask { atlas_page: slot.page, rect_px, pixels };
+    if matches!(reserved, GlyphReservation::Upload(_)) {
+        assets.mask_uploads.push(tile.clone());
+    }
+    assets.masks.insert((slot.page, rect_px), tile);
+    assets.atlas_pages.insert(slot.page);
+    let side = GlyphAtlasPolicy::page_size() as f32;
+    let uv = [x + 1, y + 1, x + 1 + w, y + 1 + h].map(|texel| texel as f32 / side);
+    Ok(Some(GlyphBinding::Atlas { page: slot.page, uv, bounds, pixel }))
 }
 
-fn resolution_tier(physical_size: f32) -> Option<ResolutionTier> {
-    if (0.0..=30.0).contains(&physical_size) {
-        Some(ResolutionTier::Px32)
-    } else if (30.0..=62.0).contains(&physical_size) {
-        Some(ResolutionTier::Px64)
-    } else {
-        None
+pub(super) fn pixel_tier(pixel: GlyphPixels) -> ResolutionTier {
+    match pixel.size[0].max(pixel.size[1]) {
+        ..=14 => ResolutionTier::Px16,
+        15..=30 => ResolutionTier::Px32,
+        _ => ResolutionTier::Px64,
     }
 }
 
 impl AssetResolver for DeviceAssetResolver {
-    fn resolve_glyph(&mut self, font: &FontInstanceKey, glyph: u32, physical_size: f32) -> Result<GlyphBinding, AssetError> {
-        let tier = resolution_tier(physical_size);
-        let key = (glyph, tier);
-        if let Some(&binding) = self.glyphs.get(font).and_then(|glyphs| glyphs.get(&key)) {
+    fn resolve_glyph(&mut self, font: &FontInstanceKey, request: GlyphRequest) -> Result<GlyphBinding, AssetError> {
+        let glyph = request.glyph_id;
+        let pixel = request.pixel.filter(|spec| (6..=48).contains(&spec.ppem_px) && spec.subpixel_x <= 3);
+        let spec = match self.pressure {
+            MemoryPressure::Normal => pixel,
+            MemoryPressure::Warning => pixel.map(|spec| super::HintSpec { subpixel_x: 0, ..spec }),
+            MemoryPressure::Critical => None,
+        };
+        let color = super::outline_color_request(&mut self.color_fonts, font, request);
+        let outline_key = GlyphCacheKey { glyph, spec: if color.is_some() { None } else { spec }, color };
+        if let Some(&binding) =
+            self.glyphs.get(font).and_then(|glyphs| glyphs.get(&outline_key.shared_color()).or_else(|| glyphs.get(&outline_key)))
+        {
             return Ok(binding);
         }
-        let binding = match self.lookup_glyph(font, glyph)? {
-            PreparedGlyph::Missing => GlyphBinding::Missing,
-            PreparedGlyph::Outline(chunk) => self.resolve_outline(font, glyph, tier, chunk)?,
-            PreparedGlyph::Image { image, bounds } => {
+        let prepared = self.lookup_glyph(font, outline_key)?;
+        let key = if prepared.uses_foreground() { outline_key } else { outline_key.shared_color() };
+        let binding = match prepared {
+            PreparedGlyph::Missing if spec.is_some() && !self.missing.get(font).is_some_and(|keys| keys.contains(&outline_key)) => {
+                return self.resolve_scalable(font, glyph);
+            }
+            PreparedGlyph::Missing => return Ok(GlyphBinding::Missing),
+            PreparedGlyph::Outline(chunk) => GlyphBinding::Outline(self.resolve_curve(chunk)?),
+            PreparedGlyph::Mask { pixels, pixel, bounds } => {
+                let spec = spec.expect("a mask has a pixel grid");
+                let atlas_key = GlyphKey { font: font.clone(), glyph_id: glyph, spec, tier: pixel_tier(pixel) };
+                let Some(binding) = reserve_mask(&mut self.assets, &mut self.reservation, atlas_key, pixels, pixel, bounds)? else {
+                    return self.resolve_scalable(font, glyph);
+                };
+                binding
+            }
+            PreparedGlyph::Image { image, bounds, color_glyph, .. } => {
                 let texture_slot = self.textures.bind(&ImageBindingSource::Pixels(image))?;
-                GlyphBinding::Image { texture_slot, bounds }
+                GlyphBinding::Image { texture_slot, bounds, color_glyph }
             }
-        };
-        let cached = match binding {
-            GlyphBinding::Atlas { page, uv, bounds, outline_ref, .. } => {
-                GlyphBinding::Atlas { page, uv, bounds, outline_ref, raster_job: None }
-            }
-            _ => binding,
         };
         match self.glyphs.get_mut(font) {
             Some(glyphs) => {
-                glyphs.insert(key, cached);
+                glyphs.insert(key, binding);
             }
             None => {
-                self.glyphs.insert(font.clone(), HashMap::from([(key, cached)]));
+                self.glyphs.insert(font.clone(), HashMap::from([(key, binding)]));
             }
         }
         Ok(binding)

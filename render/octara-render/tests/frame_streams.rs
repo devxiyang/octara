@@ -6,15 +6,23 @@ fn emit_fixture(writer: &mut dyn FrameWriter) {
     let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
     let shape = writer.push_clip_shape(ClipShape { rect: [1.0, 2.0, 30.0, 40.0], radii: [4.0; 4] }).unwrap();
     let clip = writer.push_clip_node(ClipNode { parent_id: CLIP_ROOT, shape_id: shape, transform_id: transform, flags: 0 }).unwrap();
-    let stop = writer.push_param(ParamRecord::GradientStop(GradientStop { color: 0xff00_00ff, ..Default::default() })).unwrap();
-    writer.push_param(ParamRecord::GradientStop(GradientStop { position: 1.0, color: 0xffff_0000, ..Default::default() })).unwrap();
+    let stop = writer
+        .push_param(ParamRecord::GradientStop(GradientStop { color: pack_half4([1.0, 0.0, 0.0, 1.0]), ..Default::default() }))
+        .unwrap();
+    writer
+        .push_param(ParamRecord::GradientStop(GradientStop {
+            position: 1.0,
+            color: pack_half4([0.0, 0.0, 1.0, 1.0]),
+            ..Default::default()
+        }))
+        .unwrap();
     let param = writer
         .push_param(ParamRecord::Gradient(GradientParam {
             geometry: [1.0, 2.0, 30.0, 40.0],
             kind: GRADIENT_LINEAR,
             first_stop: stop,
             stop_count: 2,
-            _pad: 0,
+            interpolation: GRADIENT_SPACE_LINEAR,
         }))
         .unwrap();
     let draw = writer
@@ -22,7 +30,7 @@ fn emit_fixture(writer: &mut dyn FrameWriter) {
             [1.0, 2.0, 30.0, 40.0],
             clip,
             transform,
-            u32::MAX,
+            pack_half4([1.0, 1.0, 1.0, 1.0]),
             DrawPayload::Quad(QuadDraw { flags: QUAD_GRADIENT, param_offset: param, ..Default::default() }),
         ))
         .unwrap();
@@ -73,7 +81,8 @@ fn draw_and_clip_indices_can_exceed_sixteen_bits() {
         let node = ClipNode { parent_id, shape_id: shape, transform_id: index, flags: 0 };
         assert_eq!(writer.push_clip_node(node).unwrap(), index);
     }
-    let draw = DrawItem::new([0.0, 0.0, 4.0, 4.0], 65_536, 65_536, u32::MAX, DrawPayload::Quad(QuadDraw::default()));
+    let draw =
+        DrawItem::new([0.0, 0.0, 4.0, 4.0], 65_536, 65_536, pack_half4([1.0, 1.0, 1.0, 1.0]), DrawPayload::Quad(QuadDraw::default()));
     assert_eq!(writer.push_draw(draw).unwrap(), 0);
     writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
     let frame = writer.finish().unwrap();
@@ -177,9 +186,10 @@ fn transient_curves_rebase_band_and_curve_indices_after_a_failed_append() {
         fill_flags: 0,
         curve_bounds: [0.0, 0.0, 2.0, 2.0],
     };
-    let job = GlyphRasterJob { atlas_page: 0, rect_px: [16, 8, 8, 4], outline };
-    assert!(writer.push_raster_job(GlyphRasterJob { outline: CurveDraw { band_count: 2, ..outline }, ..job }).is_err());
-    assert_eq!(writer.push_raster_job(job).unwrap(), 0);
+    let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
+    let make_draw = |outline| DrawItem::new([0.0, 0.0, 2.0, 2.0], CLIP_ROOT, transform, pack_half4([1.0; 4]), DrawPayload::Curve(outline));
+    assert!(writer.push_draw(make_draw(CurveDraw { band_count: 2, ..outline })).is_err());
+    assert_eq!(writer.push_draw(make_draw(outline)).unwrap(), 0);
     let frame = writer.finish().unwrap();
     let view = frame.view();
     view.validate().unwrap();

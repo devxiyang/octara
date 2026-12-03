@@ -15,7 +15,8 @@ struct alignas(16) FrameTarget {
     packed_float2 extent_px;
     float scale;
     uint clip_stop;
-    uint _pad[2];
+    float text_contrast;
+    uint _pad;
 };
 static_assert(sizeof(FrameTarget) == 32, "direct target uniforms");
 
@@ -133,9 +134,7 @@ static float clip_coverage(constant FrameStreams &frame, constant FrameMasks &ma
     return analytic_clip(frame, clip, stop, point, 8u);
 }
 
-static float4 ink(uint packed)
+static float4 ink(uint2 packed)
 {
-    float4 rgba = float4(packed & 255u, (packed >> 8u) & 255u, (packed >> 16u) & 255u, packed >> 24u) / 255.0f;
-    rgba.rgb = select(rgba.rgb / 12.92f, pow((rgba.rgb + 0.055f) / 1.055f, float3(2.4f)), rgba.rgb >= 0.04045f);
-    return rgba;
+    return float4(float2(as_type<half2>(packed.x)), float2(as_type<half2>(packed.y)));
 }

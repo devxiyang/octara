@@ -114,6 +114,14 @@ impl OsHost for MacHost {
         super::apple_preferences::locale()
     }
 
+    fn bold_text(&self) -> Option<bool> {
+        preferences::bold_text()
+    }
+
+    fn font_contrast(&self) -> Option<f32> {
+        preferences::font_contrast()
+    }
+
     fn high_contrast(&self) -> Option<bool> {
         Some(NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast())
     }

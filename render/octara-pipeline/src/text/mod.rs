@@ -24,8 +24,6 @@ mod shape_cache;
 #[cfg(any(feature = "paint", test))]
 use self::document::nonnegative;
 use self::document::{Document, TextCache};
-#[cfg(any(feature = "paint", test))]
-use self::font_registry::FontFaces;
 use self::font_registry::FontRegistry;
 use self::shape_cache::{Shape, ShapeInput, ShapeWorker, Shaper, Span};
 use crate::layout::LayoutKernel;
@@ -188,8 +186,6 @@ pub struct TextEngine {
     pre_shaper: TextPreShaper,
     work: TextWork,
     layout_time: Option<Duration>,
-    #[cfg(any(feature = "paint", test))]
-    faces: FontFaces,
     measures: DenseProjected<TextCache>,
     documents: DenseProjected<TextCache>,
     projected: DenseProjected<Projected>,
@@ -283,8 +279,6 @@ impl TextEngine {
             pre_shaper,
             work: TextWork { font_generation, ..TextWork::default() },
             layout_time: None,
-            #[cfg(any(feature = "paint", test))]
-            faces: FontFaces::default(),
             measures: DenseProjected::default(),
             documents: DenseProjected::default(),
             projected: DenseProjected::default(),
@@ -387,12 +381,22 @@ impl TextEngine {
         }
     }
 
-    pub fn register_font(&mut self, data: FontData, scripts: &[[u8; 4]]) -> bool {
-        let Some(registry) = self.shaper.registry().register(data, scripts) else { return false };
+    pub(crate) fn set_font_preferences(&mut self, preferences: &octara_core::model::window::SystemPreferences) {
+        if let Some(registry) = self.shaper.registry().with_preferences(&preferences.locale, preferences.bold_text) {
+            self.update_font_registry(registry);
+        }
+    }
+
+    fn update_font_registry(&mut self, registry: FontRegistry) {
         self.work.font_generation = registry.generation;
         self.worker.update(Arc::new(registry));
         self.shaper = self.worker.shaper();
         self.needs_projection = true;
+    }
+
+    pub fn register_font(&mut self, data: FontData, scripts: &[[u8; 4]]) -> bool {
+        let Some(registry) = self.shaper.registry().register(data, scripts) else { return false };
+        self.update_font_registry(registry);
         true
     }
 

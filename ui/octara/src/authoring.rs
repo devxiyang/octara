@@ -66,10 +66,10 @@ pub use octara_core::model::text::{
     Wrap as TextWrap,
 };
 pub use octara_core::model::theme::{
-    BoxShadow, Breakpoint, Color, ColorScheme, ColorToken, ColorValue, ContainerWidthToken, Density, Family as FontFamilyToken, Fill,
-    FontSizeToken, FontWeightToken, Gradient, HapticToken, LeadingToken, LinearGradient, MaterialStyle, MaterialToken, MotionToken,
-    OklchColor, RadiusToken, ResponsiveBreakpoint, ShadowToken, TextScale, Theme, ThemePack, ThemePatch, ThemeTokenOverlay, contrast,
-    linear_color_stop, linear_gradient, oklch, over, palette, rgb,
+    BoxShadow, Breakpoint, Color, ColorExt, ColorScheme, ColorToken, ColorValue, ContainerWidthToken, Density, Family as FontFamilyToken,
+    Fill, FontSizeToken, FontWeightToken, Gradient, GradientSpace, HapticToken, LeadingToken, LinearGradient, MaterialStyle, MaterialToken,
+    MotionToken, OklchColor, RadiusToken, ResponsiveBreakpoint, ShadowToken, TextScale, Theme, ThemePack, ThemePatch, ThemeTokenOverlay,
+    contrast, linear_color_stop, linear_gradient, oklch, over, p3, palette, rgb,
 };
 pub use octara_core::model::window::{
     StatusBarStyle, SystemPreferences, TitlebarStyle, UserAttention, VibrancyMaterial, WindowChrome, WindowColorSpace, WindowGeometry,

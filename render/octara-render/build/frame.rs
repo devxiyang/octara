@@ -10,6 +10,7 @@ enum Encoding {
     Float2,
     Float4,
     Half4,
+    Packed,
     CurveSpace,
 }
 
@@ -26,16 +27,13 @@ const PAYLOADS: &[Payload] = &[
         fields: &[
             ("radii", Half4),
             ("border_width", Float),
-            ("border_color", Word),
+            ("border_color", Packed),
             ("flags", Word),
             ("param_offset", Param),
             ("blur_sigma", Float),
         ],
     },
-    Payload {
-        kind: "Glyph",
-        fields: &[("atlas_page", Word), ("uv_min", Float2), ("uv_max", Float2), ("outline_ref", Word), ("flags", Word)],
-    },
+    Payload { kind: "Glyph", fields: &[("atlas_page", Word), ("uv_min", Float2), ("uv_max", Float2), ("flags", Word)] },
     Payload {
         kind: "Image",
         fields: &[("texture_slot", Word), ("uv_min", Float2), ("uv_max", Float2), ("sampler_flags", Word), ("param_offset", Param)],
@@ -57,7 +55,7 @@ impl Encoding {
     fn width(self) -> usize {
         match self {
             Word | Param | Float | CurveSpace => 1,
-            Float2 | Half4 => 2,
+            Float2 | Half4 | Packed => 2,
             Float4 => 4,
         }
     }
@@ -68,6 +66,7 @@ impl Encoding {
             Float => "f32",
             Float2 => "[f32; 2]",
             Float4 | Half4 => "[f32; 4]",
+            Packed => "PackedColor",
             CurveSpace => "CurveSpaceId",
         }
     }
@@ -77,10 +76,11 @@ impl Encoding {
             Word | Param => format!("words[{start}] = self.{field};"),
             CurveSpace => format!("words[{start}] = self.{field}.0;"),
             Float => format!("words[{start}] = self.{field}.to_bits();"),
-            Float2 | Float4 | Half4 => {
+            Float2 | Float4 | Half4 | Packed => {
                 let end = start + self.width();
                 let expression = match self {
                     Half4 => format!("pack_half4(self.{field})"),
+                    Packed => format!("self.{field}"),
                     _ => format!("self.{field}.map(f32::to_bits)"),
                 };
                 format!("words[{start}..{end}].copy_from_slice(&{expression});")
@@ -93,10 +93,11 @@ impl Encoding {
             Word | Param => format!("words[{start}]"),
             CurveSpace => format!("CurveSpaceId(words[{start}])"),
             Float => format!("f32::from_bits(words[{start}])"),
-            Float2 | Float4 | Half4 => {
+            Float2 | Float4 | Half4 | Packed => {
                 let words = (start..start + self.width()).map(|word| format!("words[{word}]")).collect::<Vec<_>>().join(", ");
                 match self {
                     Half4 => format!("unpack_half4([{words}])"),
+                    Packed => format!("[{words}]"),
                     _ => format!("[{words}].map(f32::from_bits)"),
                 }
             }
@@ -121,6 +122,10 @@ impl Encoding {
                 let next = format!("draw.payload[{}]", start + 1);
                 let unpack = if metal { "as_type<half2>" } else { "unpackHalf2x16" };
                 (vec4, format!("{vec4}({vec2}({unpack}({word})), {vec2}({unpack}({next})))"))
+            }
+            Packed => {
+                let ty = if metal { "uint2" } else { "uvec2" };
+                (ty, format!("{ty}({word}, draw.payload[{}])", start + 1))
             }
             Word | Param | CurveSpace => unreachable!(),
         }
@@ -200,10 +205,10 @@ pub enum DrawPayload {{
 {variants}}}
 
 impl DrawItem {{
-    pub fn new(bounds: [f32; 4], clip_chain_id: u32, transform_id: u32, color: u32, payload: DrawPayload) -> Self {{
+    pub fn new(bounds: [f32; 4], clip_chain_id: u32, transform_id: u32, color: PackedColor, payload: DrawPayload) -> Self {{
         let (kind, payload) = match payload {{
 {encode}        }};
-        Self {{ bounds, kind: kind as u32, clip_chain_id, transform_id, color, payload }}
+        Self {{ bounds, kind: kind as u32, clip_chain_id, transform_id, color, payload, _pad: [0; 3] }}
     }}
 
     pub const fn kind(&self) -> Option<DrawKind> {{

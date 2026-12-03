@@ -48,8 +48,8 @@ fn emit(sample: &SampledFrame<'_>) -> RamFrame {
     writer.finish().unwrap()
 }
 
-fn rgba(color: Color) -> u32 {
-    u32::from_le_bytes(color.to_rgba8().to_u8_array())
+fn rgba(color: Color) -> octara_render::frame::PackedColor {
+    octara_render::frame::pack_color(color)
 }
 
 #[test]

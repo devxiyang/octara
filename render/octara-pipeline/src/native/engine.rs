@@ -78,6 +78,7 @@ impl HostEngine for NativeEngine {
             self.profile.as_mut().expect("enabled projection profiler").baseline = Some(baseline);
         }
         let retire = self.profile.is_some().then(CpuTimer::start);
+        self.text.set_font_preferences(tree.system_preferences());
         self.text.begin_stage();
         self.text.retire(delta);
         let retire = retire.and_then(CpuTimer::elapsed).unwrap_or_default();

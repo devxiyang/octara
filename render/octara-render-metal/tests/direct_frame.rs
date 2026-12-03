@@ -22,13 +22,7 @@ fn persistent_direct_capture_draws_nonzero_instance_offsets_in_painter_order() {
             let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
             for (bounds, color) in [([1.0, 1.0, 15.0, 15.0], [255, 0, 0, 255]), ([4.0, 4.0, 12.0, 12.0], [0, 0, 255, 255])] {
                 writer
-                    .push_draw(DrawItem::new(
-                        bounds,
-                        CLIP_ROOT,
-                        transform,
-                        u32::from_le_bytes(color),
-                        DrawPayload::Quad(QuadDraw::default()),
-                    ))
+                    .push_draw(DrawItem::new(bounds, CLIP_ROOT, transform, packed_rgba(color), DrawPayload::Quad(QuadDraw::default())))
                     .unwrap();
             }
             writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
@@ -60,7 +54,9 @@ fn nested_group_opacity_and_ordered_backdrops_use_the_current_prefix() {
             writer.push_pass_op(PassOp::DrawSpan(id..id + 1)).unwrap();
         };
         let blur = |writer: &mut RamFrameWriter, rect, style| {
-            writer.push_pass_op(PassOp::BackdropBlur { rect, sigma_px: 1.0, clip_chain_id: CLIP_ROOT, tint: 0, style, flags: 0 }).unwrap();
+            writer
+                .push_pass_op(PassOp::BackdropBlur { rect, sigma_px: 1.0, clip_chain_id: CLIP_ROOT, tint: [0; 2], style, flags: 0 })
+                .unwrap();
         };
         let gray = BackdropStyle { saturation: 0.0, ..BackdropStyle::default() };
         writer
@@ -72,9 +68,9 @@ fn nested_group_opacity_and_ordered_backdrops_use_the_current_prefix() {
                 flags: 0,
             })
             .unwrap();
-        draw(&mut writer, [4., 4., 16., 16.], 0xff00_00ff);
+        draw(&mut writer, [4., 4., 16., 16.], pack_half4([1.0, 0.0, 0.0, 1.0]));
         blur(&mut writer, [6., 6., 14., 14.], gray);
-        draw(&mut writer, [8., 8., 12., 12.], 0xffff_0000);
+        draw(&mut writer, [8., 8., 12., 12.], pack_half4([0.0, 0.0, 1.0, 1.0]));
         blur(&mut writer, [9., 9., 11., 11.], gray);
         writer.push_pass_op(PassOp::EndGroup).unwrap();
         let frame = writer.finish().unwrap();
@@ -106,7 +102,7 @@ fn native_cutout_erases_parent_color_through_an_isolated_group() {
             writer.push_pass_op(PassOp::DrawSpan(id..id + 1)).unwrap();
         };
         let quad = DrawPayload::Quad(QuadDraw::default());
-        draw(&mut writer, [0., 0., 32., 32.], 0xff00_00ff, quad);
+        draw(&mut writer, [0., 0., 32., 32.], pack_half4([1.0, 0.0, 0.0, 1.0]), quad);
         writer
             .push_pass_op(PassOp::BeginGroup {
                 rect: [5., 5., 25., 25.],
@@ -117,8 +113,8 @@ fn native_cutout_erases_parent_color_through_an_isolated_group() {
             })
             .unwrap();
         let cutout = DrawPayload::Cutout(CutoutDraw { radii: [3.0; 4], depth: 0.0, flags: 0 });
-        draw(&mut writer, [8., 8., 24., 24.], 0, cutout);
-        draw(&mut writer, [13., 13., 19., 19.], 0xffff_0000, quad);
+        draw(&mut writer, [8., 8., 24., 24.], [0; 2], cutout);
+        draw(&mut writer, [13., 13., 19., 19.], pack_half4([0.0, 0.0, 1.0, 1.0]), quad);
         writer.push_pass_op(PassOp::EndGroup).unwrap();
         let frame = writer.finish().unwrap();
         let picture = session.capture(frame.view(), &FrameAssets::default()).unwrap();
@@ -129,9 +125,9 @@ fn native_cutout_erases_parent_color_through_an_isolated_group() {
 }
 
 #[test]
-fn cold_atlas_raster_and_warm_sampling_match_across_sessions() {
+fn cold_upload_and_warm_sampling_match_across_sessions() {
     use octara_core::model::paint::{FontFace, FontId};
-    use octara_render::frame::assets::{AssetResolver, FontInstanceKey, GlyphBinding};
+    use octara_render::frame::assets::{AssetResolver, FontInstanceKey, GlyphBinding, GlyphHintMode, GlyphRequest, HintSpec};
     use skrifa::MetadataProvider;
 
     objc2::rc::autoreleasepool(|_| {
@@ -155,30 +151,26 @@ fn cold_atlas_raster_and_warm_sampling_match_across_sessions() {
             };
             let build = |cold: bool| {
                 let mut assets = policy.begin_sync().unwrap();
-                let GlyphBinding::Atlas { page, uv, outline_ref, raster_job, .. } = assets.resolve_glyph(&font, glyph, 26.0).unwrap()
+                let GlyphBinding::Atlas { page, uv, pixel, .. } = assets
+                    .resolve_glyph(
+                        &font,
+                        GlyphRequest::pixel_aligned(glyph, HintSpec { ppem_px: 26, subpixel_x: 0, mode: GlyphHintMode::None }),
+                    )
+                    .unwrap()
                 else {
                     panic!("expected a Metal atlas binding");
                 };
-                assert_eq!(raster_job.is_some(), cold, "{backend:?}");
                 let assets = assets.finish();
+                assert_eq!(assets.assets.glyph_uploads().len(), usize::from(cold), "{backend:?}");
                 let mut writer = RamFrameWriter::new([32.0; 2], 1.0);
                 writer.push_transform(Transform2D::IDENTITY).unwrap();
-                if let Some(job) = raster_job {
-                    writer.push_raster_job(job).unwrap();
-                }
                 writer
                     .push_draw(DrawItem::new(
-                        [2., 2., 30., 30.],
+                        [2., 2., 2. + pixel.size[0] as f32, 2. + pixel.size[1] as f32],
                         CLIP_ROOT,
                         0,
-                        u32::MAX,
-                        DrawPayload::Glyph(GlyphDraw {
-                            atlas_page: page,
-                            uv_min: [uv[0], uv[1]],
-                            uv_max: [uv[2], uv[3]],
-                            outline_ref,
-                            flags: 0,
-                        }),
+                        pack_half4([1.0, 1.0, 1.0, 1.0]),
+                        DrawPayload::Glyph(GlyphDraw { atlas_page: page, uv_min: [uv[0], uv[1]], uv_max: [uv[2], uv[3]], flags: 0 }),
                     ))
                     .unwrap();
                 writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
@@ -188,7 +180,7 @@ fn cold_atlas_raster_and_warm_sampling_match_across_sessions() {
             let (cold, prepared) = build(true);
             let cold = first.capture_prepared(cold.view(), prepared).unwrap();
             let stats = first.last_recorded_stats().unwrap();
-            assert_eq!((stats.glyph_raster_passes, stats.render_passes), (1, 2));
+            assert_eq!((stats.glyph_upload_passes, stats.render_passes), (1, 1));
             assert!((2..30).any(|y| (2..30).any(|x| cold.pixel(x, y).unwrap()[3] > 200)), "{backend:?} glyph cells were blank");
             assert_eq!(policy.resident_pages().len(), 1);
             // The driver can add page metadata to the 4 MiB R8 texture payload.
@@ -197,7 +189,7 @@ fn cold_atlas_raster_and_warm_sampling_match_across_sessions() {
             let (warm, prepared) = build(false);
             let warm = second.capture_prepared(warm.view(), prepared).unwrap();
             let stats = second.last_recorded_stats().unwrap();
-            assert_eq!((stats.glyph_raster_passes, stats.render_passes), (0, 1));
+            assert_eq!((stats.glyph_upload_passes, stats.render_passes), (0, 1));
             for y in 0..32 {
                 for x in 0..32 {
                     assert_eq!(cold.pixel(x, y), warm.pixel(x, y), "{backend:?} at ({x}, {y})");
@@ -234,7 +226,15 @@ fn a_rotated_ancestor_beyond_eight_inline_clips_masks_the_draw() {
         for _ in 0..10 {
             clip = writer.push_clip_node(ClipNode { parent_id: clip, shape_id: wide, transform_id: identity, flags: 0 }).unwrap();
         }
-        writer.push_draw(DrawItem::new([0.0, 0.0, 32.0, 32.0], clip, identity, u32::MAX, DrawPayload::Quad(QuadDraw::default()))).unwrap();
+        writer
+            .push_draw(DrawItem::new(
+                [0.0, 0.0, 32.0, 32.0],
+                clip,
+                identity,
+                pack_half4([1.0, 1.0, 1.0, 1.0]),
+                DrawPayload::Quad(QuadDraw::default()),
+            ))
+            .unwrap();
         writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
         let frame = writer.finish().unwrap();
         let picture = session.capture(frame.view(), &FrameAssets::default()).unwrap();
@@ -270,7 +270,15 @@ fn group_inherited_clip_applies_fractional_edge_coverage_once() {
                     })
                     .unwrap();
             }
-            writer.push_draw(DrawItem::new([0.0, 0.0, 16.0, 16.0], clip, 0, u32::MAX, DrawPayload::Quad(QuadDraw::default()))).unwrap();
+            writer
+                .push_draw(DrawItem::new(
+                    [0.0, 0.0, 16.0, 16.0],
+                    clip,
+                    0,
+                    pack_half4([1.0, 1.0, 1.0, 1.0]),
+                    DrawPayload::Quad(QuadDraw::default()),
+                ))
+                .unwrap();
             writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
             if grouped {
                 writer.push_pass_op(PassOp::EndGroup).unwrap();
@@ -298,15 +306,15 @@ fn pointwise_fetch_and_large_kawase_blur_preserve_pixels_outside_the_effect() {
             let mut writer = RamFrameWriter::new([96.0, 24.0], 1.0);
             writer.push_transform(Transform2D::IDENTITY).unwrap();
             let quad = DrawPayload::Quad(QuadDraw::default());
-            writer.push_draw(DrawItem::new([0.0, 0.0, 48.0, 24.0], CLIP_ROOT, 0, 0xff00_00ff, quad)).unwrap();
-            writer.push_draw(DrawItem::new([48.0, 0.0, 96.0, 24.0], CLIP_ROOT, 0, u32::MAX, quad)).unwrap();
+            writer.push_draw(DrawItem::new([0.0, 0.0, 48.0, 24.0], CLIP_ROOT, 0, pack_half4([1.0, 0.0, 0.0, 1.0]), quad)).unwrap();
+            writer.push_draw(DrawItem::new([48.0, 0.0, 96.0, 24.0], CLIP_ROOT, 0, pack_half4([1.0, 1.0, 1.0, 1.0]), quad)).unwrap();
             writer.push_pass_op(PassOp::DrawSpan(0..2)).unwrap();
             writer
                 .push_pass_op(PassOp::BackdropBlur {
                     rect: [35.0, 3.0, 60.0, 21.0],
                     sigma_px: sigma,
                     clip_chain_id: CLIP_ROOT,
-                    tint: 0,
+                    tint: [0; 2],
                     style: BackdropStyle { saturation: 0.0, ..BackdropStyle::default() },
                     flags: 0,
                 })
@@ -323,4 +331,8 @@ fn pointwise_fetch_and_large_kawase_blur_preserve_pixels_outside_the_effect() {
             assert_eq!(session.last_recorded_stats().unwrap().render_passes, expected_passes);
         }
     });
+}
+
+fn packed_rgba([r, g, b, a]: [u8; 4]) -> octara_render::frame::PackedColor {
+    octara_render::frame::pack_color(octara_core::model::theme::Color::from_rgba8(r, g, b, a))
 }

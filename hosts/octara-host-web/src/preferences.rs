@@ -15,6 +15,7 @@ impl Driver {
             locale: self.browser.navigator().language().filter(|tag| !tag.is_empty()).unwrap_or_else(|| "en-US".into()).into(),
             text_scale: self.root_text_scale(),
             high_contrast: self.high_contrast.as_ref().is_some_and(MediaQueryList::matches),
+            ..SystemPreferences::default()
         }
     }
 

@@ -105,7 +105,7 @@ mod tests {
 /// Color encoding of a GPU presentation or capture target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OutputColor {
-    /// Linear-light premultiplied RGBA.
+    /// Extended linear sRGB with premultiplied alpha.
     Linear,
     /// sRGB display color with alpha ignored by the compositor.
     SrgbOpaque,
@@ -115,4 +115,24 @@ pub enum OutputColor {
     SrgbPremultiplied,
     /// Extended linear Display P3 with premultiplied alpha.
     DisplayP3Extended,
+    /// Display P3 primaries with the sRGB transfer function.
+    DisplayP3Nonlinear,
+}
+
+/// Binary16 premultiplied extended linear Display P3 pixels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinearP3Picture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<[u16; 4]>,
+}
+
+impl LinearP3Picture {
+    pub fn pixel(&self, x: u32, y: u32) -> Option<[f32; 4]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let index = (y as usize).checked_mul(self.width as usize)?.checked_add(x as usize)?;
+        self.rgba.get(index).map(|pixel| pixel.map(|bits| half::f16::from_bits(bits).to_f32()))
+    }
 }

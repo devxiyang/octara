@@ -14,10 +14,11 @@ pub use textures::TextureStore;
 
 use super::{
     abi::{CurveDraw, CurveSpaceId},
-    ops::{CustomPassBinding, GlyphRasterJob},
+    ops::CustomPassBinding,
     writer::{FrameError, FrameWriter, NullFrameWriter},
 };
 use crate::curves::{CurveBuf, CurveRange};
+pub use crate::curves::{GlyphHintMode, GlyphPixels, HintSpec};
 use octara_core::model::{
     image::{ExternalTextureHandle, Sample},
     paint::FontFace,
@@ -115,13 +116,13 @@ pub enum GlyphBinding {
         page: u32,
         uv: [f32; 4],
         bounds: [f32; 4],
-        outline_ref: u32,
-        raster_job: Option<GlyphRasterJob>,
+        pixel: GlyphPixels,
     },
     /// An embedded straight RGBA bitmap with baseline-relative bounds in ems.
     Image {
         texture_slot: u32,
         bounds: [f32; 4],
+        color_glyph: bool,
     },
 }
 
@@ -146,9 +147,37 @@ impl std::fmt::Display for AssetError {
 
 impl std::error::Error for AssetError {}
 
+/// The raster size and optional pixel grid selected for one positioned glyph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphRequest {
+    pub glyph_id: u32,
+    pub physical_size: f32,
+    pub pixel: Option<HintSpec>,
+    /// Straight RGB ink and opacity for COLR foreground paint.
+    pub foreground: [u8; 4],
+}
+
+impl GlyphRequest {
+    pub const fn new(glyph_id: u32, physical_size: f32) -> Self {
+        Self { glyph_id, physical_size, pixel: None, foreground: [0, 0, 0, 255] }
+    }
+
+    pub const fn pixel_aligned(glyph_id: u32, spec: HintSpec) -> Self {
+        Self { pixel: Some(spec), ..Self::new(glyph_id, spec.ppem_px as f32) }
+    }
+}
+
+/// An immutable R8 atlas tile, including its zero-coverage border.
+#[derive(Clone, Debug)]
+pub struct GlyphMask {
+    pub atlas_page: u32,
+    pub rect_px: [u32; 4],
+    pub pixels: Arc<[u8]>,
+}
+
 /// Translates paint-time logical references into the bindings for one frame.
 pub trait AssetResolver {
-    fn resolve_glyph(&mut self, font: &FontInstanceKey, glyph_id: u32, physical_size: f32) -> Result<GlyphBinding, AssetError>;
+    fn resolve_glyph(&mut self, font: &FontInstanceKey, request: GlyphRequest) -> Result<GlyphBinding, AssetError>;
     fn resolve_image(&mut self, image: &ImageBindingSource) -> Result<Option<u32>, AssetError>;
     fn resolve_curve(&mut self, chunk: Arc<CurveChunk>) -> Result<CurveBinding, AssetError>;
 
@@ -166,6 +195,8 @@ struct FrameAssetBindings {
     curves: HashMap<CurveSpaceId, Arc<CurveChunk>>,
     images: Vec<ImageBindingSource>,
     atlas_pages: BTreeSet<u32>,
+    masks: HashMap<(u32, [u32; 4]), GlyphMask>,
+    mask_uploads: Vec<GlyphMask>,
     device_generation: Option<u64>,
     device_owner: Option<device::DeviceOwner>,
     custom_passes: Vec<CustomPassBinding>,
@@ -200,8 +231,22 @@ impl FrameAssets {
         self.0.atlas_pages.iter().copied()
     }
 
+    pub fn glyph_mask(&self, page: u32, rect: [u32; 4]) -> Option<&GlyphMask> {
+        self.0.masks.get(&(page, rect))
+    }
+
+    pub fn glyph_uploads(&self) -> &[GlyphMask] {
+        &self.0.mask_uploads
+    }
+
     pub fn device_generation(&self) -> Option<u64> {
         self.0.device_generation
+    }
+
+    /// Returns the physical atlas namespace. Standalone captures generate every cell
+    /// they read in the same frame and use a namespace separate from live reservations.
+    pub fn atlas_storage_generation(&self) -> Option<u64> {
+        self.0.device_generation.or_else(|| (!self.0.atlas_pages.is_empty()).then_some(0))
     }
 
     /// Obtain a release voucher for a consumer independent of GPU submission.
@@ -269,11 +314,40 @@ impl CurveStore {
     }
 }
 
+enum ColorFont {
+    Monochrome,
+    Colr(HashMap<u32, bool>),
+}
+
+fn outline_color_request(
+    fonts: &mut HashMap<FontInstanceKey, ColorFont>,
+    font: &FontInstanceKey,
+    request: GlyphRequest,
+) -> Option<crate::color_glyph::ColorRequest> {
+    let available = |glyph| {
+        skrifa::FontRef::from_index(font.face.data.as_ref(), font.face.index).is_ok_and(|face| crate::color_glyph::available(&face, glyph))
+    };
+    let font_colors = match fonts.get_mut(font) {
+        Some(cache) => cache,
+        None => fonts
+            .entry(font.clone())
+            .or_insert_with(|| if available(None) { ColorFont::Colr(HashMap::new()) } else { ColorFont::Monochrome }),
+    };
+    match font_colors {
+        ColorFont::Monochrome => None,
+        ColorFont::Colr(cache) => (*cache.entry(request.glyph_id).or_insert_with(|| available(Some(request.glyph_id))))
+            .then(|| crate::color_glyph::ColorRequest::new(request.physical_size, request.foreground)),
+    }
+}
+
 /// Resolves frames independently of a GPU device using immutable outline and image assets.
 pub struct CpuAssetResolver {
     assets: FrameAssetBindings,
     curves: CurveStore,
-    glyphs: HashMap<FontInstanceKey, HashMap<u32, GlyphBinding>>,
+    glyphs: HashMap<FontInstanceKey, HashMap<outlines::GlyphCacheKey, GlyphBinding>>,
+    atlas: Option<FrameReservation>,
+    color_fonts: HashMap<FontInstanceKey, ColorFont>,
+    glyph_styles: HashMap<FontInstanceKey, crate::curves::SharedGlyphStyles>,
     textures: TextureStore,
 }
 
@@ -283,6 +357,9 @@ impl Default for CpuAssetResolver {
             assets: FrameAssetBindings::default(),
             curves: CurveStore::new(65_536),
             glyphs: HashMap::new(),
+            atlas: None,
+            color_fonts: HashMap::new(),
+            glyph_styles: HashMap::new(),
             textures: TextureStore::default(),
         }
     }
@@ -296,19 +373,42 @@ impl CpuAssetResolver {
 }
 
 impl AssetResolver for CpuAssetResolver {
-    fn resolve_glyph(&mut self, font: &FontInstanceKey, glyph_id: u32, _physical_size: f32) -> Result<GlyphBinding, AssetError> {
-        if let Some(&binding) = self.glyphs.get(font).and_then(|glyphs| glyphs.get(&glyph_id)) {
+    fn resolve_glyph(&mut self, font: &FontInstanceKey, request: GlyphRequest) -> Result<GlyphBinding, AssetError> {
+        let spec = request.pixel.filter(|spec| (6..=48).contains(&spec.ppem_px) && spec.subpixel_x <= 3);
+        let color = outline_color_request(&mut self.color_fonts, font, request);
+        let mut key = outlines::GlyphCacheKey { glyph: request.glyph_id, spec: if color.is_some() { None } else { spec }, color };
+        if let Some(&binding) = self.glyphs.get(font).and_then(|glyphs| glyphs.get(&key.shared_color()).or_else(|| glyphs.get(&key))) {
             return Ok(binding);
         }
-        let binding = match outlines::Face::new(font).glyph(glyph_id) {
+        let mut face = outlines::Face::new(font);
+        if spec.is_some_and(|spec| spec.mode != GlyphHintMode::None) {
+            face = face.with_styles(self.glyph_styles.entry(font.clone()).or_default().clone());
+        }
+        let prepared = face.glyph(key);
+        if !prepared.uses_foreground() {
+            key = key.shared_color();
+        }
+        let binding = match prepared {
             outlines::PreparedGlyph::Missing => GlyphBinding::Missing,
             outlines::PreparedGlyph::Outline(chunk) => GlyphBinding::Outline(self.resolve_curve(chunk)?),
-            outlines::PreparedGlyph::Image { image, bounds } => {
+            outlines::PreparedGlyph::Mask { pixels, pixel, bounds } => {
+                if self.atlas.is_none() {
+                    self.atlas = Some(GlyphAtlasPolicy::new(0, 16).begin()?);
+                }
+                let spec = spec.expect("a mask has a pixel grid");
+                let atlas_key = GlyphKey { font: font.clone(), glyph_id: request.glyph_id, spec, tier: device::pixel_tier(pixel) };
+                let reservation = self.atlas.as_mut().expect("the capture reserved an atlas");
+                let Some(binding) = device::reserve_mask(&mut self.assets, reservation, atlas_key, pixels, pixel, bounds)? else {
+                    return self.resolve_glyph(font, GlyphRequest { pixel: None, ..request });
+                };
+                binding
+            }
+            outlines::PreparedGlyph::Image { image, bounds, color_glyph, .. } => {
                 let texture_slot = self.textures.bind(&ImageBindingSource::Pixels(image))?;
-                GlyphBinding::Image { texture_slot, bounds }
+                GlyphBinding::Image { texture_slot, bounds, color_glyph }
             }
         };
-        self.glyphs.entry(font.clone()).or_default().insert(glyph_id, binding);
+        self.glyphs.entry(font.clone()).or_default().insert(key, binding);
         Ok(binding)
     }
 

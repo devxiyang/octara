@@ -10,8 +10,8 @@ use bytemuck::{Pod, cast_slice};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::*;
 use octara_render::frame::{
-    ClipNode, ClipShape, CurveBand, DrawItem, FrameError, FrameHeader, FrameStream, FrameWriter, GlyphRasterJob, NullFrameWriter,
-    ParamRecord, PassOp, QuadraticBezier, Transform2D,
+    ClipNode, ClipShape, CurveBand, DrawItem, FrameError, FrameHeader, FrameStream, FrameWriter, NullFrameWriter, ParamRecord, PassOp,
+    QuadraticBezier, Transform2D,
 };
 use std::{
     cell::RefCell,
@@ -242,6 +242,10 @@ impl MappedMetalFrameWriter {
 }
 
 impl FrameWriter for MappedMetalFrameWriter {
+    fn set_text_contrast(&mut self, value: f32) -> Result<(), FrameError> {
+        self.state.set_text_contrast(value)
+    }
+
     fn push_transform(&mut self, value: Transform2D) -> Result<u32, FrameError> {
         let index = self.state.push_transform(value)?;
         self.lease.metadata().push_transform(value);
@@ -310,12 +314,6 @@ impl FrameWriter for MappedMetalFrameWriter {
     fn push_pass_op(&mut self, value: PassOp) -> Result<u32, FrameError> {
         let index = self.state.push_pass_op(value.clone())?;
         self.lease.metadata().pass_ops.push(value);
-        Ok(index)
-    }
-
-    fn push_raster_job(&mut self, value: GlyphRasterJob) -> Result<u32, FrameError> {
-        let index = self.state.push_raster_job(value)?;
-        self.lease.metadata().raster_jobs.push(value);
         Ok(index)
     }
 

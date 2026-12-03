@@ -1,6 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
 
 use octara_core::model::image::Image;
+use octara_render::frame::pack_half4;
 use octara_render::frame::{
     abi::{CLIP_ROOT, DrawItem, DrawPayload, ImageDraw, Transform2D},
     assets::{AssetResolver, CpuAssetResolver, ImageBindingSource},
@@ -31,7 +32,7 @@ fn image_minification_discards_hidden_rgb_before_filtering() {
             [0.0, 0.0, 4.0, 4.0],
             CLIP_ROOT,
             transform,
-            u32::MAX,
+            pack_half4([1.0, 1.0, 1.0, 1.0]),
             DrawPayload::Image(ImageDraw { texture_slot: slot, uv_max: [1.0; 2], ..ImageDraw::default() }),
         ))
         .unwrap();

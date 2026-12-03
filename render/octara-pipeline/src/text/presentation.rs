@@ -256,7 +256,7 @@ impl TextEngine {
             let shaped = run.run();
             let synthesis = shaped.synthesis();
             RunPaint {
-                font: self.faces.face(shaped.font()),
+                font: self.shaper.registry().face(shaped.font()),
                 size: shaped.font_size(),
                 coords: shaped.normalized_coords().iter().map(|coord| coord.to_bits()).collect(),
                 embolden: synthesis.embolden(),

@@ -14,8 +14,8 @@ mod viewport;
 
 pub use accent::{OklchColor, oklch};
 pub use colors::{
-    Color, ColorScheme, ColorStop, ColorToken, ColorValue, Fill, Gradient, LinearGradient, MISSING, contrast, linear_color_stop,
-    linear_gradient, over, rgb,
+    Color, ColorExt, ColorScheme, ColorStop, ColorToken, ColorValue, Fill, Gradient, GradientSpace, LinearGradient, MISSING, contrast,
+    linear_color_stop, linear_gradient, over, p3, rgb,
 };
 pub use pack::{ThemePack, ThemeTokenOverlay};
 pub use patch::ThemePatch;

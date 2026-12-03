@@ -940,7 +940,7 @@ fn auto_scrollbar_supplies_hover_and_wheel_activity_to_the_frame() {
     let mods = Modifiers::empty();
     pointer(&mut driver, id, InteractionEvent::PointerMove { id: PointerId(1), pos: edge, mods });
     let hovered = scrollbar(&mut driver, id, port).unwrap();
-    assert!(hovered.item.color.to_le_bytes()[3] > 0);
+    assert!(hovered.item.color[1] >> 16 > 0);
     assert_eq!(driver.with_sampled_frame(id, |sample| sample.next_deadline()).unwrap(), None);
     driver.advance_to(Duration::from_secs(2)).unwrap();
     assert_eq!(scrollbar(&mut driver, id, port).unwrap(), hovered);
@@ -951,12 +951,12 @@ fn auto_scrollbar_supplies_hover_and_wheel_activity_to_the_frame() {
         InteractionEvent::Wheel { pos: Point::new(50.0, 25.0), delta: Vec2::new(0.0, 40.0), phase: WheelPhase::Discrete, mods },
     );
     let scrolling = scrollbar(&mut driver, id, port).unwrap();
-    assert!(scrolling.item.color.to_le_bytes()[3] < hovered.item.color.to_le_bytes()[3]);
+    assert!(scrolling.item.color[1] >> 16 < hovered.item.color[1] >> 16);
     assert!(scrolling.bounds().y > hovered.bounds().y);
     driver.advance_to(Duration::from_millis(2800)).unwrap();
     let fading = scrollbar(&mut driver, id, port).unwrap();
     assert_eq!(fading.bounds(), scrolling.bounds());
-    assert!(fading.item.color.to_le_bytes()[3] < scrolling.item.color.to_le_bytes()[3]);
+    assert!(fading.item.color[1] >> 16 < scrolling.item.color[1] >> 16);
     driver.advance_to(Duration::from_secs(3)).unwrap();
     assert!(scrollbar(&mut driver, id, port).is_none());
 }

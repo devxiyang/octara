@@ -3,18 +3,16 @@
 #include <metal_stdlib>
 using namespace metal;
 
+#include "octara_color_math.h"
+
 constant bool output_display_p3 [[function_constant(0)]];
 
-static half4 display_color(half4 rgba)
+static half4 display_color(float4 rgba)
 {
     if (!output_display_p3) {
-        return rgba;
+        return half4(sdr_gamut_map(rgba));
     }
-    const half3x3 to_p3 = half3x3(
-        half3(0.822593h, 0.033200h, 0.017085h),
-        half3(0.177534h, 0.966784h, 0.072396h),
-        half3(0.0h, 0.0h, 0.910301h));
-    return half4(to_p3 * rgba.rgb, rgba.a);
+    return half4(float4(linear_to_p3(rgba.rgb), rgba.a));
 }
 
 static float3 video_eotf(float3 v, uint transfer)

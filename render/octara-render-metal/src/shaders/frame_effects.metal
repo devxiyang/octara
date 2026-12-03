@@ -74,15 +74,18 @@ fragment half4 octara_frame_filter(
     }
     const int radius = int(ceil(3.0f * sigma));
     const float inverse_variance = -0.5f / (sigma * sigma);
-    float4 sum = 0.0f;
+    float3 sum = 0.0f;
+    float deficit = 0.0f;
     float weights = 0.0f;
     for (int i = -radius; i <= radius; ++i) {
         float w = exp(float(i * i) * inverse_variance);
         int2 uv = clamp(current + axis * i, low, high - 1) - low;
-        sum += float4(source.read(uint2(uv))) * w;
+        float4 texel = float4(source.read(uint2(uv)));
+        sum += texel.rgb * w;
+        deficit += (1.0f - texel.a) * w;
         weights += w;
     }
-    return half4(sum / weights);
+    return half4(float4(sum / weights, 1.0f - deficit / weights));
 }
 
 struct alignas(16) BlurComposite {
@@ -93,10 +96,9 @@ struct alignas(16) BlurComposite {
     packed_float4 rect;
     float scale;
     uint clip;
-    uint tint;
+    uint2 tint;
     uint blend;
     uint clip_stop;
-    uint _pad;
     packed_uint2 sample_extent;
 };
 static_assert(sizeof(BlurComposite) == 96, "blur composite uniforms");
@@ -143,7 +145,7 @@ static CurrentColor backdrop_mix(
     constant FrameStreams &frame, constant BlurComposite &blur, constant FrameMasks &masks)
 {
     BackdropGrade grade = {
-        display_color(half4(ink(blur.tint))), half4(blur.levels), half2(blur.shifts), blur.blend
+        display_color(ink(blur.tint)), half4(blur.levels), half2(blur.shifts), blur.blend
     };
     half alpha = half(clip_coverage(frame, masks, blur.clip, blur.clip_stop, point.logical));
     return { mix(current.rgba, grade_backdrop(filtered, grade, point.pixel, point.uv, point.distance), alpha) };

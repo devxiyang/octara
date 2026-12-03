@@ -61,13 +61,13 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
                 let viewport = engine.latest().unwrap().viewport;
                 let sample = engine.sample_capture(tree, viewport, now).unwrap();
                 let observed = sample.observe().unwrap();
-                observed.draws.iter().find(|draw| draw.role == DrawRole::Background).map_or([0; 4], |draw| draw.item.color.to_le_bytes())
+                observed.draws.iter().find(|draw| draw.role == DrawRole::Background).map_or([0; 2], |draw| draw.item.color)
             })
             .unwrap()
     };
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.presentation().title.as_ref(), "Initial");
-    let initial_color = current.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array();
+    let initial_color = octara_render::frame::pack_color(current.tree().theme().get(ColorToken::Background));
     assert_eq!(background(app), initial_color);
     assert!(matches!(app.runtime_mut().take_host_commands().as_slice(), [
         HostCommand::Opened(opened),
@@ -93,7 +93,7 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.presentation().theme, Theme::dark());
     assert_eq!(current.tree().theme(), &current.presentation().theme);
-    assert_eq!(background(app), [0; 4]);
+    assert_eq!(background(app), [0; 2]);
 
     let custom_color = rgb(0x203757);
     let theme = Theme::dark().color(ColorToken::Background, custom_color);
@@ -107,7 +107,7 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.options().presentation.title.as_ref(), "Final");
     assert_eq!(current.tree().theme(), &theme);
-    assert_eq!(background(app), custom_color.to_rgba8().to_u8_array());
+    assert_eq!(background(app), octara_render::frame::pack_color(custom_color));
     assert!(matches!(app.runtime_mut().take_host_commands().as_slice(), [
         HostCommand::UpdateWindowPresentation {
             window: updated, title, color_scheme: ColorScheme::Dark, material: WindowMaterial::Opaque, status_bar: StatusBarStyle::Hidden, level: WindowLevel::AlwaysOnTop,

@@ -53,6 +53,11 @@ fn is_rtl_locale(tag: &str) -> bool {
 }
 
 impl Tree {
+    /// Host preferences used for text shaping and glyph sampling.
+    pub fn system_preferences(&self) -> &SystemPreferences {
+        &self.system_preferences
+    }
+
     /// Recompute the window's inherited text defaults from its host preferences.
     pub fn set_system_preferences(&mut self, preferences: &SystemPreferences) -> TreeDelta {
         let direction = if is_rtl_locale(&preferences.locale) { Direction::Rtl } else { Direction::Ltr };
@@ -60,7 +65,24 @@ impl Tree {
         let typography_changed = (direction, text_scale) != (self.initial_inherited.direction, self.initial_inherited.text_scale);
         let preferences_changed =
             (self.reduced_motion, self.reduced_transparency) != (preferences.reduced_motion, preferences.reduced_transparency);
+        let face_changed =
+            self.system_preferences.locale != preferences.locale || self.system_preferences.bold_text != preferences.bold_text;
+        let sampling_changed = self.system_preferences.font_hinting != preferences.font_hinting
+            || self.system_preferences.font_contrast != preferences.font_contrast
+            || self.system_preferences.high_contrast != preferences.high_contrast;
         let mut delta = TreeDelta::default();
+        if face_changed {
+            for (node, _) in self.nodes() {
+                delta.layout_dirty.insert(node);
+                delta.paint_dirty.insert(node);
+                delta.semantics_dirty.insert(node);
+            }
+        } else if sampling_changed {
+            delta.paint_dirty.insert(self.root);
+        }
+        if self.system_preferences != *preferences {
+            self.system_preferences = preferences.clone();
+        }
         if typography_changed {
             self.initial_inherited.direction = direction;
             self.initial_inherited.text_scale = text_scale;

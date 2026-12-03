@@ -13,7 +13,7 @@ use crate::{
 use bytemuck::{Pod, Zeroable, bytes_of};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::*;
-use octara_render::frame::{BackdropStyle, CLIP_ROOT, PassOp};
+use octara_render::frame::{BackdropStyle, CLIP_ROOT, PackedColor, PassOp};
 
 struct Scope<'a> {
     target: Option<&'a Texture>,
@@ -63,10 +63,9 @@ struct BlurComposite {
     rect: [f32; 4],
     scale: f32,
     clip: u32,
-    tint: u32,
+    tint: PackedColor,
     blend: u32,
     clip_stop: u32,
-    _pad: u32,
     sample_extent: [u32; 2],
 }
 
@@ -220,7 +219,6 @@ impl Drawing<'_> {
                             tint: *tint,
                             blend: u32::from(blend_mode as u8),
                             clip_stop: current.group.map_or(CLIP_ROOT, |group| group.clip),
-                            _pad: 0,
                             sample_extent,
                         }),
                     );
@@ -396,7 +394,8 @@ impl Drawing<'_> {
             extent_px: scope.area.size().map(|value| value as f32),
             scale: self.view.header.scale,
             clip_stop: scope.group.map_or(CLIP_ROOT, |group| group.clip),
-            _pad: [0; 2],
+            text_contrast: self.view.header.text_contrast,
+            _pad: 0,
         };
         pass.set_vertex_bytes(1, bytes_of(&uniforms));
         pass.set_fragment_bytes(1, bytes_of(&uniforms));

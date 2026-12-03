@@ -3,7 +3,6 @@
 use super::{
     Drawing, FrameSlot,
     frame_data::{AssetReference, CurveReference, FrameData},
-    pipeline::Pass,
     write,
 };
 use crate::{
@@ -12,17 +11,14 @@ use crate::{
     external,
     media::ImageReadiness,
     residency::{Residency, SharedResidency},
-    submit::{FrameEncoder, Queue, RenderEncoder},
+    submit::{FrameEncoder, Queue, RenderEncoder, TextureUpload},
     target::{self, Buffer, Device, Library, Texture},
 };
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 use octara_core::model::image::ExternalTextureHandle;
-use octara_render::frame::{
-    CLIP_ROOT, DrawItem, DrawPayload, GlyphRasterJob,
-    assets::{CurveChunk, DeviceAssets, FrameAssets, GlyphAtlasPolicy, ImageBindingSource},
-};
+use octara_render::frame::assets::{CurveChunk, DeviceAssets, FrameAssets, GlyphAtlasPolicy, ImageBindingSource};
 use std::{
     collections::{HashMap, hash_map::Entry},
     sync::{Arc, Mutex, Weak},
@@ -120,7 +116,7 @@ impl Assets {
 
         let mut pages = Vec::new();
         if assets.atlas_pages().len() != 0 {
-            let generation = assets.device_generation().ok_or("Metal glyph pages have no device generation")?;
+            let generation = assets.atlas_storage_generation().ok_or("Metal glyph pages have no storage generation")?;
             let size = GlyphAtlasPolicy::page_size() as usize;
             for page in assets.atlas_pages() {
                 if page >= ATLAS_PAGES {
@@ -135,7 +131,7 @@ impl Assets {
                             size,
                             size,
                             MTLStorageMode::Private,
-                            MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget,
+                            MTLTextureUsage::ShaderRead,
                         )?)
                         .clone(),
                 };
@@ -348,49 +344,40 @@ impl FrameSlot {
     }
 }
 
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct RasterUniforms {
-    outline: DrawItem,
-    area: [u32; 4],
-}
-
 impl Drawing<'_> {
-    pub(super) fn rasterize_glyphs(&self, frame: &impl FrameEncoder) -> Result<u32, MetalError> {
-        let jobs = self.view.raster_jobs;
-        if jobs.is_empty() {
-            return Ok(0);
+    pub(super) fn upload_glyph_masks(&self, frame: &impl FrameEncoder) -> Result<bool, MetalError> {
+        let masks = self.assets.glyph_uploads();
+        if masks.is_empty() {
+            return Ok(false);
         }
-        let mut jobs = jobs.iter().collect::<Vec<_>>();
-        jobs.sort_unstable_by_key(|job| job.atlas_page);
-        let pipeline = self.pipelines.get(MTLPixelFormat::R8Unorm, Pass::Atlas, false)?;
-        let mut passes = 0;
-        for group in jobs.chunk_by(|left, right| left.atlas_page == right.atlas_page) {
-            let page = self.slot.resources.page(group[0].atlas_page).ok_or("Metal glyph job references an unbound atlas page")?;
-            let descriptor = target::pass_descriptor(page, None, MTLLoadAction::Load, [0.0; 4]);
-            let encoder = frame.render(&descriptor)?;
-            encoder.wait_for_queue_texture_reads();
-            if passes != 0 {
-                encoder.wait_fence(&self.slot.fence, MTLRenderStages::Fragment);
+        const PITCH: usize = 256;
+        let size = masks
+            .iter()
+            .try_fold(0usize, |offset, mask| offset.checked_add(PITCH * mask.rect_px[3] as usize))
+            .ok_or("Metal glyph staging size overflow")?;
+        let staging = target::shared_buffer(&self.target.device(), size)?;
+        let mut offset = 0;
+        let mut copies = Vec::with_capacity(masks.len());
+        for mask in masks {
+            let [x, y, width, height] = mask.rect_px.map(|value| value as usize);
+            let texture = self.slot.resources.page(mask.atlas_page).ok_or("Metal glyph upload references an unbound atlas page")?;
+            if x + width > texture.width() || y + height > texture.height() || width > PITCH || mask.pixels.len() != width * height {
+                return Err("Metal glyph upload dimensions do not match the atlas tile".into());
             }
-            encoder.set_pipeline(&pipeline);
-            encoder.set_fragment_buffer(0, &self.slot.bindings, 0);
-            encoder.set_fragment_buffer(2, &self.slot.resources.root, 0);
-            for job in group {
-                let &GlyphRasterJob { rect_px, outline, .. } = *job;
-                let uniforms = RasterUniforms {
-                    outline: DrawItem::new(outline.curve_bounds, CLIP_ROOT, 0, 0, DrawPayload::Curve(outline)),
-                    area: rect_px,
-                };
-                encoder.set_vertex_bytes(1, bytes_of(&uniforms));
-                encoder.set_fragment_bytes(1, bytes_of(&uniforms));
-                encoder.draw_triangles(6);
+            for (row, data) in mask.pixels.chunks_exact(width).enumerate() {
+                write(&staging, offset + row * PITCH, data);
             }
-            encoder.update_fence(&self.slot.fence, MTLRenderStages::Fragment);
-            encoder.finish();
-            passes += 1;
+            copies.push(TextureUpload {
+                texture,
+                offset,
+                row: PITCH,
+                size: MTLSize { width, height, depth: 1 },
+                origin: MTLOrigin { x, y, z: 0 },
+            });
+            offset += height * PITCH;
         }
-        Ok(passes)
+        frame.upload_textures(&staging, &copies, &self.slot.fence)?;
+        Ok(true)
     }
 }
 
@@ -414,16 +401,5 @@ pub(super) fn validate(view: &FrameData<'_>, assets: &FrameAssets) -> Result<(),
         AssetReference::Curve(curve) => check_curve(curve),
         _ => Ok(()),
     })?;
-    for job in view.raster_jobs {
-        check_curve(job.outline.into())?;
-        if !assets.atlas_pages().any(|page| page == job.atlas_page) {
-            return Err("Metal frame glyph job has an unbound atlas page".into());
-        }
-        let [x, y, width, height] = job.rect_px;
-        let extent = GlyphAtlasPolicy::page_size();
-        if width <= 2 || height <= 2 || x.saturating_add(width) > extent || y.saturating_add(height) > extent {
-            return Err("Metal frame glyph job is outside its atlas page".into());
-        }
-    }
     Ok(())
 }

@@ -13,21 +13,22 @@ fn direct_frame_layout_and_generated_shader_headers_agree() {
     assert_eq!((size_of::<Transform2D>(), align_of::<Transform2D>()), (32, 16));
     assert_eq!((size_of::<ClipNode>(), align_of::<ClipNode>()), (16, 16));
     assert_eq!((size_of::<ClipShape>(), align_of::<ClipShape>()), (32, 16));
-    assert_eq!((size_of::<DrawItem>(), align_of::<DrawItem>()), (64, 16));
+    assert_eq!((size_of::<DrawItem>(), align_of::<DrawItem>()), (80, 16));
     assert_eq!((size_of::<GradientParam>(), align_of::<GradientParam>()), (32, 16));
     assert_eq!((size_of::<GradientStop>(), align_of::<GradientStop>()), (16, 16));
     assert_eq!((size_of::<ShadowParam>(), align_of::<ShadowParam>()), (32, 16));
     assert_eq!((size_of::<VideoColorParam>(), align_of::<VideoColorParam>()), (64, 16));
     assert_eq!((size_of::<QuadraticBezier>(), align_of::<QuadraticBezier>()), (32, 16));
     assert_eq!((size_of::<CurveBand>(), align_of::<CurveBand>()), (32, 16));
+    assert_eq!(offset_of!(FrameHeader, text_contrast), 100);
     assert_eq!(offset_of!(QuadraticBezier, end), 16);
     assert_eq!(offset_of!(CurveBand, interval), 16);
-    assert_eq!(offset_of!(DrawItem, kind), 16);
-    assert_eq!(offset_of!(DrawItem, clip_chain_id), 20);
-    assert_eq!(offset_of!(DrawItem, transform_id), 24);
-    assert_eq!(offset_of!(DrawItem, color), 28);
-    assert_eq!(offset_of!(DrawItem, payload), 32);
-    assert_eq!(FrameStream::ALL.map(FrameStream::stride), [32, 16, 32, 64, 32, 16, 32, 64, 32, 32, 4]);
+    assert_eq!(offset_of!(DrawItem, color), 16);
+    assert_eq!(offset_of!(DrawItem, kind), 24);
+    assert_eq!(offset_of!(DrawItem, clip_chain_id), 28);
+    assert_eq!(offset_of!(DrawItem, transform_id), 32);
+    assert_eq!(offset_of!(DrawItem, payload), 36);
+    assert_eq!(FrameStream::ALL.map(FrameStream::stride), [32, 16, 32, 80, 32, 16, 32, 64, 32, 32, 4]);
 
     assert!(FRAME_ABI_METAL_HEADER.contains(&format!("#define FRAME_ABI_VERSION 0x{FRAME_ABI_VERSION:016x}ul")));
     assert!(FRAME_ABI_GLSL_HEADER.contains(&format!(
@@ -36,6 +37,9 @@ fn direct_frame_layout_and_generated_shader_headers_agree() {
         (FRAME_ABI_VERSION >> 32) as u32,
     )));
     for header in [FRAME_ABI_METAL_HEADER, FRAME_ABI_GLSL_HEADER] {
+        assert!(header.contains("text_contrast"));
+        assert!(header.contains("#define GLYPH_STEM_DARKEN (1u)"));
+        assert!(header.contains("#define CURVE_TEXT_STEM_DARKEN (2u)"));
         assert!(header.contains("octara_draw_quad_radii"));
         assert!(header.contains("octara_draw_glyph_uv_max"));
         assert!(header.contains("octara_draw_image_texture_slot"));
@@ -53,6 +57,22 @@ fn unsupported_hardware_uses_the_registered_diagnostic() {
 }
 
 #[test]
+fn frame_colors_allow_extended_components_and_reject_nonfinite_or_invalid_alpha() {
+    let mut writer = RamFrameWriter::new([16.0; 2], 1.0);
+    let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
+    let draw =
+        |color| DrawItem::new([0.0, 0.0, 16.0, 16.0], CLIP_ROOT, transform, pack_half4(color), DrawPayload::Quad(QuadDraw::default()));
+    for color in [[f32::NAN, 0.0, 0.0, 1.0], [0.0, f32::INFINITY, 0.0, 1.0], [0.0, 0.0, 0.0, -0.25], [0.0, 0.0, 0.0, 1.25]] {
+        assert!(writer.push_draw(draw(color)).is_err());
+    }
+    let p3 = [-0.25, 1.5, -0.125, 1.0];
+    assert_eq!(writer.push_draw(draw(p3)).unwrap(), 0);
+    let written = writer.finish().unwrap();
+    assert_eq!(unpack_half4(written.view().streams.draws[0].color), p3);
+    written.view().validate().unwrap();
+}
+
+#[test]
 fn typed_draw_payloads_round_trip_the_documented_words() {
     let cases = [
         (
@@ -60,17 +80,17 @@ fn typed_draw_payloads_round_trip_the_documented_words() {
             DrawPayload::Quad(QuadDraw {
                 radii: [1., 2., 3., 4.],
                 border_width: 1.5,
-                border_color: 0xff00_00ff,
+                border_color: pack_half4([1.0, 0.0, 0.0, 1.0]),
                 flags: QUAD_GRADIENT,
                 param_offset: 65_536,
                 blur_sigma: 0.5,
             }),
-            [0x4000_3c00, 0x4400_4200, 1.5_f32.to_bits(), 0xff00_00ff, QUAD_GRADIENT, 65_536, 0.5_f32.to_bits(), 0],
+            [0x4000_3c00, 0x4400_4200, 1.5_f32.to_bits(), 0x0000_3c00, 0x3c00_0000, QUAD_GRADIENT, 65_536, 0.5_f32.to_bits()],
         ),
         (
             DrawKind::Glyph,
-            DrawPayload::Glyph(GlyphDraw { atlas_page: 3, uv_min: [0.25, 0.5], uv_max: [0.75, 1.], outline_ref: 17, flags: 2 }),
-            [3, 0.25_f32.to_bits(), 0.5_f32.to_bits(), 0.75_f32.to_bits(), 1_f32.to_bits(), 17, 2, 0],
+            DrawPayload::Glyph(GlyphDraw { atlas_page: 3, uv_min: [0.25, 0.5], uv_max: [0.75, 1.], flags: 2 }),
+            [3, 0.25_f32.to_bits(), 0.5_f32.to_bits(), 0.75_f32.to_bits(), 1_f32.to_bits(), 2, 0, 0],
         ),
         (
             DrawKind::Image,
@@ -101,7 +121,7 @@ fn typed_draw_payloads_round_trip_the_documented_words() {
         ),
     ];
     for (kind, payload, words) in cases {
-        let item = DrawItem::new([0., 1., 2., 3.], 65_536, 65_537, 0x1122_3344, payload);
+        let item = DrawItem::new([0., 1., 2., 3.], 65_536, 65_537, pack_half4([0.5, 0.25, 0.125, 0.75]), payload);
         assert_eq!(item.clip_chain_id, 65_536);
         assert_eq!(item.transform_id, 65_537);
         assert_eq!(item.kind(), Some(kind));
@@ -125,7 +145,7 @@ fn replay_codec_has_versioned_tags_and_capture_local_assets() {
                 rect,
                 sigma_px: 3.,
                 clip_chain_id: 65_536,
-                tint: 0xffff_0000,
+                tint: pack_half4([0.0, 0.0, 1.0, 1.0]),
                 style: BackdropStyle {
                     saturation: 1.2,
                     contrast: 1.3,
@@ -140,26 +160,21 @@ fn replay_codec_has_versioned_tags_and_capture_local_assets() {
             PassOp::CustomPass { pass_id: 0 },
             PassOp::EndGroup,
         ],
-        raster_jobs: vec![ReplayGlyphRasterJob {
-            atlas_page: 0,
-            rect_px: [16, 24, 32, 32],
-            outline: CurveDraw { curve_space_id: CurveSpaceId(1), first_band: 4, band_count: 2, fill_flags: 0, curve_bounds: rect },
-        }],
     };
     let bytes = replay.encode().unwrap();
-    assert_eq!(&bytes[..8], b"OFRM\x01\x00\x00\x00");
-    let first_op = 28 + 3 * 32;
+    assert_eq!(&bytes[..8], b"OFRM\x02\x00\x00\x00");
+    let first_op = 24 + 3 * 32;
     assert_eq!(&bytes[first_op..first_op + 12], b"\0\0\0\0\x07\0\0\0\x09\0\0\0");
     assert_eq!(ReplayOps::decode(&bytes), Ok(replay.clone()));
 
     let mut future = bytes.clone();
-    future[4] = 2;
-    assert_eq!(ReplayOps::decode(&future), Err(ReplayError::UnsupportedVersion(2)));
+    future[4] = 3;
+    assert_eq!(ReplayOps::decode(&future), Err(ReplayError::UnsupportedVersion(3)));
     let mut bad_tag = bytes.clone();
     bad_tag[first_op] = 255;
     assert_eq!(ReplayOps::decode(&bad_tag), Err(ReplayError::UnknownOp(255)));
     let mut bad_blend = bytes.clone();
-    let blend_offset = first_op + 12 + 36 + 36;
+    let blend_offset = first_op + 12 + 36 + 40;
     bad_blend[blend_offset] = 255;
     assert_eq!(ReplayOps::decode(&bad_blend), Err(ReplayError::UnknownBackdropBlend(255)));
     assert_eq!(ReplayOps::decode(&bytes[..bytes.len() - 1]), Err(ReplayError::Truncated));
@@ -171,6 +186,25 @@ fn replay_codec_has_versioned_tags_and_capture_local_assets() {
     assert_eq!(ReplayOps::decode(&padded), Err(ReplayError::TrailingBytes));
 
     let mut bad_asset = replay;
-    bad_asset.raster_jobs[0].outline.curve_space_id = CurveSpaceId(2);
+    bad_asset.ops[3] = PassOp::CustomPass { pass_id: 2 };
     assert_eq!(bad_asset.encode(), Err(ReplayError::UnknownAsset));
+}
+
+#[test]
+fn text_contrast_is_validated_on_all_ram_frame_entry_points() {
+    let mut writer = RamFrameWriter::new([16.0; 2], 1.0);
+    assert_eq!(FrameHeader::default().text_contrast, 1.0);
+    for invalid in [f32::NAN, f32::INFINITY, -0.01, 2.01] {
+        assert!(writer.set_text_contrast(invalid).is_err());
+    }
+    writer.set_text_contrast(0.25).unwrap();
+    let frame = writer.finish().unwrap();
+    assert_eq!(frame.view().header.text_contrast, 0.25);
+    assert!(frame.view().validate().is_ok());
+    let header = FrameHeader { text_contrast: f32::NAN, ..*frame.view().header };
+    assert!(FrameView { header: &header, ..frame.view() }.validate().is_err());
+
+    let mut validator = NullFrameWriter::new([16.0; 2], 1.0);
+    assert_eq!(validator.seal().unwrap().text_contrast, 1.0);
+    assert_eq!(validator.set_text_contrast(0.0), Err(FrameError::Sealed));
 }

@@ -26,13 +26,9 @@ use effects::Scratch;
 use frame_data::FrameData;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
-use octara_core::model::capture::Picture;
-use octara_render::{
-    frame::{
-        FrameHeader, FrameStream, FrameView,
-        assets::{DeviceAssets, FrameAssets, FrameReservation, GpuCompletionToken, PreparedFrameAssets},
-    },
-    presentation::GpuError,
+use octara_render::frame::{
+    FrameHeader, FrameStream, FrameView,
+    assets::{DeviceAssets, FrameAssets, FrameReservation, GpuCompletionToken},
 };
 use readback::Offscreen;
 use std::{
@@ -64,10 +60,10 @@ pub struct MetalDirectFrameStats {
     pub encode: Duration,
     pub draw_calls: u32,
     pub render_passes: u32,
-    pub glyph_raster_passes: u32,
+    pub glyph_upload_passes: u32,
     pub clip_mask_passes: u32,
-    /// Bytes copied from RAM streams into staging at encode. Excludes direct
-    /// writes into mapped streams, external and cached asset uploads.
+    /// CPU staging bytes for frame streams and glyph-mask cache misses.
+    /// Excludes direct writes into mapped streams and other asset uploads.
     pub upload_bytes: u64,
     /// Actual bytes written to frame buffers while building a mapped frame.
     pub mapped_write_bytes: u64,
@@ -104,7 +100,8 @@ struct TargetUniforms {
     extent_px: [f32; 2],
     scale: f32,
     clip_stop: u32,
-    _pad: [u32; 2],
+    text_contrast: f32,
+    _pad: u32,
 }
 
 pub(crate) enum FrameInput<'a> {
@@ -184,77 +181,6 @@ impl MetalFrameSession {
     pub fn mapped_writer(&self, viewport_px: [f32; 2], scale: f32) -> Result<MappedMetalFrameWriter, MetalError> {
         self.mapped_pool.set_pressure(self.pressure || self.pipelines.pressure());
         self.mapped_pool.begin(viewport_px, scale)
-    }
-
-    pub fn capture_mapped(&mut self, frame: MappedMetalFrame, assets: &FrameAssets) -> Result<Picture, GpuError> {
-        self.capture_cpu_assets(FrameInput::Mapped(frame), assets)
-    }
-
-    pub fn capture(&mut self, view: FrameView<'_>, assets: &FrameAssets) -> Result<Picture, GpuError> {
-        self.capture_cpu_assets(FrameInput::Ram(view), assets)
-    }
-
-    fn capture_cpu_assets(&mut self, source: FrameInput<'_>, assets: &FrameAssets) -> Result<Picture, GpuError> {
-        if assets.device_generation().is_some() {
-            return Err(GpuError::Readback("device frame assets require a Metal capture reservation".into()));
-        }
-        self.capture_with_reservation(source, assets, None)
-    }
-
-    /// Captures a frame using the same atlas reservation lifecycle as a display frame.
-    pub fn capture_prepared(&mut self, view: FrameView<'_>, prepared: PreparedFrameAssets) -> Result<Picture, GpuError> {
-        self.capture_device_assets(FrameInput::Ram(view), prepared)
-    }
-
-    pub fn capture_mapped_prepared(&mut self, frame: MappedMetalFrame, prepared: PreparedFrameAssets) -> Result<Picture, GpuError> {
-        self.capture_device_assets(FrameInput::Mapped(frame), prepared)
-    }
-
-    fn capture_device_assets(&mut self, source: FrameInput<'_>, prepared: PreparedFrameAssets) -> Result<Picture, GpuError> {
-        let generation = prepared.reservation.device_generation();
-        let assets =
-            self.context.frame_asset_policy().ok_or_else(|| GpuError::Readback("the Metal session has no device asset policy".into()))?;
-        if assets.device_generation() != generation
-            || !assets.owns(&prepared.reservation)
-            || !prepared.reservation.owns_assets(&prepared.assets)
-        {
-            return Err(GpuError::Readback("the Metal capture reservation belongs to a stale generation".into()));
-        }
-        self.capture_with_reservation(source, &prepared.assets, Some((prepared.reservation, assets)))
-    }
-
-    fn capture_with_reservation(
-        &mut self,
-        source: FrameInput<'_>,
-        assets: &FrameAssets,
-        reservation: Option<(FrameReservation, DeviceAssets)>,
-    ) -> Result<Picture, GpuError> {
-        let fail = |error: MetalError| GpuError::Readback(error.to_string());
-        let [width, height] = source.header().viewport_px;
-        let extent = octara_render::pixels::dimensions((width, height), 1.0).map_err(GpuError::Readback)?;
-        if self.offscreen.as_ref().is_none_or(|capture| capture.extent != [extent.0, extent.1]) {
-            self.offscreen = Some(Offscreen::new(self.context.device(), extent.0, extent.1).map_err(fail)?);
-        }
-
-        let offscreen = self.offscreen.take().expect("Metal frame capture target");
-        let capture = (|| {
-            self.record_frame(&offscreen.target, source, assets, [0.0; 4], Some(offscreen.residency.set()), Some(offscreen.copy()))?;
-            let (completed, retirement) = std::sync::mpsc::sync_channel(1);
-            if let Err(error) = self.submit(None, false, reservation, move |result| {
-                let _ = completed.send(result.map_err(|failure| failure.error));
-            }) {
-                self.discard_unsubmitted();
-                return Err(error);
-            }
-            self.wait_for_frame()?;
-            retirement
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .map_err(|_| MetalError::from("Metal capture did not retire its GPU asset reservation"))?
-                .map_err(MetalError::from)?;
-            offscreen.picture()
-        })();
-        self.offscreen = Some(offscreen);
-        capture.map_err(fail)
     }
 
     pub(crate) fn set_pressure(&mut self, pressure: bool) {
@@ -482,9 +408,9 @@ impl MetalFrameSession {
             encode: start.elapsed(),
             draw_calls: work.draws,
             render_passes: work.passes,
-            glyph_raster_passes: work.glyph_passes,
+            glyph_upload_passes: work.glyph_upload_passes,
             clip_mask_passes: work.clip_passes,
-            upload_bytes,
+            upload_bytes: upload_bytes + assets.glyph_uploads().iter().map(|mask| mask.pixels.len() as u64).sum::<u64>(),
             mapped_write_bytes,
         };
         self.last_recorded = Some(stats);
@@ -568,7 +494,7 @@ struct Drawing<'a> {
 struct DirectWork {
     passes: u32,
     draws: u32,
-    glyph_passes: u32,
+    glyph_upload_passes: u32,
     clip_passes: u32,
 }
 
@@ -580,14 +506,15 @@ impl Drawing<'_> {
         }
 
         let external = self.slot.acquire_externals(&self, frame)?;
-        let glyph_passes = self.rasterize_glyphs(frame)?;
-        let (prefix_passes, clip_draws) = self.rasterize_clip_masks(frame, glyph_passes)?;
-        let clip_passes = prefix_passes - glyph_passes;
-        let (passes, draws) = self.effects(frame, prefix_passes, self.view.raster_jobs.len() as u32 + clip_draws)?;
+        let uploaded = self.upload_glyph_masks(frame)?;
+        let prefix = u32::from(uploaded);
+        let (prefix_passes, clip_draws) = self.rasterize_clip_masks(frame, prefix)?;
+        let clip_passes = prefix_passes - prefix;
+        let (passes, draws) = self.effects(frame, prefix_passes, clip_draws)?;
         if let Some(copy) = readback {
             frame.copy_texture(self.target, copy.pixels, copy.size, copy.row, copy.bytes)?;
         }
         external.finish(frame);
-        Ok((DirectWork { passes, draws, glyph_passes, clip_passes }, external))
+        Ok((DirectWork { passes: passes - u32::from(uploaded), draws, glyph_upload_passes: u32::from(uploaded), clip_passes }, external))
     }
 }

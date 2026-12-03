@@ -66,16 +66,6 @@ impl LeafGeometry {
     }
 }
 
-pub(super) fn pack(color: Color) -> u32 {
-    let alpha = color.components[3];
-    if alpha <= 0.0 {
-        0
-    } else {
-        let encoded = if alpha >= 1.0 { color } else { color.map_in::<color::LinearSrgb>(|r, g, b, a| [r * a, g * a, b * a, a]) };
-        u32::from_le_bytes(encoded.to_rgba8().to_u8_array())
-    }
-}
-
 pub(super) fn compile(
     tree: &Tree,
     layout: &LayoutKernel,

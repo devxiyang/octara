@@ -1,15 +1,12 @@
 //! CPU metadata needed to encode a sealed RAM or mapped frame.
 
-use octara_render::frame::{
-    CurveDraw, CurveSpaceId, DrawItem, DrawKind, FrameHeader, FrameStreams, FrameView, GlyphRasterJob, PassOp, Transform2D,
-};
+use octara_render::frame::{CurveDraw, CurveSpaceId, DrawItem, DrawKind, FrameHeader, FrameStreams, FrameView, PassOp, Transform2D};
 use std::ops::Range;
 
 #[derive(Clone, Copy)]
 pub(super) struct FrameData<'a> {
     pub(super) header: &'a FrameHeader,
     pub(super) pass_ops: &'a [PassOp],
-    pub(super) raster_jobs: &'a [GlyphRasterJob],
     metadata: Source<'a>,
 }
 
@@ -27,7 +24,6 @@ pub(super) struct MappedMetadata {
     transform_axes: Vec<[f32; 4]>,
     asset_ids: Vec<AssetReference>,
     pub(super) pass_ops: Vec<PassOp>,
-    pub(super) raster_jobs: Vec<GlyphRasterJob>,
 }
 
 #[derive(Clone, Copy)]
@@ -74,7 +70,6 @@ impl MappedMetadata {
         self.transform_axes.clear();
         self.asset_ids.clear();
         self.pass_ops.clear();
-        self.raster_jobs.clear();
     }
 
     pub(super) fn push_parent(&mut self, parent: u32) {
@@ -97,16 +92,11 @@ impl MappedMetadata {
 
 impl<'a> FrameData<'a> {
     pub(super) fn ram(view: FrameView<'a>) -> Self {
-        Self {
-            header: view.header,
-            pass_ops: view.streams.pass_ops,
-            raster_jobs: view.streams.raster_jobs,
-            metadata: Source::Ram(view.streams),
-        }
+        Self { header: view.header, pass_ops: view.streams.pass_ops, metadata: Source::Ram(view.streams) }
     }
 
     pub(super) fn mapped(header: &'a FrameHeader, metadata: &'a MappedMetadata) -> Self {
-        Self { header, pass_ops: &metadata.pass_ops, raster_jobs: &metadata.raster_jobs, metadata: Source::Mapped(metadata) }
+        Self { header, pass_ops: &metadata.pass_ops, metadata: Source::Mapped(metadata) }
     }
 
     pub(super) fn clip_count(&self) -> usize {

@@ -84,7 +84,7 @@ fn backdrop_carries_optical_parameters_and_paints_before_the_border() {
         let PassOp::BackdropBlur { rect, sigma_px, tint, style, clip_chain_id, .. } = ops[index] else { unreachable!() };
         assert_eq!(rect, [0.0, 0.0, 48.0, 48.0]);
         assert_eq!(sigma_px, 11.0 / 3.0);
-        assert_eq!(tint, u32::MAX);
+        assert_eq!(tint, octara_render::frame::pack_half4([1.0; 4]));
         let clip = view.streams.clip_nodes[clip_chain_id as usize];
         assert_eq!(view.streams.clip_shapes[clip.shape_id as usize].radii, [2.0, 4.0, 6.0, 8.0]);
         let border = frame.draws_for(node).find(|draw| draw.role == DrawRole::Quad).unwrap();

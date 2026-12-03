@@ -101,7 +101,6 @@ pub(crate) struct HostWindow {
     live_resize: bool,
     resize_draw: Option<DrawTrigger>,
     transparent: bool,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     color_space: octara_core::model::window::WindowColorSpace,
     outlines: outlines::OutlinePreparation,
     prepared: Option<PreparedWindowFrame>,

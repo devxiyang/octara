@@ -228,7 +228,7 @@ fn null_and_ram_frames_publish_identical_headless_logic() {
     };
     use octara_core::runtime::engine::AccessibilityConsumer;
     use octara_inspect::HeadlessDriver;
-    use octara_render::frame::DrawKind;
+    use octara_render::frame::{DrawKind, DrawPayload, assets::GlyphAtlasPolicy};
 
     let run = |mut driver: HeadlessDriver, retains_frame| {
         let state = Rc::new(RefCell::new(GaugeState::default()));
@@ -270,9 +270,12 @@ fn null_and_ram_frames_publish_identical_headless_logic() {
         if let Some((frame, assets)) = driver.ram_frame(window) {
             frame.validate().unwrap();
             assert!(frame.streams.draws.iter().any(|draw| draw.kind() == Some(DrawKind::Cutout)));
-            assert!(frame.streams.draws.iter().any(|draw| match draw.decoded_payload() {
-                Some(octara_render::frame::DrawPayload::Curve(outline)) => assets.curve(outline.curve_space_id).is_some(),
-                _ => false,
+            assert!(frame.streams.draws.iter().any(|draw| {
+                let Some(DrawPayload::Glyph(glyph)) = draw.decoded_payload() else { return false };
+                let side = GlyphAtlasPolicy::page_size() as f32;
+                let [x, y] = glyph.uv_min.map(|value| (value * side).round() as u32);
+                let [right, bottom] = glyph.uv_max.map(|value| (value * side).round() as u32);
+                x > 0 && y > 0 && assets.glyph_mask(glyph.atlas_page, [x - 1, y - 1, right - x + 2, bottom - y + 2]).is_some()
             }));
         }
 

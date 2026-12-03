@@ -59,10 +59,16 @@ float rounded_distance(vec2 local, vec4 bounds, vec4 radii) {
     return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
 }
 
-vec4 decode_ink(uint packed) {
-    vec4 ink = unpackUnorm4x8(packed);
-    ink.rgb = mix(ink.rgb / 12.92, pow((ink.rgb + 0.055) / 1.055, vec3(2.4)), greaterThanEqual(ink.rgb, vec3(0.04045)));
-    return ink;
+vec4 decode_ink(uvec2 packed) {
+    return vec4(unpackHalf2x16(packed.x), unpackHalf2x16(packed.y));
+}
+
+#include "octara_color_math.h"
+
+layout(constant_id = 0) const bool output_srgb = false;
+
+vec4 output_ink(vec4 ink) {
+    return output_srgb ? sdr_gamut_map(ink) : ink;
 }
 
 #endif

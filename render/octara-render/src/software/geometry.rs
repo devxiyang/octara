@@ -57,6 +57,11 @@ impl Affine {
         [xx * x + xy * y, yx * x + yy * y]
     }
 
+    pub(super) fn local_pixel_extent(self, scale: f64) -> Point {
+        let [xx, yx, xy, yy] = self.inverse;
+        [(xx.abs() + xy.abs()) / scale, (yx.abs() + yy.abs()) / scale]
+    }
+
     pub(super) fn project(self, [x0, y0, x1, y1]: Rect) -> Rect {
         let [xx, yx, xy, yy, tx, ty] = self.matrix;
         [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].into_iter().fold(

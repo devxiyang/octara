@@ -1,12 +1,10 @@
 use std::fmt;
 
 use super::{BackdropStyle, PassOp};
-use crate::frame::abi::{CurveDraw, CurveSpaceId};
 use octara_core::model::backdrop::BackdropBlendMode;
 
 const MAGIC: [u8; 4] = *b"OFRM";
-const VERSION: u32 = 1;
-const JOB_BYTES: usize = 13 * 4;
+const VERSION: u32 = 2;
 const DRAW_SPAN: u32 = 0;
 const BACKDROP_BLUR: u32 = 1;
 const BEGIN_GROUP: u32 = 2;
@@ -24,21 +22,12 @@ pub struct ReplayAssets {
     pub custom_passes: Vec<ReplayAssetId>,
 }
 
-/// A raster job whose page and nonzero curve space resolve through the capture.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ReplayGlyphRasterJob {
-    pub atlas_page: u32,
-    pub rect_px: [u32; 4],
-    pub outline: CurveDraw,
-}
-
-/// Versioned painter-order and raster controls for a frame capture.
+/// Versioned painter-order controls for a frame capture.
 /// The enclosing capture owns the draw streams and resolves the asset IDs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReplayOps {
     pub assets: ReplayAssets,
     pub ops: Vec<PassOp>,
-    pub raster_jobs: Vec<ReplayGlyphRasterJob>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,13 +63,7 @@ impl ReplayOps {
     /// Encodes fixed-width little-endian values and explicit operation tags.
     pub fn encode(&self) -> Result<Vec<u8>, ReplayError> {
         self.validate_assets()?;
-        let counts = [
-            self.assets.atlas_pages.len(),
-            self.assets.curve_chunks.len(),
-            self.assets.custom_passes.len(),
-            self.ops.len(),
-            self.raster_jobs.len(),
-        ];
+        let counts = [self.assets.atlas_pages.len(), self.assets.curve_chunks.len(), self.assets.custom_passes.len(), self.ops.len()];
         let mut output = MAGIC.to_vec();
         words(&mut output, [VERSION]);
         for count in counts {
@@ -97,7 +80,7 @@ impl ReplayOps {
                 PassOp::BackdropBlur { rect, sigma_px, clip_chain_id, tint, style, flags } => {
                     words(&mut output, [BACKDROP_BLUR]);
                     words(&mut output, rect.map(f32::to_bits));
-                    words(&mut output, [sigma_px.to_bits(), *clip_chain_id, *tint, *flags, style.blend_mode as u32]);
+                    words(&mut output, [sigma_px.to_bits(), *clip_chain_id, tint[0], tint[1], *flags, style.blend_mode as u32]);
                     words(&mut output, style.values().map(f32::to_bits));
                 }
                 PassOp::BeginGroup { rect, opacity, clip_chain_id, target_format, flags } => {
@@ -108,13 +91,6 @@ impl ReplayOps {
                 PassOp::EndGroup => words(&mut output, [END_GROUP]),
                 PassOp::CustomPass { pass_id } => words(&mut output, [CUSTOM_PASS, *pass_id]),
             }
-        }
-        for job in &self.raster_jobs {
-            let outline = job.outline;
-            words(&mut output, [job.atlas_page]);
-            words(&mut output, job.rect_px);
-            words(&mut output, [outline.curve_space_id.0, outline.first_band, outline.band_count, outline.fill_flags]);
-            words(&mut output, outline.curve_bounds.map(f32::to_bits));
         }
         Ok(output)
     }
@@ -128,11 +104,11 @@ impl ReplayOps {
         if version != VERSION {
             return Err(ReplayError::UnsupportedVersion(version));
         }
-        let counts = input.words::<5>()?.map(|count| count as usize);
-        let [atlas_pages, curve_chunks, custom_passes, ops, raster_jobs] = counts;
+        let counts = input.words::<4>()?.map(|count| count as usize);
+        let [atlas_pages, curve_chunks, custom_passes, ops] = counts;
         let minimum = counts
             .into_iter()
-            .zip([32, 32, 32, 4, JOB_BYTES])
+            .zip([32, 32, 32, 4])
             .try_fold(0_usize, |bytes, (count, stride)| bytes.checked_add(count.checked_mul(stride)?))
             .ok_or(ReplayError::CountOverflow)?;
         if input.0.len() < minimum {
@@ -145,7 +121,6 @@ impl ReplayOps {
                 custom_passes: (0..custom_passes).map(|_| input.read()).collect::<Result<_, _>>()?,
             },
             ops: (0..ops).map(|_| input.op()).collect::<Result<_, _>>()?,
-            raster_jobs: (0..raster_jobs).map(|_| input.job()).collect::<Result<_, _>>()?,
         };
         if !input.0.is_empty() {
             return Err(ReplayError::TrailingBytes);
@@ -159,11 +134,7 @@ impl ReplayOps {
             PassOp::CustomPass { pass_id } => (*pass_id as usize) < self.assets.custom_passes.len(),
             _ => true,
         });
-        let valid_jobs = self.raster_jobs.iter().all(|job| {
-            (job.atlas_page as usize) < self.assets.atlas_pages.len()
-                && (job.outline.curve_space_id.0 as usize) <= self.assets.curve_chunks.len()
-        });
-        if !valid_passes || !valid_jobs {
+        if !valid_passes {
             return Err(ReplayError::UnknownAsset);
         }
         Ok(())
@@ -206,7 +177,7 @@ impl Reader<'_> {
             }
             BACKDROP_BLUR => {
                 let rect = self.floats()?;
-                let [sigma_px, clip_chain_id, tint, flags, blend] = self.words()?;
+                let [sigma_px, clip_chain_id, red_green, blue_alpha, flags, blend] = self.words()?;
                 let blend_mode = match blend {
                     0 => BackdropBlendMode::Normal,
                     1 => BackdropBlendMode::Multiply,
@@ -216,7 +187,14 @@ impl Reader<'_> {
                 };
                 let [saturation, contrast, vibrancy, grain, highlight, chromatic] = self.floats()?;
                 let style = BackdropStyle { saturation, contrast, vibrancy, grain, highlight, chromatic, blend_mode };
-                PassOp::BackdropBlur { rect, sigma_px: f32::from_bits(sigma_px), clip_chain_id, tint, style, flags }
+                PassOp::BackdropBlur {
+                    rect,
+                    sigma_px: f32::from_bits(sigma_px),
+                    clip_chain_id,
+                    tint: [red_green, blue_alpha],
+                    style,
+                    flags,
+                }
             }
             BEGIN_GROUP => {
                 let rect = self.floats()?;
@@ -230,13 +208,5 @@ impl Reader<'_> {
             }
             tag => return Err(ReplayError::UnknownOp(tag)),
         })
-    }
-
-    fn job(&mut self) -> Result<ReplayGlyphRasterJob, ReplayError> {
-        let [atlas_page] = self.words()?;
-        let rect_px = self.words()?;
-        let [space, first_band, band_count, fill_flags] = self.words()?;
-        let outline = CurveDraw { curve_space_id: CurveSpaceId(space), first_band, band_count, fill_flags, curve_bounds: self.floats()? };
-        Ok(ReplayGlyphRasterJob { atlas_page, rect_px, outline })
     }
 }

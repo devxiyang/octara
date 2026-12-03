@@ -89,14 +89,19 @@ static float2 axis_coverage(FrameCurveEntry entry, DrawItem shape, float2 p, flo
     return float2(alpha, weight);
 }
 
-static float analytic_coverage(constant FrameStreams &frame, constant FrameResources &assets, DrawItem shape, float2 p)
+static float outline_coverage(constant FrameStreams &frame, constant FrameResources &assets, DrawItem shape, float2 p, float2 footprint)
 {
     FrameCurveEntry entry = curve_space(frame, assets, octara_draw_curve_curve_space_id(shape));
-    float2 pixel = max(fwidth(p), 1e-7f);
+    float2 pixel = max(footprint, 1e-7f);
     float2 horizontal = axis_coverage(entry, shape, p, pixel.x, false);
     float2 vertical = axis_coverage(entry, shape, p, pixel.y, true);
     float weight = horizontal.y + vertical.y;
     return weight > 1e-5f ? (horizontal.x * horizontal.y + vertical.x * vertical.y) / weight : 0.5f * (horizontal.x + vertical.x);
+}
+
+static float analytic_coverage(constant FrameStreams &frame, constant FrameResources &assets, DrawItem shape, float2 p)
+{
+    return outline_coverage(frame, assets, shape, p, fwidth(p));
 }
 
 static float4 image_color(constant FrameStreams &frame, constant FrameResources &assets, DrawItem draw, float2 uv)
@@ -105,6 +110,9 @@ static float4 image_color(constant FrameStreams &frame, constant FrameResources 
     device const TextureTable &table = *reinterpret_cast<device const TextureTable *>(assets.image_table);
     device const uint *ids = reinterpret_cast<device const uint *>(assets.image_ids);
     uint texture = ids[octara_draw_image_texture_slot(draw)];
+    if (octara_draw_image_sampler_flags(draw) & IMAGE_COLOR_GLYPH) {
+        return float4(table.textures[texture].sample(linear, uv, level(0.0f)));
+    }
     float4 sample = float4(table.textures[texture].sample(linear, uv));
     MediaSampling media = table.media[texture];
     if (media.chroma != 0xffffffffu) {
@@ -128,5 +136,6 @@ static float atlas_coverage(constant FrameResources &assets, DrawItem draw, floa
 {
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
     device const AtlasPages &pages = *reinterpret_cast<device const AtlasPages *>(assets.page_table);
-    return float(pages.pages[octara_draw_glyph_atlas_page(draw)].sample(linear, uv).r);
+    texture2d<half> page = pages.pages[octara_draw_glyph_atlas_page(draw)];
+    return float(page.sample(linear, uv).r);
 }

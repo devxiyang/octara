@@ -10,6 +10,18 @@ pub const QUAD_GRADIENT: u32 = 1;
 pub const QUAD_SHADOW: u32 = 2;
 pub const GRADIENT_LINEAR: u32 = 0;
 pub const GRADIENT_RADIAL: u32 = 1;
+pub const GRADIENT_SPACE_LINEAR: u32 = 0;
+pub const GRADIENT_SPACE_OKLAB: u32 = 1;
+pub const GRADIENT_SPACE_OKLCH: u32 = 2;
+pub const GLYPH_STEM_DARKEN: u32 = 1;
+pub const IMAGE_COLOR_GLYPH: u32 = 1;
+pub const CURVE_TEXT_STEM_DARKEN: u32 = 2;
+pub const TEXT_PPEM_SHIFT: u32 = 8;
+
+/// Encodes physical ppem in the upper bits of the text draw flags.
+pub fn text_ppem_flags(ppem: f32) -> u32 {
+    ((ppem.clamp(0.0, 42.0) * 256.0).round() as u32) << TEXT_PPEM_SHIFT
+}
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,13 +75,21 @@ impl FrameStream {
 /// Counts and canonical staging byte offsets indexed by `FrameStream`.
 /// Every stream begins on a 16-byte boundary, independent of physical storage.
 #[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct FrameHeader {
     pub counts: [u32; 11],
     pub offsets: [u32; 11],
     pub viewport_px: [f32; 2],
     pub scale: f32,
-    pub _pad: [u32; 3],
+    /// Perceptual compensation for flagged text, from raw coverage (0) to strong (2).
+    pub text_contrast: f32,
+    pub _pad: [u32; 2],
+}
+
+impl Default for FrameHeader {
+    fn default() -> Self {
+        Self { text_contrast: 1.0, ..Self::zeroed() }
+    }
 }
 
 /// Local-to-target transform and node opacity.
@@ -133,23 +153,25 @@ pub enum DrawKind {
     Cutout = 4,
 }
 
+/// Premultiplied extended linear sRGB and linear alpha packed as four binary16 values.
+pub type PackedColor = [u32; 2];
+
 /// A single ordered instance with local bounds [x0, y0, x1, y1].
-/// Color stores RGBA from least to most significant byte. RGB uses sRGB
-/// encoding after premultiplication in linear light. Alpha is linear.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct DrawItem {
     pub bounds: [f32; 4],
+    pub color: PackedColor,
     pub kind: u32,
     pub clip_chain_id: u32,
     pub transform_id: u32,
-    pub color: u32,
     pub payload: [u32; 8],
+    pub _pad: [u32; 3],
 }
 
 impl Default for DrawItem {
     fn default() -> Self {
-        Self::new([0.0; 4], CLIP_ROOT, 0, 0, DrawPayload::Quad(QuadDraw::default()))
+        Self::new([0.0; 4], CLIP_ROOT, 0, [0; 2], DrawPayload::Quad(QuadDraw::default()))
     }
 }
 
@@ -161,16 +183,16 @@ pub struct GradientParam {
     pub kind: u32,
     pub first_stop: u32,
     pub stop_count: u32,
-    pub _pad: u32,
+    pub interpolation: u32,
 }
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct GradientStop {
-    pub position: f32,
     /// Uses the same encoding as DrawItem::color.
-    pub color: u32,
-    pub _pad: [u32; 2],
+    pub color: PackedColor,
+    pub position: f32,
+    pub _pad: u32,
 }
 
 #[repr(C, align(16))]
@@ -180,9 +202,9 @@ pub struct ShadowParam {
     pub sigma: f32,
     pub spread: f32,
     /// Uses the same encoding as DrawItem::color.
-    pub color: u32,
+    pub color: PackedColor,
     pub flags: u32,
-    pub _pad: [u32; 2],
+    pub _pad: u32,
 }
 
 /// Three rows of [Y coefficient, U coefficient, V coefficient, offset].
@@ -237,13 +259,22 @@ pub struct CurveBand {
 }
 
 /// Packs four binary16 scalars in low-to-high order within two words.
-pub fn pack_half4(values: [f32; 4]) -> [u32; 2] {
-    let [a, b, c, d] = values.map(|value| u32::from(half::f16::from_f32(value).to_bits()));
-    [a | (b << 16), c | (d << 16)]
+pub const fn pack_half4([a, b, c, d]: [f32; 4]) -> [u32; 2] {
+    const fn bits(value: f32) -> u32 {
+        half::f16::from_f32_const(value).to_bits() as u32
+    }
+    [bits(a) | (bits(b) << 16), bits(c) | (bits(d) << 16)]
 }
 
 pub fn unpack_half4([first, second]: [u32; 2]) -> [f32; 4] {
     [first as u16, (first >> 16) as u16, second as u16, (second >> 16) as u16].map(|bits| half::f16::from_bits(bits).to_f32())
+}
+
+/// Packs an authored color without clipping its extended linear RGB components.
+pub fn pack_color(color: octara_core::model::theme::Color) -> PackedColor {
+    let [r, g, b, a] = color.convert::<color::LinearSrgb>().components;
+    let a = a.clamp(0.0, 1.0);
+    if a == 0.0 { [0; 2] } else { pack_half4([r * a, g * a, b * a, a]) }
 }
 
 include!(concat!(env!("OUT_DIR"), "/frame_abi_layout.rs"));

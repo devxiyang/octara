@@ -3,7 +3,7 @@
 use super::{Compute, Event, Metal4Frame, ResidentSet, bindings::Table};
 use crate::{
     MetalError,
-    submit::{Buffer, ComputeEncoder, ComputePipeline, Fence, FrameEncoder, RenderEncoder, RenderPipeline, Texture},
+    submit::{Buffer, ComputeEncoder, ComputePipeline, Fence, FrameEncoder, RenderEncoder, RenderPipeline, Texture, TextureUpload},
 };
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::*;
@@ -83,6 +83,22 @@ impl<'window> FrameEncoder for Metal4Frame<'window> {
                 texture, 0, 0, MTLOrigin { x: 0, y: 0, z: 0 }, size, pixels, 0, row, bytes,
             )
         };
+        Ok(())
+    }
+
+    fn upload_textures(&self, staging: &Buffer, uploads: &[TextureUpload<'_>], fence: &Fence) -> Result<(), MetalError> {
+        let encoder = self.compute_encoder()?;
+        encoder.barrierAfterQueueStages_beforeStages_visibilityOptions(MTLStages::Fragment, MTLStages::Blit, MTL4VisibilityOptions::Device);
+        self.keep_resource(ProtocolObject::from_ref(staging));
+        for upload in uploads {
+            // SAFETY: The atlas owns the destination rectangle and staging holds every padded source row.
+            unsafe {
+                encoder.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                    staging, upload.offset, upload.row, upload.row * upload.size.height, upload.size, upload.texture, 0, 0, upload.origin,
+                );
+            }
+        }
+        encoder.updateFence_afterEncoderStages(fence, MTLStages::Blit);
         Ok(())
     }
 
@@ -188,14 +204,6 @@ impl Metal4Render<'_, '_> {
 }
 
 impl RenderEncoder for Metal4Render<'_, '_> {
-    fn wait_for_queue_texture_reads(&self) {
-        self.encoder.barrierAfterQueueStages_beforeStages_visibilityOptions(
-            MTLStages::Fragment,
-            MTLStages::Fragment,
-            MTL4VisibilityOptions::Device,
-        );
-    }
-
     fn set_pipeline(&self, pipeline: &RenderPipeline) {
         self.encoder.setRenderPipelineState(pipeline);
     }

@@ -2,11 +2,13 @@
 
 mod bitmap;
 pub mod capabilities;
+mod color_glyph;
 pub mod curves;
 pub mod device;
 pub mod frame;
 pub mod pixels;
 pub mod presentation;
+mod raster;
 pub mod video;
 
 pub use pixels::OutputColor;

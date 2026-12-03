@@ -10,6 +10,14 @@ pub(crate) type Fence = ProtocolObject<dyn MTLFence>;
 pub(crate) type ComputePipeline = ProtocolObject<dyn MTLComputePipelineState>;
 pub(crate) type RenderPipeline = ProtocolObject<dyn MTLRenderPipelineState>;
 
+pub(crate) struct TextureUpload<'a> {
+    pub texture: &'a Texture,
+    pub offset: usize,
+    pub row: usize,
+    pub size: MTLSize,
+    pub origin: MTLOrigin,
+}
+
 pub(crate) trait FrameEncoder {
     type Compute<'a>: ComputeEncoder
     where
@@ -21,6 +29,7 @@ pub(crate) trait FrameEncoder {
     fn compute(&self) -> Result<Self::Compute<'_>, MetalError>;
     fn render(&self, pass: &MTLRenderPassDescriptor) -> Result<Self::Render<'_>, MetalError>;
     fn copy_texture(&self, texture: &Texture, pixels: &Buffer, size: MTLSize, row: usize, bytes: usize) -> Result<(), MetalError>;
+    fn upload_textures(&self, staging: &Buffer, uploads: &[TextureUpload<'_>], fence: &Fence) -> Result<(), MetalError>;
     fn generate_mipmaps(&self, texture: &Texture, after: Option<&Fence>) -> Result<(), MetalError>;
     fn keep_resource(&self, _allocation: &ProtocolObject<dyn MTLAllocation>) {}
     fn use_residency(&self, residency: &ProtocolObject<dyn MTLResidencySet>);
@@ -41,7 +50,6 @@ pub(crate) trait ComputeEncoder {
 }
 
 pub(crate) trait RenderEncoder {
-    fn wait_for_queue_texture_reads(&self) {}
     fn sample_texture(&self, _texture: &Texture) {}
 
     fn set_pipeline(&self, pipeline: &RenderPipeline);

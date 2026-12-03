@@ -88,7 +88,9 @@ fn direct_frame_reference_pixels_verify_with_the_injected_provider() {
     let provider = || {
         PaintedCapture::new(|view, _| {
             let [width, height] = view.header.viewport_px.map(|value| value.ceil().max(1.0) as u32);
-            let color = view.streams.draws.last().map_or(0, |item| item.color).to_le_bytes();
+            let color = view.streams.draws.last().map_or([0; 4], |item| {
+                octara_render::frame::unpack_half4(item.color).map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+            });
             Ok(Picture::new(width, height, color.repeat((width * height) as usize)).unwrap())
         })
     };

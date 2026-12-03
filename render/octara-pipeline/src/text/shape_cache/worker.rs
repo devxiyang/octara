@@ -281,6 +281,13 @@ impl Shaper {
         work.shapes_built += 1;
         let ShapeInput { style, spans, .. } = *input;
         let (shaped_text, inline) = inline::Box::project(input.text, spans, attachments, self, style, work);
+        let weight = |weight: u16| {
+            if self.cache.registry.bold_text { weight.saturating_add(100).min(900) } else { weight }
+        };
+        let language = self.cache.registry.locale.parse().ok();
+        let optical_size = |size| parley::FontVariation::new(parley::setting::Tag::from_bytes(*b"opsz"), size);
+        let base_axes = [optical_size(style.font_size)];
+        let span_axes: Vec<_> = spans.iter().map(|span| span.size.map(|size| [optical_size(size)])).collect();
         let fonts = self.fonts.get_or_insert_with(|| self.cache.registry.context());
         // A pill label retains its fractional metrics inside the enclosing paragraph.
         let mut builder = self.layouts.ranged_builder(fonts, &shaped_text, 1.0, style.line_height.is_some());
@@ -292,7 +299,9 @@ impl Shaper {
         builder.push_default(StyleProperty::Brush(0));
         builder.push_default(StyleProperty::FontFamily(style.family.into()));
         builder.push_default(StyleProperty::FontSize(style.font_size));
-        builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(style.weight))));
+        builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(weight(style.weight)))));
+        builder.push_default(StyleProperty::Locale(language));
+        builder.push_default(StyleProperty::FontVariations((&base_axes).into()));
         if let Some(height) = style.line_height {
             builder.push_default(StyleProperty::LineHeight(parley::LineHeight::Absolute(height)));
         }
@@ -311,7 +320,7 @@ impl Shaper {
         if style.tabular_nums {
             builder.push_default(StyleProperty::FontFeatures((&TABULAR_NUMS).into()));
         }
-        for span in spans {
+        for (span, axes) in spans.iter().zip(&span_axes) {
             if span.range.is_empty() {
                 continue;
             }
@@ -322,13 +331,16 @@ impl Shaper {
             }
             if let Some(size) = span.size {
                 builder.push(StyleProperty::FontSize(size), range.clone());
+                if let Some(axes) = axes {
+                    builder.push(StyleProperty::FontVariations(axes.into()), range.clone());
+                }
                 if let Some(height) = style.line_height {
                     let ratio = height / style.font_size.max(1.0);
                     builder.push(StyleProperty::LineHeight(parley::LineHeight::FontSizeRelative(ratio)), range.clone());
                 }
             }
-            if let Some(weight) = span.weight {
-                builder.push(StyleProperty::FontWeight(FontWeight::new(f32::from(weight))), range.clone());
+            if let Some(span_weight) = span.weight {
+                builder.push(StyleProperty::FontWeight(FontWeight::new(f32::from(weight(span_weight)))), range.clone());
             }
             if span.italic {
                 builder.push(StyleProperty::FontStyle(parley::FontStyle::Italic), range.clone());

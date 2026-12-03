@@ -2,7 +2,7 @@
 
 use crate::frame::{FrameRenderer, FrameSource, MappedFramePool, MappedVulkanFrame, MappedVulkanFrameWriter, RenderTarget};
 use crate::{AcquiredImage, GpuContext, Submission, Surface, VulkanError};
-use octara_core::model::memory::MemoryPressure;
+use octara_core::model::{memory::MemoryPressure, window::WindowColorSpace};
 use octara_render::{
     OutputColor,
     frame::{
@@ -24,6 +24,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct VulkanSurface {
     surface: Surface,
+    color_space: WindowColorSpace,
     frame_window: Rc<RefCell<Option<FrameWindow>>>,
     mapped: MappedFramePool,
     generation: Rc<RefCell<Option<Arc<DeviceGeneration>>>>,
@@ -78,7 +79,18 @@ impl VulkanSurface {
     pub unsafe fn from_window(display: RawDisplayHandle, window: RawWindowHandle) -> Result<Self, String> {
         // SAFETY: The caller keeps both handles valid for this surface's lifetime.
         let surface = unsafe { Surface::new(display, window) }.map_err(|error| error.to_string())?;
-        Ok(Self { surface, frame_window: Rc::default(), mapped: MappedFramePool::default(), generation: Rc::default() })
+        Ok(Self {
+            surface,
+            color_space: WindowColorSpace::default(),
+            frame_window: Rc::default(),
+            mapped: MappedFramePool::default(),
+            generation: Rc::default(),
+        })
+    }
+
+    pub fn with_color_space(mut self, color_space: WindowColorSpace) -> Self {
+        self.color_space = color_space;
+        self
     }
 
     pub fn physical_surface(&self) -> &Surface {
@@ -92,7 +104,7 @@ impl VulkanSurface {
         size: [u32; 2],
         transparent: bool,
     ) -> Result<Option<OutputColor>, String> {
-        match self.surface.configure(context, size, transparent) {
+        match self.surface.configure(context, size, transparent, self.color_space) {
             Ok(color) => {
                 self.generation.replace(Some(generation.clone()));
                 Ok(Some(color))
@@ -256,9 +268,16 @@ impl VulkanSurface {
             return Err(GpuError::Busy);
         }
         let (image, view_image, extent, format) = target.image.target();
-        let framebuffer =
-            RenderTarget { image, view: view_image, extent, format, present: Some(target.image.sync().map_err(encode_error)?), copy: None };
-        let clear = if target.color == OutputColor::SrgbOpaque { [0.0, 0.0, 0.0, 1.0] } else { [0.0; 4] };
+        let framebuffer = RenderTarget {
+            image,
+            view: view_image,
+            extent,
+            format,
+            color: target.color,
+            present: Some(target.image.sync().map_err(encode_error)?),
+            copy: None,
+        };
+        let clear = if target.image.is_transparent() { [0.0; 4] } else { [0.0, 0.0, 0.0, 1.0] };
         let submitted = window.state.submit(&framebuffer, source, assets, clear).map_err(|error| {
             if error.device_lost() {
                 generation.mark_lost();

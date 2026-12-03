@@ -1,6 +1,7 @@
 use crate::os::{PlatformEvent, PlatformSender};
 use futures_lite::{StreamExt, future};
 use octara_core::model::theme::ColorScheme;
+use octara_core::model::window::TextHintingPreference;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -106,5 +107,42 @@ fn publish(sender: &PlatformSender, settings: &Settings) {
         .and_then(|value| f64::try_from(value).ok())
         .map(|value| value as f32)
         .filter(|scale| scale.is_finite() && *scale > 0.0);
-    sender.send_event(PlatformEvent::SystemPreferencesChanged { color_scheme, reduced_motion, text_scale, high_contrast });
+    let font_setting = |name| <&str>::try_from(settings.get(GNOME_INTERFACE)?.get(name)?).ok();
+    let font_hinting = font_setting("font-hinting").and_then(font_hinting);
+    let font_contrast = font_setting("font-antialiasing").and_then(|setting| match setting {
+        "none" => Some(0.0),
+        "grayscale" | "rgba" => Some(1.0),
+        _ => None,
+    });
+    sender.send_event(PlatformEvent::SystemPreferencesChanged {
+        color_scheme,
+        reduced_motion,
+        text_scale,
+        high_contrast,
+        font_contrast,
+        font_hinting,
+    });
+}
+
+fn font_hinting(value: &str) -> Option<TextHintingPreference> {
+    match value {
+        "none" => Some(TextHintingPreference::None),
+        "slight" | "medium" => Some(TextHintingPreference::Slight),
+        "full" => Some(TextHintingPreference::Full),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gnome_hinting_names_map_to_grayscale_presets() {
+        assert_eq!(font_hinting("none"), Some(TextHintingPreference::None));
+        assert_eq!(font_hinting("slight"), Some(TextHintingPreference::Slight));
+        assert_eq!(font_hinting("medium"), Some(TextHintingPreference::Slight));
+        assert_eq!(font_hinting("full"), Some(TextHintingPreference::Full));
+        assert_eq!(font_hinting("unknown"), None);
+    }
 }

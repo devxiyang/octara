@@ -5,10 +5,10 @@ use std::{fmt, ops::Range};
 use super::{
     abi::{
         CLIP_ROOT, ClipNode, ClipShape, CurveBand, CurveDraw, CurveSpaceId, DrawItem, DrawPayload, FrameHeader, FrameStream,
-        GRADIENT_RADIAL, GradientParam, GradientStop, NO_PARAM, ParamRecord, QUAD_GRADIENT, QUAD_SHADOW, QuadraticBezier, ShadowParam,
-        Transform2D, VideoColorParam,
+        GRADIENT_RADIAL, GRADIENT_SPACE_OKLCH, GradientParam, GradientStop, NO_PARAM, PackedColor, ParamRecord, QUAD_GRADIENT, QUAD_SHADOW,
+        QuadraticBezier, ShadowParam, Transform2D, VideoColorParam, unpack_half4,
     },
-    ops::{GlyphRasterJob, PassOp},
+    ops::PassOp,
     view::{FrameStreams, FrameView},
 };
 
@@ -39,6 +39,8 @@ impl std::error::Error for FrameError {}
 /// Append referenced records before their consumers. Parameters return an index in
 /// their own typed stream. Sealing is idempotent and prevents further writes.
 pub trait FrameWriter {
+    /// Sets text coverage compensation for this frame. The default strength is one.
+    fn set_text_contrast(&mut self, value: f32) -> Result<(), FrameError>;
     fn push_transform(&mut self, value: Transform2D) -> Result<u32, FrameError>;
     fn push_clip_node(&mut self, value: ClipNode) -> Result<u32, FrameError>;
     fn push_clip_shape(&mut self, value: ClipShape) -> Result<u32, FrameError>;
@@ -50,7 +52,6 @@ pub trait FrameWriter {
     -> Result<Range<u32>, FrameError>;
 
     fn push_pass_op(&mut self, value: PassOp) -> Result<u32, FrameError>;
-    fn push_raster_job(&mut self, value: GlyphRasterJob) -> Result<u32, FrameError>;
     fn seal(&mut self) -> Result<FrameHeader, FrameError>;
 }
 
@@ -59,19 +60,12 @@ pub struct NullFrameWriter {
     header: FrameHeader,
     group_depth: u32,
     pass_ops: u32,
-    raster_jobs: u32,
     sealed: bool,
 }
 
 impl NullFrameWriter {
     pub fn new(viewport_px: [f32; 2], scale: f32) -> Self {
-        Self {
-            header: FrameHeader { viewport_px, scale, ..FrameHeader::default() },
-            group_depth: 0,
-            pass_ops: 0,
-            raster_jobs: 0,
-            sealed: false,
-        }
+        Self { header: FrameHeader { viewport_px, scale, ..FrameHeader::default() }, group_depth: 0, pass_ops: 0, sealed: false }
     }
 
     fn ensure_open(&self) -> Result<(), FrameError> {
@@ -114,20 +108,22 @@ impl NullFrameWriter {
         let stream = match value {
             ParamRecord::Gradient(value) => {
                 finite(value.geometry)?;
-                check_padding(value._pad == 0)?;
                 require(value.kind <= GRADIENT_RADIAL, FrameError::Invalid("gradient kind is invalid"))?;
+                require(value.interpolation <= GRADIENT_SPACE_OKLCH, FrameError::Invalid("gradient interpolation is invalid"))?;
                 check_range(value.first_stop, value.stop_count, self.count(FrameStream::GradientStop))?;
                 FrameStream::Gradient
             }
             ParamRecord::GradientStop(value) => {
                 finite([value.position])?;
-                check_padding(value._pad == [0; 2])?;
+                check_color(value.color)?;
+                check_padding(value._pad == 0)?;
                 FrameStream::GradientStop
             }
             ParamRecord::Shadow(value) => {
                 finite(value.offset)?;
                 finite([value.sigma, value.spread])?;
-                check_padding(value._pad == [0; 2])?;
+                check_color(value.color)?;
+                check_padding(value._pad == 0)?;
                 FrameStream::Shadow
             }
             ParamRecord::VideoColor(value) => {
@@ -150,9 +146,10 @@ impl NullFrameWriter {
                     FrameError::Invalid("draw span is out of bounds"),
                 )?;
             }
-            PassOp::BackdropBlur { rect, sigma_px, clip_chain_id, style, .. } => {
+            PassOp::BackdropBlur { rect, sigma_px, clip_chain_id, tint, style, .. } => {
                 finite(*rect)?;
                 finite(style.values())?;
+                check_color(*tint)?;
                 require(sigma_px.is_finite() && *sigma_px >= 0.0, FrameError::Invalid("backdrop blur sigma is invalid"))?;
                 self.clip_ref(*clip_chain_id)?;
             }
@@ -176,6 +173,13 @@ impl NullFrameWriter {
 }
 
 impl FrameWriter for NullFrameWriter {
+    fn set_text_contrast(&mut self, value: f32) -> Result<(), FrameError> {
+        self.ensure_open()?;
+        require((0.0..=2.0).contains(&value), FrameError::Invalid("frame text contrast must be between zero and two"))?;
+        self.header.text_contrast = value;
+        Ok(())
+    }
+
     fn push_transform(&mut self, value: Transform2D) -> Result<u32, FrameError> {
         self.ensure_open()?;
         require(value.is_invertible(), FrameError::Invalid("transform is singular or nonfinite"))?;
@@ -205,6 +209,8 @@ impl FrameWriter for NullFrameWriter {
     fn push_draw(&mut self, value: DrawItem) -> Result<u32, FrameError> {
         self.ensure_open()?;
         finite(value.bounds)?;
+        check_color(value.color)?;
+        check_padding(value._pad == [0; 3])?;
         self.clip_ref(value.clip_chain_id)?;
         require(value.transform_id < self.count(FrameStream::Transform), FrameError::Invalid("draw transform reference is out of bounds"))?;
         let kind = value.kind().ok_or(FrameError::Invalid("draw kind is invalid"))?;
@@ -213,6 +219,7 @@ impl FrameWriter for NullFrameWriter {
             DrawPayload::Quad(quad) => {
                 finite(quad.radii)?;
                 finite([quad.border_width, quad.blur_sigma])?;
+                check_color(quad.border_color)?;
                 match quad.flags & (QUAD_GRADIENT | QUAD_SHADOW) {
                     QUAD_GRADIENT if quad.param_offset < self.count(FrameStream::Gradient) => {}
                     QUAD_SHADOW if quad.param_offset < self.count(FrameStream::Shadow) => {}
@@ -279,19 +286,6 @@ impl FrameWriter for NullFrameWriter {
         self.push_op(&value)
     }
 
-    fn push_raster_job(&mut self, value: GlyphRasterJob) -> Result<u32, FrameError> {
-        self.ensure_open()?;
-        let [x, y, width, height] = value.rect_px;
-        require(
-            width != 0 && height != 0 && x.checked_add(width).is_some() && y.checked_add(height).is_some(),
-            FrameError::Invalid("glyph raster job has an invalid rectangle"),
-        )?;
-        self.curve_ref(&value.outline)?;
-        let index = self.raster_jobs;
-        self.raster_jobs = index.checked_add(1).ok_or(FrameError::SizeOverflow)?;
-        Ok(index)
-    }
-
     fn seal(&mut self) -> Result<FrameHeader, FrameError> {
         validate_dimensions(self.header.viewport_px, self.header.scale)?;
         require(self.group_depth == 0, FrameError::Invalid("isolated group begins without a matching end"))?;
@@ -338,7 +332,6 @@ struct RamStreams {
     bands: Vec<CurveBand>,
     curve_indices: Vec<u32>,
     pass_ops: Vec<PassOp>,
-    raster_jobs: Vec<GlyphRasterJob>,
 }
 
 impl RamFrame {
@@ -358,13 +351,16 @@ impl RamFrame {
                 bands: &self.streams.bands,
                 curve_indices: &self.streams.curve_indices,
                 pass_ops: &self.streams.pass_ops,
-                raster_jobs: &self.streams.raster_jobs,
             },
         }
     }
 }
 
 impl FrameWriter for RamFrameWriter {
+    fn set_text_contrast(&mut self, value: f32) -> Result<(), FrameError> {
+        self.state.set_text_contrast(value)
+    }
+
     fn push_transform(&mut self, value: Transform2D) -> Result<u32, FrameError> {
         let index = self.state.push_transform(value)?;
         self.streams.transforms.push(value);
@@ -421,12 +417,6 @@ impl FrameWriter for RamFrameWriter {
         Ok(index)
     }
 
-    fn push_raster_job(&mut self, value: GlyphRasterJob) -> Result<u32, FrameError> {
-        let index = self.state.push_raster_job(value)?;
-        self.streams.raster_jobs.push(value);
-        Ok(index)
-    }
-
     fn seal(&mut self) -> Result<FrameHeader, FrameError> {
         self.state.seal()
     }
@@ -463,6 +453,12 @@ fn finite<const N: usize>(values: [f32; N]) -> Result<(), FrameError> {
 
 fn check_padding(zero: bool) -> Result<(), FrameError> {
     require(zero, FrameError::Invalid("frame record has nonzero reserved padding"))
+}
+
+fn check_color(color: PackedColor) -> Result<(), FrameError> {
+    let rgba = unpack_half4(color);
+    finite(rgba)?;
+    check_opacity(rgba[3])
 }
 
 fn check_opacity(value: f32) -> Result<(), FrameError> {

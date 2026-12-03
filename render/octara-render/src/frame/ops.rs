@@ -1,4 +1,4 @@
-//! CPU-side painter-order control and atlas raster jobs.
+//! CPU-side painter-order control for a sealed frame.
 
 use octara_core::model::{
     backdrop::{BackdropBlendMode, BackdropFilter},
@@ -6,11 +6,11 @@ use octara_core::model::{
 };
 use std::ops::Range;
 
-use super::abi::CurveDraw;
+use super::abi::PackedColor;
 
 mod replay;
 
-pub use replay::{ReplayAssetId, ReplayAssets, ReplayError, ReplayGlyphRasterJob, ReplayOps};
+pub use replay::{ReplayAssetId, ReplayAssets, ReplayError, ReplayOps};
 
 /// Read the enclosing target instead of the already drawn prefix of the current group.
 pub const BACKDROP_READ_PARENT: u32 = 1;
@@ -77,7 +77,7 @@ pub enum PassOp {
         rect: [f32; 4],
         sigma_px: f32,
         clip_chain_id: u32,
-        tint: u32,
+        tint: PackedColor,
         style: BackdropStyle,
         flags: u32,
     },
@@ -93,13 +93,4 @@ pub enum PassOp {
     CustomPass {
         pass_id: u32,
     },
-}
-
-/// A raster job resolved against a device's current atlas and curve tables.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GlyphRasterJob {
-    pub atlas_page: u32,
-    /// X, y, width, and height of the destination region in atlas texels.
-    pub rect_px: [u32; 4],
-    pub outline: CurveDraw,
 }

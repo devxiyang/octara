@@ -121,6 +121,7 @@ unsafe impl OsWindow for X11Window {
             scale,
             maximized: states.contains(&atoms._NET_WM_STATE_MAXIMIZED_VERT) && states.contains(&atoms._NET_WM_STATE_MAXIMIZED_HORZ),
             fullscreen: states.contains(&atoms._NET_WM_STATE_FULLSCREEN),
+            ..WindowGeometry::default()
         }
     }
 

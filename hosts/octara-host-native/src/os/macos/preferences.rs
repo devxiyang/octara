@@ -8,7 +8,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     NSArray, NSCurrentLocaleDidChangeNotification, NSDictionary, NSKeyValueObservingOptions, NSNotificationCenter,
-    NSObjectNSKeyValueObserverRegistration, NSString, ns_string,
+    NSObjectNSKeyValueObserverRegistration, NSString, NSUserDefaults, ns_string,
 };
 use octara_core::model::theme::ColorScheme;
 use std::ffi::c_void;
@@ -30,6 +30,8 @@ define_class!(
                 reduced_motion: None,
                 text_scale: None,
                 high_contrast: None,
+                font_contrast: None,
+                font_hinting: None,
             });
         }
     }
@@ -43,6 +45,27 @@ pub(super) fn color_scheme() -> Option<ColorScheme> {
         // SAFETY: The comparison is against a static AppKit constant.
         if &*name == unsafe { NSAppearanceNameDarkAqua } { ColorScheme::Dark } else { ColorScheme::Light }
     })
+}
+
+pub(super) fn bold_text() -> Option<bool> {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = ns_string!("AccessibilityBoldTextEnabled");
+    Some(defaults.boolForKey(key))
+}
+
+pub(super) fn font_contrast() -> Option<f32> {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = ns_string!("AppleFontSmoothing");
+    if defaults.objectForKey(key).is_none() {
+        return Some(1.0);
+    }
+    match defaults.integerForKey(key) {
+        0 => Some(0.65),
+        1 => Some(0.85),
+        2 => Some(1.0),
+        3 => Some(1.25),
+        _ => None,
+    }
 }
 
 pub(super) struct Observer {

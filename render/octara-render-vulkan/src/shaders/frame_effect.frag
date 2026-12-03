@@ -16,7 +16,7 @@ vec4 sample_texel(uint slot, vec2 position, ivec2 extent) {
 }
 
 vec4 fetch(uint slot, ivec2 position, ivec2 extent) {
-    return sample_texel(slot, vec2(position) + 0.5, extent);
+    return texelFetch(sampler2D(images[nonuniformEXT(slot)], image_sampler), clamp(position, ivec2(0), extent - 1), 0);
 }
 
 vec3 straight(vec4 value) { return value.a > 0.0 ? value.rgb / value.a : vec3(0.0); }
@@ -34,6 +34,13 @@ void main() {
     ivec2 extent = ivec2(domain);
     ivec2 p = ivec2(pixel - frame.outline_bounds.xy);
     uint source = frame.cell.x;
+    if (mode == 7u) {
+        vec4 rgba = fetch(source, p, extent);
+        vec3 p3 = clamp(linear_to_p3(rgba.rgb), 0.0, 1.0);
+        p3 = mix(p3 * 12.92, 1.055 * pow(p3, vec3(1.0 / 2.4)) - 0.055, greaterThan(p3, vec3(0.0031308)));
+        color = vec4(p3, rgba.a);
+        return;
+    }
     if (mode == 6u) {
         float scale = DirectHeader(frame.header).value.scale;
         vec2 root = pixel / scale;
@@ -44,7 +51,7 @@ void main() {
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) { discard; }
         ivec2 source_size = ivec2(frame.outline.yz);
         float coverage = clip_coverage_at(root, frame.cell.w, frame.curve_count);
-        color = sample_texel(source, uv * vec2(source_size), source_size) * (transform.opacity * coverage);
+        color = output_ink(sample_texel(source, uv * vec2(source_size), source_size) * (transform.opacity * coverage));
         return;
     }
     if (mode == 5u) {
@@ -57,22 +64,26 @@ void main() {
         if (frame.cell.w != CLIP_ROOT) {
             coverage = clip_coverage_at(pixel / DirectHeader(frame.header).value.scale, frame.cell.w, frame.curve_count);
         }
-        color = fetch(source, p, extent) * (opacity * coverage);
+        color = output_ink(fetch(source, p, extent) * (opacity * coverage));
         return;
     }
     if (mode == 1u || mode == 2u) {
         int radius = int(frame.outline.x);
         float sigma = uintBitsToFloat(frame.outline.y);
         ivec2 axis = mode == 1u ? ivec2(1, 0) : ivec2(0, 1);
-        vec4 sum = vec4(0.0);
+        vec3 sum = vec3(0.0);
+        float deficit = 0.0;
         float weights = 0.0;
         for (int i = -radius; i <= radius; ++i) {
             float t = float(i) / max(sigma, 1.e-5);
             float weight = exp(-0.5 * t * t);
-            sum += fetch(source, p + axis * i, extent) * weight;
+            vec4 texel = fetch(source, p + axis * i, extent);
+            sum += texel.rgb * weight;
+            deficit += (1.0 - texel.a) * weight;
             weights += weight;
         }
-        color = sum / max(weights, 1.e-5);
+        float normalization = max(weights, 1.e-5);
+        color = vec4(sum / normalization, 1.0 - deficit / normalization);
         return;
     }
     vec4 original = fetch(frame.cell.y, p, extent);
@@ -106,7 +117,7 @@ void main() {
     uint noise = (xy.x * 1597334677u) ^ (xy.y * 3812015801u);
     noise = (noise ^ (noise >> 16u)) * 0x7feb352du;
     rgb += (float(noise & 65535u) / 65535.0 - 0.5) * frame.adjustments.w;
-    vec4 tint = decode_ink(frame.outline.w);
+    vec4 tint = decode_ink(frame.outline.zw);
     vec3 tint_rgb = straight(tint);
     tint_rgb = mix(tint_rgb, blend_channels(rgb, tint_rgb, frame.outline.x), filtered.a);
     filtered = vec4(rgb * filtered.a, filtered.a) * (1.0 - tint.a) + vec4(tint_rgb, 1.0) * tint.a;
@@ -114,5 +125,5 @@ void main() {
     filtered = mix(filtered, vec4(1.0), clamp(rim, 0.0, 1.0));
     float edge = edge_coverage(rounded_distance(logical, aperture, vec4(0.0)));
     float coverage = min(edge, clip_coverage_at(logical, frame.cell.w, frame.curve_count));
-    color = mix(original, filtered, coverage);
+    color = output_ink(mix(original, filtered, coverage));
 }

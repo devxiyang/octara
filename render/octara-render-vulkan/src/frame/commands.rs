@@ -1,6 +1,6 @@
 use octara_render::frame::{
     abi::{ClipNode, CurveDraw, CurveSpaceId, DrawItem, DrawKind, DrawPayload, FrameHeader, Transform2D},
-    ops::{GlyphRasterJob, PassOp},
+    ops::PassOp,
     view::FrameView,
 };
 
@@ -12,7 +12,6 @@ pub(super) struct FrameCommands<'a> {
     pub(super) clip_nodes: &'a [ClipNode],
     pub(super) draws: DrawCommands<'a>,
     pub(super) pass_ops: &'a [PassOp],
-    pub(super) raster_jobs: &'a [GlyphRasterJob],
 }
 
 impl<'a> From<FrameView<'a>> for FrameCommands<'a> {
@@ -23,7 +22,6 @@ impl<'a> From<FrameView<'a>> for FrameCommands<'a> {
             clip_nodes: frame.streams.clip_nodes,
             draws: DrawCommands::Staged(frame.streams.draws),
             pass_ops: frame.streams.pass_ops,
-            raster_jobs: frame.streams.raster_jobs,
         }
     }
 }

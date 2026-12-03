@@ -9,8 +9,7 @@ use bytemuck::{Pod, Zeroable, cast_slice};
 use octara_core::model::image::{ExternalTextureHandle, Sample};
 use octara_render::frame::{
     abi::pack_half4,
-    assets::{CurveChunk, DeviceAssets, FrameAssets, ImageBindingSource},
-    ops::GlyphRasterJob,
+    assets::{CurveChunk, DeviceAssets, FrameAssets, GlyphAtlasPolicy, GlyphMask, ImageBindingSource},
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -33,11 +32,6 @@ pub(crate) struct PhysicalAssets {
 pub(super) struct AtlasPage {
     pub(super) image: Image,
     pub(super) initialized: AtomicBool,
-}
-
-pub(super) struct RasterWork<'a> {
-    pub(super) page: &'a AtlasPage,
-    pub(super) jobs: Vec<&'a GlyphRasterJob>,
 }
 
 impl PhysicalAssets {
@@ -91,7 +85,7 @@ impl PhysicalAssets {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let side = octara_render::frame::assets::GlyphAtlasPolicy::page_size();
                 let extent = vk::Extent2D { width: side, height: side };
-                let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
+                let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
                 let image = Image::new(device, extent, ATLAS_FORMAT, usage, COLOR)?;
                 Ok(entry.insert(Arc::new(AtlasPage { image, initialized: AtomicBool::new(false) })).clone())
             }
@@ -102,6 +96,7 @@ impl PhysicalAssets {
 enum Destination {
     Buffer { raw: vk::Buffer, offset: u64 },
     Image { image: vk::Image, extent: vk::Extent2D, levels: u32 },
+    GlyphMask,
 }
 
 struct Transfer {
@@ -115,11 +110,17 @@ pub(super) struct PendingUploads {
     transfers: Vec<Transfer>,
     new_images: Vec<((u64, u64), Arc<Image>)>,
     new_curves: Vec<usize>,
+    atlas_uploads: BTreeMap<u32, AtlasUpload>,
+}
+
+struct AtlasUpload {
+    page: Arc<AtlasPage>,
+    regions: Vec<vk::BufferImageCopy>,
 }
 
 impl PendingUploads {
     pub(super) fn new(used: usize) -> Self {
-        Self { used, transfers: Vec::new(), new_images: Vec::new(), new_curves: Vec::new() }
+        Self { used, transfers: Vec::new(), new_images: Vec::new(), new_curves: Vec::new(), atlas_uploads: BTreeMap::new() }
     }
 
     fn push(&mut self, bytes: &[u8], destination: Destination) -> Result<(), VulkanError> {
@@ -128,6 +129,29 @@ impl PendingUploads {
         if !bytes.is_empty() {
             self.transfers.push(Transfer { offset, bytes: bytes.to_vec(), destination });
         }
+        Ok(())
+    }
+
+    fn glyph(&mut self, mask: &GlyphMask, page: &Arc<AtlasPage>) -> Result<(), VulkanError> {
+        let [x, y, width, height] = mask.rect_px;
+        if width == 0
+            || height == 0
+            || x.saturating_add(width) > GlyphAtlasPolicy::page_size()
+            || y.saturating_add(height) > GlyphAtlasPolicy::page_size()
+            || mask.pixels.len() as u64 != u64::from(width) * u64::from(height)
+        {
+            return Err(VulkanError::Invalid("Vulkan glyph upload is outside the atlas page"));
+        }
+        self.push(&mask.pixels, Destination::GlyphMask)?;
+        let offset = self.transfers.last().expect("nonempty glyph upload").offset;
+        let upload = self.atlas_uploads.entry(mask.atlas_page).or_insert_with(|| AtlasUpload { page: page.clone(), regions: Vec::new() });
+        upload.regions.push(
+            vk::BufferImageCopy::default()
+                .buffer_offset(offset as u64)
+                .image_subresource(memory::layers(COLOR))
+                .image_offset(vk::Offset3D { x: x as i32, y: y as i32, z: 0 })
+                .image_extent(vk::Extent3D { width, height, depth: 1 }),
+        );
         Ok(())
     }
 
@@ -153,11 +177,33 @@ impl PendingUploads {
                 Destination::Image { image, extent, levels } => {
                     upload_image(raw, command, staging, transfer.offset as u64, image, extent, levels);
                 }
+                Destination::GlyphMask => {}
+            }
+        }
+        let sampled = image_sampled();
+        let copy = (vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags2::COPY, vk::AccessFlags2::TRANSFER_WRITE);
+        for upload in self.atlas_uploads.values() {
+            let image = upload.page.image.raw;
+            let before = if upload.page.initialized.load(Ordering::Acquire) {
+                sampled
+            } else {
+                (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE, vk::AccessFlags2::NONE)
+            };
+            let begin = [memory::image_barrier(image, COLOR, before, copy)];
+            let end = [memory::image_barrier(image, COLOR, copy, sampled)];
+            // SAFETY: The frame slot owns the staging bytes and binds the page through completion.
+            unsafe {
+                raw.cmd_pipeline_barrier2(command, &vk::DependencyInfo::default().image_memory_barriers(&begin));
+                raw.cmd_copy_buffer_to_image(command, staging.raw, image, copy.0, &upload.regions);
+                raw.cmd_pipeline_barrier2(command, &vk::DependencyInfo::default().image_memory_barriers(&end));
             }
         }
     }
 
     pub(super) fn committed(self, physical: &mut PhysicalAssets, slot: &mut SlotResources) {
+        for upload in self.atlas_uploads.values() {
+            upload.page.initialized.store(true, Ordering::Release);
+        }
         for (key, image) in self.new_images {
             physical.images.insert(key, Arc::downgrade(&image));
         }
@@ -393,38 +439,22 @@ impl SlotResources {
         #[cfg(not(target_os = "linux"))]
         let _ = &mut chroma_slot;
         drop(old_textures);
-        if let Some(generation) = assets.device_generation() {
+        if let Some(generation) = assets.atlas_storage_generation() {
             for page in assets.atlas_pages() {
                 let atlas = physical.atlas(device, generation, page)?;
                 self.sampled.push((chroma_slot + page, atlas.image.view));
                 self.pages.insert(page, atlas);
             }
         }
+        for mask in assets.glyph_uploads() {
+            let page = self.pages.get(&mask.atlas_page).ok_or(VulkanError::Invalid("Vulkan glyph upload has no bound atlas page"))?;
+            uploads.glyph(mask, page)?;
+        }
         let media = upload_table(device, &mut self.media, &media, uploads)?;
         if self.sampled.iter().any(|&(slot, _)| slot >= context.frame_capabilities().sampled_images) {
             return Err(VulkanError::Invalid("Vulkan sampled-image frame capacity was exceeded"));
         }
         Ok(Bindings { curves, curve_count, media, atlas_base: chroma_slot })
-    }
-
-    pub(super) fn raster_work<'a>(&'a self, jobs: &'a [GlyphRasterJob]) -> Result<Vec<RasterWork<'a>>, VulkanError> {
-        let mut grouped = BTreeMap::<_, Vec<_>>::new();
-        for job in jobs {
-            grouped.entry(job.atlas_page).or_default().push(job);
-        }
-        grouped
-            .into_iter()
-            .map(|(page, jobs)| {
-                let page = self.pages.get(&page).ok_or(VulkanError::Invalid("the Vulkan raster job has no physical page"))?;
-                Ok(RasterWork { page, jobs })
-            })
-            .collect()
-    }
-
-    pub(super) fn mark_rastered(work: &[RasterWork<'_>]) {
-        for page in work {
-            page.page.initialized.store(true, Ordering::Release);
-        }
     }
 }
 

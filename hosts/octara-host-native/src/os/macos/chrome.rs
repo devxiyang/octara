@@ -74,6 +74,11 @@ impl Chrome {
             position,
             size: viewport.size,
             scale: viewport.scale,
+            edr_headroom: self
+                .window
+                .screen()
+                .map_or(1.0, |screen| screen.maximumExtendedDynamicRangeColorComponentValue() as f32)
+                .max(1.0),
             maximized: self.maximized,
             fullscreen: matches!(fullscreen, Fullscreen::Entered | Fullscreen::Exiting),
         }

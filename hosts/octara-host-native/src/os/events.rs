@@ -158,6 +158,8 @@ pub enum PlatformEvent {
         reduced_motion: Option<bool>,
         text_scale: Option<f32>,
         high_contrast: Option<bool>,
+        font_contrast: Option<f32>,
+        font_hinting: Option<octara_core::model::window::TextHintingPreference>,
     },
     Device {
         generation: u64,

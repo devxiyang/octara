@@ -5,6 +5,7 @@ use octara_core::model::{
     paint::{PaintInput, PaintMount},
 };
 use octara_inspect::driver::PaintedCapture;
+use octara_render::frame::pack_half4;
 use octara_render::frame::{
     assets::{AssetResolver, CpuAssetResolver},
     *,
@@ -14,8 +15,7 @@ pub(super) fn render_custom(provider: &mut PaintedCapture, pass: CustomPass) -> 
     let mut resolver = CpuAssetResolver::default();
     let mut writer = RamFrameWriter::new([40.0, 28.0], 1.0);
     let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
-    let quad =
-        |bounds, color| DrawItem::new(bounds, CLIP_ROOT, transform, u32::from_le_bytes(color), DrawPayload::Quad(QuadDraw::default()));
+    let quad = |bounds, color| DrawItem::new(bounds, CLIP_ROOT, transform, packed_rgba(color), DrawPayload::Quad(QuadDraw::default()));
     writer.push_draw(quad([0.0, 0.0, 40.0, 28.0], [255, 0, 0, 255])).unwrap();
     writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
     let binding = CustomPassBinding {
@@ -39,7 +39,15 @@ pub(super) fn unsupported_custom_pass(provider: &mut PaintedCapture) {
     assert!(result.is_err(), "an authored pass with no backend binding cannot capture successfully");
     let mut writer = RamFrameWriter::new([8.0; 2], 1.0);
     let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
-    writer.push_draw(DrawItem::new([0.0, 0.0, 8.0, 8.0], CLIP_ROOT, transform, u32::MAX, DrawPayload::Quad(QuadDraw::default()))).unwrap();
+    writer
+        .push_draw(DrawItem::new(
+            [0.0, 0.0, 8.0, 8.0],
+            CLIP_ROOT,
+            transform,
+            pack_half4([1.0, 1.0, 1.0, 1.0]),
+            DrawPayload::Quad(QuadDraw::default()),
+        ))
+        .unwrap();
     writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
     let image = super::visual::render(provider, writer, &Default::default());
     check_pixel(&image, 4, 4, [255; 4], 0);
@@ -116,4 +124,8 @@ pub(super) fn metal_compute_and_graphics(provider: &mut PaintedCapture) {
     check_pixel(&picture, 12, 10, [255, 255, 0, 255], 0);
     check_pixel(&picture, 28, 10, [0, 255, 0, 255], 0);
     check_pixel(&picture, 21, 10, [0, 0, 255, 255], 0);
+}
+
+fn packed_rgba([r, g, b, a]: [u8; 4]) -> octara_render::frame::PackedColor {
+    octara_render::frame::pack_color(octara_core::model::theme::Color::from_rgba8(r, g, b, a))
 }

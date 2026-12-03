@@ -8,11 +8,13 @@ use octara_core::model::{
     image::{ExternalTextureHandle, ExternalTextureKind, Image, VideoTransfer},
     paint::{FontFace, FontId},
 };
+use octara_render::frame::assets::GlyphRequest;
+use octara_render::frame::pack_half4;
 use octara_render::{
     frame::{
-        BackdropStyle, CLIP_ROOT, CLIP_X_ONLY, ClipNode, ClipShape, CurveSpaceId, CutoutDraw, DrawItem, DrawPayload, FrameWriter,
-        GRADIENT_RADIAL, GlyphDraw, GradientParam, GradientStop, ImageDraw, ParamRecord, PassOp, QUAD_GRADIENT, QUAD_SHADOW, QuadDraw,
-        RamFrameWriter, ShadowParam, Transform2D, VideoColorParam,
+        BackdropStyle, CLIP_ROOT, CLIP_X_ONLY, ClipNode, ClipShape, CutoutDraw, DrawItem, DrawPayload, FrameWriter, GRADIENT_RADIAL,
+        GlyphDraw, GradientParam, GradientStop, ImageDraw, ParamRecord, PassOp, QUAD_GRADIENT, QUAD_SHADOW, QuadDraw, RamFrameWriter,
+        ShadowParam, Transform2D, VideoColorParam,
         assets::{
             AssetResolver, CpuAssetResolver, DeviceAssets, FontInstanceKey, FrameAssets, GlyphBinding, GpuCompletionToken,
             ImageBindingSource,
@@ -21,9 +23,9 @@ use octara_render::{
     software::{CaptureOutcome, UnsupportedFeature, rasterize},
 };
 
-const RED: u32 = u32::from_le_bytes([255, 0, 0, 255]);
-const GREEN: u32 = u32::from_le_bytes([0, 255, 0, 255]);
-const BLUE: u32 = u32::from_le_bytes([0, 0, 255, 255]);
+const RED: octara_render::frame::PackedColor = pack_half4([1.0, 0.0, 0.0, 1.0]);
+const GREEN: octara_render::frame::PackedColor = pack_half4([0.0, 1.0, 0.0, 1.0]);
+const BLUE: octara_render::frame::PackedColor = pack_half4([0.0, 0.0, 1.0, 1.0]);
 
 fn complete(writer: RamFrameWriter, assets: &FrameAssets) -> Picture {
     let frame = writer.finish().unwrap();
@@ -33,7 +35,7 @@ fn complete(writer: RamFrameWriter, assets: &FrameAssets) -> Picture {
     picture
 }
 
-fn quad(writer: &mut RamFrameWriter, rect: [f32; 4], color: u32, clip: u32, quad: QuadDraw) -> u32 {
+fn quad(writer: &mut RamFrameWriter, rect: [f32; 4], color: octara_render::frame::PackedColor, clip: u32, quad: QuadDraw) -> u32 {
     writer.push_draw(DrawItem::new(rect, clip, 0, color, DrawPayload::Quad(quad))).unwrap()
 }
 
@@ -52,12 +54,12 @@ fn solid_rounded_border_and_linear_gradient_quads_preserve_their_geometry() {
         CLIP_ROOT,
         QuadDraw { radii: [3.0; 4], border_width: 1.0, border_color: RED, ..QuadDraw::default() },
     );
-    writer.push_param(ParamRecord::GradientStop(GradientStop { position: 0.0, color: 0xff00_0000, _pad: [0; 2] })).unwrap();
-    writer.push_param(ParamRecord::GradientStop(GradientStop { position: 1.0, color: u32::MAX, _pad: [0; 2] })).unwrap();
+    writer.push_param(ParamRecord::GradientStop(GradientStop { position: 0.0, color: pack_half4([0.0, 0.0, 0.0, 1.0]), _pad: 0 })).unwrap();
+    writer.push_param(ParamRecord::GradientStop(GradientStop { position: 1.0, color: pack_half4([1.0, 1.0, 1.0, 1.0]), _pad: 0 })).unwrap();
     let param_offset = writer
         .push_param(ParamRecord::Gradient(GradientParam { geometry: [12.0, 0.0, 16.0, 0.0], stop_count: 2, ..Default::default() }))
         .unwrap();
-    quad(&mut writer, [12.0, 2.0, 16.0, 10.0], 0, CLIP_ROOT, QuadDraw { flags: QUAD_GRADIENT, param_offset, ..QuadDraw::default() });
+    quad(&mut writer, [12.0, 2.0, 16.0, 10.0], [0; 2], CLIP_ROOT, QuadDraw { flags: QUAD_GRADIENT, param_offset, ..QuadDraw::default() });
     span(&mut writer, 0, 2);
     let picture = complete(writer, &FrameAssets::default());
     assert_eq!(picture.pixel(2, 2), Some([0; 4]));
@@ -124,7 +126,9 @@ fn rgba_images_filter_premultiplied_texels_even_for_a_copy_fallback() {
         let slot = resolver.resolve_image(&source).unwrap().unwrap();
         let y = y as f32;
         let draw = ImageDraw { texture_slot: slot, uv_max: [1.0; 2], ..ImageDraw::default() };
-        writer.push_draw(DrawItem::new([0.0, y, 3.0, y + 1.0], CLIP_ROOT, 0, u32::MAX, DrawPayload::Image(draw))).unwrap();
+        writer
+            .push_draw(DrawItem::new([0.0, y, 3.0, y + 1.0], CLIP_ROOT, 0, pack_half4([1.0, 1.0, 1.0, 1.0]), DrawPayload::Image(draw)))
+            .unwrap();
     }
     span(&mut writer, 0, 2);
     let picture = complete(writer, &resolver.finish());
@@ -140,7 +144,7 @@ fn skipped_operations_report_a_partial_picture_and_unique_reasons() {
     let mut writer = RamFrameWriter::new([8.0; 2], 1.0);
     writer.push_transform(Transform2D::IDENTITY).unwrap();
     quad(&mut writer, rect, RED, CLIP_ROOT, QuadDraw::default());
-    writer.push_draw(DrawItem::new(rect, CLIP_ROOT, 0, 0, DrawPayload::Cutout(CutoutDraw::default()))).unwrap();
+    writer.push_draw(DrawItem::new(rect, CLIP_ROOT, 0, [0; 2], DrawPayload::Cutout(CutoutDraw::default()))).unwrap();
     let mut resolver = CpuAssetResolver::default();
     let video = ExternalTextureHandle::new(ExternalTextureKind::Vulkan, (8, 8), ());
     let slot = resolver.resolve_image(&ImageBindingSource::External(video)).unwrap().unwrap();
@@ -153,12 +157,12 @@ fn skipped_operations_report_a_partial_picture_and_unique_reasons() {
                 rect,
                 CLIP_ROOT,
                 0,
-                u32::MAX,
+                pack_half4([1.0, 1.0, 1.0, 1.0]),
                 DrawPayload::Image(ImageDraw { texture_slot: slot, param_offset, ..ImageDraw::default() }),
             ))
             .unwrap();
     }
-    writer.push_param(ParamRecord::GradientStop(GradientStop { position: 0.0, color: BLUE, _pad: [0; 2] })).unwrap();
+    writer.push_param(ParamRecord::GradientStop(GradientStop { position: 0.0, color: BLUE, _pad: 0 })).unwrap();
     let radial =
         writer.push_param(ParamRecord::Gradient(GradientParam { stop_count: 1, kind: GRADIENT_RADIAL, ..Default::default() })).unwrap();
     quad(&mut writer, rect, BLUE, CLIP_ROOT, QuadDraw { flags: QUAD_GRADIENT, param_offset: radial, ..QuadDraw::default() });
@@ -199,7 +203,7 @@ fn skipped_operations_report_a_partial_picture_and_unique_reasons() {
 }
 
 #[test]
-fn cold_jobs_and_warm_outline_references_produce_identical_software_glyphs() {
+fn cold_and_retained_masks_produce_identical_software_glyphs() {
     let font = FontInstanceKey {
         face: FontFace { id: FontId(1), data: (&include_bytes!("../fonts/NotoSansSC-Regular-subset.ttf")[..]).into(), index: 0 },
         coords: Vec::new(),
@@ -209,29 +213,46 @@ fn cold_jobs_and_warm_outline_references_produce_identical_software_glyphs() {
     let device = DeviceAssets::new(1, 1);
     let capture = |cold| {
         let mut resolver = device.begin_sync().unwrap();
-        let GlyphBinding::Atlas { page, uv, outline_ref, raster_job, .. } = resolver.resolve_glyph(&font, 351, 20.0).unwrap() else {
+        let GlyphBinding::Atlas { page, uv, pixel, .. } = resolver
+            .resolve_glyph(
+                &font,
+                GlyphRequest::pixel_aligned(
+                    351,
+                    octara_render::frame::assets::HintSpec {
+                        ppem_px: 20,
+                        subpixel_x: 0,
+                        mode: octara_render::frame::assets::GlyphHintMode::None,
+                    },
+                ),
+            )
+            .unwrap()
+        else {
             panic!("the glyph must resolve to the atlas");
         };
-        assert_eq!(raster_job.is_some(), cold);
         let mut writer = RamFrameWriter::new([28.0; 2], 1.0);
         writer.push_transform(Transform2D::IDENTITY).unwrap();
-        if let Some(job) = raster_job {
-            writer.push_raster_job(job).unwrap();
-        }
-        let glyph = GlyphDraw { atlas_page: page, uv_min: [uv[0], uv[1]], uv_max: [uv[2], uv[3]], outline_ref, flags: 0 };
-        writer.push_draw(DrawItem::new([4.0, 4.0, 24.0, 24.0], CLIP_ROOT, 0, u32::MAX, DrawPayload::Glyph(glyph))).unwrap();
+        let glyph = GlyphDraw { atlas_page: page, uv_min: [uv[0], uv[1]], uv_max: [uv[2], uv[3]], flags: 0 };
+        writer
+            .push_draw(DrawItem::new(
+                [4.0, 4.0, 4.0 + pixel.size[0] as f32, 4.0 + pixel.size[1] as f32],
+                CLIP_ROOT,
+                0,
+                pack_half4([1.0, 1.0, 1.0, 1.0]),
+                DrawPayload::Glyph(glyph),
+            ))
+            .unwrap();
         span(&mut writer, 0, 1);
         let prepared = resolver.finish();
         let picture = complete(writer, &prepared.assets);
+        assert_eq!(prepared.assets.glyph_uploads().len(), usize::from(cold));
         if cold {
-            let outline = prepared.assets.curve(CurveSpaceId(outline_ref)).unwrap();
-            let expected = oracle::normalized_alpha(outline, 20, 20);
-            let actual = (4..24).flat_map(|y| (4..24).map(move |x| (x, y))).map(|(x, y)| picture.pixel(x, y).unwrap()[3]);
-            let difference: u32 = expected.iter().zip(actual).map(|(&a, b)| u32::from(a.abs_diff(b))).sum();
-            let covered_area: u32 = expected.into_iter().map(u32::from).sum();
-            // The 30-texel cell is bilinearly filtered into the 20-pixel silhouette.
-            // Edge smoothing can differ from direct outline sampling.
-            assert!(difference * 5 <= covered_area, "filtered glyph deviates from its normalized outline by {difference}/{covered_area}");
+            let mask = &prepared.assets.glyph_uploads()[0];
+            let width = mask.rect_px[2] as usize;
+            for y in 0..pixel.size[1] {
+                for x in 0..pixel.size[0] {
+                    assert_eq!(picture.pixel(4 + x, 4 + y).unwrap()[3], mask.pixels[(y as usize + 1) * width + x as usize + 1]);
+                }
+            }
         }
         let token = GpuCompletionToken { device_gen: 1, submission: if cold { 1 } else { 2 } };
         prepared.reservation.commit(token).unwrap();

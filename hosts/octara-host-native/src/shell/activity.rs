@@ -406,12 +406,21 @@ impl Shell {
                 }
             }
             PlatformEvent::RefreshSystemPreferences => self.refresh_system_preferences(os)?,
-            PlatformEvent::SystemPreferencesChanged { color_scheme, reduced_motion, text_scale, high_contrast } => {
+            PlatformEvent::SystemPreferencesChanged {
+                color_scheme,
+                reduced_motion,
+                text_scale,
+                high_contrast,
+                font_contrast,
+                font_hinting,
+            } => {
                 let mut next = self.app.runtime().system_preferences();
                 next.color_scheme = color_scheme.unwrap_or(next.color_scheme);
                 next.reduced_motion = reduced_motion.unwrap_or(next.reduced_motion);
                 next.text_scale = text_scale.unwrap_or(next.text_scale);
                 next.high_contrast = high_contrast.unwrap_or(next.high_contrast);
+                next.font_contrast = font_contrast.unwrap_or(next.font_contrast);
+                next.font_hinting = font_hinting.unwrap_or(next.font_hinting);
                 self.apply_system_preferences(next)?;
             }
             PlatformEvent::AccessibilityEnabledChanged { window, enabled } => {

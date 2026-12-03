@@ -6,6 +6,8 @@ use octara_core::model::{
     paint::{FillRule, FontFace, FontId, LineCap, LineJoin, Path, PathCmd::*, PathStyle, Stroke, Transform},
 };
 use octara_inspect::driver::PaintedCapture;
+use octara_render::frame::assets::GlyphRequest;
+use octara_render::frame::pack_half4;
 use octara_render::{
     curves::CurveBuf,
     fonts::cjk,
@@ -24,7 +26,7 @@ fn font_frame(provider: &mut PaintedCapture, data: &'static [u8], scale: f32, gl
 
     for &(size, [x, y]) in glyphs {
         // Both bundled weights use glyph 351 for U+4E2D.
-        let GlyphBinding::Outline(binding) = resolver.resolve_glyph(&font, 351, size * scale).unwrap() else {
+        let GlyphBinding::Outline(binding) = resolver.resolve_glyph(&font, GlyphRequest::new(351, size * scale)).unwrap() else {
             panic!("the fixture font must resolve its test glyph");
         };
         let [x0, y0, x1, y1] = binding.bounds;
@@ -33,7 +35,7 @@ fn font_frame(provider: &mut PaintedCapture, data: &'static [u8], scale: f32, gl
                 [x + size * x0, y + size * y0, x + size * x1, y + size * y1],
                 CLIP_ROOT,
                 transform,
-                u32::MAX,
+                pack_half4([1.0, 1.0, 1.0, 1.0]),
                 DrawPayload::Curve(binding.into()),
             ))
             .unwrap();
@@ -75,7 +77,7 @@ fn path_frame(provider: &mut PaintedCapture, path: &Path, style: &PathStyle, tra
             range.bounds,
             CLIP_ROOT,
             transform,
-            u32::MAX,
+            pack_half4([1.0, 1.0, 1.0, 1.0]),
             DrawPayload::Curve(CurveDraw {
                 curve_space_id: CurveSpaceId::TRANSIENT,
                 first_band: bands.start + range.first_band,
@@ -151,12 +153,12 @@ pub(super) fn image_and_cutout(provider: &mut PaintedCapture) {
         let mut writer = RamFrameWriter::new([48.0, 36.0], 1.0);
         let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
         for (rect, payload, color) in [
-            ([0.0, 0.0, 48.0, 36.0], DrawPayload::Quad(QuadDraw::default()), u32::from_le_bytes([0, 0, 255, 255])),
-            ([12.0, 8.0, 34.0, 32.0], DrawPayload::Cutout(CutoutDraw { depth: 0.5, ..Default::default() }), 0),
+            ([0.0, 0.0, 48.0, 36.0], DrawPayload::Quad(QuadDraw::default()), pack_half4([0.0, 0.0, 1.0, 1.0])),
+            ([12.0, 8.0, 34.0, 32.0], DrawPayload::Cutout(CutoutDraw { depth: 0.5, ..Default::default() }), [0; 2]),
             (
                 [21.0, 13.0, 28.0, 23.0],
                 DrawPayload::Image(ImageDraw { texture_slot: texture, uv_max: [1.0; 2], ..Default::default() }),
-                u32::MAX,
+                pack_half4([1.0; 4]),
             ),
         ] {
             writer.push_draw(DrawItem::new(rect, CLIP_ROOT, transform, color, payload)).unwrap();

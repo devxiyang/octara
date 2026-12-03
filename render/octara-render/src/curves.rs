@@ -5,8 +5,12 @@ use octara_core::model::paint::{FillRule, FontFace, LineCap, LineJoin, Path, Pat
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
     instance::{LocationRef, NormalizedCoord, Size},
-    outline::{DrawSettings, OutlinePen},
+    outline::{DrawSettings, Engine, GlyphStyles, HintingInstance, HintingOptions, OutlinePen, SmoothMode, Target},
     raw::TableProvider,
+};
+use std::{
+    cell::OnceCell,
+    sync::{Arc, OnceLock},
 };
 
 use crate::frame::{CurveBand, QuadraticBezier};
@@ -25,13 +29,43 @@ pub struct CurveRange {
     pub flags: u32,
 }
 
+/// Grid-fitting strength for grayscale glyph coverage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GlyphHintMode {
+    #[default]
+    None,
+    SmoothLight,
+    SmoothNormal,
+}
+
+/// Physical size and quarter-pixel horizontal phase for an atlas cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HintSpec {
+    pub ppem_px: u16,
+    pub subpixel_x: u8,
+    pub mode: GlyphHintMode,
+}
+
+/// The visible interior of a pixel-aligned atlas cell, relative to its baseline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GlyphPixels {
+    pub origin: [i32; 2],
+    pub size: [u32; 2],
+    pub subpixel_x: u8,
+}
+
 /// A parsed font face and its normalized instance coordinates.
 pub struct OutlineFont<'a> {
     font: FontRef<'a>,
     coords: Vec<NormalizedCoord>,
-    normalization: Affine,
+    units_per_em: u16,
+    shear: f64,
     embolden: bool,
+    styles: OnceCell<GlyphStyles>,
+    shared_styles: Option<SharedGlyphStyles>,
 }
+
+pub(crate) type SharedGlyphStyles = Arc<OnceLock<GlyphStyles>>;
 
 impl<'a> OutlineFont<'a> {
     pub fn from_face(face: &'a FontFace, coords: &[i16], embolden: bool, skew: f32) -> Option<Self> {
@@ -40,23 +74,53 @@ impl<'a> OutlineFont<'a> {
         if units_per_em == 0 || !skew.is_finite() {
             return None;
         }
-        let size = f64::from(units_per_em).recip();
         let shear = f64::from(skew).to_radians().tan();
         Some(Self {
             font,
             coords: coords.iter().copied().map(NormalizedCoord::from_bits).collect(),
-            normalization: Affine::new([size, 0.0, -shear * size, size, 0.0, 0.0]),
+            units_per_em,
+            shear,
             embolden,
+            styles: OnceCell::new(),
+            shared_styles: None,
         })
     }
 
-    fn outline(&self, glyph_id: u32) -> Option<BezPath> {
+    pub(crate) fn use_styles(&mut self, styles: SharedGlyphStyles) {
+        self.shared_styles = Some(styles);
+    }
+
+    pub(crate) fn hinter(&self, ppem: u16, mode: GlyphHintMode) -> Option<HintingInstance> {
+        let mode = match mode {
+            GlyphHintMode::None => return None,
+            GlyphHintMode::SmoothLight => SmoothMode::Light,
+            GlyphHintMode::SmoothNormal => SmoothMode::Normal,
+        };
+        let target = Target::Smooth { mode, symmetric_rendering: false, preserve_linear_metrics: true };
+        let outlines = self.font.outline_glyphs();
+        let engine = if outlines.prefer_interpreter() {
+            Engine::Interpreter
+        } else {
+            let build = || GlyphStyles::new(&outlines);
+            let styles = if let Some(shared) = &self.shared_styles { shared.get_or_init(build) } else { self.styles.get_or_init(build) };
+            Engine::Auto(Some(styles.clone()))
+        };
+        HintingInstance::new(&outlines, Size::new(f32::from(ppem)), LocationRef::new(&self.coords), HintingOptions { engine, target }).ok()
+    }
+
+    fn outline(&self, glyph_id: u32, hinter: Option<&HintingInstance>, phase: f64) -> Option<BezPath> {
         let outlines = self.font.outline_glyphs();
         let glyph = outlines.get(GlyphId::new(glyph_id))?;
         let mut pen = FontOutline::default();
-        glyph.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::new(&self.coords)), &mut pen).ok()?;
+        let settings = match hinter {
+            Some(instance) => DrawSettings::hinted(instance, false),
+            None => DrawSettings::unhinted(Size::unscaled(), LocationRef::new(&self.coords)),
+        };
+        let units = hinter.and_then(|instance| instance.size().ppem()).map_or(f64::from(self.units_per_em), f64::from);
+        glyph.draw(settings, &mut pen).ok()?;
         let mut outline = pen.0;
-        outline.apply_affine(self.normalization);
+        let normalize = units.recip();
+        outline.apply_affine(Affine::new([normalize, 0.0, -self.shear * normalize, normalize, phase, 0.0]));
         if self.embolden && outline.is_finite() {
             let stroke = kurbo::Stroke::new(1.0 / 24.0).with_join(kurbo::Join::Round);
             let expanded = kurbo::stroke(outline.iter(), &stroke, &kurbo::StrokeOpts::default(), OUTLINE_TOLERANCE_EM);
@@ -72,6 +136,37 @@ impl<'a> OutlineFont<'a> {
         }
         Some(outline)
     }
+
+    pub(crate) fn mask(&self, glyph: u32, spec: HintSpec, hinter: Option<&HintingInstance>) -> Option<(Vec<u8>, GlyphPixels, [f32; 4])> {
+        let ppem = f64::from(spec.ppem_px);
+        let phase = f64::from(spec.subpixel_x) / (4.0 * ppem);
+        let path = close_contours(self.outline(glyph, hinter, phase)?);
+        if !path.is_finite() || path.elements().len() > 16_384 {
+            return None;
+        }
+        let path = Affine::scale(ppem) * path;
+        let bounds = path.bounding_box().expand();
+        if !(1.0..=62.0).contains(&bounds.width())
+            || !(1.0..=62.0).contains(&bounds.height())
+            || bounds.x0.abs().max(bounds.y0.abs()) > 4096.0
+        {
+            return None;
+        }
+        let pixel = GlyphPixels {
+            origin: [bounds.x0 as i32, bounds.y0 as i32],
+            size: [bounds.width() as u32, bounds.height() as u32],
+            subpixel_x: spec.subpixel_x,
+        };
+        let mask = crate::raster::glyph_mask(&(Affine::translate((-bounds.x0, -bounds.y0)) * path), pixel.size);
+        Some((mask, pixel, [bounds.x0, bounds.y0, bounds.x1, bounds.y1].map(|v| (v / ppem) as f32)))
+    }
+}
+
+pub(crate) fn font_unit_outline(font: &FontRef<'_>, location: LocationRef<'_>, glyph: GlyphId) -> Option<BezPath> {
+    let outlines = font.outline_glyphs();
+    let mut pen = FontOutline::default();
+    outlines.get(glyph)?.draw(DrawSettings::unhinted(Size::unscaled(), location), &mut pen).ok()?;
+    Some(Affine::scale_non_uniform(1.0, -1.0) * close_contours(pen.0))
 }
 
 /// Reusable outline data awaiting GPU upload.
@@ -134,7 +229,7 @@ impl CurveBuf {
 
     /// Adds a glyph from an already opened face when processing a batch.
     pub fn add_glyph(&mut self, font: &OutlineFont<'_>, glyph_id: u32) -> Option<CurveRange> {
-        self.append_outline(font.outline(glyph_id)?, 0, OUTLINE_TOLERANCE_EM)
+        self.append_outline(font.outline(glyph_id, None, 0.0)?, 0, OUTLINE_TOLERANCE_EM)
     }
 
     fn append_outline(&mut self, outline: BezPath, flags: u32, tolerance: f64) -> Option<CurveRange> {
@@ -147,23 +242,10 @@ impl CurveBuf {
 
     /// Adds a closed contour or collection of contours already in quadratic form.
     pub fn append_curves(&mut self, curves: &[QuadraticBezier], flags: u32) -> Option<CurveRange> {
-        if curves.is_empty()
-            || !curves.iter().all(|curve| curve.start.into_iter().chain(curve.control).chain(curve.end).all(f32::is_finite))
-        {
-            return None;
-        }
-        let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
-        for curve in curves {
-            for axis in 0..2 {
-                let [min, max] = control_bounds(curve, axis);
-                bounds[axis] = bounds[axis].min(min);
-                bounds[axis + 2] = bounds[axis + 2].max(max);
-            }
-        }
-        if bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
-            return None;
-        }
+        self.append_banded(curves, flags, outline_bounds(curves)?)
+    }
 
+    fn append_banded(&mut self, curves: &[QuadraticBezier], flags: u32, bounds: [f32; 4]) -> Option<CurveRange> {
         let count = curves.len().isqrt().clamp(1, 32);
         let first_curve = u32::try_from(self.curves.len()).ok()?;
         let first_band = u32::try_from(self.bands.len()).ok()?;
@@ -202,6 +284,21 @@ impl CurveBuf {
         }
         Some(CurveRange { bounds, first_band, band_count: count as u32, flags })
     }
+}
+
+fn outline_bounds(curves: &[QuadraticBezier]) -> Option<[f32; 4]> {
+    if curves.is_empty() || !curves.iter().all(|curve| curve.start.into_iter().chain(curve.control).chain(curve.end).all(f32::is_finite)) {
+        return None;
+    }
+    let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    for curve in curves {
+        for axis in 0..2 {
+            let [min, max] = control_bounds(curve, axis);
+            bounds[axis] = bounds[axis].min(min);
+            bounds[axis + 2] = bounds[axis + 2].max(max);
+        }
+    }
+    (bounds[0] < bounds[2] && bounds[1] < bounds[3]).then_some(bounds)
 }
 
 fn control_bounds(curve: &QuadraticBezier, axis: usize) -> [f32; 2] {

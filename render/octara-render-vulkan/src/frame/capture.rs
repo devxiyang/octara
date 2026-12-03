@@ -155,6 +155,7 @@ impl VulkanFrameCapture {
             view: capture.image.view,
             extent,
             format: FORMAT,
+            color: octara_render::OutputColor::SrgbPremultiplied,
             present: None,
             copy: Some(&capture.readback),
         };
@@ -196,6 +197,49 @@ mod tests {
     }
 
     #[test]
+    fn nonlinear_p3_target_encodes_the_composited_color() {
+        let Some(mut capture) = gpu() else { return };
+        let device = capture.renderer.context.device.clone();
+        let extent = vk::Extent2D { width: 4, height: 4 };
+        let format = vk::Format::R8G8B8A8_UNORM;
+        let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC;
+        let image = Image::new(&device, extent, format, usage, COLOR).unwrap();
+        let buffer = Buffer::frame_staging(&device, 64, vk::BufferUsageFlags::TRANSFER_DST).unwrap();
+        let target = RenderTarget {
+            image: image.raw,
+            view: image.view,
+            extent,
+            format,
+            color: octara_render::OutputColor::DisplayP3Nonlinear,
+            present: None,
+            copy: Some(&buffer),
+        };
+        let mut writer = RamFrameWriter::new([4.0; 2], 1.0);
+        let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
+        let ink = octara_core::model::theme::p3(0.45, 1.0, 0.0);
+        writer
+            .push_draw(DrawItem::new(
+                [0.0, 0.0, 4.0, 4.0],
+                CLIP_ROOT,
+                transform,
+                octara_render::frame::pack_color(ink),
+                DrawPayload::Quad(QuadDraw::default()),
+            ))
+            .unwrap();
+        writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
+        let frame = writer.finish().unwrap();
+        let assets = FrameAssets::default();
+        capture.renderer.submit(&target, FrameSource::Staged(frame.view()), &assets, [0.0; 4]).unwrap().submission.wait().unwrap();
+        buffer.invalidate(0, 64).unwrap();
+        // SAFETY: The completed submission copied exactly sixteen four-byte pixels into this buffer.
+        let pixels = unsafe { buffer.read::<u8>(64) };
+        let pixel = &pixels[40..44];
+        for (&actual, expected) in pixel.iter().zip([115, 255, 0, 255]) {
+            assert!(actual.abs_diff(expected) <= 1, "P3 target pixel {pixel:?}");
+        }
+    }
+
+    #[test]
     fn direct_frame_captures_and_reuses_the_gpu_slot() {
         let context = || -> Result<Arc<GpuContext>, VulkanError> {
             use crate::Probe;
@@ -217,7 +261,7 @@ mod tests {
                 [4.0, 6.0, 16.0, 18.0],
                 CLIP_ROOT,
                 transform,
-                u32::from_le_bytes([255, 0, 0, 255]),
+                octara_render::frame::pack_half4([1.0, 0.0, 0.0, 1.0]),
                 DrawPayload::Quad(QuadDraw::default()),
             ))
             .unwrap();
@@ -243,7 +287,7 @@ mod tests {
                     bounds,
                     CLIP_ROOT,
                     transform,
-                    u32::from_le_bytes([255, 0, 0, 255]),
+                    octara_render::frame::pack_half4([1.0, 0.0, 0.0, 1.0]),
                     DrawPayload::Quad(QuadDraw::default()),
                 ))
                 .unwrap();
@@ -266,7 +310,13 @@ mod tests {
             parent = writer.push_clip_node(ClipNode { parent_id: parent, shape_id, transform_id: transform, flags: 0 }).unwrap();
         }
         writer
-            .push_draw(DrawItem::new([0.0, 0.0, 32.0, 24.0], parent, transform, u32::MAX, DrawPayload::Quad(QuadDraw::default())))
+            .push_draw(DrawItem::new(
+                [0.0, 0.0, 32.0, 24.0],
+                parent,
+                transform,
+                octara_render::frame::pack_half4([1.0, 1.0, 1.0, 1.0]),
+                DrawPayload::Quad(QuadDraw::default()),
+            ))
             .unwrap();
         writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
         let frame = writer.finish().unwrap();
@@ -285,19 +335,19 @@ mod tests {
                 [0.0, 0.0, 32.0, 24.0],
                 CLIP_ROOT,
                 transform,
-                u32::from_le_bytes([255, 0, 0, 255]),
+                octara_render::frame::pack_half4([1.0, 0.0, 0.0, 1.0]),
                 DrawPayload::Quad(QuadDraw::default()),
             ))
             .unwrap();
         writer
-            .push_draw(DrawItem::new([4.0, 3.0, 28.0, 21.0], CLIP_ROOT, transform, 0, DrawPayload::Cutout(CutoutDraw::default())))
+            .push_draw(DrawItem::new([4.0, 3.0, 28.0, 21.0], CLIP_ROOT, transform, [0; 2], DrawPayload::Cutout(CutoutDraw::default())))
             .unwrap();
         writer
             .push_draw(DrawItem::new(
                 [12.0, 9.0, 20.0, 15.0],
                 CLIP_ROOT,
                 transform,
-                u32::from_le_bytes([0, 0, 255, 255]),
+                octara_render::frame::pack_half4([0.0, 0.0, 1.0, 1.0]),
                 DrawPayload::Quad(QuadDraw::default()),
             ))
             .unwrap();
@@ -319,7 +369,7 @@ mod tests {
                 [0.0, 0.0, 32.0, 24.0],
                 CLIP_ROOT,
                 transform,
-                u32::from_le_bytes([0, 255, 0, 255]),
+                octara_render::frame::pack_half4([0.0, 1.0, 0.0, 1.0]),
                 DrawPayload::Quad(QuadDraw::default()),
             ))
             .unwrap();
@@ -329,7 +379,7 @@ mod tests {
                 rect: [8.0, 6.0, 24.0, 18.0],
                 sigma_px: 2.0,
                 clip_chain_id: CLIP_ROOT,
-                tint: u32::from_le_bytes([255, 0, 0, 255]),
+                tint: octara_render::frame::pack_half4([1.0, 0.0, 0.0, 1.0]),
                 style: BackdropStyle::default(),
                 flags: 0,
             })

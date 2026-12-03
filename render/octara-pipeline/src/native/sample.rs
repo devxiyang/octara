@@ -2,6 +2,7 @@
 
 mod emit;
 mod geometry;
+mod glyph;
 mod native_hits;
 mod observation;
 mod paint;

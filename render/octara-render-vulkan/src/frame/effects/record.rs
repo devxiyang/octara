@@ -24,6 +24,7 @@ impl Effects {
             match op {
                 Op::Clear(layer, color) => recorder.clear(*layer, *color),
                 Op::Draw(layer, range) => recorder.draw(*layer, range.clone(), push)?,
+                Op::DisplayP3 { source, output } => recorder.display_p3(*source, *output, push)?,
                 Op::Composite { into, source, opacity, clip } => recorder.composite(*into, *source, *opacity, *clip, push)?,
                 Op::Blur { into, source, area, aperture, sigma, radius, tint, clip, style } => {
                     recorder.blur(*into, *source, *area, *aperture, *sigma, *radius, *tint, *clip, style, push)?;
@@ -203,6 +204,14 @@ impl Recorder<'_> {
         self.effect(into, push, false, vk::AttachmentLoadOp::LOAD)
     }
 
+    fn display_p3(&mut self, source: Layer, output: Layer, mut push: FramePush) -> Result<(), VulkanError> {
+        self.transition(source, RASTER_COLOR, image_sampled());
+        self.transition(output, DISCARD, RASTER_COLOR);
+        push.cell = [self.slot(source), 0, 7, CLIP_ROOT];
+        push.outline_bounds = source.area.as_rect();
+        self.effect(output, push, true, vk::AttachmentLoadOp::DONT_CARE)
+    }
+
     fn copy_prefix(&self, source: Layer, area: Area, into: Layer) {
         let copy_src = (vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::PipelineStageFlags2::COPY, vk::AccessFlags2::TRANSFER_READ);
         let copy_dst = (vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags2::COPY, vk::AccessFlags2::TRANSFER_WRITE);
@@ -248,7 +257,7 @@ impl Recorder<'_> {
         aperture: [f32; 4],
         sigma: f32,
         radius: u32,
-        tint: u32,
+        tint: octara_render::frame::PackedColor,
         clip: u32,
         style: &BackdropStyle,
         mut push: FramePush,
@@ -275,7 +284,7 @@ impl Recorder<'_> {
             }
         }
         push.cell = [self.slot(sampled), self.slot(original), 3, clip];
-        push.outline = [style.blend_mode as u32, 0, 0, tint];
+        push.outline = [style.blend_mode as u32, 0, tint[0], tint[1]];
         push.adjustments = [style.saturation, style.contrast, style.vibrancy, style.grain];
         push.details = [style.highlight, style.chromatic, 0.0, 0.0];
         push.curves = pack_float_pair(aperture[0], aperture[1]);

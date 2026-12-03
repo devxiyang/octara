@@ -11,6 +11,24 @@ pub const fn rgb(hex: u32) -> Color {
     Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
+/// An opaque Display P3 color. Components use the Display P3 transfer function.
+pub fn p3(r: f32, g: f32, b: f32) -> Color {
+    color::AlphaColor::<color::DisplayP3>::new([r, g, b, 1.0]).convert()
+}
+
+/// Extended-range operations on authored colors.
+pub trait ColorExt {
+    /// Scales linear RGB, preserving alpha and values above SDR white.
+    fn with_edr_gain(self, gain: f32) -> Self;
+}
+
+impl ColorExt for Color {
+    fn with_edr_gain(self, gain: f32) -> Self {
+        let gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
+        self.map_in::<color::LinearSrgb>(|r, g, b, a| [r * gain, g * gain, b * gain, a])
+    }
+}
+
 /// Shown for a [`ColorToken::Custom`] the theme does not define (and reported by the kernel).
 pub const MISSING: Color = rgb(0xff00ff);
 
@@ -165,6 +183,17 @@ pub fn linear_color_stop(color: impl Into<ColorValue>, percentage: f32) -> Color
     ColorStop { color: color.into(), percentage }
 }
 
+/// The space used to interpolate a gradient between adjacent color stops.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum GradientSpace {
+    Linear = 0,
+    #[default]
+    Oklab = 1,
+    /// Polar Oklab with the shortest hue arc between stops.
+    Oklch = 2,
+}
+
 /// A linear gradient between two stops. `angle` is in degrees as in CSS: 0 runs up, 90 to the
 /// right, 180 down.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -172,12 +201,13 @@ pub struct LinearGradient {
     pub angle: f32,
     pub from: ColorStop,
     pub to: ColorStop,
+    pub space: GradientSpace,
 }
 
 /// A linear gradient (GPUI's `linear_gradient`): `.bg(linear_gradient(90.0,
 /// linear_color_stop(ColorToken::Accent, 0.0), linear_color_stop(ColorToken::Surface, 1.0)))`.
 pub fn linear_gradient(angle: f32, from: ColorStop, to: ColorStop) -> Fill {
-    Fill::Linear(LinearGradient { angle, from, to })
+    Fill::Linear(LinearGradient { angle, from, to, space: GradientSpace::default() })
 }
 
 /// What fills a box: a color or a gradient.
@@ -185,6 +215,15 @@ pub fn linear_gradient(angle: f32, from: ColorStop, to: ColorStop) -> Fill {
 pub enum Fill {
     Solid(ColorValue),
     Linear(LinearGradient),
+}
+
+impl Fill {
+    pub const fn in_space(self, space: GradientSpace) -> Self {
+        match self {
+            Self::Linear(gradient) => Self::Linear(LinearGradient { space, ..gradient }),
+            Self::Solid(_) => self,
+        }
+    }
 }
 
 impl<P: Into<ColorValue>> From<P> for Fill {
@@ -257,4 +296,5 @@ pub struct Gradient {
     pub angle: f32,
     pub from: (Color, f32),
     pub to: (Color, f32),
+    pub space: GradientSpace,
 }

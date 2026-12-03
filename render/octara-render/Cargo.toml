@@ -18,6 +18,7 @@ cjk-fonts = []
 software = []
 
 [dependencies]
+color.workspace = true
 bytemuck.workspace = true
 half.workspace = true
 kurbo.workspace = true

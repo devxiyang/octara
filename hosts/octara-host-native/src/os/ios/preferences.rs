@@ -2,10 +2,11 @@ use super::IosHost;
 use crate::os::{PlatformEvent, apple_preferences::Observer, scheduling};
 use objc2_foundation::{NSCurrentLocaleDidChangeNotification, NSNotificationCenter};
 use objc2_ui_kit::{
-    UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, UIAccessibilityReduceMotionStatusDidChangeNotification,
-    UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilitySpeakScreenStatusDidChangeNotification,
-    UIAccessibilitySwitchControlStatusDidChangeNotification, UIAccessibilityVoiceOverStatusDidChangeNotification,
-    UIApplicationDidReceiveMemoryWarningNotification, UIContentSizeCategoryDidChangeNotification,
+    UIAccessibilityBoldTextStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
+    UIAccessibilityReduceMotionStatusDidChangeNotification, UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+    UIAccessibilitySpeakScreenStatusDidChangeNotification, UIAccessibilitySwitchControlStatusDidChangeNotification,
+    UIAccessibilityVoiceOverStatusDidChangeNotification, UIApplicationDidReceiveMemoryWarningNotification,
+    UIContentSizeCategoryDidChangeNotification,
 };
 use octara_core::model::{memory::MemoryPressure, system::SystemEvent};
 
@@ -17,6 +18,7 @@ impl IosHost {
             [
                 NSCurrentLocaleDidChangeNotification,
                 UIContentSizeCategoryDidChangeNotification,
+                UIAccessibilityBoldTextStatusDidChangeNotification,
                 UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
                 UIAccessibilityReduceMotionStatusDidChangeNotification,
                 UIAccessibilityReduceTransparencyStatusDidChangeNotification,

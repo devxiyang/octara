@@ -371,7 +371,7 @@ fn selectable_document_keeps_tree_order_and_pauses_selection_rendering_when_inac
     let normal = tree.theme().get(ColorToken::Selection);
     let dim = ColorToken::TextSubtle.alpha(0.28).resolve(tree.theme()).0;
     let assert_color = |app: &mut App, expected: Color| {
-        let expected = expected.to_rgba8().to_u8_array();
+        let expected = octara_render::frame::pack_color(expected);
         let runtime = app.runtime_mut();
         let now = runtime.now();
         runtime
@@ -386,10 +386,7 @@ fn selectable_document_keeps_tree_order_and_pauses_selection_rendering_when_inac
                             if draw.role != DrawRole::Quad || draw.clipped_bounds().intersect(&selection).is_empty() {
                                 return false;
                             }
-                            let mut rgba = draw.item.color.to_le_bytes();
-                            octara_render::pixels::premultiplied_srgb_to_straight(&mut rgba);
-                            rgba[3] == expected[3]
-                                && rgba[..3].iter().zip(&expected[..3]).all(|(actual, expected)| actual.abs_diff(*expected) <= 3)
+                            draw.item.color == expected
                         }),
                         "node {node:?} has no colored selection quad near {selection:?} for {expected:?}",
                     );

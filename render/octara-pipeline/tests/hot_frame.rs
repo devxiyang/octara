@@ -223,7 +223,7 @@ fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
                     assert_eq!(sample.hit_world().bounds(text_node).unwrap().y, 200.0 - offset);
                 } else {
                     let frame = sample.observe().unwrap();
-                    let expected = u32::from_le_bytes(color.to_rgba8().to_u8_array());
+                    let expected = octara_render::frame::pack_color(color);
                     assert!(frame.draws_for(target).any(|draw| draw.item.color == expected));
                 }
             }

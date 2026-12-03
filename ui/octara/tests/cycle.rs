@@ -98,6 +98,7 @@ fn system_preferences_are_initialized_and_shared_reactively() {
         locale: "ar".into(),
         text_scale: 1.25,
         high_contrast: true,
+        ..SystemPreferences::default()
     };
     app.runtime_mut().set_system_preferences(initial.clone()).unwrap();
     let preferences = app.build(|build| build.system_preferences()).unwrap();

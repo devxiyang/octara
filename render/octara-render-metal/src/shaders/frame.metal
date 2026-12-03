@@ -10,6 +10,7 @@ struct FrameVertex {
     uint draw [[flat]];
     uint clip [[flat]];
     float opacity [[flat]];
+    half text_strength [[flat]];
 };
 
 static float4 gradient(constant FrameStreams &frame, uint offset, float2 point)
@@ -27,7 +28,8 @@ static float4 gradient(constant FrameStreams &frame, uint offset, float2 point)
     for (uint i = 1u; i < value.stop_count; ++i) {
         GradientStop b = stops[i];
         if (t < b.position) {
-            return mix(ink(a.color), ink(b.color), saturate((t - a.position) / max(b.position - a.position, 1e-8f)));
+            return interpolate_ink(ink(a.color), ink(b.color),
+                saturate((t - a.position) / max(b.position - a.position, 1.e-5f)), value.interpolation);
         }
         a = b;
     }
@@ -84,7 +86,8 @@ vertex FrameVertex octara_frame_vertex(
     DrawItem draw = stream<DrawItem>(frame, FRAME_STREAM_Draw)[instance_id];
     Transform2D t = stream<Transform2D>(frame, FRAME_STREAM_Transform)[draw.transform_id];
     float4 bounds = float4(draw.bounds);
-    const bool plain_quad = draw.kind == FRAME_DRAW_Quad && (draw.payload[0] | draw.payload[1] | draw.payload[2] | draw.payload[4]) == 0u;
+    const bool plain_quad = draw.kind == FRAME_DRAW_Quad && octara_draw_quad_flags(draw) == 0u
+        && octara_draw_quad_border_width(draw) == 0.0f && all(octara_draw_quad_radii(draw) == 0.0f);
     uint clip_id = draw.clip_chain_id;
     float2 solid_pixel = 0.0f;
     if (plain_quad && axis_aligned(t)) {
@@ -112,8 +115,25 @@ vertex FrameVertex octara_frame_vertex(
     float2 px = logical * target.scale - float2(target.origin_px);
     float2 clip = px / float2(target.extent_px) * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f);
     float depth = draw.kind == FRAME_DRAW_Cutout ? saturate(octara_draw_cutout_depth(draw)) : 0.0f;
-    return { float4(clip, depth, 1.0f), local, logical, float4(draw.bounds), ink(draw.color), solid_pixel,
-             instance_id, clip_id, t.opacity };
+    const float4 color = ink(draw.color);
+    const uint flags = draw.kind == FRAME_DRAW_Glyph ? octara_draw_glyph_flags(draw) : octara_draw_curve_fill_flags(draw);
+    const bool text = (draw.kind == FRAME_DRAW_Glyph && (flags & GLYPH_STEM_DARKEN))
+        || (draw.kind == FRAME_DRAW_Curve && (flags & CURVE_TEXT_STEM_DARKEN));
+    float strength = 0.0f;
+    if (text) {
+        float3 rgb = color.rgb / max(color.a, 1e-5f);
+        float luma = saturate(dot(rgb, float3(0.2126f, 0.7152f, 0.0722f)));
+        const float ppem = float(flags >> TEXT_PPEM_SHIFT) / 256.0f;
+        const float fade = 1.0f - smoothstep(14.0f, 42.0f, ppem);
+        strength = (1.10f - 1.75f * sqrt(luma)) * target.text_contrast * fade;
+    }
+    return { float4(clip, depth, 1.0f), local, logical, float4(draw.bounds), color, solid_pixel,
+             instance_id, clip_id, t.opacity, half(strength) };
+}
+
+static float text_coverage(float coverage, float strength)
+{
+    return coverage * (1.0f + max(strength, 0.0f)) / (1.0f + max(-strength, 0.0f) + strength * coverage);
 }
 
 fragment half4 octara_frame_fragment(FrameVertex in [[stage_in]], constant FrameStreams &frame [[buffer(0)]],
@@ -121,7 +141,7 @@ fragment half4 octara_frame_fragment(FrameVertex in [[stage_in]], constant Frame
 {
     float alpha = in.opacity * clip_coverage(frame, masks, in.clip, target.clip_stop, in.logical);
     if (in.solid_pixel.x > 0.0f) {
-        return display_color(half4(in.solid_ink * (alpha * box_coverage(in.local, in.solid_rect, in.solid_pixel))));
+        return display_color(in.solid_ink * (alpha * box_coverage(in.local, in.solid_rect, in.solid_pixel)));
     }
     DrawItem draw = stream<DrawItem>(frame, FRAME_STREAM_Draw)[in.draw];
     float4 rect = float4(draw.bounds);
@@ -131,15 +151,17 @@ fragment half4 octara_frame_fragment(FrameVertex in [[stage_in]], constant Frame
     case FRAME_DRAW_Curve: {
         float4 outline = octara_draw_curve_curve_bounds(draw);
         float2 local = mix(outline.xy, outline.zw, uv);
-        return display_color(half4(color * (alpha * analytic_coverage(frame, assets, draw, local))));
+        float coverage = analytic_coverage(frame, assets, draw, local);
+        return display_color(color * (alpha * text_coverage(coverage, in.text_strength)));
     }
     case FRAME_DRAW_Glyph: {
         float2 sample = mix(octara_draw_glyph_uv_min(draw), octara_draw_glyph_uv_max(draw), uv);
-        return display_color(half4(color * (alpha * atlas_coverage(assets, draw, sample))));
+        float coverage = atlas_coverage(assets, draw, sample);
+        return display_color(color * (alpha * text_coverage(coverage, in.text_strength)));
     }
     case FRAME_DRAW_Image: {
         float2 sample = mix(octara_draw_image_uv_min(draw), octara_draw_image_uv_max(draw), uv);
-        return display_color(half4(color * image_color(frame, assets, draw, sample) * alpha));
+        return display_color(color * image_color(frame, assets, draw, sample) * alpha);
     }
     case FRAME_DRAW_Quad:
         break;
@@ -170,32 +192,7 @@ fragment half4 octara_frame_fragment(FrameVertex in [[stage_in]], constant Frame
             color *= outer;
         }
     }
-    return display_color(half4(color * alpha));
-}
-
-struct alignas(16) AtlasRaster {
-    DrawItem outline;
-    packed_uint4 area;
-};
-static_assert(sizeof(AtlasRaster) == 80, "atlas raster uniforms");
-
-vertex float4 octara_frame_atlas_vertex(constant AtlasRaster &job [[buffer(1)]], uint vertex_id [[vertex_id]])
-{
-    constexpr float2 corners[] = { float2(0, 0), float2(0, 1), float2(1, 0), float2(1, 0), float2(0, 1), float2(1, 1) };
-    float2 pixel = float2(job.area.x, job.area.y) + corners[vertex_id] * float2(job.area.z, job.area.w);
-    return float4(pixel / 2048.0f * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
-}
-
-fragment half octara_frame_atlas_fragment(
-    float4 position [[position]], constant FrameStreams &frame [[buffer(0)]], constant AtlasRaster &job [[buffer(1)]],
-    constant FrameResources &assets [[buffer(2)]])
-{
-    float2 local = position.xy - float2(job.area.x, job.area.y);
-    float2 limit = float2(job.area.z, job.area.w) - 1.0f;
-    float4 bounds = octara_draw_curve_curve_bounds(job.outline);
-    float2 outline = mix(bounds.xy, bounds.zw, (local - 1.0f) / (limit - 1.0f));
-    float alpha = analytic_coverage(frame, assets, job.outline, outline);
-    return any(local < 1.0f) || any(local >= limit) ? 0.0h : half(alpha);
+    return display_color(color * alpha);
 }
 
 fragment half4 octara_frame_cutout(

@@ -89,7 +89,7 @@ impl WindowOptions {
             size: self.viewport.size,
             scale: self.viewport.scale,
             maximized: self.maximized,
-            fullscreen: false,
+            ..WindowGeometry::default()
         }
     }
 }

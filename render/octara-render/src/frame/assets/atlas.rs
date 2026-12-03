@@ -1,4 +1,4 @@
-use super::{AssetError, FontInstanceKey, FrameAssets};
+use super::{AssetError, FontInstanceKey, FrameAssets, HintSpec};
 use octara_core::model::{image::ExternalTextureHandle, memory::MemoryPressure};
 use std::{
     collections::{HashMap, HashSet},
@@ -10,6 +10,7 @@ const MAX_ACTIVE_BATCHES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ResolutionTier {
+    Px16,
     Px32,
     Px64,
 }
@@ -17,6 +18,7 @@ pub enum ResolutionTier {
 impl ResolutionTier {
     pub const fn cell_size(self) -> u32 {
         match self {
+            Self::Px16 => 16,
             Self::Px32 => 32,
             Self::Px64 => 64,
         }
@@ -31,6 +33,7 @@ impl ResolutionTier {
 pub struct GlyphKey {
     pub font: FontInstanceKey,
     pub glyph_id: u32,
+    pub spec: HintSpec,
     pub tier: ResolutionTier,
 }
 
@@ -44,9 +47,9 @@ pub struct AtlasSlot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlyphReservation {
-    /// Schedule a raster job before the first draw using this slot.
-    Rasterize(AtlasSlot),
-    /// The slot is ready or its raster job is earlier in this same frame.
+    /// Upload the CPU mask before the first draw using this slot.
+    Upload(AtlasSlot),
+    /// The slot is ready or its upload is earlier in this same frame.
     Sample(AtlasSlot),
     /// Use the analytic outline while another frame owns production or the budget is full.
     Outline,
@@ -197,6 +200,10 @@ impl GlyphAtlasPolicy {
         }
     }
 
+    pub(super) fn pressure(&self) -> MemoryPressure {
+        self.0.lock().unwrap().pressure
+    }
+
     pub fn set_memory_pressure(&self, pressure: MemoryPressure) {
         let mut atlas = self.0.lock().unwrap();
         atlas.pressure = pressure;
@@ -319,7 +326,8 @@ impl Atlas {
             return Ok(GlyphReservation::Sample(entry.slot));
         }
         let slot_gen = self.next_slot.checked_add(1).ok_or(AssetError::Capacity)?;
-        let Some(page) = self.allocate_page(key.tier) else {
+        let tier = key.tier;
+        let Some(page) = self.allocate_page(tier) else {
             return Ok(GlyphReservation::Outline);
         };
         self.next_slot = slot_gen;
@@ -329,14 +337,14 @@ impl Atlas {
             storage.next += 1;
             cell
         });
-        let side = key.tier.cells_per_side();
-        let size = key.tier.cell_size();
+        let side = tier.cells_per_side();
+        let size = tier.cell_size();
         let slot =
             AtlasSlot { device_gen: self.device_gen, slot_gen, page, rect_px: [(cell % side) * size, (cell / side) * size, size, size] };
         self.entries.insert(key.clone(), Entry { slot, cell, state: Residency::Scheduled(batch) });
         self.batches.get_mut(&batch).expect("active atlas batch").jobs.push(key);
         self.pin(batch, page);
-        Ok(GlyphReservation::Rasterize(slot))
+        Ok(GlyphReservation::Upload(slot))
     }
 
     fn allocate_page(&mut self, tier: ResolutionTier) -> Option<u32> {
@@ -416,6 +424,7 @@ mod tests {
                 skew: 0.0,
             },
             glyph_id,
+            spec: HintSpec { ppem_px: 20, subpixel_x: 0, mode: crate::curves::GlyphHintMode::None },
             tier: ResolutionTier::Px32,
         }
     }
@@ -425,12 +434,12 @@ mod tests {
         let policy = GlyphAtlasPolicy::new(7, 1);
         let mut a = policy.begin().unwrap();
         let mut b = policy.begin().unwrap();
-        let GlyphReservation::Rasterize(old) = a.reserve_glyph(glyph(1)).unwrap() else { panic!("producer") };
+        let GlyphReservation::Upload(old) = a.reserve_glyph(glyph(1)).unwrap() else { panic!("producer") };
         assert_eq!(a.reserve_glyph(glyph(1)).unwrap(), GlyphReservation::Sample(old));
         assert_eq!(b.reserve_glyph(glyph(1)).unwrap(), GlyphReservation::Outline);
         a.rollback();
 
-        let GlyphReservation::Rasterize(new) = b.reserve_glyph(glyph(1)).unwrap() else { panic!("replacement producer") };
+        let GlyphReservation::Upload(new) = b.reserve_glyph(glyph(1)).unwrap() else { panic!("replacement producer") };
         assert_eq!(new.rect_px, old.rect_px);
         assert_ne!(new.slot_gen, old.slot_gen);
         let token = GpuCompletionToken { device_gen: 7, submission: 1 };
@@ -447,7 +456,7 @@ mod tests {
         let policy = GlyphAtlasPolicy::new(1, 1);
         let token = GpuCompletionToken { device_gen: 1, submission: 1 };
         let mut producer = policy.begin().unwrap();
-        let GlyphReservation::Rasterize(slot) = producer.reserve_glyph(glyph(1)).unwrap() else { panic!("producer") };
+        let GlyphReservation::Upload(slot) = producer.reserve_glyph(glyph(1)).unwrap() else { panic!("producer") };
         policy.complete(token);
         producer.commit(token).unwrap();
         assert_eq!(policy.begin().unwrap().reserve_glyph(glyph(1)).unwrap(), GlyphReservation::Sample(slot));
@@ -459,14 +468,14 @@ mod tests {
         let mut small = policy.begin().unwrap();
         let first = glyph(1);
         let second = GlyphKey { tier: ResolutionTier::Px64, ..glyph(2) };
-        let GlyphReservation::Rasterize(old) = small.reserve_glyph(first).unwrap() else { panic!("first tier") };
+        let GlyphReservation::Upload(old) = small.reserve_glyph(first).unwrap() else { panic!("first tier") };
         let token = GpuCompletionToken { device_gen: 1, submission: 1 };
         small.commit(token).unwrap();
 
         let mut large = policy.begin().unwrap();
         assert_eq!(large.reserve_glyph(second.clone()).unwrap(), GlyphReservation::Outline);
         policy.complete(token);
-        let GlyphReservation::Rasterize(reused) = large.reserve_glyph(second).unwrap() else { panic!("second tier") };
+        let GlyphReservation::Upload(reused) = large.reserve_glyph(second).unwrap() else { panic!("second tier") };
         assert_eq!(reused.page, old.page);
         assert_ne!(reused.slot_gen, old.slot_gen);
         assert_eq!(reused.rect_px[2..], [64, 64]);
@@ -496,7 +505,7 @@ mod tests {
         let policy = GlyphAtlasPolicy::new(1, 1);
         let token = GpuCompletionToken { device_gen: 1, submission: 1 };
         let mut producer = policy.begin().unwrap();
-        assert!(matches!(producer.reserve_glyph(glyph(1)).unwrap(), GlyphReservation::Rasterize(_)));
+        assert!(matches!(producer.reserve_glyph(glyph(1)).unwrap(), GlyphReservation::Upload(_)));
         producer.commit(token).unwrap();
         policy.set_memory_pressure(MemoryPressure::Critical);
         assert_eq!(policy.resident_pages(), [0]);
@@ -510,7 +519,7 @@ mod tests {
         policy.set_memory_pressure(MemoryPressure::Normal);
         assert!(matches!(
             policy.begin().unwrap().reserve_glyph(glyph(2)).unwrap(),
-            GlyphReservation::Rasterize(AtlasSlot { device_gen: 2, .. })
+            GlyphReservation::Upload(AtlasSlot { device_gen: 2, .. })
         ));
     }
 }

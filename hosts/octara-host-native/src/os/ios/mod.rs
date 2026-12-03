@@ -98,6 +98,10 @@ impl OsHost for IosHost {
         Some(point_size as f32 / 17.0)
     }
 
+    fn bold_text(&self) -> Option<bool> {
+        Some(objc2_ui_kit::UIAccessibilityIsBoldTextEnabled())
+    }
+
     fn high_contrast(&self) -> Option<bool> {
         Some(UIAccessibilityDarkerSystemColorsEnabled())
     }

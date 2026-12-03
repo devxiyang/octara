@@ -104,6 +104,10 @@ struct Group {
 enum Op<'a> {
     Clear(Layer, [f32; 4]),
     Draw(Layer, Range<u32>),
+    DisplayP3 {
+        source: Layer,
+        output: Layer,
+    },
     Composite {
         into: Layer,
         source: Layer,
@@ -117,7 +121,7 @@ enum Op<'a> {
         aperture: [f32; 4],
         sigma: f32,
         radius: u32,
-        tint: u32,
+        tint: octara_render::frame::PackedColor,
         clip: u32,
         style: &'a BackdropStyle,
     },
@@ -152,7 +156,8 @@ impl<'a> Plan<'a> {
         capabilities: FrameCapabilities,
         needs_depth: bool,
     ) -> Result<Self, VulkanError> {
-        let needs_readable_root = frame.pass_ops.iter().any(|op| matches!(op, PassOp::BackdropBlur { .. }));
+        let display_p3 = target.color == octara_render::OutputColor::DisplayP3Nonlinear;
+        let needs_readable_root = display_p3 || frame.pass_ops.iter().any(|op| matches!(op, PassOp::BackdropBlur { .. }));
         let output = Layer { scratch: None, area: Area::full(target.extent), format: target.format, clip_stop: CLIP_ROOT };
         let root = if needs_readable_root { Layer { scratch: Some(Scratch::Root), format: LINEAR, ..output } } else { output };
         let mut plan = Self { frame, ops: vec![Op::Clear(root, clear)], requests: Vec::new(), mask: None, needs_depth };
@@ -255,7 +260,9 @@ impl<'a> Plan<'a> {
                 PassOp::CustomPass { .. } => {}
             }
         }
-        if needs_readable_root {
+        if display_p3 {
+            plan.ops.push(Op::DisplayP3 { source: root, output });
+        } else if needs_readable_root {
             plan.ops.push(Op::Clear(output, [0.0; 4]));
             plan.ops.push(Op::Composite { into: output, source: root, opacity: 1.0, clip: CLIP_ROOT });
         }

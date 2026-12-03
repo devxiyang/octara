@@ -4,6 +4,7 @@ use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFType};
 use objc2_core_video::*;
 use objc2_metal::*;
 use octara_core::model::image::{CoreVideoFrame, ExternalTextureHandle, ExternalTextureKind, Image};
+use octara_render::frame::pack_half4;
 use octara_render::frame::{
     assets::{AssetResolver, CpuAssetResolver, FrameAssets, ImageBindingSource},
     *,
@@ -43,7 +44,7 @@ fn gpu_mipmaps_do_not_filter_rgb_from_transparent_texels() {
             rect,
             CLIP_ROOT,
             0,
-            u32::MAX,
+            pack_half4([1.0, 1.0, 1.0, 1.0]),
             DrawPayload::Image(ImageDraw { texture_slot, uv_max: [1.0; 2], ..Default::default() }),
         );
         writer.push_draw(draw).unwrap();
@@ -87,11 +88,13 @@ fn direct_frame_samples_nv12_and_p010_from_their_iosurfaces() {
                     [0.0, 0.0, 8.0, 8.0],
                     CLIP_ROOT,
                     0,
-                    u32::MAX,
+                    pack_half4([1.0, 1.0, 1.0, 1.0]),
                     DrawPayload::Image(ImageDraw { texture_slot, uv_max: [1.0; 2], ..ImageDraw::default() }),
                 ))
                 .unwrap();
-            writer.push_draw(DrawItem::new([4.0, 0.0, 8.0, 8.0], CLIP_ROOT, 0, 0, DrawPayload::Cutout(CutoutDraw::default()))).unwrap();
+            writer
+                .push_draw(DrawItem::new([4.0, 0.0, 8.0, 8.0], CLIP_ROOT, 0, [0; 2], DrawPayload::Cutout(CutoutDraw::default())))
+                .unwrap();
             writer.push_pass_op(PassOp::DrawSpan(0..2)).unwrap();
             let frame = writer.finish().unwrap();
             let picture = session.capture_prepared(frame.view(), prepared).unwrap();
@@ -107,7 +110,15 @@ fn float_target_receives_linear_display_p3() {
     let Some(context) = context() else { return };
     let mut writer = RamFrameWriter::new([1.0; 2], 1.0);
     writer.push_transform(Transform2D::IDENTITY).unwrap();
-    writer.push_draw(DrawItem::new([0.0, 0.0, 1.0, 1.0], CLIP_ROOT, 0, 0xff00_00ff, DrawPayload::Quad(QuadDraw::default()))).unwrap();
+    writer
+        .push_draw(DrawItem::new(
+            [0.0, 0.0, 1.0, 1.0],
+            CLIP_ROOT,
+            0,
+            pack_half4([1.0, 0.0, 0.0, 1.0]),
+            DrawPayload::Quad(QuadDraw::default()),
+        ))
+        .unwrap();
     writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
     let frame = writer.finish().unwrap();
     let mut window = MetalFrameSession::new(context.clone()).unwrap();

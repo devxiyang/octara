@@ -4,6 +4,7 @@ use octara_core::model::{
     memory::MemoryPressure,
     paint::{FillRule, FontFace, FontId, Path, PathStyle, Transform},
 };
+use octara_render::frame::assets::{GlyphHintMode, GlyphRequest, HintSpec};
 use octara_render::{
     curves::CurveBuf,
     frame::assets::{
@@ -16,6 +17,10 @@ use std::sync::Arc;
 const CJK: &[u8] = include_bytes!("../fonts/NotoSansSC-Regular-subset.ttf");
 const CJK_GLYPH: u32 = 351;
 
+fn mask_request(glyph: u32, ppem_px: u16) -> GlyphRequest {
+    GlyphRequest::pixel_aligned(glyph, HintSpec { ppem_px, subpixel_x: 0, mode: GlyphHintMode::None })
+}
+
 fn font(data: impl Into<octara_core::model::paint::FontData>) -> FontInstanceKey {
     FontInstanceKey { face: FontFace { id: FontId(1), data: data.into(), index: 0 }, coords: Vec::new(), embolden: false, skew: 0.0 }
 }
@@ -25,9 +30,9 @@ fn a_cold_outline_can_finish_before_a_window_registers_its_wake() {
     let device = DeviceAssets::new(1, 2);
     let font = font(CJK);
     let mut first = device.begin().unwrap();
-    assert_eq!(first.resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Missing);
+    assert_eq!(first.resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Missing);
     let mut second = device.begin().unwrap();
-    assert_eq!(second.resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Missing);
+    assert_eq!(second.resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Missing);
     let a = first.finish().missing.unwrap();
     let b = second.finish().missing.unwrap();
     assert!(!device.outlines_ready(&a));
@@ -39,12 +44,12 @@ fn a_cold_outline_can_finish_before_a_window_registers_its_wake() {
     device.install_outlines(a.prepare()).unwrap();
     assert!(device.outlines_ready(&a));
     assert!(device.outlines_ready(&b));
-    assert!(matches!(device.begin().unwrap().resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Atlas { .. }));
+    assert!(matches!(device.begin().unwrap().resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Atlas { .. }));
 
     device.replace_device(2);
     assert!(!device.outlines_ready(&b));
     assert_eq!(device.install_outlines(late), Err(AssetError::StaleDevice));
-    assert!(matches!(device.begin().unwrap().resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Atlas { .. }));
+    assert!(matches!(device.begin().unwrap().resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Atlas { .. }));
 }
 
 #[test]
@@ -65,35 +70,43 @@ fn binding_ownership_distinguishes_devices_and_batches_even_when_ids_match() {
 }
 
 #[test]
-fn reservations_raster_once_and_fall_back_until_a_producer_succeeds() {
+fn reservations_upload_once_and_fall_back_until_a_producer_succeeds() {
     let device = DeviceAssets::new(3, 1);
     let font = font(CJK);
     let mut producer = device.begin_sync().unwrap();
-    let GlyphBinding::Atlas { uv, raster_job: Some(job), .. } = producer.resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap() else {
+    let GlyphBinding::Atlas { uv, pixel, .. } = producer.resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap() else {
         panic!("cold atlas tile must schedule a job");
     };
     let page = GlyphAtlasPolicy::page_size() as f32;
-    assert_eq!(job.rect_px, [0, 0, 32, 32]);
-    assert_eq!(uv, [1.0 / page, 1.0 / page, 31.0 / page, 31.0 / page]);
-    assert!(matches!(producer.resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Atlas { raster_job: None, .. }));
+    assert_eq!(uv, [1, 1, 1 + pixel.size[0], 1 + pixel.size[1]].map(|texel| texel as f32 / page));
+    assert!(matches!(producer.resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Atlas { .. }));
     let mut competing = device.begin_sync().unwrap();
-    assert!(matches!(competing.resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Outline(_)));
-    producer.finish().reservation.rollback();
+    assert!(matches!(competing.resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Outline(_)));
+    let pending = producer.finish();
+    assert_eq!(pending.assets.glyph_uploads().len(), 1);
+    assert_eq!(pending.assets.glyph_uploads()[0].rect_px, [0, 0, pixel.size[0] + 2, pixel.size[1] + 2]);
+    pending.reservation.rollback();
 
     let mut replacement = device.begin_sync().unwrap();
-    assert!(matches!(replacement.resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Atlas { raster_job: Some(_), .. }));
+    assert!(matches!(replacement.resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Atlas { .. }));
     let bad = GpuCompletionToken { device_gen: 3, submission: 1 };
     device.complete(bad, false);
-    replacement.finish().reservation.commit(bad).unwrap();
+    let replacement = replacement.finish();
+    assert_eq!(replacement.assets.glyph_uploads().len(), 1);
+    replacement.reservation.commit(bad).unwrap();
 
     let mut retry = device.begin_sync().unwrap();
-    assert!(matches!(retry.resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Atlas { raster_job: Some(_), .. }));
+    assert!(matches!(retry.resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Atlas { .. }));
     let success = GpuCompletionToken { device_gen: 3, submission: 2 };
-    retry.finish().reservation.commit(success).unwrap();
+    let retry = retry.finish();
+    assert_eq!(retry.assets.glyph_uploads().len(), 1);
+    retry.reservation.commit(success).unwrap();
     device.complete(success, true);
     let mut warm = device.begin_sync().unwrap();
-    assert!(matches!(warm.resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Atlas { raster_job: None, .. }));
-    assert_eq!(warm.finish().assets.atlas_pages().collect::<Vec<_>>(), [0]);
+    assert!(matches!(warm.resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Atlas { .. }));
+    let warm = warm.finish();
+    assert!(warm.assets.glyph_uploads().is_empty());
+    assert_eq!(warm.assets.atlas_pages().collect::<Vec<_>>(), [0]);
 }
 
 #[test]
@@ -104,18 +117,22 @@ fn a_later_completion_cannot_publish_an_earlier_failed_atlas_tile() {
     let second = GpuCompletionToken { device_gen: 1, submission: 2 };
     for (glyph, token) in [(CJK_GLYPH, first), (CJK_GLYPH + 1, second)] {
         let mut producer = device.begin_sync().unwrap();
-        assert!(matches!(producer.resolve_glyph(&font, glyph, 20.0).unwrap(), GlyphBinding::Atlas { raster_job: Some(_), .. }));
-        producer.finish().reservation.commit(token).unwrap();
+        assert!(matches!(producer.resolve_glyph(&font, mask_request(glyph, 20)).unwrap(), GlyphBinding::Atlas { .. }));
+        let pending = producer.finish();
+        assert_eq!(pending.assets.glyph_uploads().len(), 1);
+        pending.reservation.commit(token).unwrap();
     }
 
     device.complete(second, true);
     let mut observer = device.begin_sync().unwrap();
-    assert!(matches!(observer.resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Outline(_)));
-    assert!(matches!(observer.resolve_glyph(&font, CJK_GLYPH + 1, 20.0).unwrap(), GlyphBinding::Atlas { raster_job: None, .. }));
+    assert!(matches!(observer.resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Outline(_)));
+    assert!(matches!(observer.resolve_glyph(&font, mask_request(CJK_GLYPH + 1, 20)).unwrap(), GlyphBinding::Atlas { .. }));
 
+    assert!(observer.finish().assets.glyph_uploads().is_empty());
     device.complete(first, false);
     let mut retry = device.begin_sync().unwrap();
-    assert!(matches!(retry.resolve_glyph(&font, CJK_GLYPH, 20.0).unwrap(), GlyphBinding::Atlas { raster_job: Some(_), .. }));
+    assert!(matches!(retry.resolve_glyph(&font, mask_request(CJK_GLYPH, 20)).unwrap(), GlyphBinding::Atlas { .. }));
+    assert_eq!(retry.finish().assets.glyph_uploads().len(), 1);
 }
 
 #[test]
@@ -123,19 +140,19 @@ fn critical_pressure_stops_admitting_atlas_readers_while_the_last_submission_ret
     let device = DeviceAssets::new(1, 1);
     let font = font(CJK);
     let mut producer = device.begin_sync().unwrap();
-    producer.resolve_glyph(&font, CJK_GLYPH, 18.0).unwrap();
+    producer.resolve_glyph(&font, mask_request(CJK_GLYPH, 18)).unwrap();
     let token = GpuCompletionToken { device_gen: 1, submission: 1 };
     producer.finish().reservation.commit(token).unwrap();
     device.complete(token, true);
 
     let mut reader = device.begin_sync().unwrap();
-    assert!(matches!(reader.resolve_glyph(&font, CJK_GLYPH, 18.0).unwrap(), GlyphBinding::Atlas { raster_job: None, .. }));
+    assert!(matches!(reader.resolve_glyph(&font, mask_request(CJK_GLYPH, 18)).unwrap(), GlyphBinding::Atlas { .. }));
     let token = GpuCompletionToken { device_gen: 1, submission: 2 };
     reader.finish().reservation.commit(token).unwrap();
     device.set_memory_pressure(MemoryPressure::Critical);
     assert_eq!(device.resident_pages(), [0]);
     let mut next = device.begin_sync().unwrap();
-    assert!(matches!(next.resolve_glyph(&font, CJK_GLYPH, 18.0).unwrap(), GlyphBinding::Outline(_)));
+    assert!(matches!(next.resolve_glyph(&font, mask_request(CJK_GLYPH, 18)).unwrap(), GlyphBinding::Outline(_)));
     device.complete(token, true);
     assert!(device.resident_pages().is_empty());
 }
@@ -218,7 +235,7 @@ fn an_embedded_bitmap_glyph_binds_an_image_and_never_allocates_atlas_texels() {
     let font = font(bitmap_font());
     let device = DeviceAssets::new(1, 1);
     let mut resolver = device.begin_sync().unwrap();
-    let GlyphBinding::Image { texture_slot, bounds } = resolver.resolve_glyph(&font, 1, 18.0).unwrap() else {
+    let GlyphBinding::Image { texture_slot, bounds, .. } = resolver.resolve_glyph(&font, GlyphRequest::new(1, 18.0)).unwrap() else {
         panic!("the embedded glyph must resolve to an image");
     };
     assert!(bounds[0] < bounds[2] && bounds[1] < bounds[3]);
@@ -265,4 +282,58 @@ fn bitmap_font() -> Arc<[u8]> {
         bytes.resize(bytes.len().next_multiple_of(4), 0);
     }
     bytes.into()
+}
+
+#[test]
+fn pixel_aligned_requests_use_exact_sub_cells_and_bound_phase_count_under_pressure() {
+    let device = DeviceAssets::new(1, 2);
+    let font = font(CJK);
+    let request = |ppem_px, subpixel_x, mode| GlyphRequest {
+        glyph_id: CJK_GLYPH,
+        physical_size: f32::from(ppem_px),
+        pixel: Some(HintSpec { ppem_px, subpixel_x, mode }),
+        foreground: [0, 0, 0, 255],
+    };
+    let mut first = device.begin().unwrap();
+    let small = request(14, 1, GlyphHintMode::SmoothLight);
+    assert_eq!(first.resolve_glyph(&font, small).unwrap(), GlyphBinding::Missing);
+    let pending = first.finish().missing.unwrap();
+    assert!(!device.outlines_ready(&pending));
+    device.install_outlines(pending.prepare()).unwrap();
+    assert!(device.outlines_ready(&pending));
+
+    let mut resolve = device.begin_sync().unwrap();
+    let GlyphBinding::Atlas { pixel: placed, uv, .. } = resolve.resolve_glyph(&font, small).unwrap() else {
+        panic!("expected a hinted atlas glyph");
+    };
+    assert_eq!(placed.subpixel_x, 1);
+    assert!(placed.size.into_iter().all(|edge| edge <= 14));
+    assert_eq!(uv[2] - uv[0], placed.size[0] as f32 / 2048.0);
+    assert_eq!(uv[3] - uv[1], placed.size[1] as f32 / 2048.0);
+
+    let retina = request(32, 2, GlyphHintMode::None);
+    let GlyphBinding::Atlas { pixel: placed, .. } = resolve.resolve_glyph(&font, retina).unwrap() else {
+        panic!("expected an unhinted, pixel-aligned Retina atlas glyph");
+    };
+    assert_eq!(placed.subpixel_x, 2);
+    let prepared = resolve.finish();
+    assert!(prepared.assets.curves().next().is_none(), "CPU glyph masks never allocate curve space");
+    assert_eq!(prepared.assets.glyph_uploads().len(), 2);
+    let mask = &prepared.assets.glyph_uploads()[1];
+    assert_eq!(mask.rect_px[2..], placed.size.map(|edge| edge + 2));
+    let [w, h] = [mask.rect_px[2] as usize, mask.rect_px[3] as usize];
+    for (y, row) in mask.pixels.chunks_exact(w).enumerate() {
+        assert_eq!((row[0], row[w - 1]), (0, 0));
+        if y == 0 || y == h - 1 {
+            assert!(row.iter().all(|&value| value == 0));
+        }
+    }
+    drop(prepared);
+
+    device.set_memory_pressure(MemoryPressure::Warning);
+    let mut pressured = device.begin_sync().unwrap();
+    let GlyphBinding::Atlas { pixel: placed, .. } = pressured.resolve_glyph(&font, small).unwrap() else {
+        panic!("expected a one-phase glyph");
+    };
+    assert_eq!(placed.subpixel_x, 0);
 }

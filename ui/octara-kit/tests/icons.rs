@@ -74,7 +74,7 @@ fn icons_draw_in_the_text_color() {
     let curves = |node| observed.draws_for(node).filter(|draw| draw.role == DrawRole::Outline).collect::<Vec<_>>();
     let red = curves(x);
     let [red] = red.as_slice() else { panic!("one red curve primitive") };
-    assert_eq!(red.item.color.to_le_bytes(), [255, 0, 0, 255]);
+    assert_eq!(red.item.color, octara_render::frame::pack_half4([1.0, 0.0, 0.0, 1.0]));
     let icon = icons::X.to_icon();
     let shape = &icon.shapes()[0];
     let scale = 32.0 / 256.0;
@@ -84,7 +84,7 @@ fn icons_draw_in_the_text_color() {
     assert!((width - (scaled_x1 - scaled_x0)).abs() < 0.01, "curve extent {width}, expected {}", scaled_x1 - scaled_x0);
     let blue = curves(heart);
     let [blue] = blue.as_slice() else { panic!("one blue curve primitive") };
-    assert_eq!(blue.item.color.to_le_bytes(), [0, 0, 255, 255]);
+    assert_eq!(blue.item.color, octara_render::frame::pack_half4([0.0, 0.0, 1.0, 1.0]));
     let Some(DrawPayload::Curve(curve)) = blue.item.decoded_payload() else { panic!("curve payload") };
     assert_eq!(curve.fill_flags & CURVE_FILL_EVEN_ODD, 0);
 

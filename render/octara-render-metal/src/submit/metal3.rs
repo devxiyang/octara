@@ -2,7 +2,7 @@
 
 use super::{
     SubmitFailure, SubmitResult, SubmitStatus, SubmitTiming,
-    encoding::{Buffer, ComputeEncoder, ComputePipeline, Fence, FrameEncoder, RenderEncoder, RenderPipeline, Texture},
+    encoding::{Buffer, ComputeEncoder, ComputePipeline, Fence, FrameEncoder, RenderEncoder, RenderPipeline, Texture, TextureUpload},
 };
 use crate::{
     MetalError,
@@ -55,6 +55,21 @@ impl FrameEncoder for Metal3Frame {
             );
         }
         blit.endEncoding();
+        Ok(())
+    }
+
+    fn upload_textures(&self, staging: &Buffer, uploads: &[TextureUpload<'_>], fence: &Fence) -> Result<(), MetalError> {
+        let encoder = self.command.blitCommandEncoder().ok_or("Could not begin Metal glyph upload")?;
+        for upload in uploads {
+            // SAFETY: The atlas owns the destination rectangle and staging holds every padded source row.
+            unsafe {
+                encoder.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                    staging, upload.offset, upload.row, upload.row * upload.size.height, upload.size, upload.texture, 0, 0, upload.origin,
+                );
+            }
+        }
+        encoder.updateFence(fence);
+        encoder.endEncoding();
         Ok(())
     }
 

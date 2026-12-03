@@ -20,6 +20,7 @@ impl<'a> Field<'a> {
                 let (scalar, count) = array.strip_suffix(']').unwrap().split_once("; ").unwrap();
                 (scalar, Some(count.parse().unwrap()))
             }
+            None if ty == "PackedColor" => (ty, Some(2)),
             None => (ty, None),
         };
         Self { name, scalar, count }
@@ -27,6 +28,8 @@ impl<'a> Field<'a> {
 
     fn shader_declaration(&self, metal: bool) -> String {
         let (scalar, count) = match (metal, self.scalar, self.count) {
+            (true, "PackedColor", _) => ("packed_uint2", None),
+            (false, "PackedColor", _) => ("uvec2", None),
             (true, "f32", Some(2)) => ("packed_float2", None),
             (true, "f32", Some(4)) => ("packed_float4", None),
             (_, "f32", count) => ("float", count),
@@ -93,6 +96,7 @@ fn generate(source: &str) -> Abi {
         for line in lines.by_ref().take_while(|line| *line != "}") {
             let Some(line) = line.strip_prefix("pub ") else { continue };
             let field = Field::parse(line);
+            assert!(field.scalar != "PackedColor" || offset.is_multiple_of(8), "{name}.{} must satisfy std430 uvec2 alignment", field.name);
             metal.push_str(&field.shader_declaration(true));
             glsl.push_str(&field.shader_declaration(false));
             writeln!(layout, "const _: () = assert!(core::mem::offset_of!({name}, {}) == {offset});", field.name).unwrap();
@@ -137,6 +141,8 @@ fn main() {
     let frame_file = "src/frame/abi.rs";
     println!("cargo:rerun-if-changed={frame_file}");
     println!("cargo:rerun-if-changed=build/frame.rs");
+    println!("cargo:rerun-if-changed=build/color_math.h");
+    fs::write(out.join("octara_color_math.h"), include_str!("build/color_math.h")).unwrap();
     let frame_source = fs::read_to_string(frame_file).unwrap();
     let mut direct = generate(&frame_source);
     let payloads = frame::emit_payloads(&mut direct.metal, &mut direct.glsl, &mut direct.version);

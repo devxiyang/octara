@@ -39,6 +39,14 @@ fn renewed_queue_accepts_ram_frames_and_rejects_old_mapped_leases() {
 
 fn emit(writer: &mut dyn FrameWriter) {
     writer.push_transform(Transform2D::IDENTITY).unwrap();
-    writer.push_draw(DrawItem::new([0.0, 0.0, 4.0, 4.0], CLIP_ROOT, 0, u32::MAX, DrawPayload::Quad(QuadDraw::default()))).unwrap();
+    writer
+        .push_draw(DrawItem::new(
+            [0.0, 0.0, 4.0, 4.0],
+            CLIP_ROOT,
+            0,
+            pack_half4([1.0, 1.0, 1.0, 1.0]),
+            DrawPayload::Quad(QuadDraw::default()),
+        ))
+        .unwrap();
     writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
 }

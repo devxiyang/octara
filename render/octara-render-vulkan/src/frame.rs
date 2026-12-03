@@ -1,7 +1,6 @@
 //! Ordered graphics rendering from the shared typed frame streams.
 
 mod assets;
-mod atlas;
 mod capture;
 mod commands;
 mod custom_pass;
@@ -62,6 +61,7 @@ pub(crate) struct RenderTarget<'a> {
     pub(crate) view: vk::ImageView,
     pub(crate) extent: vk::Extent2D,
     pub(crate) format: vk::Format,
+    pub(crate) color: octara_render::OutputColor,
     pub(crate) present: Option<(vk::Semaphore, vk::Semaphore)>,
     pub(crate) copy: Option<&'a Buffer>,
 }
@@ -103,7 +103,6 @@ pub(crate) struct FrameRenderer {
     context: Arc<GpuContext>,
     slot: FrameSlot,
     graphics: graphics::Graphics,
-    atlas: Option<atlas::AtlasPipeline>,
     effects: effects::Effects,
     index: u64,
     trim_pending: bool,
@@ -122,7 +121,7 @@ impl FrameRenderer {
             resources: assets::SlotResources::default(),
             submitted_assets: None,
         };
-        Ok(Self { context, slot, graphics, atlas: None, effects: effects::Effects::default(), index: 0, trim_pending: false })
+        Ok(Self { context, slot, graphics, effects: effects::Effects::default(), index: 0, trim_pending: false })
     }
 
     pub(crate) fn set_memory_pressure(&mut self, pressure: MemoryPressure) {
@@ -174,8 +173,10 @@ impl FrameRenderer {
         };
         let frame = source.commands();
         let has_cutout = validate_assets(frame, assets)?;
-        let ordered =
-            frame.pass_ops.iter().any(|op| !matches!(op, PassOp::DrawSpan(_))) || has_cutout || effects::has_deep_clips(frame.clip_nodes);
+        let ordered = frame.pass_ops.iter().any(|op| !matches!(op, PassOp::DrawSpan(_)))
+            || target.color == octara_render::OutputColor::DisplayP3Nonlinear
+            || has_cutout
+            || effects::has_deep_clips(frame.clip_nodes);
         let plan =
             ordered.then(|| effects::Plan::new(frame, assets, target, clear, self.context.frame_capabilities(), has_cutout)).transpose()?;
 
@@ -193,10 +194,6 @@ impl FrameRenderer {
                 &mut self.slot.resources.sampled,
                 self.context.frame_capabilities().sampled_images,
             )?;
-        }
-        let work = self.slot.resources.raster_work(frame.raster_jobs)?;
-        if !work.is_empty() && self.atlas.is_none() {
-            self.atlas = Some(atlas::AtlasPipeline::new(self.context.device.clone(), self.graphics.layout)?);
         }
         self.graphics.textures.update(&self.slot.resources.sampled);
         let used = pending_uploads.used();
@@ -268,9 +265,6 @@ impl FrameRenderer {
                 pending_uploads.record(raw, command, staging);
             }
             raw.cmd_pipeline_barrier2(command, &vk::DependencyInfo::default().memory_barriers(&transfer));
-            if let Some(atlas) = &self.atlas {
-                atlas.record(command, self.graphics.layout, &work, push);
-            }
         }
         let stats = if let Some(plan) = &plan {
             self.effects.record(&self.context.device, command, &mut self.graphics, target, plan, push)?
@@ -302,8 +296,7 @@ impl FrameRenderer {
         unsafe { finish_target(raw, command, target, raster_color) };
         self.slot.commands.end()?;
         let submission = self.context.submit(command, target.present)?;
-        let render_passes = stats.passes + work.len() as u32;
-        assets::SlotResources::mark_rastered(&work);
+        let render_passes = stats.passes;
         pending_uploads.committed(&mut physical, &mut self.slot.resources);
         self.slot.active = Some(submission.clone());
         if let FrameSource::Mapped(frame) = source {
@@ -317,7 +310,7 @@ impl FrameRenderer {
             encode: started.elapsed(),
             draws: stats.draws,
             render_passes,
-            upload_bytes: frame_used as u64,
+            upload_bytes: frame_used as u64 + assets.glyph_uploads().iter().map(|mask| mask.pixels.len() as u64).sum::<u64>(),
         })
     }
 }
@@ -360,18 +353,6 @@ fn validate_assets(frame: FrameCommands<'_>, assets: &FrameAssets) -> Result<boo
             }
             _ => {}
         }
-    }
-    let side = octara_render::frame::assets::GlyphAtlasPolicy::page_size();
-    if frame.raster_jobs.iter().any(|job| {
-        let [x, y, w, h] = job.rect_px;
-        !pages.contains(&job.atlas_page)
-            || !curve_is_bound(job.outline.into())
-            || w <= 2
-            || h <= 2
-            || u64::from(x) + u64::from(w) > u64::from(side)
-            || u64::from(y) + u64::from(h) > u64::from(side)
-    }) {
-        return Err(VulkanError::Invalid("invalid Vulkan atlas raster job"));
     }
     Ok(needs_depth)
 }

@@ -66,8 +66,8 @@ fn editing_one_row_recompiles_only_its_retained_paint_and_rollback_is_atomic() {
     assert_eq!(native.drawings_compiled(), compiled + 1);
     let mut expected = original.draws;
     let recolored = expected.iter_mut().find(|draw| draw.node == Some(rows[1])).unwrap();
-    recolored.item.color = u32::MAX;
-    recolored.item.payload[3] = u32::MAX;
+    recolored.item.color = octara_render::frame::pack_half4([1.0; 4]);
+    recolored.item.payload[3..5].copy_from_slice(&recolored.item.color);
     assert_eq!(actual.draws, expected);
 }
 

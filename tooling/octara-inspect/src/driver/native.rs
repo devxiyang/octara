@@ -12,6 +12,7 @@ use octara_core::model::{
 };
 use octara_core::{runtime::ProjectError, tree::Tree};
 use octara_pipeline::{EmitError, NativeEngine, NativeEngineConfig, SampleError, SampleStamp, SampledFrame};
+use octara_render::frame::assets::GlyphRequest;
 use octara_render::frame::{
     CurveSpaceId, FrameView, FrameWriter, NullFrameWriter, RamFrame, RamFrameWriter,
     assets::{
@@ -248,7 +249,7 @@ fn emit(sample: &SampledFrame<'_>, keep_ram: bool) -> Result<Option<(RamFrame, F
 struct LogicAssets;
 
 impl AssetResolver for LogicAssets {
-    fn resolve_glyph(&mut self, _: &FontInstanceKey, _: u32, _: f32) -> Result<GlyphBinding, AssetError> {
+    fn resolve_glyph(&mut self, _: &FontInstanceKey, _: GlyphRequest) -> Result<GlyphBinding, AssetError> {
         Ok(GlyphBinding::Missing)
     }
 
