@@ -1,14 +1,16 @@
 use super::LayoutKernel;
 use crate::text::TextEngine;
-use octara_model::geometry::{Placement, Rect, Size, Vec2, WindowViewport};
-use octara_model::input::EditorEvent;
-use octara_model::overlay::AnchorTarget;
-use octara_model::scroll::{ScrollActivity, ScrollAnchorPolicy, ScrollPolicy, ScrollState};
-use octara_model::style::{Contain, Display, FlexDirection, Length, Overflow, Position, StyleProp};
-use octara_tree::editor::{EditorAction, EditorSession};
-use octara_tree::tables::{AuthoredStyle, EditorSlot, LinkSlot};
-use octara_tree::transaction::{OverlaySpec, RichText};
-use octara_tree::{NodeChange, NodeContent, NodeFlags, NodeSpec, Retirement, RuntimeOp, ScrollUpdate, Tree, TreeDelta, TreeId, TxBuilder};
+use octara_core::model::geometry::{Placement, Rect, Size, Vec2, WindowViewport};
+use octara_core::model::input::EditorEvent;
+use octara_core::model::overlay::AnchorTarget;
+use octara_core::model::scroll::{ScrollActivity, ScrollAnchorPolicy, ScrollPolicy, ScrollState};
+use octara_core::model::style::{Contain, Display, FlexDirection, Length, Overflow, Position, StyleProp};
+use octara_core::tree::editor::{EditorAction, EditorSession};
+use octara_core::tree::tables::{AuthoredStyle, EditorSlot, LinkSlot};
+use octara_core::tree::transaction::{OverlaySpec, RichText};
+use octara_core::tree::{
+    NodeChange, NodeContent, NodeFlags, NodeSpec, Retirement, RuntimeOp, ScrollUpdate, Tree, TreeDelta, TreeId, TxBuilder,
+};
 
 fn style(props: impl IntoIterator<Item = StyleProp>) -> NodeChange {
     NodeChange::Style(Box::new(AuthoredStyle { base: props.into_iter().collect(), ..Default::default() }))

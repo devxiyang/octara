@@ -3,7 +3,7 @@
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFType};
 use objc2_core_video::*;
 use objc2_metal::*;
-use octara_model::image::{CoreVideoFrame, ExternalTextureHandle, ExternalTextureKind, Image};
+use octara_core::model::image::{CoreVideoFrame, ExternalTextureHandle, ExternalTextureKind, Image};
 use octara_render::{
     abi::{PrimHeader, PrimKind, QuadPayload, SolidPayload},
     pages::{GpuScene, SceneTexture},

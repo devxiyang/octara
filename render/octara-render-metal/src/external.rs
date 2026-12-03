@@ -13,7 +13,7 @@ use objc2_core_video::{
 };
 use objc2_io_surface::IOSurfaceRef;
 use objc2_metal::*;
-use octara_model::image::{ExternalTextureHandle, ExternalTextureKind, VideoColor, VideoPrimaries, VideoTransfer, YcbcrMatrix};
+use octara_core::model::image::{ExternalTextureHandle, ExternalTextureKind, VideoColor, VideoPrimaries, VideoTransfer, YcbcrMatrix};
 use std::{
     num::NonZeroU64,
     ptr::{self, NonNull},

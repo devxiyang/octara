@@ -64,7 +64,7 @@ impl IntoView for Avatar {
 fn initials(name: &str) -> El {
     let mut words = name.split_whitespace();
     let Some(first) = words.next().and_then(|word| word.chars().next()) else {
-        return icon(octara_icons::USER.into()).size(sp(4.0));
+        return icon(crate::icons::USER.into()).size(sp(4.0));
     };
     let last = words.next_back().and_then(|word| word.chars().next());
     let initials: String = std::iter::once(first).chain(last).flat_map(char::to_uppercase).collect();

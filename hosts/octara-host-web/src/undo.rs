@@ -2,9 +2,9 @@
 
 use crate::{dom, image, rich};
 use js_sys::{Function, Reflect};
-use octara_model::geometry::Vec2;
-use octara_model::identity::NodeId;
-use octara_model::paint::Sample;
+use octara_core::model::geometry::Vec2;
+use octara_core::model::identity::NodeId;
+use octara_core::model::paint::Sample;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, FocusOptions, HtmlCanvasElement, HtmlElement, HtmlInputElement, HtmlTextAreaElement, Node};
 

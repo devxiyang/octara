@@ -1,9 +1,9 @@
 //! Samples only the transformed ancestors of the queried node.
 
 use super::InputProjection;
-use octara_model::geometry::{Point, Rect, Vec2};
-use octara_model::style::{Mat4, PlaneInverse, PlanePolygon, Transform3D};
-use octara_tree::NodeId;
+use octara_core::model::geometry::{Point, Rect, Vec2};
+use octara_core::model::style::{Mat4, PlaneInverse, PlanePolygon, Transform3D};
+use octara_core::tree::NodeId;
 use smallvec::SmallVec;
 
 #[derive(Clone, Copy)]

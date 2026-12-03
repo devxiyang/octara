@@ -12,7 +12,7 @@ use crate::{
 };
 use bytemuck::{Pod, cast_slice};
 use objc2_metal::MTLBuffer;
-use octara_model::image::ExternalTextureHandle;
+use octara_core::model::image::ExternalTextureHandle;
 use octara_render::{
     abi::*,
     pages::{GpuScene, PageId, SceneFontInstance, SceneReadFence, SceneTexture},
@@ -40,6 +40,7 @@ pub(crate) struct SceneUpload {
     source_textures: Vec<SceneTexture>,
     source_fonts: Vec<SceneFontInstance>,
     glyph_bindings: Vec<GlyphBinding>,
+    uploaded_page_revisions: Vec<u64>,
     texture_ids: Vec<u32>,
     dynamic_pages: Vec<u32>,
     next_dynamic_pages: Vec<u32>,
@@ -83,6 +84,7 @@ impl SceneUpload {
             source_textures: Vec::new(),
             source_fonts: Vec::new(),
             glyph_bindings: Vec::new(),
+            uploaded_page_revisions: Vec::new(),
             texture_ids: Vec::new(),
             dynamic_pages: Vec::new(),
             next_dynamic_pages: Vec::new(),
@@ -131,11 +133,21 @@ impl SceneUpload {
         }
         let reordered = self.order_changed(scene);
         let rebuild_glyphs = !same_scene || new_fonts;
+        if rebuild_glyphs {
+            self.uploaded_page_revisions.clear();
+        }
         let portable_changes =
             self.page_data_revision != scene.page_data_revision() && buffers.segments.iter().flatten().any(|segment| !segment.is_direct());
-        let dirty_pages = rebuild_glyphs || self.geometry_changed(scene) || portable_changes;
+        let dirty_pages = rebuild_glyphs || reordered || self.geometry_changed(scene) || portable_changes;
         let changed_pages: Vec<_> = if dirty_pages {
-            scene.page_order().iter().copied().filter(|&id| rebuild_glyphs || self.page_data_revision < scene.page_revision(id)).collect()
+            scene
+                .page_order()
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    rebuild_glyphs || self.uploaded_page_revisions.get(id.index() as usize).copied() != Some(scene.page_revision(id))
+                })
+                .collect()
         } else {
             Vec::new()
         };
@@ -143,7 +155,7 @@ impl SceneUpload {
         let mut outlines = self.glyphs.clone().filter(|_| !rebuild_glyphs);
         if scene.fonts.is_empty() {
             self.glyph_bindings.clear();
-        } else if dirty_pages {
+        } else if !changed_pages.is_empty() || rebuild_glyphs {
             if rebuild_glyphs {
                 self.glyph_bindings.clear();
             }
@@ -208,6 +220,11 @@ impl SceneUpload {
         if glyph_buffer_changed || rebuild_glyphs {
             write(&buffers.primitives.glyphs, 0, &self.glyph_bindings);
         }
+        if self.uploaded_page_revisions.len() < scene.page_descs().len() {
+            self.uploaded_page_revisions.resize(scene.page_descs().len(), 0);
+        } else {
+            self.uploaded_page_revisions.truncate(scene.page_descs().len());
+        }
         for id in changed_pages {
             let index = id.index() as usize;
             let mut descriptor = scene.page_descs()[index];
@@ -222,6 +239,7 @@ impl SceneUpload {
                 let first = index * PRIMS_PER_PAGE;
                 write(&buffers.primitives.glyphs, first, &self.glyph_bindings[first..first + PRIMS_PER_PAGE]);
             }
+            self.uploaded_page_revisions[index] = scene.page_revision(id);
             let offset = self.next_dynamic_pages.get(index).copied().unwrap_or(NO_DYNAMIC_PAGE);
             if offset != NO_DYNAMIC_PAGE {
                 expanded_pages = true;

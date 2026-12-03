@@ -8,7 +8,7 @@ use octara::{
     prelude::*,
     runtime::{Input, app::DeterministicRandom},
 };
-use octara_model::{
+use octara_core::model::{
     input::{ContactTarget, EditorEvent, HostReply, InteractionEvent, Key, KeyEvent, PointerId, PointerKind, TextEdit},
     memory::MemoryPressure,
     system::{SystemEvent, UrlPayload, UrlSource},

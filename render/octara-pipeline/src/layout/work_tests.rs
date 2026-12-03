@@ -1,11 +1,11 @@
 use super::LayoutKernel;
 use super::kernel::LayoutFlags;
 use crate::text::TextEngine;
-use octara_model::geometry::{Point, Rect, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport};
-use octara_model::style::{FlexDirection, Length, Overflow, StyleProp};
-use octara_model::text::Wrap;
-use octara_tree::tables::AuthoredStyle;
-use octara_tree::{NodeChange, NodeContent, NodeId, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta, TreeId};
+use octara_core::model::geometry::{Point, Rect, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport};
+use octara_core::model::style::{FlexDirection, Length, Overflow, StyleProp};
+use octara_core::model::text::Wrap;
+use octara_core::tree::tables::AuthoredStyle;
+use octara_core::tree::{NodeChange, NodeContent, NodeId, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta, TreeId};
 use std::time::{Duration, Instant};
 
 fn style(props: impl IntoIterator<Item = StyleProp>) -> NodeChange {
@@ -49,8 +49,8 @@ fn fixture(count: usize, children: usize, roots: Roots, words: usize) -> Case {
             tx.change(root, NodeChange::SlotOrigin(Some(SlotOrigin(Point::new(0.0, index as f32 * 80.0)))));
         } else {
             let contain = match roots {
-                Roots::Strict => octara_model::style::Contain::STRICT,
-                Roots::Content => octara_model::style::Contain::CONTENT,
+                Roots::Strict => octara_core::model::style::Contain::STRICT,
+                Roots::Content => octara_core::model::style::Contain::CONTENT,
                 Roots::Slots => unreachable!(),
             };
             tx.change(root, style(props.into_iter().chain([Contain(contain)])));

@@ -7,8 +7,10 @@ fn merges_all_official_modules_and_configured_apple_entitlements() {
     let w = Workspace::new();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let facade = repo.join("ui/octara");
-    let mut dependencies =
-        format!("[package.metadata.octara]\nentry = \"app::startup\"\n[dependencies]\noctara = {{ path = {facade:?} }}\n");
+    let modules_path = repo.join("modules/octara-modules");
+    let mut dependencies = format!(
+        "[package.metadata.octara]\nentry = \"app::startup\"\n[dependencies]\noctara = {{ path = {facade:?} }}\noctara-modules = {{ path = {modules_path:?}, default-features = false, features = [\n"
+    );
     for module in [
         "audio",
         "biometrics",
@@ -25,10 +27,9 @@ fn merges_all_official_modules_and_configured_apple_entitlements() {
         "video",
         "webview",
     ] {
-        let name = format!("octara-{module}");
-        let path = repo.join("modules").join(&name);
-        writeln!(dependencies, "{name} = {{ path = {path:?}, default-features = false }}").unwrap();
+        writeln!(dependencies, "    \"{module}\",").unwrap();
     }
+    writeln!(dependencies, "] }}").unwrap();
     let app = w.package("app", &dependencies);
     fs::write(app.join("src/lib.rs"), "").unwrap();
     fs::copy(repo.join("Cargo.lock"), w.path().join("Cargo.lock")).unwrap();

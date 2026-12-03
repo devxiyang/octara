@@ -11,7 +11,7 @@ fn touch_controls_preserve_hit_targets_and_mixed_checkbox_semantics() {
             row()
                 .child(button("Small").sm().test_id("small"))
                 .child(button("Delete").lg().destructive().test_id("danger"))
-                .child(icon_button(octara_icons::X).label("Close").test_id("icon"))
+                .child(icon_button(octara_kit::icons::X).label("Close").test_id("icon"))
                 .child(checkbox(checked.into()).test_id("check").label("Select all"))
                 .child(switch(on.into()).test_id("switch").label("Enabled"))
         })
@@ -274,8 +274,8 @@ fn loading_button_retains_content_geometry_and_blocks_activation() {
             button("Deploy changes")
                 .primary()
                 .sm()
-                .leading(icon(octara_icons::ROCKET.into()).test_id("deploy-icon"))
-                .trailing(icon(octara_icons::CARET_RIGHT.into()))
+                .leading(icon(octara_kit::icons::ROCKET.into()).test_id("deploy-icon"))
+                .trailing(icon(octara_kit::icons::CARET_RIGHT.into()))
                 .loading(loading)
                 .disabled(disabled)
                 .test_id("deploy")
@@ -350,7 +350,7 @@ fn icon_button_supports_independent_icon_size_and_kit_style_slots() {
     let mounted = Mounted::new(driver, move |build| {
         let palette = CommandPaletteState::new(build, open, commands, |_, _| {});
         col()
-            .child(icon_button(octara_icons::PLUS).label("New").size(px(28.0)).icon_size(px(14.0)).test_id("compact-btn"))
+            .child(icon_button(octara_kit::icons::PLUS).label("New").size(px(28.0)).icon_size(px(14.0)).test_id("compact-btn"))
             .child(
                 switch(enabled.into())
                     .label("Notifications")
@@ -361,7 +361,7 @@ fn icon_button_supports_independent_icon_size_and_kit_style_slots() {
             .child(
                 empty_state("No messages")
                     .description("Start a conversation")
-                    .icon(icon(octara_icons::CHAT_CIRCLE_TEXT.into()))
+                    .icon(icon(octara_kit::icons::CHAT_CIRCLE_TEXT.into()))
                     .style_icon(|s| s.opacity(0.6))
                     .style_title(|s| s.text_sm())
                     .style_description(|s| s.text_xs()),

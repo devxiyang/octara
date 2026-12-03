@@ -1,16 +1,16 @@
 #![cfg(feature = "paint")]
 
-use octara_model::geometry::{Point, Rect, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport};
-use octara_model::identity::{NativeId, TreeId};
-use octara_model::native::{NativeChange, NativeSlot, TypedNativeProps};
-use octara_model::scroll::{ScrollAnchorPolicy, ScrollAxes, ScrollPolicy as PortPolicy};
-use octara_model::style::{FlexDirection, Overflow, Position as PositionMode, Radius, ScrollbarVisibility, StyleProp};
-use octara_model::theme::{Fill, rgb};
+use octara_core::model::geometry::{Point, Rect, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport};
+use octara_core::model::identity::{NativeId, TreeId};
+use octara_core::model::native::{NativeChange, NativeSlot, TypedNativeProps};
+use octara_core::model::scroll::{ScrollAnchorPolicy, ScrollAxes, ScrollPolicy as PortPolicy};
+use octara_core::model::style::{FlexDirection, Overflow, Position as PositionMode, Radius, ScrollbarVisibility, StyleProp};
+use octara_core::model::theme::{Fill, rgb};
+use octara_core::runtime::HostEngine;
+use octara_core::tree::tables::AuthoredStyle;
+use octara_core::tree::{NodeChange, NodeContent, NodeId, NodeSpec, Retirement, RuntimeOp, ScrollUpdate, Tree};
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use octara_render::abi::{PrimKind, QuadPayload, SPATIAL_HAS_CLIP, SolidPayload};
-use octara_runtime::HostEngine;
-use octara_tree::tables::AuthoredStyle;
-use octara_tree::{NodeChange, NodeContent, NodeId, NodeSpec, Retirement, RuntimeOp, ScrollUpdate, Tree};
 
 fn engine() -> NativeEngine {
     NativeEngine::new(NativeEngineConfig { check_layout_cache: true, ..Default::default() })
@@ -139,7 +139,7 @@ fn moving_a_slot_preserves_scrolled_transforms_and_native_clips() {
     tx.change(slot, origin(10.25, 30.25));
     tx.place(port, 0, slot);
     let inner = tx.create(NodeSpec::new(NodeContent::Box));
-    let transform = octara_model::style::Transform3D::default().rotate_z(8.0);
+    let transform = octara_core::model::style::Transform3D::default().rotate_z(8.0);
     tx.change(
         inner,
         style([
@@ -229,7 +229,7 @@ fn a_visible_slot_exit_uses_its_committed_offset_after_rollback() {
     tx.change(port, extent(100.0, 300.0));
     tx.place(tree.node_ref(tree.root()), 0, port);
     let slot = tx.create(NodeSpec::new(NodeContent::Box));
-    tx.change(slot, style([Width(50.into()), Height(30.into()), OpacityMotion(octara_model::motion::Curve::Fade(0.5)), fill()]));
+    tx.change(slot, style([Width(50.into()), Height(30.into()), OpacityMotion(octara_core::model::motion::Curve::Fade(0.5)), fill()]));
     tx.change(slot, origin(10.25, 30.25));
     tx.place(port, 0, slot);
     let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();

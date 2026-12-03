@@ -1,6 +1,6 @@
 use super::{Context, config::single_line, optional_tool, require_artifact, stage_file, tool, write, write_json};
 use crate::{app_package::invalid, modules::HeaderValue};
-use octara_model::diagnostics::codes::BUNDLE_WEB_UNOPTIMIZED;
+use octara_core::model::diagnostics::codes::BUNDLE_WEB_UNOPTIMIZED;
 use serde::Deserialize;
 use serde_json::json;
 use std::{collections::BTreeSet, fs, path::Path, process::Command};

@@ -18,10 +18,12 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSAttributedString, NSAttributedStringKey, NSPoint, NSRange, NSRangePointer, NSRect, NSURL};
 use objc2_quartz_core::{CALayer, CAMetalLayer};
-use octara_model::ask::ClipboardKinds;
-use octara_model::geometry::Point;
-use octara_model::identity::{EditorSessionId, WindowId};
-use octara_model::input::{Button, CursorStyle, DragItem, EditorCommand, HostReply, InteractionEvent, PasteEvent, PointerId, PointerKind};
+use octara_core::model::ask::ClipboardKinds;
+use octara_core::model::geometry::Point;
+use octara_core::model::identity::{EditorSessionId, WindowId};
+use octara_core::model::input::{
+    Button, CursorStyle, DragItem, EditorCommand, HostReply, InteractionEvent, PasteEvent, PointerId, PointerKind,
+};
 use std::cell::{Cell, RefCell};
 use std::mem::DropGuard;
 use std::path::PathBuf;

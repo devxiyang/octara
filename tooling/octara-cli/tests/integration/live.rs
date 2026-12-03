@@ -136,12 +136,12 @@ fn a_connected_session_reads_v2_and_checks_build_identity_before_dispatch() {
     assert_eq!(observed.build, Some(build.clone()));
     assert!(observed.snapshot.unwrap().nodes.iter().any(|node| node.test_id.as_deref() == Some("fixture")));
 
-    std::fs::write(&script, "{\"protocol\":\"octara.inspect/2\",\"op\":\"advance_clock\",\"ms\":16}\n").unwrap();
+    std::fs::write(&script, "{\"protocol\":\"octara.inspect/1\",\"op\":\"advance_clock\",\"ms\":16}\n").unwrap();
     let write_receipt = |pid| {
         std::fs::write(
             &receipt_path,
             serde_json::json!({
-                "schema": "octara.launch/2",
+                "schema": "octara.launch/1",
                 "package": "fixture",
                 "entry": "fixture::startup",
                 "build": { "digest": build.digest, "pid": pid }

@@ -1,6 +1,6 @@
 //! Exact line-break decisions for measured, positive-width text segments.
 
-use octara_kernel::{BumpVec, FrameBump};
+use octara_core::kernel::{BumpVec, FrameBump};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Quality {

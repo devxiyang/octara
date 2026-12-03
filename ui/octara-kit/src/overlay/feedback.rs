@@ -1,5 +1,7 @@
 //! Toast notifications and pull-to-refresh feedback.
 
+pub use crate::headless::PullToRefresh;
+pub use crate::headless::overlay::toast::{ToastId, ToastOptions, ToastPriority, ToastQueue};
 use crate::{
     icon_button,
     theme::{
@@ -8,8 +10,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-pub use octara_headless::PullToRefresh;
-pub use octara_headless::overlay::toast::{ToastId, ToastOptions, ToastPriority, ToastQueue};
 
 type RefreshAction = Box<dyn Fn(&mut WriteCx<'_>)>;
 
@@ -140,7 +140,7 @@ impl ToastViewport {
                         .style_patch(&item)
                         .child(queue.item(build, message, key))
                         .child(
-                            icon_button(octara_icons::X)
+                            icon_button(crate::icons::X)
                                 .label(locale.dismiss_notification)
                                 .test_id(format!("{id}-{key}-dismiss"))
                                 .on_press(move |write| {

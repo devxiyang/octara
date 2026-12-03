@@ -29,18 +29,18 @@ use octara::{
     runtime::{HandlerEvent, HandlerOutcome, HostCommand, Input},
     tree::{arbiter::InteractionPayload, overlay::LayerPolicy},
 };
-use octara_inspect::{
-    AgentAction, AgentCommand, AgentReceipt, AgentRequest, HeadlessDriver, TargetRef,
-    protocol::{Delivery, EditorSnapshot, TreeSnapshot},
-    replay::{Channel, Event, Replay, Step},
-};
-use octara_model::{
+use octara_core::model::{
     ask::{ServiceId, ServiceOutcome, ServiceRequest},
     capture::CaptureSource,
     input::{EditorEvent, HostReply, InteractionEvent, PointerId, PointerKind, TextEdit},
     motion::Curve,
     semantics::{A11yAction, TextPosition},
     style::{Overflow, StyleProp},
+};
+use octara_inspect::{
+    AgentAction, AgentCommand, AgentReceipt, AgentRequest, HeadlessDriver, TargetRef,
+    protocol::{Delivery, EditorSnapshot, TreeSnapshot},
+    replay::{Channel, Event, Replay, Step},
 };
 use octara_pipeline::NativeEngineConfig;
 use std::time::Duration;
@@ -698,7 +698,7 @@ fn input_and_agent_recording_replays_to_identical_receipts_and_geometry() {
         &mut recording,
         &mut original,
         id,
-        Input::System(SystemEvent::MemoryPressure(octara_model::memory::MemoryPressure::Normal)),
+        Input::System(SystemEvent::MemoryPressure(octara_core::model::memory::MemoryPressure::Normal)),
     );
     let request = AgentRequest::new(Some(id), AgentCommand::AdvanceClock { ms: 7 });
     recording.record_request(original.app(), &request);
@@ -827,7 +827,7 @@ fn request_receipts_reject_cross_window_guards_and_report_current_progress() {
     let refused = act(&mut driver, two, victim, AgentAction::Accessibility { action: A11yAction::Focus });
     assert!(!refused.ok);
     let json = serde_json::to_value(&refused).unwrap();
-    assert_eq!(json["protocol"], "octara.inspect/2");
+    assert_eq!(json["protocol"], "octara.inspect/1");
     assert_eq!(json["delivery"], "refused");
     assert_eq!(json["code"], "STALE_TARGET");
     assert_eq!(run(&mut driver, one, AgentCommand::Observe).progress, one_progress);

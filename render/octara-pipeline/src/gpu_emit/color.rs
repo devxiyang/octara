@@ -1,12 +1,12 @@
 //! In-place edits of the retained fill and border colors.
 
 use super::{GpuProjection, SceneNode, node};
-use octara_model::identity::EntityMap;
+use octara_core::model::identity::EntityMap;
+use octara_core::tree::{DirtyBitmap, NodeId, Tree};
 use octara_render::{
     abi::{PRIMS_PER_PAGE, PrimKind},
     pages::{GpuScene, PageId},
 };
-use octara_tree::{DirtyBitmap, NodeId, Tree};
 
 #[derive(Clone, Copy)]
 pub(super) struct ColorLane {

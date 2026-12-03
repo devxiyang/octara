@@ -1,14 +1,14 @@
 //! Evidence identifying the executable and the process that answers on the local socket.
 
+use octara_core::model::diagnostics::codes;
 use octara_inspect::{AgentReceipt, protocol::BuildIdentity};
-use octara_model::diagnostics::codes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-const SCHEMA: &str = "octara.launch/2";
+const SCHEMA: &str = "octara.launch/1";
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Receipt {

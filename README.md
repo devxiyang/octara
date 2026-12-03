@@ -2,10 +2,12 @@
 
 GPU-driven native and Web UI framework in Rust.
 
-- **Native hosts**: macOS 15.4+ and iOS 18.4+ (AppKit / UIKit + Metal), Linux (Wayland / X11 + Vulkan).
-- **Web host**: DOM projection with optional WebGPU islands via `web-sys`.
-- **UI & Markdown**: `octara`, `octara-headless`, `octara-kit`, `octara-markdown`, and optional `octara::module` packages.
-- **CLI & Inspection**: `octara-cli` (`vocab`, `explain`, `check`, `audit`, `inspect`, `run`, `dev`, `bundle`, `replay`, `skill`).
+- **Core**: `octara-core`, `octara-macros`, `octara-shader-compiler`.
+- **Rendering**: `octara-render`, `octara-render-metal`, `octara-render-vulkan`, `octara-pipeline`.
+- **UI**: `octara`, `octara-kit` (themed controls, `headless`, Phosphor `icons`, `svg`, `devtools`), `octara-markdown`.
+- **Hosts**: `octara-host-native` (macOS 15.4+, iOS 18.4+, Linux Wayland/X11), `octara-host-web` (DOM + optional WebGPU).
+- **Capabilities**: `octara-modules` (opt-in features for `audio`, `biometrics`, `camera`, `desktop-shell`, `haptics`, `location`, `network`, `notifications`, `picker`, `release`, `secure-store`, `share`, `storage`, `video`, `webview`).
+- **Tooling**: `octara-inspect`, `octara-cli`.
 
 ## Quick Start
 
@@ -22,6 +24,7 @@ cargo run -q -p octara-cli -- audit --manifest-path examples/Cargo.toml --json
 
 ```sh
 python3 tools/check_layers.py
+python3 tools/check_profiles.py
 OCTARA_VERIFY_RELEASE_API=1 cargo test --workspace
 cargo test -p octara-cli --doc
 cargo test -p octara-markdown --all-features

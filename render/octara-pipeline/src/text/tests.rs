@@ -1,8 +1,8 @@
 use super::*;
-use octara_model::geometry::WindowViewport;
-use octara_model::style::Direction;
-use octara_model::text::InlineAttachment;
-use octara_tree::{NodeContent, NodeSpec, TreeId, TxBuilder};
+use octara_core::model::geometry::WindowViewport;
+use octara_core::model::style::Direction;
+use octara_core::model::text::InlineAttachment;
+use octara_core::tree::{NodeContent, NodeSpec, TreeId, TxBuilder};
 use parley::{FontWeight, LayoutContext, StyleProperty};
 
 #[derive(Default)]
@@ -17,7 +17,14 @@ impl super::paint::TextSink for TextProbe {
     fn box_fill(&mut self, rect: Rect, _: [f32; 4], _: Option<Color>, _: Option<Color>) {
         self.quads.push(rect);
     }
-    fn path(&mut self, _: &octara_model::paint::Path, _: &octara_model::paint::PathStyle, _: octara_model::paint::Transform, _: Color) {}
+    fn path(
+        &mut self,
+        _: &octara_core::model::paint::Path,
+        _: &octara_core::model::paint::PathStyle,
+        _: octara_core::model::paint::Transform,
+        _: Color,
+    ) {
+    }
     fn glyphs(&mut self, glyphs: GlyphRun) {
         self.runs.push(glyphs);
     }
@@ -81,9 +88,9 @@ fn paragraph_direction_changes_alignment_and_invalidates_the_shape_cache() {
 
 #[test]
 fn arithmetic_measurements_survive_node_recycling_and_only_present_final_width() {
-    use octara_model::style::StyleProp;
-    use octara_tree::tables::AuthoredStyle;
-    use octara_tree::{NodeChange, Retirement};
+    use octara_core::model::style::StyleProp;
+    use octara_core::tree::tables::AuthoredStyle;
+    use octara_core::tree::{NodeChange, Retirement};
 
     let mut tree = Tree::new(TreeId::new([3, 5], 6), Default::default());
     let label = |tx: &mut TxBuilder| {
@@ -149,7 +156,7 @@ fn arithmetic_measurements_survive_node_recycling_and_only_present_final_width()
 
 #[test]
 fn measurement_matches_mixed_direction_rich_inline_lines() {
-    use octara_model::text::InlineAlign;
+    use octara_core::model::text::InlineAlign;
 
     let value = "Latin אבג tail item after\nSecond paragraph with several words";
     let span = Span {
@@ -199,10 +206,10 @@ fn measurement_matches_mixed_direction_rich_inline_lines() {
 
 #[test]
 fn ancestor_translation_keeps_local_text_and_links_warm() {
-    use octara_model::style::StyleProp;
-    use octara_tree::NodeChange;
-    use octara_tree::tables::{AuthoredStyle, LinkSlot};
-    use octara_tree::transaction::RichText;
+    use octara_core::model::style::StyleProp;
+    use octara_core::tree::NodeChange;
+    use octara_core::tree::tables::{AuthoredStyle, LinkSlot};
+    use octara_core::tree::transaction::RichText;
 
     let mut tree = Tree::new(TreeId::new([3, 5], 7), Default::default());
     let mut delta = tree.initial_delta();
@@ -285,8 +292,8 @@ fn retains_shaping_and_projects_utf8_to_visual_lines() {
 
 #[test]
 fn inline_replacement_keeps_multibyte_source_and_reserves_its_box() {
-    use octara_model::paint::{Image, ObjectFit};
-    use octara_model::text::{InlineAlign, InlineContent};
+    use octara_core::model::paint::{Image, ObjectFit};
+    use octara_core::model::text::{InlineAlign, InlineContent};
 
     let value = "A界\nβB";
     let range = 1..value.len() - 1;
@@ -328,8 +335,8 @@ fn inline_replacement_keeps_multibyte_source_and_reserves_its_box() {
 
 #[test]
 fn inline_pills_use_natural_font_metrics_and_keep_logical_geometry() {
-    use octara_model::paint::{Icon, NodeIcon, Path};
-    use octara_model::text::{InlinePill, PillStyle};
+    use octara_core::model::paint::{Icon, NodeIcon, Path};
+    use octara_core::model::text::{InlinePill, PillStyle};
 
     let value = "A aéb B";
     let source = 2..6;
@@ -397,11 +404,11 @@ fn inline_pills_use_natural_font_metrics_and_keep_logical_geometry() {
 #[test]
 fn inline_image_drawings_refresh_the_sample_and_keep_logical_accessibility_text() {
     use crate::{NativeEngine, NativeEngineConfig};
-    use octara_model::paint::{Image, ObjectFit};
-    use octara_model::text::{InlineAlign, InlineContent};
-    use octara_runtime::HostEngine;
-    use octara_tree::transaction::RichText;
-    use octara_tree::{NodeChange, NodeFlags};
+    use octara_core::model::paint::{Image, ObjectFit};
+    use octara_core::model::text::{InlineAlign, InlineContent};
+    use octara_core::runtime::HostEngine;
+    use octara_core::tree::transaction::RichText;
+    use octara_core::tree::{NodeChange, NodeFlags};
 
     let image = Image::rgba(1, 1, [128, 0, 0, 255]);
     let source = "a formula b";
@@ -449,7 +456,7 @@ fn inline_image_drawings_refresh_the_sample_and_keep_logical_accessibility_text(
     };
     let first = engine.with_gpu_scene(|scene, _| version(scene)).flatten().unwrap();
     assert_eq!(first.frame().version, 0);
-    engine.set_accessibility_active(&tree, octara_runtime::engine::AccessibilityConsumer::Inspector, true);
+    engine.set_accessibility_active(&tree, octara_core::runtime::engine::AccessibilityConsumer::Inspector, true);
     assert!(engine.snapshot_full().unwrap().nodes.iter().any(|(_, node)| node.value() == Some(source)));
     image.set(1, 1, [0, 180, 0, 255]);
     engine.project(&tree, &TreeDelta::default(), viewport, 1.0).unwrap();

@@ -7,9 +7,9 @@ import re
 import subprocess
 import sys
 
-CORE = r"octara-host|octara-render|octara-pipeline|octara-inspect|octara-devtools"
+CORE = r"octara-host|octara-render|octara-pipeline|octara-inspect"
 GPU = r"wgpu|naga|metal|ash|vulkan"
-FONTS = r"octara-fonts|parley|fontique|swash|skrifa|harfrust|read-fonts|fontconfig|yeslogic-fontconfig-sys"
+FONTS = r"parley|fontique|swash|skrifa|harfrust|read-fonts|fontconfig|yeslogic-fontconfig-sys"
 OS = r"libc|rustix|getrandom|web-time|wasm-bindgen|objc2|windows|js-sys|web-sys|zbus|winit|wayland|x11rb"
 
 PROFILES = [
@@ -18,11 +18,11 @@ PROFILES = [
     ("octara", "aarch64-unknown-linux-gnu", "preset-tui", 30, f"{CORE}|{GPU}|{FONTS}"),
     ("octara", "aarch64-unknown-linux-gnu", "preset-dst", 30, f"{CORE}|{OS}"),
     ("octara", "wasm32-unknown-unknown", "preset-dst", 30, f"{CORE}|{OS}"),
-    ("octara-host-native", "aarch64-apple-darwin", None, 140, r"wgpu|naga|octara-devtools"),
-    ("octara-host-native", "aarch64-apple-ios", None, 140, r"wgpu|naga|octara-devtools"),
-    ("octara-host-native", "aarch64-apple-ios-sim", None, 140, r"wgpu|naga|octara-devtools"),
-    ("octara-host-native", "aarch64-unknown-linux-gnu", None, 250, r"wgpu|naga|octara-devtools"),
-    ("octara-host-web", "wasm32-unknown-unknown", None, 50, f"{GPU}|{FONTS}|octara-devtools"),
+    ("octara-host-native", "aarch64-apple-darwin", None, 140, r"wgpu|naga"),
+    ("octara-host-native", "aarch64-apple-ios", None, 140, r"wgpu|naga"),
+    ("octara-host-native", "aarch64-apple-ios-sim", None, 140, r"wgpu|naga"),
+    ("octara-host-native", "aarch64-unknown-linux-gnu", None, 250, r"wgpu|naga"),
+    ("octara-host-web", "wasm32-unknown-unknown", None, 50, f"{GPU}|{FONTS}"),
 ]
 
 
@@ -52,7 +52,7 @@ def check_artifact(path: Path, budget: int, check_symbols: bool):
         result = subprocess.run(["nm", str(path)], check=True, text=True, capture_output=True)
         if not result.stdout.strip():
             raise SystemExit(f"{path} has no symbol table to verify")
-        if re.search(r"octara_devtools|DevtoolsExt|devtools_observation|octara_inspect8devtools", result.stdout):
+        if re.search(r"octara_kit.*devtools|DevtoolsExt|devtools_observation|octara_inspect8devtools", result.stdout):
             raise SystemExit(f"{path} contains release DevTools symbols")
 
 

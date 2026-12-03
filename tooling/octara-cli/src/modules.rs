@@ -3,7 +3,7 @@
 mod manifest;
 mod project;
 
-use octara_model::diagnostics::Code;
+use octara_core::model::diagnostics::Code;
 use std::fmt::Write as _;
 use std::fs;
 use std::io;

@@ -7,8 +7,8 @@ use objc2_app_kit::{
     NSPasteboardURLReadingFileURLsOnlyKey, NSPasteboardWriting,
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSNumber, NSString, NSURL};
-use octara_model::ask::{ClipboardItem, ClipboardKinds, ServiceError};
-use octara_model::paint::Image;
+use octara_core::model::ask::{ClipboardItem, ClipboardKinds, ServiceError};
+use octara_core::model::paint::Image;
 use std::ffi::{CStr, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;

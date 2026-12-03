@@ -15,10 +15,7 @@ use octara_render::{
 use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 type Drawable = ProtocolObject<dyn CAMetalDrawable>;
@@ -58,7 +55,6 @@ pub struct MetalDrawableTarget {
     pub(super) color: OutputColor,
     pub(super) window: Rc<RefCell<Option<Window>>>,
     transactional: bool,
-    awaiting_scanout: Arc<AtomicBool>,
     encoded: Option<Encoded>,
     stages: Option<StageRequest>,
 }
@@ -69,14 +65,8 @@ struct Encoded {
 }
 
 impl MetalDrawableTarget {
-    pub(super) fn new(
-        drawable: Retained<Drawable>,
-        color: OutputColor,
-        transactional: bool,
-        window: Rc<RefCell<Option<Window>>>,
-        awaiting_scanout: Arc<AtomicBool>,
-    ) -> Self {
-        Self { drawable, color, window, transactional, awaiting_scanout, encoded: None, stages: None }
+    pub(super) fn new(drawable: Retained<Drawable>, color: OutputColor, transactional: bool, window: Rc<RefCell<Option<Window>>>) -> Self {
+        Self { drawable, color, window, transactional, encoded: None, stages: None }
     }
 
     pub(super) fn recorded(&mut self, progress: FrameProgress, generation: Arc<DeviceGeneration>) {
@@ -103,9 +93,7 @@ impl MetalDrawableTarget {
             .as_mut()
             .filter(|window| window.generation == generation.number())
             .ok_or("the drawable's Metal window is no longer available")?;
-        self.awaiting_scanout.store(true, Ordering::Release);
         let stages = self.stages.take().map(StageProbe::new).map(Arc::new);
-        let scanout = self.awaiting_scanout.clone();
         let scanout_progress = progress.clone();
         let scanout_stages = stages.clone();
         let present = RcBlock::new(move |value: NonNull<ProtocolObject<dyn MTLDrawable>>| {
@@ -117,12 +105,10 @@ impl MetalDrawableTarget {
             if let Some(stages) = &scanout_stages {
                 stages.update(None, Some(time));
             }
-            scanout.store(false, Ordering::Release);
         });
         // SAFETY: Metal copies the block and all captured values are thread-safe.
         unsafe { self.drawable.addPresentedHandler(RcBlock::as_ptr(&present)) };
         let complete = {
-            let awaiting_scanout = self.awaiting_scanout.clone();
             let progress = progress.clone();
             let submission = generation.begin_submission();
             move |feedback: SubmitResult| {
@@ -135,7 +121,6 @@ impl MetalDrawableTarget {
                 }
                 if let Err(failure) = feedback {
                     progress.record_scanout(None);
-                    awaiting_scanout.store(false, Ordering::Release);
                     if failure.device_removed {
                         generation.mark_lost();
                     } else {
@@ -149,7 +134,6 @@ impl MetalDrawableTarget {
         if let Err(error) = window.state.submit_drawable(drawable, self.transactional, complete) {
             window.state.discard_unsubmitted();
             progress.record_scanout(None);
-            self.awaiting_scanout.store(false, Ordering::Release);
             return Err(error.to_string());
         }
         Ok(DrawablePresent::Presented)

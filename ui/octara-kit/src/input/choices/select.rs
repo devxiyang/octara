@@ -2,13 +2,13 @@ use super::{
     ListboxState,
     parts::{PickerParts, picker_list, picker_methods, styled_options},
 };
+use crate::headless::{Choice, core::overlay::AnchorPosition};
 use crate::{
     KitLocale,
     overlay::popover::PopupOptions,
     theme::builder::{Root, impl_styled},
 };
 use octara::prelude::*;
-use octara_headless::{Choice, core::overlay::AnchorPosition};
 use std::{fmt::Display, hash::Hash};
 
 /// An anchored select whose controller owns keyboard navigation and selection.

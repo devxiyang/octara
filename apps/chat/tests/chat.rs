@@ -143,11 +143,11 @@ fn composer_preserves_identity_and_blocks_invalid_generation_across_input_routes
 #[test]
 fn duplicate_attachment_names_have_independent_remove_actions() {
     let (ui, _) = controlled(None);
-    ui.driver.borrow_mut().stub_module_call::<octara_picker::PickFiles>(|request| {
+    ui.driver.borrow_mut().stub_module_call::<octara_modules::picker::PickFiles>(|request| {
         assert_eq!(request.title.as_deref(), Some("Attach"));
         assert!(request.multiple);
         Ok(["a/note.txt", "b/note.txt"]
-            .map(|path| octara_picker::PickedFile {
+            .map(|path| octara_modules::picker::PickedFile {
                 path: Some(path.into()),
                 name: "note.txt".into(),
                 media_type: "text/plain".into(),

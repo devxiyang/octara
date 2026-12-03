@@ -1,8 +1,8 @@
 //! Keyed row measurements and prefix geometry for the virtual viewport.
 
 use super::VirtualOptions;
-use octara_model::{CacheLine, geometry::Vec2, memory::MemoryPressure};
-use octara_runtime::{
+use octara_core::model::{CacheLine, geometry::Vec2, memory::MemoryPressure};
+use octara_core::runtime::{
     BuildCx, ReadCx, ScopedState, WriteCx,
     graph::{
         delta::{Changes, Cursor},
@@ -330,7 +330,7 @@ fn positive_height(height: f32) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use octara_runtime::ReactiveWorld;
+    use octara_core::runtime::ReactiveWorld;
 
     fn measured(height: f64) -> RowSize {
         RowSize { height, width: 150.0 }

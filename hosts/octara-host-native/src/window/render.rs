@@ -4,8 +4,8 @@ use super::{DrawTime, DrawTrigger, HostWindow, PendingDraw, acquisition_retry_de
 use crate::os::{DrawableAcquisition, FrameClockActivity, NativeGpuContext};
 use octara::WindowRuntime;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-use octara_model::telemetry::GpuTimingScope;
-use octara_model::{
+use octara_core::model::telemetry::GpuTimingScope;
+use octara_core::model::{
     identity::FrameStamp,
     telemetry::{FrameDisplayTick, RenderWork},
     window::WindowGeometryRequest,
@@ -46,7 +46,7 @@ impl HostWindow {
         let Some(engine) = runtime.host_engine::<NativeEngine>() else { return Ok(None) };
         let externally_paced = self.externally_paced();
         let telemetry = runtime.frame_telemetry().map(|telemetry| {
-            let mut capabilities = octara_model::telemetry::FrameCapabilities::for_backend(crate::shell::native_frame_backend());
+            let mut capabilities = octara_core::model::telemetry::FrameCapabilities::for_backend(crate::shell::native_frame_backend());
             #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             {
                 capabilities.present = cfg!(target_os = "linux");
@@ -360,7 +360,7 @@ impl HostWindow {
         }
     }
 
-    pub(crate) fn last_scanout(&self) -> Option<octara_model::capture::FrameReceipt> {
+    pub(crate) fn last_scanout(&self) -> Option<octara_core::model::capture::FrameReceipt> {
         let len = self.recent_presented.len();
         for offset in 1..=len {
             let slot = (self.recent_cursor + len - offset) % len;

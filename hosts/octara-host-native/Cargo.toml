@@ -31,7 +31,7 @@ harness = false
 accesskit.workspace = true
 sha2.workspace = true
 octara.workspace = true
-octara-model.workspace = true
+octara-core.workspace = true
 octara-pipeline = { workspace = true, features = ["a11y", "system-fonts"] }
 octara-render.workspace = true
 serde.workspace = true

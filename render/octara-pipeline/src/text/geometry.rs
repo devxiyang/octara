@@ -1,7 +1,7 @@
 //! Visual text geometry with UTF-8 source offsets.
 
-use octara_model::geometry::{Point, Rect};
-use octara_model::text::{TextFragment, TextGeometry, TextLine};
+use octara_core::model::geometry::{Point, Rect};
+use octara_core::model::text::{TextFragment, TextGeometry, TextLine};
 use std::ops::Range;
 
 #[cfg(test)]

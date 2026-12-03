@@ -6,7 +6,7 @@ use crate::{
     memory::Image,
 };
 use ash::vk;
-use octara_model::image::ExternalTextureHandle;
+use octara_core::model::image::ExternalTextureHandle;
 use octara_render::{
     GpuScene,
     abi::{NO_TEXTURE, PRIM_LINEAR_GRADIENT, PRIMS_PER_PAGE, PrimKind},

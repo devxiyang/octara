@@ -1,8 +1,8 @@
 //! GPU completion and scanout receipts, independent of drawable ownership.
 
 use crate::abi::WorldSpatial;
-use octara_model::capture::FrameReceipt;
-use octara_model::identity::FrameStamp;
+use octara_core::model::capture::FrameReceipt;
+use octara_core::model::identity::FrameStamp;
 use std::fmt;
 use std::sync::{
     Arc, OnceLock,
@@ -202,7 +202,7 @@ pub enum DrawableAcquisition<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use octara_model::{
+    use octara_core::model::{
         capture::PaintSample,
         identity::{FencingEpoch, TreeId},
     };

@@ -1,7 +1,7 @@
 //! Bundled and registered fonts, with independent Parley query state per shaper.
 
-use octara_model::CacheLine;
-use octara_model::paint::{FontData, FontFace, FontId};
+use octara_core::model::CacheLine;
+use octara_core::model::paint::{FontData, FontFace, FontId};
 use parley::FontContext;
 use parley::fontique::{Blob, Collection, CollectionOptions, FallbackKey, GenericFamily, Script, SourceCache};
 use rustc_hash::FxHashMap;

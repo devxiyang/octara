@@ -13,7 +13,7 @@ mod region;
 mod style;
 mod template;
 #[doc(hidden)]
-pub use octara_model::style::{FlexDirection as TemplateFlexDirection, StyleProp};
+pub use octara_core::model::style::{FlexDirection as TemplateFlexDirection, StyleProp};
 #[doc(hidden)]
 pub use template::{TemplateBlueprint, TemplateChild, TemplateText};
 #[cfg(test)]
@@ -33,22 +33,22 @@ pub use list::{
     virtual_each_with_copy,
 };
 pub use navigation::{RouteMount, route_stack};
-pub use octara_macros::{Store, ui};
-pub use octara_model::semantics::NumericRange;
-pub use octara_model::style::CompiledStyle;
-pub use octara_runtime::window::CopiedText;
-pub use octara_tree::{
+pub use octara_core::model::semantics::NumericRange;
+pub use octara_core::model::style::CompiledStyle;
+pub use octara_core::runtime::window::CopiedText;
+pub use octara_core::tree::{
     focus::FocusGroup,
     tables::{Component, HandlerKind},
 };
+pub use octara_macros::{Store, ui};
 pub use pace::paced;
 pub use prop::{IntoProp, Prop, bind};
 pub use style::{FontSize, Length, LineHeight, Radius, Ring, Shadows, State, StylePatch, Styled, When, calc, px, rel, sp};
 pub use text::{IntoText, Rich, Span, rich};
 pub use tooltip::WindowTooltipLayer;
 
-use octara_runtime::{MountCx, ReadCx, window::NodeHandle};
-use octara_tree::NodeRef;
+use octara_core::runtime::{MountCx, ReadCx, window::NodeHandle};
+use octara_core::tree::NodeRef;
 use smallvec::smallvec;
 
 use region::{Target, mount_children};

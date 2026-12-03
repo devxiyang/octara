@@ -4,7 +4,7 @@
 use super::section;
 use octara::prelude::*;
 use octara_kit::button;
-use octara_webview::{WebViewEvent, WebViewProps, view as web_view};
+use octara_modules::webview::{WebViewEvent, WebViewProps, view as web_view};
 
 #[ui]
 pub fn view(cx: &mut BuildCx<'_>) -> El {

@@ -15,12 +15,12 @@ use octara::tree::{
     editor::{EditorSession, EditorSlot},
     selection::Address,
 };
-use octara_model::ask::ClipboardItem;
-use octara_model::identity::{EditorSessionId, NodeId};
-use octara_model::input::{EditorCommand, EditorEvent, HostReply, InteractionEvent, Key, KeyEvent, Modifiers, PasteEvent};
-use octara_model::overlay::FocusTrapFeatures;
-use octara_model::semantics::TextPosition;
-use octara_model::text::{CommitKind, InlineAttachment, TextEdit};
+use octara_core::model::ask::ClipboardItem;
+use octara_core::model::identity::{EditorSessionId, NodeId};
+use octara_core::model::input::{EditorCommand, EditorEvent, HostReply, InteractionEvent, Key, KeyEvent, Modifiers, PasteEvent};
+use octara_core::model::overlay::FocusTrapFeatures;
+use octara_core::model::semantics::TextPosition;
+use octara_core::model::text::{CommitKind, InlineAttachment, TextEdit};
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;

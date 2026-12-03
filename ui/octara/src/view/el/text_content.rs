@@ -6,12 +6,12 @@ use super::super::{
     text::{IntoText, TextContent},
 };
 use super::{Content, CopySelection, EditorContent, El, HotProps, RareProps, TextInput, element};
-use octara_model::{
+use octara_core::model::{
     input::CopyFormat,
     text::{AutoCapitalize, Autocorrect, KeyboardType, ReturnKeyType, TextContentType},
 };
-use octara_runtime::{Binding, ReadCx, Signal, WriteCx, window::CopiedText};
-use octara_tree::{
+use octara_core::runtime::{Binding, ReadCx, Signal, WriteCx, window::CopiedText};
+use octara_core::tree::{
     NodeFlags,
     editor::{EditorBackend, EditorRichText, EditorState},
     tables::HandlerKind,
@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 impl RareProps {
     prop_setters! {
-        set_text_reveal(Prop<Option<octara_model::motion::TextReveal>>) => text_reveal,
+        set_text_reveal(Prop<Option<octara_core::model::motion::TextReveal>>) => text_reveal,
         set_copy_selection(CopySelection) => copy_selection,
     }
 }
@@ -95,7 +95,7 @@ impl<C> El<C> {
     }
 
     /// Sets the paint-time reveal frontier on a text element.
-    pub fn text_reveal(mut self, value: impl IntoProp<Option<octara_model::motion::TextReveal>>) -> Self {
+    pub fn text_reveal(mut self, value: impl IntoProp<Option<octara_core::model::motion::TextReveal>>) -> Self {
         self.props.rare_mut().set_text_reveal(value.into_prop());
         self
     }

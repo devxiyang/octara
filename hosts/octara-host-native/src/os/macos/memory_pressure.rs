@@ -4,7 +4,7 @@ use dispatch2::{
     _dispatch_source_type_memorypressure, DispatchObject, DispatchQueue, DispatchRetained, DispatchSource,
     dispatch_source_memorypressure_flags_t as Flags,
 };
-use octara_model::{memory::MemoryPressure, system::SystemEvent};
+use octara_core::model::{memory::MemoryPressure, system::SystemEvent};
 use std::ptr::NonNull;
 
 const NORMAL: usize = Flags::DISPATCH_MEMORYPRESSURE_NORMAL.0 as usize;

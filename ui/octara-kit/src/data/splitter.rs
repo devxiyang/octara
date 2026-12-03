@@ -1,11 +1,11 @@
 //! A standalone horizontal resize handle for independently arranged panes.
 
+use crate::headless::data::splitter::SplitterState;
 use crate::{
     KitLocale, TOUCH_TARGET,
     theme::builder::{Root, impl_styled},
 };
 use octara::prelude::*;
-use octara_headless::data::splitter::SplitterState;
 
 /// A horizontal resize handle driven by the application's width binding.
 #[must_use]

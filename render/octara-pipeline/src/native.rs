@@ -9,24 +9,24 @@ use crate::interaction::{InputProjection, InteractionGeometry};
 use crate::layout::LayoutKernel;
 use crate::telemetry::{ProjectionProfile, WorkCounters};
 use crate::text::TextEngine;
-use octara_model::geometry::{LayoutBox, Point, Rect, WindowViewport};
-use octara_model::identity::{EntityMap, FencingEpoch, MeasureTicket, NativeId, ViewportRev, WindowRev};
-use octara_model::input::{ContactTarget, HostReply};
-use octara_model::native::{NativeChange, NativeMeasureRequest, NativeMeasureTicket, NativePlacement, TypedNativeProps};
-use octara_model::paint::FontData;
-use octara_model::semantics::TextClip;
-use octara_model::telemetry::{
+use octara_core::model::geometry::{LayoutBox, Point, Rect, WindowViewport};
+use octara_core::model::identity::{EntityMap, FencingEpoch, MeasureTicket, NativeId, ViewportRev, WindowRev};
+use octara_core::model::input::{ContactTarget, HostReply};
+use octara_core::model::native::{NativeChange, NativeMeasureRequest, NativeMeasureTicket, NativePlacement, TypedNativeProps};
+use octara_core::model::paint::FontData;
+use octara_core::model::semantics::TextClip;
+use octara_core::model::telemetry::{
     CpuTimer, FrameBackend, FrameCapabilities, FrameStageTimings, FrameWork, LayoutWork, PaintMetrics, TextWork,
 };
-use octara_model::text::{TextGeometry, TextPreShaper};
-use octara_model::window::WindowMaterial;
-use octara_render::abi::WorldSpatial;
+use octara_core::model::text::{TextGeometry, TextPreShaper};
+use octara_core::model::window::WindowMaterial;
 #[cfg(feature = "a11y")]
-use octara_runtime::engine::AccessibilityConsumer;
-use octara_runtime::engine::ScrollRange;
-use octara_runtime::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
-use octara_tree::arbiter::{ScrollbarHit, ScrollbarKey};
-use octara_tree::{NodeId, NodeKind, Tree, TreeDelta};
+use octara_core::runtime::engine::AccessibilityConsumer;
+use octara_core::runtime::engine::ScrollRange;
+use octara_core::runtime::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
+use octara_core::tree::arbiter::{ScrollbarHit, ScrollbarKey};
+use octara_core::tree::{NodeId, NodeKind, Tree, TreeDelta};
+use octara_render::abi::WorldSpatial;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,7 +56,7 @@ pub struct NativeFrame {
     /// The incremental accessibility update, if this frame changed the active tree.
     pub accessibility: Option<Arc<accesskit::TreeUpdate>>,
     /// The session and revision that produced the caret and text geometry.
-    pub editor_stamp: Option<(octara_model::identity::EditorSessionId, u64)>,
+    pub editor_stamp: Option<(octara_core::model::identity::EditorSessionId, u64)>,
     pub editor_caret: Option<Rect>,
     pub editor_geometry: Option<TextGeometry>,
     pub measurements: Vec<NativeMeasureRequest>,
@@ -172,8 +172,8 @@ impl NativeEngine {
     }
 
     #[cfg(feature = "a11y")]
-    fn semantic_workers(&self) -> octara_runtime::task::WorkerPool {
-        use octara_runtime::task::WorkerPool;
+    fn semantic_workers(&self) -> octara_core::runtime::task::WorkerPool {
+        use octara_core::runtime::task::WorkerPool;
         #[cfg(not(target_family = "wasm"))]
         if self.layout.parallel {
             return WorkerPool::native();
@@ -509,12 +509,12 @@ impl NativeEngine {
     }
 
     /// Resolve an exposed, committed platform node to a guarded runtime target.
-    pub fn accessibility_target(&self, id: accesskit::NodeId) -> Option<octara_model::identity::TargetGuard> {
+    pub fn accessibility_target(&self, id: accesskit::NodeId) -> Option<octara_core::model::identity::TargetGuard> {
         self.access.target(id)
     }
 
     /// Check whether the current committed target still exposes a platform action.
-    pub fn accessibility_supports_action(&self, target: octara_model::identity::TargetGuard, action: accesskit::Action) -> bool {
+    pub fn accessibility_supports_action(&self, target: octara_core::model::identity::TargetGuard, action: accesskit::Action) -> bool {
         self.access.supports_action(target, action)
     }
 

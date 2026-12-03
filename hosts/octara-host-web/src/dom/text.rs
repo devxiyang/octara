@@ -4,7 +4,7 @@ use super::{DomHandle, html};
 use crate::undo::{DomUndoLog, InputState};
 use crate::{css, rich};
 use octara::tree::{NodeId, Tree};
-use octara_model::text::{AutoCapitalize, Autocorrect, InputTraits, KeyboardType, ReturnKeyType, RichSpan, TextContentType};
+use octara_core::model::text::{AutoCapitalize, Autocorrect, InputTraits, KeyboardType, ReturnKeyType, RichSpan, TextContentType};
 use std::fmt::Write;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, HtmlElement};
@@ -254,7 +254,7 @@ pub(crate) fn update_text(
     Ok(())
 }
 
-fn rich_style(style: &mut String, span: RichSpan, theme: &octara_model::theme::Theme) {
+fn rich_style(style: &mut String, span: RichSpan, theme: &octara_core::model::theme::Theme) {
     if let Some(weight) = span.weight {
         let _ = write!(style, "font-weight:{weight};");
     }

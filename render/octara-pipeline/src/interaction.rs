@@ -5,9 +5,9 @@ mod planes;
 
 use crate::{layout::LayoutKernel, text::TextEngine};
 use motion::LayoutMotions;
-use octara_model::geometry::{Point, Rect, Vec2};
+use octara_core::model::geometry::{Point, Rect, Vec2};
+use octara_core::tree::{NodeFlags, NodeId, Tree, TreeDelta};
 use octara_render::abi::{WORLD_CLIPPED_OUT, WORLD_VISIBLE, WorldSpatial};
-use octara_tree::{NodeFlags, NodeId, Tree, TreeDelta};
 use std::time::Duration;
 
 #[derive(Default)]

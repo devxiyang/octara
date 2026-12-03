@@ -5,17 +5,17 @@ use octara::{
     runtime::{Input, engine::AccessibilityConsumer},
     tree::{NodeChange, NodeContent, NodeFlags, NodeSpec},
 };
-use octara_inspect::{
-    AgentCommand, AgentReceipt, AgentRequest, AuditFinding, AuditNode, AuditRule, HeadlessDriver, InspectTransport, Inspector, TargetRef,
-    conformance,
-    replay::{Channel, Event, Replay},
-};
-use octara_model::{
+use octara_core::model::{
     ask::{ClipboardItem, ServiceId, ServiceOutcome},
     diagnostics::{Severity, codes},
     input::HostReply,
     overlay::LayerPolicy,
     style::Display,
+};
+use octara_inspect::{
+    AgentCommand, AgentReceipt, AgentRequest, AuditFinding, AuditNode, AuditRule, HeadlessDriver, InspectTransport, Inspector, TargetRef,
+    conformance,
+    replay::{Channel, Event, Replay},
 };
 use octara_pipeline::NativeEngine;
 use std::{

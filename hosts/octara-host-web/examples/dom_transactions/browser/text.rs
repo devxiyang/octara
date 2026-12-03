@@ -6,10 +6,10 @@ use octara::runtime::engine::HostEngine;
 use octara::tree::editor::EditorSlot;
 use octara::tree::transaction::OverlaySpec;
 use octara::tree::{NodeChange, NodeContent, NodeFlags, NodeSpec, RuntimeOp, Tree, TreeDelta, TreeId};
+use octara_core::model::geometry::{Placement, Size};
+use octara_core::model::style::StyleProp;
+use octara_core::model::theme::Theme;
 use octara_host_web::DomEngine;
-use octara_model::geometry::{Placement, Size};
-use octara_model::style::StyleProp;
-use octara_model::theme::Theme;
 use std::sync::Arc;
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 use web_sys::{HtmlElement, HtmlInputElement};
@@ -85,9 +85,9 @@ pub fn run_dom_rich_pills() -> Result<(), JsValue> {
 #[wasm_bindgen]
 pub fn run_dom_inline_pills() -> Result<(), JsValue> {
     use octara::prelude::*;
+    use octara_core::model::text::{InlinePill, PillStyle};
+    use octara_core::model::theme::ColorToken;
     use octara_host_web::WebApp;
-    use octara_model::text::{InlinePill, PillStyle};
-    use octara_model::theme::ColorToken;
     use web_sys::{ClipboardEvent, Event};
 
     const LABEL: &str = "Wïffi  漢";
@@ -395,9 +395,9 @@ pub fn run_dom_inline_editor() -> Result<(), JsValue> {
 #[wasm_bindgen]
 pub fn run_dom_text_anchors() -> Result<(), JsValue> {
     use octara::tree::editor::{EditorAction, EditorRichText, EditorSession};
-    use octara_model::input::EditorEvent;
-    use octara_model::overlay::AnchorTarget;
-    use octara_model::text::{InlineAlign, InlineAttachment, InlineContent};
+    use octara_core::model::input::EditorEvent;
+    use octara_core::model::overlay::AnchorTarget;
+    use octara_core::model::text::{InlineAlign, InlineAttachment, InlineContent};
 
     let document = web_sys::window().unwrap().document().unwrap();
     let surface = document.create_element("div")?.dyn_into::<HtmlElement>()?;
@@ -484,8 +484,8 @@ pub fn run_dom_text_anchors() -> Result<(), JsValue> {
 #[wasm_bindgen]
 pub fn run_dom_text_reveal() -> Result<(), JsValue> {
     use octara::tree::transaction::RichText;
-    use octara_model::motion::{TextReveal, TextRevealKind};
-    use octara_model::text::{InlineAlign, InlineAttachment, InlineContent};
+    use octara_core::model::motion::{TextReveal, TextRevealKind};
+    use octara_core::model::text::{InlineAlign, InlineAttachment, InlineContent};
 
     let document = web_sys::window().unwrap().document().unwrap();
     let surface = document.create_element("div")?.dyn_into::<HtmlElement>()?;

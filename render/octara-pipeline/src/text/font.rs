@@ -1,7 +1,7 @@
 //! Read-only file backing for fonts shipped as individual assets.
 
 use memmap2::Mmap;
-use octara_model::paint::FontData;
+use octara_core::model::paint::FontData;
 use std::fs::File;
 use std::io;
 use std::path::Path;

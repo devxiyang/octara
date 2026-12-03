@@ -1,8 +1,8 @@
 //! Browser-derived appearance, accessibility, and language preferences.
 
 use crate::Driver;
-use octara_model::theme::ColorScheme;
-use octara_model::window::SystemPreferences;
+use octara_core::model::theme::ColorScheme;
+use octara_core::model::window::SystemPreferences;
 use web_sys::MediaQueryList;
 
 impl Driver {

@@ -1,7 +1,7 @@
 //! Development requests and observations on the shared inspection wire.
 
-pub use octara_model::devtools::LayoutProbe;
-use octara_model::{
+pub use octara_core::model::devtools::LayoutProbe;
+use octara_core::model::{
     geometry::Rect,
     style::Contain,
     theme::{FontSizeToken, RadiusToken, TextScale},

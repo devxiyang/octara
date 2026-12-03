@@ -4,7 +4,7 @@ use super::{
     GpuProjection, SceneNode,
     node::{BuildNode, Writer, edges},
 };
-use octara_model::{
+use octara_core::model::{
     geometry::{Rect, Size},
     image::{ExternalTextureHandle, ObjectFit},
 };

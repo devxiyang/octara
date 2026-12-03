@@ -58,7 +58,7 @@ enum Command {
     Check {
         #[command(flatten)]
         app: AppArgs,
-        /// Print the report as JSON (`octara.check/2`).
+        /// Print the report as JSON (`octara.check/1`).
         #[arg(long)]
         json: bool,
     },
@@ -81,7 +81,7 @@ enum Command {
         /// Select a window using its id from a list_windows receipt.
         #[arg(long)]
         window_id: Option<u64>,
-        /// Print the complete octara.inspect/2 receipt as JSON.
+        /// Print the complete octara.inspect/1 receipt as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -102,7 +102,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Drive the app with octara.inspect/2 requests, one per JSON line.
+    /// Drive the app with octara.inspect/1 requests, one per JSON line.
     /// Scripts stop at the first unsuccessful receipt. Stdin receives a reply after each request.
     #[command(args_conflicts_with_subcommands = true)]
     Run {
@@ -242,7 +242,7 @@ impl WindowArgs {
                 let dimension = |text: &str| {
                     text.parse::<f32>().ok().filter(|n| n.is_finite() && *n > 0.0).ok_or_else(|| format!("invalid window size `{size}`"))
                 };
-                Ok::<_, String>(octara_model::geometry::Size::new(dimension(width)?, dimension(height)?))
+                Ok::<_, String>(octara_core::model::geometry::Size::new(dimension(width)?, dimension(height)?))
             })
             .transpose()?;
         if let Some(theme) = &self.theme

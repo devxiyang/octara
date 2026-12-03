@@ -6,9 +6,9 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{NSAlert, NSAlertStyle, NSEventModifierFlags, NSMenu, NSMenuItem, NSView};
 use objc2_core_foundation::{CFRunLoop, kCFRunLoopDefaultMode};
 use objc2_foundation::{NSPoint, NSString};
-use octara_model::ask::{Answer, Ask, AskId, Menu, MenuItem, PromptLevel};
-use octara_model::geometry::Point;
-use octara_model::input::{Chord, Key, Modifiers};
+use octara_core::model::ask::{Answer, Ask, AskId, Menu, MenuItem, PromptLevel};
+use octara_core::model::geometry::Point;
+use octara_core::model::input::{Chord, Key, Modifiers};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;

@@ -1,9 +1,9 @@
 //! Logical layout motion for semantic input before GPU spatial data is available.
 
 use crate::{layout::LayoutKernel, projected::DenseProjected};
-use octara_model::geometry::Rect;
-use octara_model::motion::{Curve, FlipMode, FlipSample, FlipTrack};
-use octara_tree::{NodeId, Tree};
+use octara_core::model::geometry::Rect;
+use octara_core::model::motion::{Curve, FlipMode, FlipSample, FlipTrack};
+use octara_core::tree::{NodeId, Tree};
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq)]

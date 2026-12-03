@@ -1,13 +1,13 @@
 //! Search editors with a localized prompt and clear action.
 
 use super::editor::{GroupedEditor, editor_group, grouped_editor_methods};
+use crate::icons;
 use crate::{
     KitLocale,
     action::icon_button::icon_button,
     theme::builder::{Root, impl_styled},
 };
 use octara::prelude::*;
-use octara_icons as icons;
 
 /// A search editor with Enter submission and a clear button when its query is nonempty.
 /// `.input_id("query")` names the editor and sets `"query-clear"` on its clear button.

@@ -1,13 +1,13 @@
 #![cfg(feature = "paint")]
 
-use octara_model::geometry::{Point, Size, Vec2, WindowViewport};
-use octara_model::identity::{NodeId, TreeId};
-use octara_model::style::{Overflow, Position, Radius, StyleProp, Transform3D};
+use octara_core::model::geometry::{Point, Size, Vec2, WindowViewport};
+use octara_core::model::identity::{NodeId, TreeId};
+use octara_core::model::style::{Overflow, Position, Radius, StyleProp, Transform3D};
+use octara_core::runtime::HostEngine;
+use octara_core::tree::tables::AuthoredStyle;
+use octara_core::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree};
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use octara_render::abi::{WORLD_VISIBLE, WorldSpatial};
-use octara_runtime::HostEngine;
-use octara_tree::tables::AuthoredStyle;
-use octara_tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree};
 use std::time::Duration;
 
 fn style(props: impl IntoIterator<Item = StyleProp>) -> NodeChange {
@@ -16,7 +16,7 @@ fn style(props: impl IntoIterator<Item = StyleProp>) -> NodeChange {
 
 fn box_at(x: i32, y: i32, size: i32) -> [StyleProp; 5] {
     use StyleProp::*;
-    [Position(octara_model::style::Position::Absolute), Left(x.into()), Top(y.into()), Width(size.into()), Height(size.into())]
+    [Position(octara_core::model::style::Position::Absolute), Left(x.into()), Top(y.into()), Width(size.into()), Height(size.into())]
 }
 
 fn viewport() -> WindowViewport {

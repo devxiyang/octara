@@ -3,8 +3,8 @@
 
 use octara_cli::api::{self, Kind};
 use octara_cli::catalog::Catalog;
-use octara_model::motion::Spring;
-use octara_model::theme::{Color, ColorToken, Theme};
+use octara_core::model::motion::Spring;
+use octara_core::model::theme::{Color, ColorToken, Theme};
 use std::process::Command;
 
 fn catalog() -> Catalog {
@@ -23,8 +23,8 @@ fn lookups_take_paths_suffixes_and_prelude_names() {
     assert_eq!(found.matches[0].path, "octara::el", "the prelude lists the constructor");
     assert!(found.matches[0].prelude);
     assert_eq!(cat.lookup("Styled::p").matches[0].path, "octara::Styled::p");
-    assert_eq!(cat.lookup("octara::prelude::Spring").matches[0].path, "octara_model::motion::Spring");
-    assert_eq!(cat.lookup("octara::prelude::Spring::SNAP").matches[0].path, "octara_model::motion::Spring::SNAP");
+    assert_eq!(cat.lookup("octara::prelude::Spring").matches[0].path, "octara_core::model::motion::Spring");
+    assert_eq!(cat.lookup("octara::prelude::Spring::SNAP").matches[0].path, "octara_core::model::motion::Spring::SNAP");
     assert!(cat.lookup(".on_press()").matches.iter().any(|item| item.path == "octara::El::on_press"), "a written call is found too");
     assert!(cat.lookup("El::bg").matches[0].prelude, "members of prelude types are in reach");
     assert!(!cat.lookup("style").similar.is_empty());
@@ -33,7 +33,7 @@ fn lookups_take_paths_suffixes_and_prelude_names() {
 #[test]
 fn model_tables_are_merged_in() {
     let cat = catalog();
-    let accent = cat.get("octara_model::theme::ColorToken::Accent").unwrap();
+    let accent = cat.get("octara_core::model::theme::ColorToken::Accent").unwrap();
     let hex = |c: Color| {
         let c = c.to_rgba8();
         format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
@@ -41,7 +41,7 @@ fn model_tables_are_merged_in() {
     assert_eq!(accent.facts["light"], hex(Theme::light().get(ColorToken::Accent)));
     assert_eq!(accent.facts["dark"], hex(Theme::dark().get(ColorToken::Accent)));
     for t in ColorToken::BUILTIN {
-        assert!(cat.get(&format!("octara_model::theme::ColorToken::{t:?}")).unwrap().facts.contains_key("light"), "{t:?}");
+        assert!(cat.get(&format!("octara_core::model::theme::ColorToken::{t:?}")).unwrap().facts.contains_key("light"), "{t:?}");
     }
     let stale = cat.lookup("stale_target");
     assert_eq!(stale.matches[0].kind, "diagnostic");
@@ -53,7 +53,7 @@ fn every_named_spring_is_in_the_table() {
     let api = api::load();
     let consts: Vec<&str> = api
         .items()
-        .filter(|i| i.kind == Kind::AssocConst && i.path.starts_with("octara_model::motion::Spring::"))
+        .filter(|i| i.kind == Kind::AssocConst && i.path.starts_with("octara_core::model::motion::Spring::"))
         .map(|i| i.path.rsplit("::").next().unwrap())
         .filter(|n| *n != "NAMED")
         .collect();
@@ -61,7 +61,7 @@ fn every_named_spring_is_in_the_table() {
     for c in consts {
         assert!(Spring::NAMED.iter().any(|(n, _)| *n == c), "Spring::{c} is missing from Spring::NAMED");
     }
-    assert_eq!(catalog().get("octara_model::motion::Spring::POP").unwrap().facts["bounce"], "0.15");
+    assert_eq!(catalog().get("octara_core::model::motion::Spring::POP").unwrap().facts["bounce"], "0.15");
 }
 
 #[test]
@@ -127,13 +127,13 @@ fn a_standalone_cli_has_the_public_api_and_skill() {
     let found: serde_json::Value = serde_json::from_slice(&run(&["vocab", "octara::prelude::BuildCx::signal", "--json"])).unwrap();
     let item = &found["matches"][0];
     assert!(item["sig"].as_str().unwrap().contains("Signal<T>"));
-    assert!(item["file"].as_str().unwrap().starts_with("core/octara-runtime/src/"));
+    assert!(item["file"].as_str().unwrap().starts_with("core/octara-core/src/runtime/"));
     assert!(String::from_utf8(run(&["explain", "STALE_TARGET"])).unwrap().contains("tree incarnation"));
     run(&["skill", "export", "."]);
     let guide = std::fs::read_to_string(temp.path().join("octara/references/start-here.md")).unwrap();
     assert!(guide.contains("BuildCx"));
-    assert!(guide.contains("octara.inspect/2"));
+    assert!(guide.contains("octara.inspect/1"));
     run(&["skill", "install", "--agent", "agents", "--no-pointer"]);
     let index = std::fs::read_to_string(temp.path().join(".agents/skills/octara/references/api/index.md")).unwrap();
-    assert!(index.contains("Source: `core/octara-runtime`"));
+    assert!(index.contains("Source: `core/octara-core`"));
 }

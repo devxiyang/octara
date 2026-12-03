@@ -9,8 +9,8 @@ use objc2_ui_kit::{
     UIPinchGestureRecognizer, UIRotationGestureRecognizer, UIScrollTypeMask, UIView,
 };
 use octara::runtime::WindowId;
-use octara_model::geometry::{Point, Vec2};
-use octara_model::input::{GestureEvent, GesturePhase, InteractionEvent, Modifiers, WheelPhase, WheelStage};
+use octara_core::model::geometry::{Point, Vec2};
+use octara_core::model::input::{GestureEvent, GesturePhase, InteractionEvent, Modifiers, WheelPhase, WheelStage};
 use std::cell::Cell;
 
 struct State {

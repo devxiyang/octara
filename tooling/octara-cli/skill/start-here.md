@@ -160,15 +160,15 @@ fn workspace() -> WindowDefinition {
 
 ## Use platform modules
 
-Use `octara::module` for typed platform calls. The first-party packages are `octara-webview`, `octara-video`, `octara-picker`, and `octara-haptics`. Add the optional dependencies you need, then register them with `AppDefinition::with_module`. For headless tests, disable the package’s default features and register its pure-Rust `mock()` backend.
+Use `octara::module` for typed platform calls via `octara-modules` (enabling only the features you need, such as `webview`, `video`, `picker`, `haptics`, `notifications`, `desktop-shell`, or `release`), then register them with `AppDefinition::with_module`. For headless tests, register each module’s pure-Rust `mock()` backend. Disabling default features turns off the platform backends. Enabled capabilities can still bring in platform dependencies.
 
-Register WebView with `.with_module(octara_webview::module())`. Apple hosts use WKWebView, and the browser uses a sandboxed iframe. macOS uses an underlay by default so Octara popups can receive clicks above the WebView. iOS defaults to an overlay. Within a window, use `octara_webview::send` and a mounted WebView’s `test_id` to send typed commands, and use `on_typed_native` to receive `WebViewEvent`. The Apple backend lets trusted documents call the app through Promise-based RPC. Use `WebViewProps::html` for app-owned documents and `trust_origin` to specify which external origins can use the bridge.
+Register WebView with `.with_module(octara_modules::webview::module())`. Apple hosts use WKWebView, and the browser uses a sandboxed iframe. macOS uses an underlay by default so Octara popups can receive clicks above the WebView. iOS defaults to an overlay. Within a window, use `octara_modules::webview::send` and a mounted WebView’s `test_id` to send typed commands, and use `on_typed_native` to receive `WebViewEvent`. The Apple backend lets trusted documents call the app through Promise-based RPC. Use `WebViewProps::html` for app-owned documents and `trust_origin` to specify which external origins can use the bridge.
 
 On Apple platforms, native views sit beneath the Metal surface. The renderer opens a cutout at each mounted view's paint position so an Octara popup can appear above the live view. The host uses the completed GPU frame to route input through uncovered cutouts.
 
 ```rust,ignore
 use octara::prelude::*;
-use octara_webview::{WebViewCommand, WebViewEvent, WebViewProps, send, view};
+use octara_modules::webview::{WebViewCommand, WebViewEvent, WebViewProps, send, view};
 
 fn preview() -> El {
     col().child((
@@ -190,13 +190,13 @@ fn preview() -> El {
 }
 
 let app = AppDefinition::new()
-    .with_module(octara_webview::module())
+    .with_module(octara_modules::webview::module())
     .window(WindowDefinition::new(WindowOptions::default(), |_| preview()));
 ```
 
-Register `octara_video::module()` to enable playback in `video(VideoSource)` and Markdown video blocks. If playback is unavailable, the view shows the authored poster. Register `octara_picker::module()` for file and folder selection. From a user gesture, use `WriteCx::call_module` with `PickFiles`, `PickFolder`, or `PickSavePath`. Browsers can return file contents and names, and native hosts can return paths. The app chooses the picker to invoke from a `file_dropzone` click handler. Register `octara_haptics::module()` and use `WriteCx::notify_module` to request haptic feedback.
+Register `octara_modules::video::module()` to enable playback in `video(VideoSource)` and Markdown video blocks. If playback is unavailable, the view shows the authored poster. Register `octara_modules::picker::module()` for file and folder selection. From a user gesture, use `WriteCx::call_module` with `PickFiles`, `PickFolder`, or `PickSavePath`. Browsers can return file contents and names, and native hosts can return paths. The app chooses the picker to invoke from a `file_dropzone` click handler. Register `octara_modules::haptics::module()` and use `WriteCx::notify_module` to request haptic feedback.
 
-For packaging, modules declare plist, entitlement, framework, and Web header contributions in a schema-v1 `octara-module.toml` at the package root. Put required template variables in `octara.toml` beside the app package’s `Cargo.toml`. Run `octara modules merge` with a new output directory to collect and merge contributions from the app’s resolved Cargo dependencies. When packaging an existing app, pass its base files with `--ios-info-plist`, `--ios-entitlements`, `--macos-info-plist`, or `--macos-entitlements` to retain metadata such as bundle identifiers. Generated plists default to macOS 15.4 and iOS 18.4 when no minimum version is supplied.
+For packaging, Octara reads plist, entitlement, framework, and Web header contributions from the enabled features in `octara-modules/manifests/`. Custom modules declare contributions in a schema-v1 `octara-module.toml` at the package root. Put required template variables in `octara.toml` beside the app package’s `Cargo.toml`. Run `octara modules merge` with a new output directory to collect and merge contributions from the app’s resolved Cargo dependencies. When packaging an existing app, pass its base files with `--ios-info-plist`, `--ios-entitlements`, `--macos-info-plist`, or `--macos-entitlements` to retain metadata such as bundle identifiers. Generated plists default to macOS 15.4 and iOS 18.4 when no minimum version is supplied.
 
 Set `MACOSX_DEPLOYMENT_TARGET=15.4` or `IPHONEOS_DEPLOYMENT_TARGET=18.4` for direct Cargo builds targeting the corresponding Apple platform.
 
@@ -487,7 +487,7 @@ octara-host-native = "0.1"
 
 Use `cargo test -p my-app` to run headless tests for the app library on its own. Use `HeadlessDriver::launch(startup())` to launch the same app definition or open a single view for testing. The driver uses `octara-pipeline` for layout and semantics. Tests that assert painted pixels use an offscreen capture from `octara-render-metal` or `octara-render-vulkan`. Use `cargo tree -p my-app` to check whether the app library dependency graph includes desktop packages such as `octara-host-native` or `objc2`. [Cargo tree reference](https://doc.rust-lang.org/cargo/commands/cargo-tree.html) · [Cargo feature resolution](https://doc.rust-lang.org/cargo/reference/resolver.html#features)
 
-Both the headless driver and live hosts accept observations and actions through `octara.inspect/2`. Get the complete target from an observation. Observe again after a node is recreated or moved to another window. Inspect receipts report delivery, the current tree revision, whether the window settled, and the committed frame. Hosts that report presentation also include the presented frame. When driving the runtime directly, `App::dispatch` and `App::advance_to` return `Result<CycleReceipt, AppError>`. The Cycle receipt reports delivery, handling, and the number of causal rounds.
+Both the headless driver and live hosts accept observations and actions through `octara.inspect/1`. Get the complete target from an observation. Observe again after a node is recreated or moved to another window. Inspect receipts report delivery, the current tree revision, whether the window settled, and the committed frame. Hosts that report presentation also include the presented frame. When driving the runtime directly, `App::dispatch` and `App::advance_to` return `Result<CycleReceipt, AppError>`. The Cycle receipt reports delivery, handling, and the number of causal rounds.
 
 ```rust
 use octara::prelude::*;
@@ -521,7 +521,7 @@ cargo run -q -p octara-cli -- audit --manifest-path examples/Cargo.toml --json
 Use `octara run` to send JSONL requests through the same protocol. Pass `--connect SOCKET` to connect to a running app. This request lists its windows.
 
 ```json
-{"protocol":"octara.inspect/2","op":"list_windows"}
+{"protocol":"octara.inspect/1","op":"list_windows"}
 ```
 
 For native verification after source changes, launch again with `octara launch -p my-app --socket SOCKET --receipt FILE` using a fresh absolute socket path and a new receipt file. `octara launch` stages a copy of the rebuilt executable and records its SHA-256 digest and process ID. Verify that the responding process matches the receipt with `octara inspect --connect SOCKET --receipt FILE --json`. Use `octara run --connect SOCKET --require-build FILE` to check that identity before sending actions. A Cargo rebuild leaves any previously launched process running its staged executable.
@@ -539,7 +539,7 @@ In a native development session, send `inspect_devtools` to the Inspector socket
 Send `live_patch` to try theme and layout edits in the running process. This request sets the accent color and spacing step on the only open window.
 
 ```json
-{"protocol":"octara.inspect/2","op":"live_patch","patch":{"kind":"theme","tokens":{"spacing":6,"colors":{"accent":[17,34,51,255]}}}}
+{"protocol":"octara.inspect/1","op":"live_patch","patch":{"kind":"theme","tokens":{"spacing":6,"colors":{"accent":[17,34,51,255]}}}}
 ```
 
 Send an empty `tokens` object to restore the authored theme. A layout patch takes a guarded node `target` and a `probe` with dimensions in logical pixels. Send `null` for the probe to remove it. A shader patch takes a node `target` with an existing Tier 2 author shader and replacement `wgsl` source. Use the same entry function and parameter interface as the authored shader.

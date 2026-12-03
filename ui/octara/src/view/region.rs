@@ -1,8 +1,8 @@
 //! Scoped sibling ordering for static and structural children.
 
 use super::{Component, Kind, NodeHandle, TemplateChild, View, el::build_el};
-use octara_runtime::{MountCx, ScopeId, ScopedState};
-use octara_tree::{NodeRef, Retirement, reconcile::stationary_indices};
+use octara_core::runtime::{MountCx, ScopeId, ScopedState};
+use octara_core::tree::{NodeRef, Retirement, reconcile::stationary_indices};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 

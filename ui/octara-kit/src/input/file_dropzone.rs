@@ -1,5 +1,6 @@
 //! Themed file drop and chooser targets.
 
+use crate::icons;
 use crate::{
     action::button::{TOUCH_TARGET, control_methods, tactile},
     theme::{
@@ -8,7 +9,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_icons as icons;
 use std::sync::Arc;
 
 /// A file drop target with an application-supplied chooser action.

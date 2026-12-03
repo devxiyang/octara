@@ -1,6 +1,10 @@
 //! A themed tab list and retained panels over the same keyed choices.
 
 use super::indicator::Indicator;
+use crate::headless::{
+    Choice, TabsState,
+    nav::tabs::{Activation, Orientation},
+};
 use crate::{
     action::button::{ButtonVariant, Size},
     row_value,
@@ -10,10 +14,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::{
-    Choice, TabsState,
-    nav::tabs::{Activation, Orientation},
-};
 use std::{fmt::Display as KeyDisplay, hash::Hash};
 
 type Panel<K> = Box<dyn FnMut(&mut BuildCx<'_>, &K, RowSignal<Choice>) -> El>;

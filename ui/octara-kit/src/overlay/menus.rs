@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::headless::{Choice, ContextMenuState as HeadlessContext, Control, MenuState as HeadlessMenu};
 use crate::{
     TOUCH_TARGET,
     theme::{
@@ -10,7 +11,6 @@ use crate::{
     },
 };
 use octara::prelude::{Menu as MenuModel, *};
-use octara_headless::{Choice, ContextMenuState as HeadlessContext, Control, MenuState as HeadlessMenu};
 
 use super::popover::PopupOptions;
 
@@ -246,7 +246,7 @@ fn menu_panel(
     state.items(panel).children(menu.items.into_iter().enumerate().map(|(index, item)| match item {
         MenuItem::Action { id: command, label, checked, shortcut, .. } => {
             let key = action_key(&command);
-            let glyph = if checked.unwrap_or_default() { Some(octara_icons::CHECK.into()) } else { styles.icons.get(&command).cloned() };
+            let glyph = if checked.unwrap_or_default() { Some(crate::icons::CHECK.into()) } else { styles.icons.get(&command).cloned() };
             let description = shortcut.clone();
             let item = columns.row(format!("{id}-{key}"), glyph, label, shortcut, false).style_patch(&styles.row).on_press(move |write| {
                 if !write.read(|read| root.is_open(read)) {
@@ -317,7 +317,7 @@ impl MenuColumns {
                     text(shortcut.unwrap_or_default()).shrink(0.0).text_color(ColorToken::TextMuted).tabular_nums(true).a11y_hidden()
                 }),
             )
-            .children(self.trailing.then(|| glyph_slot(submenu.then(|| octara_icons::CARET_RIGHT.into()))))
+            .children(self.trailing.then(|| glyph_slot(submenu.then(|| crate::icons::CARET_RIGHT.into()))))
     }
 }
 

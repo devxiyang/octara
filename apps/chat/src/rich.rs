@@ -1,7 +1,7 @@
 //! Rich document views and fixtures for the offline transit answer.
 
 use octara::prelude::*;
-use octara_icons as icons;
+use octara_kit::icons;
 use octara_kit::{dialog, disclosure, headless::DialogState, icon_button};
 use octara_markdown::{
     BlockSlot, BlockSlotRenderer, LinkPillContent, LinkVariantRule, LinkVariantRules, MarkdownConfig, MarkdownRenderer, MarkdownTheme,

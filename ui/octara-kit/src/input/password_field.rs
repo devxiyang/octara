@@ -1,13 +1,13 @@
 //! Secure editors with a reveal control.
 
 use super::editor::{GroupedEditor, editor_group, grouped_editor_methods};
+use crate::icons;
 use crate::{
     KitLocale,
     action::icon_button::icon_target,
     theme::builder::{Root, impl_styled},
 };
 use octara::prelude::*;
-use octara_icons as icons;
 
 /// A secure editor whose reveal button toggles masking on the same input.
 /// `.input_id("password")` names the editor and sets `"password-reveal"` on its toggle.

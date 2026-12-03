@@ -1,6 +1,6 @@
 use super::*;
 use crate::text::geometry;
-use octara_model::{
+use octara_core::model::{
     geometry::Point,
     text::{TextAlign, Wrap},
 };
@@ -65,8 +65,8 @@ fn ascii_wrap_glyphs_and_hit_mapping_match_parley() {
                 candidate.lines = lines.into();
                 let expected = oracle(&mut engine, value, style, width);
                 check_presentation(&candidate, &expected, value, width);
-                let a = octara_model::text::TextGeometry { origin: Point::default(), lines: candidate.lines };
-                let b = octara_model::text::TextGeometry { origin: Point::default(), lines: expected.lines };
+                let a = octara_core::model::text::TextGeometry { origin: Point::default(), lines: candidate.lines };
+                let b = octara_core::model::text::TextGeometry { origin: Point::default(), lines: expected.lines };
                 let point = Point::new(25.0, 26.0);
                 assert_eq!(geometry::hit_text(&a, point), geometry::hit_text(&b, point));
                 for byte in 0..=value.len() {
@@ -174,7 +174,7 @@ fn scanner_falls_back_for_features_fonts_and_controls() {
         TextStyle { tabular_nums: true, ..style() },
         TextStyle { letter_spacing: 0.5, ..style() },
         TextStyle { italic: true, ..style() },
-        TextStyle { direction: octara_model::style::Direction::Rtl, ..style() },
+        TextStyle { direction: octara_core::model::style::Direction::Rtl, ..style() },
         TextStyle { align: TextAlign::Justify, ..style() },
     ] {
         assert!(AsciiFastScanner::new(&mut engine, style).is_none());
@@ -187,14 +187,14 @@ fn scanner_falls_back_for_features_fonts_and_controls() {
 #[test]
 fn large_editor_projects_scrolled_lines_and_keeps_offscreen_navigation_exact() {
     use crate::layout::LayoutKernel;
-    use octara_model::{
+    use octara_core::model::{
         geometry::{Vec2, WindowViewport},
         input::EditorEvent,
         scroll::{ActiveScrollTrack, ScrollState, ScrollTrack},
         style::{Overflow, StyleProp},
         text::TextEdit,
     };
-    use octara_tree::{
+    use octara_core::tree::{
         NodeChange, NodeContent, NodeFlags, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeId,
         editor::{EditorAction, EditorSession, EditorSlot},
         tables::AuthoredStyle,
@@ -286,11 +286,11 @@ fn large_editor_projects_scrolled_lines_and_keeps_offscreen_navigation_exact() {
 #[test]
 fn read_only_block_text_projects_on_ancestor_scroll() {
     use crate::layout::LayoutKernel;
-    use octara_model::{
+    use octara_core::model::{
         geometry::{Vec2, WindowViewport},
         style::{Overflow, StyleProp},
     };
-    use octara_tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeId, tables::AuthoredStyle};
+    use octara_core::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeId, tables::AuthoredStyle};
 
     let mut tree = Tree::new(TreeId::new([3, 5], 28), Default::default());
     let mut tx = tree.transaction();

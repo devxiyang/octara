@@ -4,8 +4,8 @@ use crate::chat::{Chat, Options, Queued};
 use crate::model::{Author, Message, MessageId, Part, PartId, Status, Thread, ThreadId, ToolState};
 use crate::rich;
 use octara::prelude::*;
-use octara_icons as icons;
 use octara_kit::headless::{Choice, ContextMenuState, DialogState, MenuState, core::close::close_button};
+use octara_kit::icons;
 use octara_kit::theme::parts::{editor_style, focus_outline};
 use octara_kit::{
     ToastOptions, ToastQueue, Tone, alert_dialog, button, callout, chip, dialog, disclosure, icon_button, list, list_header, spinner,
@@ -1292,13 +1292,16 @@ fn chat_completions(query: &TriggerQuery) -> Vec<Completion> {
 }
 
 fn attach_files(chat: Chat, w: &mut WriteCx<'_>) {
-    w.call_module(octara_picker::PickFiles { title: Some("Attach".into()), multiple: true, ..Default::default() }, move |w, result| {
-        if let Ok(files) = result {
-            for file in files {
-                chat.attach_file(w, file.name, file.path);
+    w.call_module(
+        octara_modules::picker::PickFiles { title: Some("Attach".into()), multiple: true, ..Default::default() },
+        move |w, result| {
+            if let Ok(files) = result {
+                for file in files {
+                    chat.attach_file(w, file.name, file.path);
+                }
             }
-        }
-    });
+        },
+    );
 }
 
 fn queued_row(b: &mut BuildCx<'_>, chat: Chat, id: u64, queued: RowSignal<Queued>) -> El {

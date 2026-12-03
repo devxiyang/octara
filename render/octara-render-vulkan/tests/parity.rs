@@ -1,6 +1,6 @@
 #![cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
 
-use octara_model::image::Image;
+use octara_core::model::image::Image;
 use octara_render::{GpuScene, abi::*, pages::SceneTexture};
 use octara_render_vulkan::{FrameParameters, GpuContext, Readback, VulkanError, capture, capture_frame};
 use std::sync::Arc;
@@ -71,6 +71,65 @@ fn gpu_depth_and_alpha_preserve_cutouts_and_order() {
     assert_eq!(actual.feedback.visible_opaque_count, 3);
     assert_eq!(actual.feedback.visible_alpha_count, 2);
     assert_eq!(actual.feedback.indirect_draw_count, 3);
+}
+
+#[test]
+fn stroked_plus_does_not_leak_horizontal_rays() {
+    use octara_core::model::{
+        geometry::point,
+        paint::{LineCap, LineJoin, Path, PathCmd, PathStyle, Stroke, Transform},
+    };
+
+    let Some(context) = device() else { return };
+    let plus = Path::from_commands([
+        PathCmd::MoveTo(point(12.0, 5.0)),
+        PathCmd::LineTo(point(12.0, 19.0)),
+        PathCmd::MoveTo(point(5.0, 12.0)),
+        PathCmd::LineTo(point(19.0, 12.0)),
+    ]);
+    for cap in [LineCap::Butt, LineCap::Round] {
+        for (size, display_scale, offset) in
+            [(16, 2.0, 0.0), (16, 2.0, 0.25), (18, 2.0, 0.0), (24, 1.0, 0.5), (24, 2.0, 0.25), (36, 1.0, 0.0)]
+        {
+            let mut scene = GpuScene::new();
+            let style = PathStyle::Stroke(Stroke {
+                width: 1.75,
+                cap,
+                join: LineJoin::Round,
+                miter_limit: 4.0,
+                dash: Default::default(),
+                dash_offset: 0.0,
+            });
+            let scale = size as f32 / 24.0;
+            let range =
+                scene.curves.add_path(&plus, &style, Transform { xx: scale, yy: scale, xy: 0.0, yx: 0.0, x: offset, y: offset }).unwrap();
+            let curve = primitive(
+                PrimKind::AnalyticCurve,
+                CurvePayload {
+                    rect: range.bounds,
+                    color: u32::MAX,
+                    first_band: range.first_band,
+                    band_count: range.band_count,
+                    flags: range.flags,
+                },
+            );
+            push(&mut scene, &[curve], range.bounds);
+
+            let pixels = (size as f32 * display_scale) as u32;
+            let image = capture(context.clone(), &scene, pixels + 4, pixels + 4, display_scale).unwrap();
+            let center = pixels as usize / 2;
+            assert!(pixel(&image, center, center)[3] > 200);
+            for y in (0..pixels as usize * 3 / 8).chain((pixels as usize * 5).div_ceil(8)..pixels as usize) {
+                for x in 0..pixels as usize * 3 / 8 {
+                    assert_eq!(
+                        pixel(&image, x, y)[3],
+                        0,
+                        "ray leak at ({x}, {y}) for {cap:?}, {size}px at {display_scale}x, offset {offset}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -245,10 +304,10 @@ fn gpu_anchors_flip_and_procedural_scrollbars_follow_sampled_offsets() {
 fn gpu_word_wrap_updates_two_hundred_paragraph_heights() {
     let Some(context) = device() else { return };
     let mut scene = GpuScene::new();
-    let font = &include_bytes!("../../../ui/octara-fonts/fonts/NotoSansSC-Regular-subset.ttf")[..];
+    let font = &include_bytes!("../../octara-render/fonts/NotoSansSC-Regular-subset.ttf")[..];
     // The bundled font's cmap maps U+4E2D to glyph 351.
     let glyph_id = 351;
-    scene.fonts.push(octara_model::paint::FontFace { id: octara_model::paint::FontId(1), data: font.into(), index: 0 }.into());
+    scene.fonts.push(octara_core::model::paint::FontFace { id: octara_core::model::paint::FontId(1), data: font.into(), index: 0 }.into());
     let mut expected = Vec::new();
     for i in 0..200 {
         let available = if i % 2 == 0 { 14.0 } else { 26.0 };
@@ -290,8 +349,10 @@ fn gpu_word_wrap_updates_two_hundred_paragraph_heights() {
 fn ten_thousand_cjk_glyphs_reuse_the_device_atlas_between_windows() {
     let Some(context) = device() else { return };
     let mut scene = GpuScene::new();
-    let font = &include_bytes!("../../../ui/octara-fonts/fonts/NotoSansSC-Regular-subset.ttf")[..];
-    scene.fonts.push(octara_model::paint::FontFace { id: octara_model::paint::FontId(0x434a4b), data: font.into(), index: 0 }.into());
+    let font = &include_bytes!("../../octara-render/fonts/NotoSansSC-Regular-subset.ttf")[..];
+    scene
+        .fonts
+        .push(octara_core::model::paint::FontFace { id: octara_core::model::paint::FontId(0x434a4b), data: font.into(), index: 0 }.into());
     let bounds = [0.0, 0.0, 1200.0, 1200.0];
     let primitives: Vec<_> = (0..10_000)
         .map(|index| {
@@ -327,7 +388,7 @@ fn ten_thousand_cjk_glyphs_reuse_the_device_atlas_between_windows() {
     assert!(alpha.iter().filter(|pixel| pixel[3] > 200).count() > 300);
     assert!(alpha.iter().any(|pixel| pixel[3] > 0 && pixel[3] < 255));
 
-    use octara_model::memory::MemoryPressure;
+    use octara_core::model::memory::MemoryPressure;
     struct RestorePressure(Arc<GpuContext>);
     impl Drop for RestorePressure {
         fn drop(&mut self) {
@@ -346,8 +407,12 @@ fn ten_thousand_cjk_glyphs_reuse_the_device_atlas_between_windows() {
     let mut primitives = Vec::new();
     for face in 0..8_u32 {
         pressure.fonts.push(
-            octara_model::paint::FontFace { id: octara_model::paint::FontId(0x4c525500 + u64::from(face)), data: font.into(), index: 0 }
-                .into(),
+            octara_core::model::paint::FontFace {
+                id: octara_core::model::paint::FontId(0x4c525500 + u64::from(face)),
+                data: font.into(),
+                index: 0,
+            }
+            .into(),
         );
         for ordinal in 0..GLYPHS_PER_FACE {
             let index = face * GLYPHS_PER_FACE + ordinal;
@@ -427,9 +492,10 @@ fn vulkan_backdrops_filter_only_the_painter_prefix_inside_their_bounds() {
 fn embedded_color_glyphs_stay_colored_after_gpu_image_preparation() {
     let Some(context) = device() else { return };
     let mut scene = GpuScene::new();
-    scene
-        .fonts
-        .push(octara_model::paint::FontFace { id: octara_model::paint::FontId(0x53424958), data: bitmap_font().into(), index: 0 }.into());
+    scene.fonts.push(
+        octara_core::model::paint::FontFace { id: octara_core::model::paint::FontId(0x53424958), data: bitmap_font().into(), index: 0 }
+            .into(),
+    );
     let glyph = primitive(
         PrimKind::GlyphPrim,
         GlyphPayload { rect: [3.0, 7.0, 3.0, 7.0], color: u32::from_le_bytes([0, 255, 0, 255]), glyph_id: 1, font_id: 0, font_size: 16.0 },

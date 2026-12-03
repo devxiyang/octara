@@ -4,9 +4,9 @@ use crate::window::{FileDrop, HostWindow};
 use octara::runtime::cycle::AppError;
 use octara::runtime::{Input, WindowId, WindowRuntime};
 use octara::tree::editor::EditorSession;
-use octara_model::geometry::Point;
-use octara_model::identity::TargetGuard;
-use octara_model::input::{
+use octara_core::model::geometry::Point;
+use octara_core::model::identity::TargetGuard;
+use octara_core::model::input::{
     Button, ContactTarget, DroppedFile, EditorEvent, HostReply, InteractionEvent, Modifiers, PointerId, PointerKind, TextEdit, WheelPhase,
     WheelStage,
 };

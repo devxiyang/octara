@@ -1,12 +1,12 @@
 #![cfg(feature = "paint")]
 
-use octara_model::geometry::{Size, WindowViewport};
-use octara_model::identity::TreeId;
-use octara_model::style::{Length, StyleProp};
+use octara_core::model::geometry::{Size, WindowViewport};
+use octara_core::model::identity::TreeId;
+use octara_core::model::style::{Length, StyleProp};
+use octara_core::runtime::HostEngine;
+use octara_core::tree::tables::{AuthoredStyle, EditorSlot};
+use octara_core::tree::{NodeChange, NodeContent, NodeSpec, Tree, TreeDelta};
 use octara_pipeline::NativeEngine;
-use octara_runtime::HostEngine;
-use octara_tree::tables::{AuthoredStyle, EditorSlot};
-use octara_tree::{NodeChange, NodeContent, NodeSpec, Tree, TreeDelta};
 use std::sync::Arc;
 
 #[test]

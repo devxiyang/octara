@@ -10,8 +10,8 @@ use octara::runtime::media::{
     CancellationToken, HttpMediaEntry, LoadedMedia, MediaFuture, MediaLoader, MediaProgress, MediaRequest, MediaVariant, probe_image_size,
 };
 use octara::runtime::task::{WorkerPool, WorkerQos, channel};
-use octara_model::geometry::{Rect, Size};
-use octara_model::image::{AssetHandle, CachePolicy, Image, ImageFrame, ImageSource, MediaAsset};
+use octara_core::model::geometry::{Rect, Size};
+use octara_core::model::image::{AssetHandle, CachePolicy, Image, ImageFrame, ImageSource, MediaAsset};
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};

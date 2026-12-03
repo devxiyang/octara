@@ -1,8 +1,8 @@
 //! Exercise the native dev runner with an actual Cargo source rebuild.
 
 use octara_cli::live::Client;
+use octara_core::model::semantics::A11yAction;
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest};
-use octara_model::semantics::A11yAction;
 use std::{
     fs, io,
     path::{Path, PathBuf},

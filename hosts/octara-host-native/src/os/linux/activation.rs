@@ -1,7 +1,7 @@
 //! Desktop URI ingress over argv and the session bus.
 
 use crate::os::{PlatformEvent, PlatformSender};
-use octara_model::system::{UrlPayload, UrlSource};
+use octara_core::model::system::{UrlPayload, UrlSource};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::PathBuf;

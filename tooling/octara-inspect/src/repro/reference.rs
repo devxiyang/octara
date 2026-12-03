@@ -1,7 +1,7 @@
 use super::ReproError;
 use crate::InspectHost;
 use octara::{App, runtime::WindowRuntime};
-use octara_model::{
+use octara_core::model::{
     capture::{CaptureSource, Picture},
     geometry::{Edges, Rect, WindowViewport},
     identity::WindowId,

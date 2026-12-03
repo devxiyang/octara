@@ -1,6 +1,6 @@
 //! Time-based display of streaming text on the runtime clock.
 
-use octara_runtime::{
+use octara_core::runtime::{
     BuildCx, TextBuffer,
     graph::{
         delta::{Changes, Cursor},

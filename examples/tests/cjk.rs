@@ -4,7 +4,7 @@ use octara::prelude::*;
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use octara_render::abi::{GlyphPayload, PrimKind};
 
-static BUNDLED_FACES: [&[u8]; 2] = [octara_fonts::cjk::REGULAR, octara_fonts::cjk::SEMIBOLD];
+static BUNDLED_FACES: [&[u8]; 2] = [octara_render::fonts::cjk::REGULAR, octara_render::fonts::cjk::SEMIBOLD];
 
 fn glyphs<T>(app: &App, id: &str, mut inspect: impl FnMut(GlyphPayload, &[u8]) -> T) -> Vec<T> {
     let window = app.runtime().windows().next().unwrap().1;
@@ -38,7 +38,7 @@ fn configured_window(bundled: bool) -> App {
         let mut engine = NativeEngine::new(NativeEngineConfig::default());
         if bundled {
             for data in BUNDLED_FACES {
-                engine.register_font_data(data.into(), &octara_fonts::cjk::SCRIPTS);
+                engine.register_font_data(data.into(), &octara_render::fonts::cjk::SCRIPTS);
             }
         }
         Box::new(engine)
@@ -56,12 +56,13 @@ fn cjk_falls_back_to_the_subset_on_the_first_frame() {
     for id in ["mixed", "bold", "field"] {
         assert_eq!(missing(&app, id), 0, "{id} has missing glyphs");
     }
-    let mixed =
-        glyphs(&app, "mixed", |_, font| (font == octara_fonts::cjk::REGULAR, std::ptr::eq(font.as_ptr(), BUNDLED_FACES[0].as_ptr())));
+    let mixed = glyphs(&app, "mixed", |_, font| {
+        (font == octara_render::fonts::cjk::REGULAR, std::ptr::eq(font.as_ptr(), BUNDLED_FACES[0].as_ptr()))
+    });
     assert!(mixed.iter().any(|&(regular, _)| regular), "hanzi use Noto Sans SC");
     assert!(mixed.iter().any(|&(_, shared)| shared), "embedded bytes are shared");
     assert!(mixed.iter().any(|&(regular, _)| !regular), "Latin uses Inter");
-    for (id, face) in [("bold", octara_fonts::cjk::SEMIBOLD), ("field", octara_fonts::cjk::REGULAR)] {
+    for (id, face) in [("bold", octara_render::fonts::cjk::SEMIBOLD), ("field", octara_render::fonts::cjk::REGULAR)] {
         let matches = glyphs(&app, id, |_, font| font == face);
         assert!(!matches.is_empty() && matches.into_iter().all(|matches| matches));
     }

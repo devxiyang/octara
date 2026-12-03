@@ -18,7 +18,7 @@ impl MountBudget {
         if cfg!(target_arch = "wasm32") || interval.is_zero() {
             Self::Items(1)
         } else {
-            Self::Time(interval.mul_f64(0.4).min(octara_runtime::task::WORK_QUANTUM))
+            Self::Time(interval.mul_f64(0.4).min(octara_core::runtime::task::WORK_QUANTUM))
         }
     }
 
@@ -47,7 +47,7 @@ impl MountScheduler {
             budget => budget,
         };
         let budget = match budget {
-            MountBudget::Time(time) => MountBudget::Time(time.min(octara_runtime::task::WORK_QUANTUM)),
+            MountBudget::Time(time) => MountBudget::Time(time.min(octara_core::runtime::task::WORK_QUANTUM)),
             budget => budget,
         };
         self.frame = Some((tick, budget));

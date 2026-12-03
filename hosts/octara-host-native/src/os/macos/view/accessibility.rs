@@ -4,8 +4,8 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, Message};
 use objc2_foundation::{NSArray, NSPoint};
-use octara_model::identity::{TargetGuard, WindowId};
-use octara_model::semantics::A11yAction;
+use octara_core::model::identity::{TargetGuard, WindowId};
+use octara_core::model::semantics::A11yAction;
 use octara_pipeline::NativeEngine;
 
 struct AccessibilityHandler {

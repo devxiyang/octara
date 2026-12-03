@@ -13,23 +13,19 @@ publish = true
 
 [features]
 default = ["browser-platform"]
-browser-platform = ["octara-model/browser-platform"]
+browser-platform = ["octara-core/browser-platform"]
 preset-mobile = []
 preset-web-lite = ["browser-platform"]
 preset-tui = []
 preset-dst = []
 
 [dependencies]
-octara-kernel.workspace = true
+octara-core.workspace = true
 octara-macros.workspace = true
-octara-model.workspace = true
-octara-runtime.workspace = true
-octara-tree.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
 
 [dev-dependencies]
-octara-release = { workspace = true, features = ["signing"] }
-tempfile.workspace = true
+octara-macros = { workspace = true, features = ["shader"] }

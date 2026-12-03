@@ -12,8 +12,8 @@ use crate::os::{HostWake, OsHost, OsWindow, OsWindowContext, PlatformEvent, Plat
 use clipboard::Clipboard;
 use octara::WindowOptions;
 use octara::runtime::WindowId;
-use octara_model::ask::{ClipboardItem, ClipboardKinds, ServiceError};
-use octara_model::paint::Image;
+use octara_core::model::ask::{ClipboardItem, ClipboardKinds, ServiceError};
+use octara_core::model::paint::Image;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

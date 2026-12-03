@@ -2,9 +2,9 @@
 //! docs read from source) and the model's tables (diagnostic codes, theme colors and springs).
 
 use crate::api::{Api, Kind};
-use octara_model::diagnostics::{Code, Severity, codes};
-use octara_model::motion::Spring;
-use octara_model::theme::{Color, ColorToken, Theme};
+use octara_core::model::diagnostics::{Code, Severity, codes};
+use octara_core::model::motion::Spring;
+use octara_core::model::theme::{Color, ColorToken, Theme};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -132,19 +132,19 @@ impl Catalog {
 
         for (item, root) in api.crates.iter().flat_map(|c| c.items.iter().map(move |i| (i, &c.root))) {
             // A code's static is the code's own entry (below).
-            if item.path.strip_prefix("octara_model::diagnostics::codes::").is_some_and(|n| codes::lookup(n).is_some()) {
+            if item.path.strip_prefix("octara_core::model::diagnostics::codes::").is_some_and(|n| codes::lookup(n).is_some()) {
                 continue;
             }
             let mut facts = BTreeMap::new();
             let parent = item.path.rsplit_once("::").map(|(p, _)| p.to_string()).unwrap_or_default();
             let name = item.path.rsplit("::").next().unwrap_or_default();
-            if parent == "octara_model::theme::ColorToken"
+            if parent == "octara_core::model::theme::ColorToken"
                 && let Some(t) = ColorToken::BUILTIN.iter().find(|t| format!("{t:?}") == name)
             {
                 facts.insert("light".into(), hex(light.get(*t)));
                 facts.insert("dark".into(), hex(dark.get(*t)));
             }
-            if parent == "octara_model::motion::Spring"
+            if parent == "octara_core::model::motion::Spring"
                 && let Some((_, s)) = Spring::NAMED.iter().find(|(n, _)| *n == name)
             {
                 facts.insert("duration".into(), format!("{} s", s.duration));
@@ -272,7 +272,7 @@ impl Catalog {
             summary: c.summary.into(),
             docs: String::new(),
             file: String::new(),
-            aliases: vec![format!("octara_model::diagnostics::codes::{}", c.id), format!("octara::diagnostics::codes::{}", c.id)],
+            aliases: vec![format!("octara_core::model::diagnostics::codes::{}", c.id), format!("octara::diagnostics::codes::{}", c.id)],
             related,
             facts,
             members: Vec::new(),

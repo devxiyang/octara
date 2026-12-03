@@ -1,12 +1,12 @@
 //! A bounded progress bar with an indeterminate fallback.
 
 use super::spinner::spinner;
+use crate::headless::ProgressState;
 use crate::{
     KitLocale,
     theme::builder::{Root, impl_styled},
 };
 use octara::prelude::*;
-use octara_headless::ProgressState;
 use std::sync::Arc;
 
 /// Displays clamped finite progress or a spinner for missing and nonfinite values.

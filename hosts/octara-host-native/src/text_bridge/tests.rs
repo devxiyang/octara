@@ -1,5 +1,5 @@
 use super::*;
-use octara_model::identity::{NodeId, TreeId};
+use octara_core::model::identity::{NodeId, TreeId};
 
 fn view(editor: &EditorSlot) -> ActiveEditorView<'_> {
     ActiveEditorView {
@@ -46,7 +46,7 @@ fn predictions_keep_the_unsent_suffix_after_an_accepted_prefix() {
 fn restyling_an_accepted_edit_preserves_the_queued_native_suffix() {
     use octara::tree::editor::{EditorAction, EditorRichText, EditorSession};
     use octara::tree::{NodeContent, NodeSpec, RuntimeOp, Tree};
-    use octara_model::text::RichSpan;
+    use octara_core::model::text::RichSpan;
 
     let mut tree = Tree::new(TreeId::new([19, 4], 1), Default::default());
     let root = tree.node_ref(tree.root());
@@ -123,7 +123,7 @@ fn utf16_ranges_preserve_surrogate_boundaries() {
 
 #[test]
 fn shared_geometry_reports_visual_emoji_bounds_and_directional_selection() {
-    use octara_model::text::TextFragment;
+    use octara_core::model::text::TextFragment;
 
     let retained = EditorSlot::new("😀A");
     let mut active = view(&retained);

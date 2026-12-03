@@ -6,8 +6,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use octara_model::image::ExternalTextureHandle;
-use octara_model::paint::{FontFace, Sample};
+use octara_core::model::image::ExternalTextureHandle;
+use octara_core::model::paint::{FontFace, Sample};
 
 use crate::curves::CurveBuf;
 

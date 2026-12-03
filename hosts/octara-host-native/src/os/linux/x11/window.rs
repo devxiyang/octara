@@ -12,11 +12,11 @@ use crate::text_bridge::HostTextBridge;
 use octara::WindowOptions;
 use octara::module::{HostSurface, HostSurfaceKind, RawNativeSurface};
 use octara::runtime::WindowId;
-use octara_model::ask::{ServiceId, ServiceRequest};
-use octara_model::geometry::{Point, Rect, Size, WindowViewport};
-use octara_model::input::{CursorStyle, DragItem};
-use octara_model::theme::ColorScheme;
-use octara_model::window::{
+use octara_core::model::ask::{ServiceId, ServiceRequest};
+use octara_core::model::geometry::{Point, Rect, Size, WindowViewport};
+use octara_core::model::input::{CursorStyle, DragItem};
+use octara_core::model::theme::ColorScheme;
+use octara_core::model::window::{
     StatusBarStyle, TitlebarStyle, UserAttention, WindowGeometry, WindowGeometryRequest, WindowLevel, WindowMaterial,
 };
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, XlibDisplayHandle, XlibWindowHandle};
@@ -370,8 +370,8 @@ impl WindowAccessibility for X11Window {
     fn accepts_action(
         &self,
         publication: &octara_pipeline::NativeEngine,
-        target: octara_model::identity::TargetGuard,
-        action: &octara_model::semantics::A11yAction,
+        target: octara_core::model::identity::TargetGuard,
+        action: &octara_core::model::semantics::A11yAction,
     ) -> bool {
         self.state.accessibility.borrow().accepts_action(publication, target, action)
     }

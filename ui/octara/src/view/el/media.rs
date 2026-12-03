@@ -2,13 +2,13 @@
 
 use super::super::{prop::IntoProp, style::Styled};
 use super::{Content, El, element};
-use octara_model::{
+use octara_core::model::{
     image::{ImageSource, ImageState, VideoSource},
     paint::{Canvas, Icon, Image, NodeIcon, ObjectFit},
     style::Position,
 };
-use octara_runtime::{ReadCx, Signal};
-use octara_tree::NodeContent;
+use octara_core::runtime::{ReadCx, Signal};
+use octara_core::tree::NodeContent;
 use std::sync::Arc;
 
 #[track_caller]

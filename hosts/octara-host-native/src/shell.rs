@@ -21,7 +21,7 @@ use octara::module::HostLifecycleEvent;
 use octara::runtime::task::WorkerPool;
 use octara::runtime::{RestartState, WindowId};
 use octara::{App, AppDefinition, PreparedApp};
-use octara_model::capture::FrameReceipt;
+use octara_core::model::capture::FrameReceipt;
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use octara_render::{device::DeviceGeneration, presentation::FrameProgress};
 use std::collections::{BTreeMap, BTreeSet};
@@ -228,7 +228,7 @@ fn read_restart(config: &ShellConfig) -> Result<Option<RestartState>, String> {
     serde_json::from_slice(&bytes).map(Some).map_err(|error| error.to_string())
 }
 
-pub(crate) fn native_frame_backend() -> octara_model::telemetry::FrameBackend {
-    use octara_model::telemetry::FrameBackend;
+pub(crate) fn native_frame_backend() -> octara_core::model::telemetry::FrameBackend {
+    use octara_core::model::telemetry::FrameBackend;
     if cfg!(any(target_os = "macos", target_os = "ios")) { FrameBackend::NativeMetal } else { FrameBackend::NativeVulkan }
 }

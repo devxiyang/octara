@@ -1,6 +1,6 @@
 //! Fixed and tracked authoring values.
 
-use octara_model::{
+use octara_core::model::{
     geometry::Point,
     image::{AssetHandle, ImageSource},
     motion::TextReveal,
@@ -11,8 +11,8 @@ use octara_model::{
     style::Transform3D,
     theme::{Color, ColorToken, ColorValue, Fill, ThemePatch},
 };
-use octara_runtime::{Binding, Field, ReadCx, ReadSignal, Signal};
-use octara_tree::editor::EditorRichText;
+use octara_core::runtime::{Binding, Field, ReadCx, ReadSignal, Signal};
+use octara_core::tree::editor::EditorRichText;
 use std::sync::Arc;
 
 pub(crate) type ReadValue<T> = Box<dyn FnMut(&mut ReadCx<'_>) -> T>;

@@ -2,15 +2,15 @@
 
 use super::control::{OverlayBinding, mount_portal, next_region};
 use super::{El, NodeHandle, Styled, el, sp, text};
-use octara_model::{
+use octara_core::model::{
     geometry::{Placement, Vec2},
     motion::FlipMode,
     overlay::AnchorTarget,
     semantics::Role,
     theme::{ColorToken, FontSizeToken, RadiusToken},
 };
-use octara_runtime::{BuildCx, HoveredTooltip, MountCx, ReadCx, ScopeId};
-use octara_tree::{NodeChange, NodeFlags, NodeRef, Retirement, transaction::OverlaySpec};
+use octara_core::runtime::{BuildCx, HoveredTooltip, MountCx, ReadCx, ScopeId};
+use octara_core::tree::{NodeChange, NodeFlags, NodeRef, Retirement, transaction::OverlaySpec};
 
 type RenderTooltip = Box<dyn FnMut(&mut BuildCx<'_>, &HoveredTooltip) -> El>;
 

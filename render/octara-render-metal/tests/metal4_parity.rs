@@ -1,7 +1,7 @@
 #![cfg(any(target_os = "macos", target_os = "ios"))]
 
 use objc2_metal::*;
-use octara_model::paint::{FontFace, FontId, Image};
+use octara_core::model::paint::{FontFace, FontId, Image};
 use octara_render::{
     abi::*,
     curves::CURVE_FILL_EVEN_ODD,
@@ -134,7 +134,7 @@ fn gpu_motion_reflow_glyph_atlas_and_analytic_curves_match() {
         scene.spatial_nodes.push(SpatialNode::default());
         append(&mut scene, [0.0, 1.0, 8.0, 9.0], &[solid([0.0, 1.0, 8.0, 9.0], [255, 0, 0, 255])]);
 
-        let font = octara_fonts::cjk::REGULAR;
+        let font = octara_render::fonts::cjk::REGULAR;
         scene.fonts.push(FontFace { id: FontId(0x5061_7269_7479), data: font.into(), index: 0 }.into());
         let glyphs = [1.0_f32, 12.0, 23.0].map(|x| {
             let mut glyph = primitive(
@@ -276,6 +276,297 @@ fn capture_picture_outputs_straight_alpha_on_translucent_rounded_cards() {
                 }
             }
             assert!(partial_corner_pixels > 0, "expected anti-aliased rounded corner pixels");
+        }
+    });
+}
+
+#[test]
+fn phosphor_plus_icon_has_no_horizontal_ray_leak_to_left_edge() {
+    use octara_core::model::{
+        geometry::point,
+        paint::{FillRule, LineCap, LineJoin, Path, PathCmd, PathStyle, Stroke, Transform},
+    };
+
+    objc2::rc::autoreleasepool(|_| {
+        let Some([modern, baseline]) = backends() else { return };
+        let m = |x, y| PathCmd::MoveTo(point(x, y));
+        let l = |x, y| PathCmd::LineTo(point(x, y));
+        let c = |x1, y1, x2, y2, x, y| PathCmd::CurveTo(point(x1, y1), point(x2, y2), point(x, y));
+        // 1. Stroked Lucide-style `PLUS` (`M12 5v14` + `M5 12h14` on a 24x24 grid) with both Round and Butt caps,
+        // tested across logical sizes, Retina 2x scale, and subpixel y offsets so scanlines hit exact stroke endpoints.
+        let stroked_plus = Path::from_commands([m(12.0, 5.0), l(12.0, 19.0), m(5.0, 12.0), l(19.0, 12.0)]);
+        for cap in [LineCap::Butt, LineCap::Round] {
+            for (logical_size, display_scale, offset) in
+                [(16u32, 2.0_f32, 0.0_f32), (16, 2.0, 0.25), (18, 2.0, 0.0), (24, 1.0, 0.5), (24, 2.0, 0.25), (36, 1.0, 0.0)]
+            {
+                let scale = logical_size as f32 / 24.0;
+                let px_size = (logical_size as f32 * display_scale).round() as u32;
+                let mut scene = GpuScene::new();
+                let style = PathStyle::Stroke(Stroke {
+                    width: 1.75,
+                    cap,
+                    join: LineJoin::Round,
+                    miter_limit: 4.0,
+                    dash: Default::default(),
+                    dash_offset: 0.0,
+                });
+                let range = scene
+                    .curves
+                    .add_path(&stroked_plus, &style, Transform { xx: scale, xy: 0.0, yx: 0.0, yy: scale, x: offset, y: offset })
+                    .expect("stroked plus curves");
+                let curve = primitive(
+                    PrimKind::AnalyticCurve,
+                    CurvePayload {
+                        rect: range.bounds,
+                        color: u32::MAX,
+                        first_band: range.first_band,
+                        band_count: range.band_count,
+                        flags: range.flags,
+                    },
+                );
+                append(&mut scene, range.bounds, &[curve]);
+
+                let [image, baseline_image] = [modern.clone(), baseline.clone()]
+                    .map(|gpu| capture(gpu, &scene, px_size + 4, px_size + 4, display_scale, 0.0).unwrap());
+                assert_eq!(image.rgba, baseline_image.rgba);
+                let center = (px_size / 2) as usize;
+                assert!(pixel(&image, center, center)[3] > 200, "center of stroked PLUS at {logical_size}@{display_scale}x must be solid");
+
+                let x_max = ((px_size as f32) * (9.0 / 24.0)) as usize;
+                let y_top_max = ((px_size as f32) * (9.0 / 24.0)) as usize;
+                let y_bot_min = ((px_size as f32) * (15.0 / 24.0)).ceil() as usize;
+                for x in 0..x_max {
+                    for y in 0..y_top_max {
+                        let p = pixel(&image, x, y);
+                        assert_eq!(
+                            p[3], 0,
+                            "horizontal ray leak in upper-left quadrant of stroked PLUS({cap:?}, {logical_size}@{display_scale}x+{offset}) at ({x}, {y}): {p:?}"
+                        );
+                    }
+                    for y in y_bot_min..px_size as usize {
+                        let p = pixel(&image, x, y);
+                        assert_eq!(
+                            p[3], 0,
+                            "horizontal ray leak in lower-left quadrant of stroked PLUS({cap:?}, {logical_size}@{display_scale}x+{offset}) at ({x}, {y}): {p:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2. Filled Phosphor `PLUS` on its 256-unit grid, shifted by +0.5px so scanlines land on exact vertices (y=40, y=216).
+        let plus = Path::from_commands([
+            m(224.0, 128.0),
+            c(224.0, 132.418, 220.418, 136.0, 216.0, 136.0),
+            l(136.0, 136.0),
+            l(136.0, 216.0),
+            c(136.0, 220.418, 132.418, 224.0, 128.0, 224.0),
+            c(123.582, 224.0, 120.0, 220.418, 120.0, 216.0),
+            l(120.0, 136.0),
+            l(40.0, 136.0),
+            c(35.582, 136.0, 32.0, 132.418, 32.0, 128.0),
+            c(32.0, 123.582, 35.582, 120.0, 40.0, 120.0),
+            l(120.0, 120.0),
+            l(120.0, 40.0),
+            c(120.0, 35.582, 123.582, 32.0, 128.0, 32.0),
+            c(132.418, 32.0, 136.0, 35.582, 136.0, 40.0),
+            l(136.0, 120.0),
+            l(216.0, 120.0),
+            c(220.418, 120.0, 224.0, 123.582, 224.0, 128.0),
+            PathCmd::Close,
+        ]);
+        for (size, offset) in [(16u32, 0.0_f32), (32, 0.5), (48, 0.0)] {
+            let scale = size as f32 / 256.0;
+            let mut scene = GpuScene::new();
+            let range = scene
+                .curves
+                .add_path(
+                    &plus,
+                    &PathStyle::Fill(FillRule::NonZero),
+                    Transform { xx: scale, xy: 0.0, yx: 0.0, yy: scale, x: offset, y: offset },
+                )
+                .expect("plus icon curves");
+            let curve = primitive(
+                PrimKind::AnalyticCurve,
+                CurvePayload {
+                    rect: range.bounds,
+                    color: u32::MAX,
+                    first_band: range.first_band,
+                    band_count: range.band_count,
+                    flags: range.flags,
+                },
+            );
+            append(&mut scene, range.bounds, &[curve]);
+
+            let image = parity(
+                &format!("Phosphor PLUS at {size}px+{offset}"),
+                &[modern.clone(), baseline.clone()],
+                &scene,
+                [size + 2, size + 2],
+                0.0,
+            );
+            let x_max = ((size as f32) * (104.0 / 256.0)) as usize;
+            let y_top_max = ((size as f32) * (104.0 / 256.0)) as usize;
+            let y_bot_min = ((size as f32) * (152.0 / 256.0)).ceil() as usize;
+            for x in 0..x_max {
+                for y in 0..y_top_max {
+                    let p = pixel(&image, x, y);
+                    assert_eq!(
+                        p[3], 0,
+                        "horizontal ray leak in upper-left quadrant of Phosphor PLUS({size}px+{offset}) at ({x}, {y}): {p:?}"
+                    );
+                }
+                for y in y_bot_min..size as usize {
+                    let p = pixel(&image, x, y);
+                    assert_eq!(
+                        p[3], 0,
+                        "horizontal ray leak in lower-left quadrant of Phosphor PLUS({size}px+{offset}) at ({x}, {y}): {p:?}"
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn parked_page_reattached_after_font_change_keeps_glyph_bindings() {
+    use skrifa::MetadataProvider;
+
+    objc2::rc::autoreleasepool(|_| {
+        let Some([modern, baseline]) = backends() else { return };
+        let font_bytes = octara_render::fonts::cjk::REGULAR;
+        let font_ref = skrifa::FontRef::from_index(font_bytes, 0).unwrap();
+        let mut glyphs = font_ref.charmap().mappings().map(|(_, g)| g.to_u32()).filter(|&g| g != 0);
+        let glyph_a = glyphs.next().unwrap();
+        let glyph_b = glyphs.next().unwrap();
+
+        for gpu in [modern, baseline] {
+            let mut scene = GpuScene::with_segment_allocator(gpu.page_allocator());
+            scene.fonts.push(FontFace { id: FontId(901), data: font_bytes.into(), index: 0 }.into());
+            let make_glyph = |glyph_id, x| {
+                primitive(
+                    PrimKind::GlyphPrim,
+                    GlyphPayload { rect: [x, 40.0, x, 40.0], color: u32::MAX, glyph_id, font_id: 0, font_size: 28.0 },
+                )
+            };
+
+            let parked_id = scene.alloc_page(0, u32::MAX, [4.0, 4.0, 44.0, 56.0], &[make_glyph(glyph_a, 8.0)]).unwrap();
+            let visible_id = scene.alloc_page(0, u32::MAX, [48.0, 4.0, 92.0, 56.0], &[make_glyph(glyph_b, 52.0)]).unwrap();
+            let desc = unsafe {
+                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                    MTLPixelFormat::RGBA8Unorm_sRGB,
+                    96,
+                    64,
+                    false,
+                )
+            };
+            desc.setStorageMode(MTLStorageMode::Shared);
+            desc.setUsage(MTLTextureUsage::RenderTarget);
+            let target = gpu.device().newTextureWithDescriptor(&desc).unwrap();
+            let mut state = WindowGpuState::new(gpu.clone()).unwrap();
+
+            // Frame 1: park `parked_id` before first GPU upload; only `visible_id` renders.
+            scene.replace_page_order(&[visible_id]).unwrap();
+            state.update_scene(&scene).unwrap();
+            state.encode(&target, FrameParameters::default()).unwrap();
+            state.submit().unwrap();
+            state.wait_for_frame().unwrap();
+
+            // Frame 2: advance scene revision with a newer page, then re-attach `parked_id`
+            // whose `page_revision` is OLDER than `state.page_data_revision`.
+            let extra_id =
+                scene.alloc_page(0, u32::MAX, [0.0, 56.0, 8.0, 62.0], &[solid([0.0, 56.0, 8.0, 62.0], [10, 20, 30, 255])]).unwrap();
+            scene.replace_page_order(&[visible_id, extra_id]).unwrap();
+            state.update_scene(&scene).unwrap();
+            state.encode(&target, FrameParameters::default()).unwrap();
+            state.submit().unwrap();
+            state.wait_for_frame().unwrap();
+
+            // Frame 3: re-attach `parked_id` (older page_revision!). Its glyph MUST bind & rasterize.
+            scene.replace_page_order(&[parked_id, visible_id, extra_id]).unwrap();
+            state.update_scene(&scene).unwrap();
+            state.encode(&target, FrameParameters::default()).unwrap();
+            state.submit().unwrap();
+            state.wait_for_frame().unwrap();
+
+            let mut rgba = vec![0u8; 96 * 64 * 4];
+            unsafe {
+                target.getBytes_bytesPerRow_fromRegion_mipmapLevel(
+                    std::ptr::NonNull::new(rgba.as_mut_ptr()).unwrap().cast(),
+                    96 * 4,
+                    MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: 96, height: 64, depth: 1 } },
+                    0,
+                );
+            }
+            let lit = (4..44).any(|x| (4..56).any(|y| rgba[(y * 96 + x) * 4 + 3] > 64));
+            assert!(lit, "{:?}: re-attached parked page glyph 'A' must be rasterized and visible", gpu.submit_backend());
+        }
+    });
+}
+
+#[test]
+fn incremental_cold_glyphs_rasterize_without_fence_race() {
+    use skrifa::MetadataProvider;
+
+    objc2::rc::autoreleasepool(|_| {
+        let Some([modern, baseline]) = backends() else { return };
+        let font_bytes = octara_render::fonts::cjk::REGULAR;
+        let font_ref = skrifa::FontRef::from_index(font_bytes, 0).unwrap();
+        let alphabet: Vec<u32> =
+            font_ref.charmap().mappings().filter(|&(cp, _)| cp > 0x4e00).map(|(_, g)| g.to_u32()).filter(|&g| g != 0).take(36).collect();
+
+        for gpu in [modern, baseline] {
+            let mut scene = GpuScene::with_segment_allocator(gpu.page_allocator());
+            scene.fonts.push(FontFace { id: FontId(902), data: font_bytes.into(), index: 0 }.into());
+            let desc = unsafe {
+                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                    MTLPixelFormat::RGBA8Unorm_sRGB,
+                    256,
+                    64,
+                    false,
+                )
+            };
+            desc.setStorageMode(MTLStorageMode::Shared);
+            desc.setUsage(MTLTextureUsage::RenderTarget);
+            let target = gpu.device().newTextureWithDescriptor(&desc).unwrap();
+            let mut state = WindowGpuState::new(gpu.clone()).unwrap();
+
+            // Stream 6 cold glyphs per frame across 6 consecutive frames without restarting the atlas,
+            // exercising the Metal 4 allocate -> rasterize -> vertex/fragment fence chain on every frame.
+            let mut rgba = vec![0u8; 256 * 64 * 4];
+            for (batch_idx, chunk) in alphabet.chunks(6).enumerate() {
+                let prims: Vec<Primitive> = chunk
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &glyph_id)| {
+                        let x = 8.0 + (i as f32) * 38.0;
+                        primitive(
+                            PrimKind::GlyphPrim,
+                            GlyphPayload { rect: [x, 42.0, x, 42.0], color: u32::MAX, glyph_id, font_id: 0, font_size: 28.0 },
+                        )
+                    })
+                    .collect();
+                let page = scene.alloc_page(0, u32::MAX, [0.0, 0.0, 256.0, 64.0], &prims).unwrap();
+                scene.replace_page_order(&[page]).unwrap();
+                state.update_scene(&scene).unwrap();
+                state.encode(&target, FrameParameters::default()).unwrap();
+                state.submit().unwrap();
+                state.wait_for_frame().unwrap();
+
+                unsafe {
+                    target.getBytes_bytesPerRow_fromRegion_mipmapLevel(
+                        std::ptr::NonNull::new(rgba.as_mut_ptr()).unwrap().cast(),
+                        256 * 4,
+                        MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: 256, height: 64, depth: 1 } },
+                        0,
+                    );
+                }
+                for i in 0..chunk.len() {
+                    let x0 = 8 + i * 38;
+                    let lit = (x0..x0 + 34).any(|x| (4..56).any(|y| rgba[(y * 256 + x) * 4 + 3] > 64));
+                    assert!(lit, "{:?}: cold glyph slot {i} in batch {batch_idx} rendered blank (fence race!)", gpu.submit_backend());
+                }
+            }
         }
     });
 }

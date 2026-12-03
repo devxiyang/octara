@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
-use octara_model::memory::MemoryPressure;
+use octara_core::model::memory::MemoryPressure;
 
 use crate::{
     MetalError,
@@ -182,7 +182,7 @@ impl Drop for GlyphRead {
 #[cfg(test)]
 mod tests {
     use crate::{GpuContext, WindowGpuState, capture};
-    use octara_model::paint::{FontFace, FontId};
+    use octara_core::model::paint::{FontFace, FontId};
     use octara_render::{
         GpuScene,
         abi::{GlyphPayload, PrimHeader, PrimKind},
@@ -198,7 +198,7 @@ mod tests {
             Err(error) if std::env::var_os("OCTARA_REQUIRE_GPU").is_none() && error.diagnostic().is_some() => return,
             Err(error) => panic!("Metal required for atlas lifetime test: {error}"),
         };
-        let font = octara_fonts::cjk::REGULAR;
+        let font = octara_render::fonts::cjk::REGULAR;
         let glyph = FontRef::new(font).unwrap().charmap().map('字').unwrap();
         let mut scene = GpuScene::default();
         scene.fonts.push(FontFace { id: FontId(0x0050_5552_4745), data: font.into(), index: 0 }.into());

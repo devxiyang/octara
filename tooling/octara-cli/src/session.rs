@@ -1,7 +1,7 @@
 use crate::{AppArgs, WindowArgs, json_to, receipt};
 use octara_cli::{harness, live};
+use octara_core::model::diagnostics::codes;
 use octara_inspect::{AgentCommand, AgentReceipt, AgentRequest, protocol::WindowRef};
-use octara_model::diagnostics::codes;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::File;

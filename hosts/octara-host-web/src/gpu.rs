@@ -4,9 +4,9 @@ mod paint;
 
 use crate::dom::DomHandle;
 use octara::tree::tables::CustomPaintBinding;
-use octara_model::capture::{PaintFallback, PaintOutcome};
-use octara_model::geometry::{LayoutBox, Rect};
-use octara_model::identity::NodeId;
+use octara_core::model::capture::{PaintFallback, PaintOutcome};
+use octara_core::model::geometry::{LayoutBox, Rect};
+use octara_core::model::identity::NodeId;
 use paint::{DeviceLoss, ErrorScopes, Paint, Painter, error_message};
 pub use paint::{WebGpuPass, WebGpuPassEncoder, WebGpuRenderer, WebGpuRendererFactory};
 use rustc_hash::{FxHashMap, FxHashSet};

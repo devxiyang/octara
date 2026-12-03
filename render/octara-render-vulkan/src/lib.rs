@@ -30,7 +30,7 @@ pub use surface::{AcquiredImage, Surface};
 pub use window::{FrameParameters, Readback, SubmittedFrame, WindowGpuState, capture, capture_frame};
 
 use ash::vk;
-use octara_model::diagnostics::Diagnostic;
+use octara_core::model::diagnostics::Diagnostic;
 
 #[derive(Debug)]
 pub enum VulkanError {

@@ -3,14 +3,14 @@
 use super::{Scope, TEXT_RUN_TAG, node_identity};
 use crate::{layout::LayoutKernel, text::TextEngine};
 use accesskit as ak;
-use octara_model::geometry::{Rect, Vec2};
-use octara_model::semantics::{Checked, Live, Orientation, Relations, Role, SortDirection};
-use octara_model::style::{State, UserSelect};
-use octara_model::text::TextGeometry;
-use octara_runtime::engine::ScrollRange;
-use octara_tree::selection::DocSelection;
-use octara_tree::tables::HandlerKind;
-use octara_tree::{NodeFlags, NodeId, NodeKind, Tree};
+use octara_core::model::geometry::{Rect, Vec2};
+use octara_core::model::semantics::{Checked, Live, Orientation, Relations, Role, SortDirection};
+use octara_core::model::style::{State, UserSelect};
+use octara_core::model::text::TextGeometry;
+use octara_core::runtime::engine::ScrollRange;
+use octara_core::tree::selection::DocSelection;
+use octara_core::tree::tables::HandlerKind;
+use octara_core::tree::{NodeFlags, NodeId, NodeKind, Tree};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -332,7 +332,7 @@ fn text_runs(id: NodeId, value: &str, offset: Vec2, geometry: &TextGeometry) -> 
             let mut start = part.range.start;
             while start < part.range.end {
                 let end = value.floor_char_boundary((start + usize::from(u8::MAX)).min(part.range.end));
-                fragments.push(octara_model::text::TextFragment { range: start..end, rect: part.rect, rtl: part.rtl });
+                fragments.push(octara_core::model::text::TextFragment { range: start..end, rect: part.rect, rtl: part.rtl });
                 start = end;
             }
         }

@@ -1,6 +1,6 @@
 use crate::text_bridge::HostTextBridge;
-use octara_model::input::Modifiers;
-use octara_model::text::TextEdit;
+use octara_core::model::input::Modifiers;
+use octara_core::model::text::TextEdit;
 use std::ffi::CString;
 use std::ptr::{NonNull, null_mut};
 use xkbcommon_dl as xkb_api;

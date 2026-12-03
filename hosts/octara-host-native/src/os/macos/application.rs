@@ -17,7 +17,7 @@ use objc2_core_foundation::{
 };
 use objc2_foundation::{NSArray, NSData, NSError, NSNotification, NSPoint, NSString, NSURL, NSUserActivity, NSUserActivityTypeBrowsingWeb};
 use octara::module::{HostLifecycleEvent, RemotePushRegistration};
-use octara_model::system::{SystemEvent, UrlPayload, UrlSource};
+use octara_core::model::system::{SystemEvent, UrlPayload, UrlSource};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

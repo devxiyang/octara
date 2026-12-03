@@ -1,12 +1,12 @@
 //! CPU-side presentation receipts for a launch with tracing enabled.
 
 use crate::window::DisplayPulse;
-use octara_model::capture::FrameReceipt;
+use octara_core::model::capture::FrameReceipt;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-use octara_model::identity::FrameStamp;
-use octara_model::identity::WindowId;
-use octara_model::input::InteractionEvent;
-use octara_model::telemetry::FrameInputWork;
+use octara_core::model::identity::FrameStamp;
+use octara_core::model::identity::WindowId;
+use octara_core::model::input::InteractionEvent;
+use octara_core::model::telemetry::FrameInputWork;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use octara_render_metal::MetalFrameTimestamps;
 use std::time::Instant;

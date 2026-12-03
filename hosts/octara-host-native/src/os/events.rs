@@ -1,12 +1,12 @@
 use super::{FrameTick, OsHost};
 use octara::module::HostLifecycleEvent;
 use octara::runtime::WindowId;
-use octara_model::geometry::Point;
-use octara_model::identity::{FrameStamp, TargetGuard};
-use octara_model::input::{Button, EditorEvent, HostReply, InteractionEvent, KeyEvent, Modifiers, PointerId, PointerKind};
-use octara_model::semantics::A11yAction;
-use octara_model::system::SystemEvent;
-use octara_model::theme::ColorScheme;
+use octara_core::model::geometry::Point;
+use octara_core::model::identity::{FrameStamp, TargetGuard};
+use octara_core::model::input::{Button, EditorEvent, HostReply, InteractionEvent, KeyEvent, Modifiers, PointerId, PointerKind};
+use octara_core::model::semantics::A11yAction;
+use octara_core::model::system::SystemEvent;
+use octara_core::model::theme::ColorScheme;
 use octara_render::device::DeviceNotice;
 use std::path::PathBuf;
 use std::sync::Arc;

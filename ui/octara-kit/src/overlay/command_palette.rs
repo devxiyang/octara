@@ -1,5 +1,7 @@
 //! Themed command search and grouped action rows.
 
+pub use crate::headless::overlay::command_palette::Command;
+use crate::headless::{CommandPaletteState as HeadlessState, Control, DialogState};
 use crate::{
     KitLocale,
     input::choices::combobox_options,
@@ -9,8 +11,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-pub use octara_headless::overlay::command_palette::Command;
-use octara_headless::{CommandPaletteState as HeadlessState, Control, DialogState};
 
 use super::dialog::{Dialog, ModalParts};
 

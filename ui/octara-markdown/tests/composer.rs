@@ -152,7 +152,7 @@ fn suggestions(_: &mut ReadCx<'_>, query: &TriggerQuery) -> Vec<Completion> {
     match query.trigger {
         '@' if query.query == "many" => (0..20).map(|n| Completion::new(format!("@Member {n}"), format!("user://member_{n}"))).collect(),
         '@' => vec![
-            Completion::new("@Alice", "user://u_1").icon(octara_icons::HASH).description("Design team").category("People"),
+            Completion::new("@Alice", "user://u_1").icon(octara_kit::icons::HASH).description("Design team").category("People"),
             Completion::new("@Émile", "user://u_2"),
         ],
         '#' => vec![Completion::new("#design", "channel://c_4")],

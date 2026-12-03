@@ -1,5 +1,6 @@
 //! A header that reveals in-flow content.
 
+use crate::headless::{Control, DisclosureState};
 use crate::{
     action::button::{ButtonVariant, Size},
     theme::{
@@ -9,7 +10,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::{Control, DisclosureState};
 
 type Content = dyn FnMut(&mut BuildCx<'_>) -> View;
 
@@ -85,7 +85,7 @@ impl Disclosure {
                 .child(keyed(
                     move |read| disclosure.is_open(read),
                     |_, expanded| {
-                        let glyph = if *expanded { octara_icons::CARET_DOWN } else { octara_icons::CARET_RIGHT };
+                        let glyph = if *expanded { crate::icons::CARET_DOWN } else { crate::icons::CARET_RIGHT };
                         icon(glyph.into()).size(sp(3.5)).shrink_0().a11y_hidden()
                     },
                 ))

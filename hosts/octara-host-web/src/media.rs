@@ -2,7 +2,7 @@
 
 use js_sys::{Array, Promise, Uint8Array};
 use octara::runtime::media::{LoadedMedia, MediaFuture, MediaLoader, MediaProgress, MediaRequest, probe_image_size};
-use octara_model::image::{AssetHandle, CachePolicy, Image, ImageSource, MediaAsset};
+use octara_core::model::image::{AssetHandle, CachePolicy, Image, ImageSource, MediaAsset};
 use std::sync::Arc;
 use std::time::Duration;
 use wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};

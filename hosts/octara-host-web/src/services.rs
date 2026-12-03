@@ -3,12 +3,12 @@
 use crate::{Driver, Listener};
 use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
 use octara::runtime::{HostCommand, WindowId};
-use octara_model::ask::{
+use octara_core::model::ask::{
     Answer, Ask, AskId, ClipboardItem, ClipboardKinds, Menu, MenuItem, PrintDocument, PrintOutcome, ServiceError, ServiceId,
     ServiceOutcome, ServiceRequest,
 };
-use octara_model::input::{Chord, HostReply, KeyEvent, Modifiers};
-use octara_model::theme::ColorScheme;
+use octara_core::model::input::{Chord, HostReply, KeyEvent, Modifiers};
+use octara_core::model::theme::ColorScheme;
 use std::collections::BTreeMap;
 use std::rc::Weak;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};

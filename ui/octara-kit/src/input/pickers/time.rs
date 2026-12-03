@@ -2,6 +2,10 @@ use super::{
     ClockTime, TimeFormat,
     parts::{PickerParts, picker_locale, picker_methods},
 };
+use crate::headless::{
+    Control,
+    input::pickers::{TimePart, TimePickerState},
+};
 use crate::{
     action::button::{ButtonVariant, Size},
     icon_button,
@@ -13,10 +17,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::{
-    Control,
-    input::pickers::{TimePart, TimePickerState},
-};
 
 /// An hour and minute editor with localized clock formatting and accessible steppers.
 #[must_use]
@@ -90,8 +90,8 @@ fn time_segment(b: &mut BuildCx<'_>, id: Option<&str>, state: TimePickerState, p
         .text_align(TextAlign::Center)
         .rounded(Radius::Concentric);
     let editor = if first { editor.autofocus() } else { editor };
-    let up = test_part(icon_button(octara_icons::CARET_UP).label(increment).build(), id, &format!("{suffix}-increment"));
-    let down = test_part(icon_button(octara_icons::CARET_DOWN).label(decrement).build(), id, &format!("{suffix}-decrement"));
+    let up = test_part(icon_button(crate::icons::CARET_UP).label(increment).build(), id, &format!("{suffix}-increment"));
+    let down = test_part(icon_button(crate::icons::CARET_DOWN).label(decrement).build(), id, &format!("{suffix}-decrement"));
     col()
         .align(AlignItems::Center)
         .gap(sp(1.0))

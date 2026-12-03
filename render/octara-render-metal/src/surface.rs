@@ -11,7 +11,7 @@ use objc2_core_foundation::CGSize;
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceExtendedLinearDisplayP3, kCGColorSpaceSRGB};
 use objc2_metal::{MTLPixelFormat, MTLResidencySet, MTLTexture};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
-use octara_model::{capture::Picture, memory::MemoryPressure, window::WindowColorSpace};
+use octara_core::model::{capture::Picture, memory::MemoryPressure, window::WindowColorSpace};
 use octara_render::{
     GpuScene, OutputColor,
     abi::{GpuFrameFeedback, WorldSpatial},
@@ -21,10 +21,7 @@ use octara_render::{
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct MetalSurface {
@@ -32,7 +29,6 @@ pub struct MetalSurface {
     color_space: WindowColorSpace,
     window: Rc<RefCell<Option<Window>>>,
     policy: Rc<Cell<(bool, bool)>>,
-    awaiting_scanout: Arc<AtomicBool>,
 }
 
 impl MetalSurface {
@@ -56,13 +52,7 @@ impl MetalSurface {
     }
 
     pub fn new(layer: Retained<CAMetalLayer>) -> Self {
-        Self {
-            layer,
-            color_space: WindowColorSpace::default(),
-            window: Rc::default(),
-            policy: Rc::new(Cell::new((true, false))),
-            awaiting_scanout: Arc::default(),
-        }
+        Self { layer, color_space: WindowColorSpace::default(), window: Rc::default(), policy: Rc::new(Cell::new((true, false))) }
     }
 
     pub fn with_color_space(mut self, color_space: WindowColorSpace) -> Self {
@@ -84,19 +74,10 @@ impl MetalSurface {
         {
             return DrawableAcquisition::Retry;
         }
-        if self.awaiting_scanout.load(Ordering::Acquire) {
-            return DrawableAcquisition::WaitingForClock;
-        }
         if self.layer.presentsWithTransaction() != transactional {
             self.layer.setPresentsWithTransaction(transactional);
         }
-        DrawableAcquisition::Ready(MetalDrawableTarget::new(
-            drawable,
-            color,
-            transactional,
-            self.window.clone(),
-            self.awaiting_scanout.clone(),
-        ))
+        DrawableAcquisition::Ready(MetalDrawableTarget::new(drawable, color, transactional, self.window.clone()))
     }
 }
 
@@ -160,9 +141,9 @@ impl MetalSurface {
         }
     }
 
-    pub fn set_surface_memory_pressure(&self, pressure: octara_model::memory::MemoryPressure) {
+    pub fn set_surface_memory_pressure(&self, pressure: octara_core::model::memory::MemoryPressure) {
         let (active, _) = self.policy.get();
-        let pressure = pressure != octara_model::memory::MemoryPressure::Normal;
+        let pressure = pressure != octara_core::model::memory::MemoryPressure::Normal;
         self.policy.set((active, pressure));
         if let Ok(mut window) = self.window.try_borrow_mut()
             && let Some(window) = window.as_mut()
@@ -278,9 +259,6 @@ impl MetalSurface {
         let size = layer.drawableSize();
         if size.width == 0.0 || size.height == 0.0 {
             return DrawableAcquisition::Suspended;
-        }
-        if self.awaiting_scanout.load(Ordering::Acquire) {
-            return DrawableAcquisition::Retry;
         }
         let Some(drawable) = layer.nextDrawable() else { return DrawableAcquisition::Retry };
         self.acquire_display_update(drawable, color, transactional)

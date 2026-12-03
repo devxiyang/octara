@@ -1,7 +1,7 @@
 //! Numeric CSSOM geometry measured in one browser call.
 
 use js_sys::{Array, Float32Array};
-use octara_model::geometry::{Edges, LayoutBox, Rect, Size, Vec2};
+use octara_core::model::geometry::{Edges, LayoutBox, Rect, Size, Vec2};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlElement;
 

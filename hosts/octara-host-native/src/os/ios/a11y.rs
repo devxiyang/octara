@@ -18,8 +18,8 @@ use objc2_ui_kit::{
     UIAccessibilityTraitUpdatesFrequently, UIAccessibilityTraits, UISceneActivationState, UIView,
 };
 use octara::runtime::WindowId;
-use octara_model::identity::TargetGuard;
-use octara_model::semantics::A11yAction;
+use octara_core::model::identity::TargetGuard;
+use octara_core::model::semantics::A11yAction;
 use octara_pipeline::{AccessibilityContext, NativeEngine};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};

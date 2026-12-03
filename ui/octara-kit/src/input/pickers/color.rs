@@ -2,6 +2,10 @@ use super::{
     Rgba8,
     parts::{PickerParts, picker_locale, picker_methods},
 };
+use crate::headless::{
+    Control,
+    input::pickers::{ColorChannel, ColorPickerState},
+};
 use crate::{
     TOUCH_TARGET,
     input::{range::slider, test_part},
@@ -12,10 +16,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::{
-    Control,
-    input::pickers::{ColorChannel, ColorPickerState},
-};
 
 /// An RGBA picker with a hexadecimal editor, channel sliders, and optional preset swatches.
 #[must_use]

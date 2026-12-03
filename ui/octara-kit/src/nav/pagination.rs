@@ -1,5 +1,6 @@
 //! Navigation through a bounded set of pages.
 
+use crate::icons;
 use crate::{
     KitLocale,
     action::button::{ButtonVariant, Size},
@@ -9,7 +10,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_icons as icons;
 use std::sync::Arc;
 
 /// Previous and next controls with a live page count.

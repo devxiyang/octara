@@ -1,6 +1,6 @@
 #![cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
 
-use octara_model::image::Image;
+use octara_core::model::image::Image;
 use octara_render::{
     abi::{PrimHeader, PrimKind, QuadPayload},
     pages::{GpuScene, SceneTexture},

@@ -1,8 +1,8 @@
 //! Surface and frame identities carried across asynchronous presentation.
 
-use octara_model::capture::PaintSample;
-use octara_model::identity::{FencingEpoch, FrameStamp, NativeId, TreeId};
-use octara_model::native::NativePlacement;
+use octara_core::model::capture::PaintSample;
+use octara_core::model::identity::{FencingEpoch, FrameStamp, NativeId, TreeId};
+use octara_core::model::native::NativePlacement;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::time::Duration;
 
@@ -219,8 +219,8 @@ impl<View> PendingNativeViews<View> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use octara_model::geometry::Rect;
-    use octara_model::native::NativeSlot;
+    use octara_core::model::geometry::Rect;
+    use octara_core::model::native::NativeSlot;
 
     #[test]
     fn frame_and_native_view_commit_reject_a_superseded_epoch() {

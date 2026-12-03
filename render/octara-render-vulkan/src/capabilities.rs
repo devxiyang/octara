@@ -1,7 +1,7 @@
 use crate::dgc;
 use crate::glyphs::ATLAS_LAYERS;
 use ash::{Entry, Instance, khr, vk};
-use octara_model::diagnostics::Diagnostic;
+use octara_core::model::diagnostics::Diagnostic;
 use octara_render::capabilities::{UnsupportedGpuHardware, VulkanCapabilities};
 use std::{
     ffi::CStr,
@@ -201,7 +201,7 @@ mod tests {
             Err(error) if std::env::var_os("OCTARA_REQUIRE_GPU").is_some_and(|value| value == "1") => {
                 panic!("{}: {}", error.code, error.message);
             }
-            Err(error) => assert_eq!(error.code, &octara_model::diagnostics::codes::UNSUPPORTED_GPU_HARDWARE),
+            Err(error) => assert_eq!(error.code, &octara_core::model::diagnostics::codes::UNSUPPORTED_GPU_HARDWARE),
         }
     }
 }

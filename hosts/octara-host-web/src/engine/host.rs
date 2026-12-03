@@ -3,8 +3,8 @@
 use super::*;
 
 impl HostEngine for DomEngine {
-    fn frame_capabilities(&self) -> octara_model::telemetry::FrameCapabilities {
-        use octara_model::telemetry::{FrameBackend, FrameCapabilities};
+    fn frame_capabilities(&self) -> octara_core::model::telemetry::FrameCapabilities {
+        use octara_core::model::telemetry::{FrameBackend, FrameCapabilities};
         FrameCapabilities { display_tick: self.browser_display_ticks, ..FrameCapabilities::for_backend(FrameBackend::WebDom) }
     }
 
@@ -28,8 +28,8 @@ impl HostEngine for DomEngine {
         self.reduced_motion = reduced_motion;
     }
 
-    fn shortcut_modifier(&self) -> octara_model::input::Modifiers {
-        self.document.default_view().as_ref().map_or(octara_model::input::Modifiers::CTRL, crate::services::shortcut_modifier)
+    fn shortcut_modifier(&self) -> octara_core::model::input::Modifiers {
+        self.document.default_view().as_ref().map_or(octara_core::model::input::Modifiers::CTRL, crate::services::shortcut_modifier)
     }
 
     fn project(&mut self, tree: &Tree, delta: &TreeDelta, viewport: WindowViewport, now: f64) -> Result<ProjectFeedback, ProjectError> {

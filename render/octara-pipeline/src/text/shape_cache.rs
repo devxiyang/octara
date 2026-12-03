@@ -13,10 +13,10 @@ use super::{
     font_registry::FontRegistry,
     inline,
 };
-use octara_model::geometry::Size;
-use octara_model::memory::{CacheBudget, CachePriority, CacheTrim, ManagedCache, MemoryPressure};
-use octara_model::style::Direction;
-use octara_model::text::{InlineAttachment, TextAlign, TextStyle, Wrap};
+use octara_core::model::geometry::Size;
+use octara_core::model::memory::{CacheBudget, CachePriority, CacheTrim, ManagedCache, MemoryPressure};
+use octara_core::model::style::Direction;
+use octara_core::model::text::{InlineAttachment, TextAlign, TextStyle, Wrap};
 use parley::{Alignment, AlignmentOptions, BaseDirection, FontContext, FontWeight, Layout, LayoutContext, StyleProperty};
 use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;

@@ -17,14 +17,14 @@ use crate::measure::{Geometry, MeasureBuffer, MeasureMode};
 use crate::undo::{self, DomUndoLog, InputState};
 use octara::runtime::engine::{CommitOutput, HostEngine, ProjectError, ProjectFeedback, ScrollRange};
 use octara::tree::{NodeFlags, NodeId, Tree, TreeDelta};
-use octara_model::capture::{PaintOutcome, PaintReceipt};
-use octara_model::geometry::{LayoutBox, Point, Rect, WindowViewport};
-use octara_model::input::ContactTarget;
-use octara_model::overlay::FocusTrapFeatures;
-use octara_model::paint::{NodeIcon, Sample};
-use octara_model::scroll::ScrollAxes;
-use octara_model::semantics::TextClip;
-use octara_model::style::State;
+use octara_core::model::capture::{PaintOutcome, PaintReceipt};
+use octara_core::model::geometry::{LayoutBox, Point, Rect, WindowViewport};
+use octara_core::model::input::ContactTarget;
+use octara_core::model::overlay::FocusTrapFeatures;
+use octara_core::model::paint::{NodeIcon, Sample};
+use octara_core::model::scroll::ScrollAxes;
+use octara_core::model::semantics::TextClip;
+use octara_core::model::style::State;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -88,7 +88,7 @@ struct Pending {
     exits: FxHashMap<NodeId, exit::ExitPlan>,
     observed: FxHashSet<NodeId>,
     full_measure: bool,
-    reveals: Option<(FxHashMap<NodeId, octara_model::motion::TextRevealTrack>, js_sys::Array)>,
+    reveals: Option<(FxHashMap<NodeId, octara_core::model::motion::TextRevealTrack>, js_sys::Array)>,
     flips: Option<flip::FlipProjection>,
     viewport: Option<WindowViewport>,
     modal: Option<NodeId>,
@@ -148,7 +148,7 @@ pub struct DomEngine {
     keyboard_focus: Option<NodeId>,
     frame: u64,
     browser_display_ticks: bool,
-    reveals: FxHashMap<NodeId, octara_model::motion::TextRevealTrack>,
+    reveals: FxHashMap<NodeId, octara_core::model::motion::TextRevealTrack>,
     flips: FxHashMap<NodeId, flip::DomFlip>,
     flip_sampled_at: f64,
     flip_animator: Option<flip::BrowserFlipAnimator>,

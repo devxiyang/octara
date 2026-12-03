@@ -14,16 +14,16 @@ use super::{
 #[cfg(test)]
 use crate::view::tests::VirtualPlanCount;
 use crate::view::{El, View, control::next_region};
-use octara_model::{
+use octara_core::model::{
     geometry::{Point, Size, SlotOrigin, Vec2, VirtualExtent},
     scroll::{ScrollActivity, ScrollState, ScrollWindow},
 };
-use octara_runtime::{
+use octara_core::runtime::{
     BuildCx, ReadCx, ScopedState, Signal, Trigger,
     graph::list::{IntoReadList, ReadList, RowSignal, seq::RowSize},
     window::{CopyRow, ScrollSnapshot, VirtualViewportSample},
 };
-use octara_tree::{NodeChange, NodeId, NodeRef, Retirement};
+use octara_core::tree::{NodeChange, NodeId, NodeRef, Retirement};
 use rustc_hash::FxHashMap;
 use std::{hash::Hash, time::Duration};
 

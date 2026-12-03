@@ -2,8 +2,8 @@ use super::{NativeEvent, Protocol, Shared, window::WindowState};
 use crate::os::{OsHost, PlatformEvent, ShellDriver};
 use crate::text_bridge::{BridgeSession, HostTextBridge, SurroundingText};
 use octara::runtime::Input;
-use octara_model::identity::EditorSessionId;
-use octara_model::text::{AutoCapitalize, Autocorrect, ClauseStyle, KeyboardType, MarkedClause, TextContentType, TextEdit};
+use octara_core::model::identity::EditorSessionId;
+use octara_core::model::text::{AutoCapitalize, Autocorrect, ClauseStyle, KeyboardType, MarkedClause, TextContentType, TextEdit};
 use smithay_client_toolkit::shell::WaylandSurface;
 use std::collections::VecDeque;
 use wayland_client::backend::ObjectId;
@@ -433,7 +433,7 @@ mod tests {
     use super::*;
     use crate::os::ActiveEditorView;
     use octara::tree::editor::EditorSlot;
-    use octara_model::identity::{NodeId, TreeId};
+    use octara_core::model::identity::{NodeId, TreeId};
 
     #[test]
     fn relative_delete_requires_the_sent_committed_context() {

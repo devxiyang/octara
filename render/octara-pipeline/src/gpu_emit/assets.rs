@@ -1,6 +1,6 @@
 //! Transactional staging of shared scene assets.
 
-use octara_model::paint::GlyphRun;
+use octara_core::model::paint::GlyphRun;
 use octara_render::curves::CurveBuf;
 use octara_render::pages::{GpuScene, SceneFontInstance, SceneTexture};
 
@@ -63,7 +63,7 @@ impl PendingAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use octara_model::{
+    use octara_core::model::{
         geometry::Point,
         identity::NodeId,
         paint::{FontFace, FontId},

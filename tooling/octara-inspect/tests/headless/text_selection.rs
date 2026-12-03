@@ -4,13 +4,13 @@ use octara::{
     runtime::{HostCommand, Input},
     tree::editor::EditorSession,
 };
-use octara_inspect::HeadlessDriver;
-use octara_model::{
+use octara_core::model::{
     ask::{ServiceOutcome, ServiceRequest},
     input::{Button, EditorEvent, HostReply, InteractionEvent, Key, KeyEvent, Modifiers, PointerId, PointerKind},
     text::TextFragment,
     theme::ColorToken,
 };
+use octara_inspect::HeadlessDriver;
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use std::time::Duration;
 use std::{cell::RefCell, rc::Rc};
@@ -30,7 +30,7 @@ fn engine(app: &App, window: WindowId) -> &NativeEngine {
     app.runtime().window(window).unwrap().host_engine::<NativeEngine>().unwrap()
 }
 
-fn id(app: &App, window: WindowId, name: &str) -> octara_model::identity::NodeId {
+fn id(app: &App, window: WindowId, name: &str) -> octara_core::model::identity::NodeId {
     app.runtime().window(window).unwrap().tree().test_ids(name)[0]
 }
 
@@ -56,7 +56,7 @@ fn click(app: &mut App, window: WindowId, pos: Point, mods: Modifiers) {
     up(app, window, pos);
 }
 
-fn selection(app: &App, window: WindowId, node: octara_model::identity::NodeId) -> (usize, usize) {
+fn selection(app: &App, window: WindowId, node: octara_core::model::identity::NodeId) -> (usize, usize) {
     app.runtime().window(window).unwrap().tree().editor(node).unwrap().selection()
 }
 

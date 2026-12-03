@@ -7,17 +7,17 @@ pub(crate) use values::{color, font_family, object_fit, text_decoration};
 use values::{containment, length, length_or_auto, transitions};
 
 use octara::tree::{NodeFlags, NodeId, NodeKind, Tree, resolve_cursor, tables::HandlerKind};
-use octara_model::custom::BackdropEffect;
-use octara_model::geometry::{Align, Placed, Side, SlotOrigin, WindowViewport};
-use octara_model::input::CursorStyle;
-use octara_model::motion::Curve;
-use octara_model::scroll::ScrollAxes;
-use octara_model::style::{
+use octara_core::model::custom::BackdropEffect;
+use octara_core::model::geometry::{Align, Placed, Side, SlotOrigin, WindowViewport};
+use octara_core::model::input::CursorStyle;
+use octara_core::model::motion::Curve;
+use octara_core::model::scroll::ScrollAxes;
+use octara_core::model::style::{
     AlignItems, Contain, Direction, Display, FlexDirection, FlexWrap, GridPos, JustifyContent, LayoutLength, Overflow, Position,
     ScrollbarVisibility, UserSelect, Visual,
 };
-use octara_model::text::{TextAlign, Wrap};
-use octara_model::theme::{ColorScheme, ColorToken};
+use octara_core::model::text::{TextAlign, Wrap};
+use octara_core::model::theme::{ColorScheme, ColorToken};
 use std::fmt::Write;
 
 pub(crate) fn text_direction(direction: Direction) -> &'static str {
@@ -298,7 +298,7 @@ pub(crate) fn style(
             let _ = write!(css, "perspective({}px) ", distance.max(1.0));
         }
         css.push_str("matrix3d(");
-        let local = octara_model::style::Transform3D { perspective: None, ..transform };
+        let local = octara_core::model::style::Transform3D { perspective: None, ..transform };
         for (index, value) in local.matrix().into_iter().flatten().enumerate() {
             if index != 0 {
                 css.push(',');
@@ -517,7 +517,7 @@ pub(crate) fn style(
         None => {}
     }
     if let Some(scroll) = tree.scroll(node) {
-        use octara_model::scroll::{OverscrollBehavior, ScrollChaining};
+        use octara_core::model::scroll::{OverscrollBehavior, ScrollChaining};
         // CSS has no value that suppresses overscroll affordances while allowing chaining.
         // An explicit clamp takes precedence over chaining in the browser.
         if scroll.policy.overscroll == OverscrollBehavior::Clamp {

@@ -1,15 +1,15 @@
 #![cfg(feature = "paint")]
 
-use octara_model::geometry::{Point, Size, Vec2, WindowViewport};
-use octara_model::identity::TreeId;
-use octara_model::scroll::{ActiveScrollTrack, ScrollActivity, ScrollState, ScrollTrack};
-use octara_model::style::{FlexDirection, Overflow, Position, StyleProp};
-use octara_model::theme::{Color, Fill, rgb};
+use octara_core::model::geometry::{Point, Size, Vec2, WindowViewport};
+use octara_core::model::identity::TreeId;
+use octara_core::model::scroll::{ActiveScrollTrack, ScrollActivity, ScrollState, ScrollTrack};
+use octara_core::model::style::{FlexDirection, Overflow, Position, StyleProp};
+use octara_core::model::theme::{Color, Fill, rgb};
+use octara_core::runtime::HostEngine;
+use octara_core::tree::tables::AuthoredStyle;
+use octara_core::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use octara_render::abi::{MOTION_MOMENTUM, PrimKind, SolidPayload};
-use octara_runtime::HostEngine;
-use octara_tree::tables::AuthoredStyle;
-use octara_tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::{

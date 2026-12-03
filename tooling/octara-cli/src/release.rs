@@ -1,6 +1,6 @@
 //! Publisher commands. The installed app decides whether to accept a signed package.
 
-use octara_release::signing;
+use octara_modules::release::signing;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -46,7 +46,7 @@ impl Action {
                 write_new(&output, &packet)?;
             }
             Self::Publish { site, public_key, package } => {
-                let key = octara_release::public_key(&public_key)?;
+                let key = octara_modules::release::public_key(&public_key)?;
                 let published = signing::publish(&site, key, File::open(package)?)?;
                 writeln!(out, "{}", serde_json::to_string(&published)?).expect("a String can be written");
             }

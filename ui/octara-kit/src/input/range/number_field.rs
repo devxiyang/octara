@@ -1,9 +1,9 @@
+use crate::headless::{Control, NumberFieldState, core::numeric::Range};
 use crate::theme::{
     builder::{Root, impl_styled},
     parts::editor_style,
 };
 use octara::{prelude::*, view::Input};
-use octara_headless::{Control, NumberFieldState, core::numeric::Range};
 use std::sync::Arc;
 
 /// A numeric editor that commits finite drafts on Enter or blur.

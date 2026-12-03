@@ -1,6 +1,6 @@
 //! Subsurface input holes expressed in Wayland surface-local integer coordinates.
 
-use octara_model::geometry::Rect;
+use octara_core::model::geometry::Rect;
 use octara_pipeline::GpuProjection;
 use octara_render::abi::*;
 use smithay_client_toolkit::compositor::{CompositorState, Region};

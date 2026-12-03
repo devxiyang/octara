@@ -7,7 +7,7 @@ use octara::{
     tree::{editor::EditorSession, overlay::LayerPolicy},
     view::MountBudget,
 };
-use octara_model::{
+use octara_core::model::{
     ask::{Answer, Ask, AskId, PromptLevel},
     input::{ContactTarget, EditorEvent, HostReply, InteractionEvent, PointerId, PointerKind},
     semantics::A11yAction,

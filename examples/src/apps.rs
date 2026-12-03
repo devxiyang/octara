@@ -460,7 +460,7 @@ pub fn windows(cx: &mut BuildCx<'_>) -> El {
         }))
         .child(button("Open files…").test_id("open").on_press(move |w| {
             w.call_module(
-                octara_picker::PickFiles { title: Some("Open".into()), multiple: true, ..Default::default() },
+                octara_modules::picker::PickFiles { title: Some("Open".into()), multiple: true, ..Default::default() },
                 move |w, result| {
                     let selected = match result {
                         Ok(files) => files

@@ -1,7 +1,7 @@
 //! A local chat sample with a rich Markdown reply and caret-anchored completions.
 
 use octara::prelude::*;
-use octara_icons as icons;
+use octara_kit::icons;
 use octara_kit::{DialogState, button, dialog, disclosure, theme::parts::editor_style};
 use octara_markdown::{
     BlockSlot, BlockSlotRenderer, Completion, LinkPillContent, LinkVariantRule, LinkVariantRules, MarkdownComposer, MarkdownConfig,

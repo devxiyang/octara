@@ -72,8 +72,11 @@ fn items_resolve_capability_methods_and_host_types() {
     assert!(api.get("octara::prelude::ReadCx::set").is_none());
     assert!(api.get("octara::prelude::State::HOVER").is_some());
     assert!(api.get("octara::prelude::State::FOCUS_WITHIN").is_some());
-    assert!(api.get("octara_tree::NodeFlags::POINTER_EVENTS_NONE").is_some());
-    assert_eq!(api.get("octara_tree::NodeId").unwrap().path, "octara_model::identity::NodeId");
+    assert!(api.get("octara_core::tree::NodeFlags::POINTER_EVENTS_NONE").is_some());
+    let node_id = api.get("octara_core::tree::NodeId").unwrap();
+    assert_eq!(node_id.path, "octara_core::tree::NodeId");
+    assert_eq!(Some(node_id), api.get("octara_core::model::identity::NodeId"));
+    assert!(node_id.file.starts_with("src/model/identity.rs:"));
     assert_eq!(api.get("octara_inspect::AgentRequest"), api.get("octara_inspect::protocol::AgentRequest"));
     assert!(api.get("octara::diagnostics::codes::STALE_TARGET").is_some());
     let p = api.get("octara::view::Styled::p").unwrap();
@@ -89,7 +92,7 @@ fn items_say_where_they_are() {
     }
     for (path, owner, file, declaration) in [
         ("octara::view::text", "octara", "src/view/el/text_content.rs", "pub fn text("),
-        ("octara::prelude::Theme", "octara-model", "src/theme.rs", "pub struct Theme"),
+        ("octara::prelude::Theme", "octara-core", "src/model/theme.rs", "pub struct Theme"),
     ] {
         let item = api.get(path).unwrap();
         let (source, line) = item.file.rsplit_once(':').unwrap();
@@ -210,10 +213,8 @@ fn api_catalog_matches_checkout() {
         let archive = flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap());
         serde_json::from_reader(archive).unwrap()
     };
-    for module in ["octara-webview", "octara-video", "octara-picker", "octara-haptics"] {
-        let krate = catalog.crates.iter().find(|krate| krate.name == module).expect("official module in the catalog");
-        assert_eq!(krate.root, format!("modules/{module}"));
-    }
+    let modules = catalog.crates.iter().find(|krate| krate.name == "octara-modules").expect("octara-modules in the catalog");
+    assert_eq!(modules.root, "modules/octara-modules");
     assert_eq!(catalog.format, expected.format);
     assert_eq!(catalog.crates.len(), expected.crates.len());
     for (bundled, expected) in catalog.crates.iter().zip(expected.crates) {

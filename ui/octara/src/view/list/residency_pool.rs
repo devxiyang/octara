@@ -1,6 +1,6 @@
 //! Active rows and a bounded LRU of detached rows.
 
-use octara_model::memory::{CacheBudget, MemoryPressure};
+use octara_core::model::memory::{CacheBudget, MemoryPressure};
 use rustc_hash::FxHashMap;
 use std::{hash::Hash, iter};
 

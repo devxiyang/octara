@@ -6,13 +6,13 @@ use octara::{
     },
     prelude::*,
 };
+use octara_core::model::{
+    identity::NativeId,
+    native::{NativePlacement, TypedNativeProps},
+};
 use octara_inspect::{
     Inspector,
     replay::{Event, Replay, Step},
-};
-use octara_model::{
-    identity::NativeId,
-    native::{NativePlacement, TypedNativeProps},
 };
 use serde_json::json;
 use std::{any::Any, cell::RefCell, rc::Rc, time::Duration};

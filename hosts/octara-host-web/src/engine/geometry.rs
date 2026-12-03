@@ -5,10 +5,10 @@ use crate::{css, measure::Geometry, undo};
 use js_sys::Array;
 use octara::runtime::engine::{ProjectFeedback, ScrollRange};
 use octara::tree::{DirtyBitmap, GeometryDemand, NodeId, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
-use octara_model::geometry::{Rect, Side, Size, Vec2, WindowViewport};
-use octara_model::overlay::AnchorTarget;
-use octara_model::semantics::TextClip;
-use octara_model::text::Wrap;
+use octara_core::model::geometry::{Rect, Side, Size, Vec2, WindowViewport};
+use octara_core::model::overlay::AnchorTarget;
+use octara_core::model::semantics::TextClip;
+use octara_core::model::text::Wrap;
 use rustc_hash::FxHashSet;
 use wasm_bindgen::JsValue;
 

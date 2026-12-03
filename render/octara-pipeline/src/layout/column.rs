@@ -1,6 +1,6 @@
 //! Hot layout outputs addressed directly by their retained arena slot.
 
-use octara_tree::NodeId;
+use octara_core::tree::NodeId;
 use std::ops::{Index, IndexMut};
 
 struct Slot<T> {

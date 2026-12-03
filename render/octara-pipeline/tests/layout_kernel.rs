@@ -1,23 +1,23 @@
 #![cfg(feature = "a11y")]
 
 use accesskit::NodeId as AccessNodeId;
-use octara_model::geometry::{Placement, Point, Rect, Size, WindowViewport};
-use octara_model::identity::TreeId;
-use octara_model::overlay::AnchorTarget;
-use octara_model::semantics::Role;
-use octara_model::style::{
+use octara_core::model::geometry::{Placement, Point, Rect, Size, WindowViewport};
+use octara_core::model::identity::TreeId;
+use octara_core::model::overlay::AnchorTarget;
+use octara_core::model::semantics::Role;
+use octara_core::model::style::{
     AlignItems as Alignment, Contain as Containment, Display as DisplayMode, FlexDirection, LineHeight as Leading, Overflow,
     Position as PositionMode, State, StyleProp, When,
 };
-use octara_model::text::Wrap;
-use octara_model::theme::Color as PaintColor;
+use octara_core::model::text::Wrap;
+use octara_core::model::theme::Color as PaintColor;
+use octara_core::runtime::HostEngine;
+use octara_core::runtime::engine::AccessibilityConsumer;
+use octara_core::tree::tables::{AuthoredStyle, SemanticsSlot};
+use octara_core::tree::transaction::{OverlaySpec, PendingNode};
+use octara_core::tree::{NodeChange, NodeContent, NodeId, NodeRef, NodeSpec, RuntimeOp, Tree, TreeDelta, TxBuilder};
 use octara_pipeline::{NativeEngine, NativeEngineConfig, a11y::node_identity};
 use octara_render::abi::SPATIAL_HAS_CLIP;
-use octara_runtime::HostEngine;
-use octara_runtime::engine::AccessibilityConsumer;
-use octara_tree::tables::{AuthoredStyle, SemanticsSlot};
-use octara_tree::transaction::{OverlaySpec, PendingNode};
-use octara_tree::{NodeChange, NodeContent, NodeId, NodeRef, NodeSpec, RuntimeOp, Tree, TreeDelta, TxBuilder};
 use std::collections::{HashMap, HashSet};
 
 const ROW_COUNT: usize = 160;

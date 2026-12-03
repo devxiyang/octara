@@ -12,9 +12,9 @@ use objc2_ui_kit::{
     UIWindowSceneDelegate,
 };
 use octara::module::HostLifecycleEvent;
-use octara_model::geometry::{Rect, Size, WindowViewport};
-use octara_model::memory::MemoryPressure;
-use octara_model::system::{SystemEvent, UrlPayload, UrlSource};
+use octara_core::model::geometry::{Rect, Size, WindowViewport};
+use octara_core::model::memory::MemoryPressure;
+use octara_core::model::system::{SystemEvent, UrlPayload, UrlSource};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;

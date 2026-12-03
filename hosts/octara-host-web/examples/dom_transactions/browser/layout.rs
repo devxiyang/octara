@@ -4,10 +4,10 @@ use super::{VIEWPORT, element, settle, style};
 use js_sys::{Function, Promise};
 use octara::runtime::engine::HostEngine;
 use octara::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeId};
+use octara_core::model::geometry::Vec2;
+use octara_core::model::style::{Display, FlexDirection, Length, Overflow, StyleProp};
+use octara_core::model::theme::Theme;
 use octara_host_web::DomEngine;
-use octara_model::geometry::Vec2;
-use octara_model::style::{Display, FlexDirection, Length, Overflow, StyleProp};
-use octara_model::theme::Theme;
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlElement;
@@ -67,8 +67,8 @@ pub fn run_dom_paragraph_wrapping() -> Result<(), JsValue> {
 #[wasm_bindgen]
 pub async fn run_dom_frame_telemetry() -> Result<(), JsValue> {
     use octara::prelude::text;
+    use octara_core::model::telemetry::{FrameBackend, FrameCapabilities, VirtualSlotResidency};
     use octara_host_web::WebApp;
-    use octara_model::telemetry::{FrameBackend, FrameCapabilities, VirtualSlotResidency};
 
     let browser = web_sys::window().unwrap();
     let document = browser.document().unwrap();
@@ -236,7 +236,7 @@ pub fn run_dom_containment() -> Result<(), JsValue> {
 
 #[wasm_bindgen]
 pub fn run_dom_direction() -> Result<(), JsValue> {
-    use octara_model::window::SystemPreferences;
+    use octara_core::model::window::SystemPreferences;
 
     let browser = web_sys::window().unwrap();
     let document = browser.document().unwrap();

@@ -1,6 +1,6 @@
 //! Selects a fully exposed native video from the completed GPU scene.
 
-use octara_model::{geometry::Rect, identity::NativeId, image::ExternalTextureKind};
+use octara_core::model::{geometry::Rect, identity::NativeId, image::ExternalTextureKind};
 use octara_pipeline::GpuProjection;
 use octara_render::{abi::*, pages::SceneTexture};
 

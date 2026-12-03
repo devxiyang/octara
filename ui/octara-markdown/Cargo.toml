@@ -20,13 +20,12 @@ media = []
 
 [dependencies]
 octara.workspace = true
-octara-headless.workspace = true
-octara-icons.workspace = true
 aho-corasick.workspace = true
 memchr.workspace = true
 pulldown-cmark.workspace = true
 skrifa = { workspace = true, optional = true }
 
+octara-kit = { workspace = true, default-features = false, features = ["headless", "icons"] }
 [dev-dependencies]
 octara-inspect.workspace = true
 octara-render.workspace = true

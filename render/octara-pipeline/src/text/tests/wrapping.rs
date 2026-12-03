@@ -1,8 +1,8 @@
 use super::*;
 use crate::text::{balanced::tests::allocation_count, shape_cache::LineRequest};
-use octara_model::style::StyleProp;
-use octara_tree::NodeChange;
-use octara_tree::tables::AuthoredStyle;
+use octara_core::model::style::StyleProp;
+use octara_core::tree::NodeChange;
+use octara_core::tree::tables::AuthoredStyle;
 use std::hint::black_box;
 
 fn cell_width(engine: &mut TextEngine, style: TextStyle) -> f32 {

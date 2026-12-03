@@ -13,9 +13,9 @@ use objc2_ui_kit::{
     UIViewControllerTransitionCoordinatorContext, UIWindow,
 };
 use octara::runtime::Input;
-use octara_model::CacheLine;
-use octara_model::identity::TargetGuard;
-use octara_model::input::{BackPhase, InteractionEvent};
+use octara_core::model::CacheLine;
+use octara_core::model::identity::TargetGuard;
+use octara_core::model::input::{BackPhase, InteractionEvent};
 use std::cell::{Cell, RefCell};
 use std::ptr::{self, NonNull};
 use std::rc::Rc;

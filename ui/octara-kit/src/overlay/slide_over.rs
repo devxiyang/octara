@@ -1,9 +1,9 @@
 //! Themed bottom sheets and side drawers.
 
+use crate::headless::overlay::slide_over::SlideOverState;
+pub use crate::headless::{BottomSheetState, DrawerSide, DrawerState};
 use crate::theme::builder::{Root, impl_styled};
 use octara::prelude::*;
-use octara_headless::overlay::slide_over::SlideOverState;
-pub use octara_headless::{BottomSheetState, DrawerSide, DrawerState};
 
 use super::dialog::{ModalParts, PanelLayout, modal_slots, portal_owner};
 

@@ -1,7 +1,7 @@
 //! Native Vulkan swapchain lifetime and timeline completion.
 
 use crate::{AcquiredImage, FrameParameters as VulkanFrameParameters, GpuContext, Submission, Surface, VulkanError, WindowGpuState};
-use octara_model::{capture::Picture, memory::MemoryPressure};
+use octara_core::model::{capture::Picture, memory::MemoryPressure};
 use octara_render::{
     GpuScene, OutputColor,
     abi::{GpuFrameFeedback, WorldSpatial},
@@ -120,11 +120,11 @@ impl VulkanSurface {
         }
     }
 
-    pub fn set_surface_memory_pressure(&self, pressure: octara_model::memory::MemoryPressure) {
+    pub fn set_surface_memory_pressure(&self, pressure: octara_core::model::memory::MemoryPressure) {
         if let Ok(mut slot) = self.window.try_borrow_mut()
             && let Some(window) = slot.as_mut()
         {
-            window.trim_pending = pressure != octara_model::memory::MemoryPressure::Normal;
+            window.trim_pending = pressure != octara_core::model::memory::MemoryPressure::Normal;
             window.poll();
         }
     }

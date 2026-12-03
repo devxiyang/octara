@@ -1,6 +1,6 @@
 //! Window-local admission against the actual GPU completion of accepted frames.
 
-use octara_model::frame_pacing::{FrameBackpressure, FrameCadence, FrameObservation, FramePacer};
+use octara_core::model::frame_pacing::{FrameBackpressure, FrameCadence, FrameObservation, FramePacer};
 use octara_render::presentation::FrameProgress;
 use std::time::{Duration, Instant};
 

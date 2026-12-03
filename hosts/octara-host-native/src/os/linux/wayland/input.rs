@@ -3,8 +3,8 @@ mod dispatch;
 use super::{NativeEvent, Protocol, Shared, data::DataSeat, ime::Ime, keyboard::Keyboard};
 use crate::os::{PlatformEvent, PointerPhase};
 use octara::runtime::WindowId;
-use octara_model::geometry::{Point, Vec2};
-use octara_model::input::{
+use octara_core::model::geometry::{Point, Vec2};
+use octara_core::model::input::{
     Button, CursorStyle, GestureEvent, GesturePhase, InteractionEvent, Modifiers, PointerId, PointerKind, WheelPhase, WheelStage,
 };
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
@@ -487,7 +487,7 @@ delegate_noop!(Protocol: ignore wp_cursor_shape_device_v1::WpCursorShapeDeviceV1
 #[cfg(test)]
 mod tests {
     use super::Pinch;
-    use octara_model::geometry::Point;
+    use octara_core::model::geometry::Point;
 
     #[test]
     fn pinch_uses_relative_scale_and_counterclockwise_rotation() {

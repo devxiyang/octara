@@ -1,7 +1,7 @@
 //! Validate schema 1, expand app variables, and merge the platform metadata.
 
 use crate::app_package::{AppPackage, StagedAssets};
-use octara_model::diagnostics::codes::{MODULE_MANIFEST_CONFLICT, MODULE_MANIFEST_INVALID, MODULE_VARIABLE_MISSING};
+use octara_core::model::diagnostics::codes::{MODULE_MANIFEST_CONFLICT, MODULE_MANIFEST_INVALID, MODULE_VARIABLE_MISSING};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::fs;

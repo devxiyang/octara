@@ -96,7 +96,7 @@ impl<S: Readable<usize>> IntoView for Stepper<S> {
                     })
                     .style_patch(&marker_style)
                     .a11y_hidden()
-                    .child(show(move |read| phase(read).is_gt(), |_| icon(octara_icons::CHECK.into()).size(sp(3.0))))
+                    .child(show(move |read| phase(read).is_gt(), |_| icon(crate::icons::CHECK.into()).size(sp(3.0))))
                     .child(text((index + 1).to_string()).visible_when(bind(move |read| !phase(read).is_gt())));
                 let label = label.min_w(0).text_sm().style_patch(&label_style);
                 row()

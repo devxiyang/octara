@@ -1,7 +1,7 @@
 use super::DomEngine;
 use js_sys::{Array, Uint8Array};
 use octara::Tree;
-use octara_model::motion::TextRevealTrack;
+use octara_core::model::motion::TextRevealTrack;
 use rustc_hash::FxHashMap;
 use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;

@@ -34,7 +34,7 @@ impl Shell {
         self.generation = self.generation.checked_add(1).expect("device generation exhausted");
         self.device_generation = Some(Self::track_device(self.generation, &self.sender));
         let pressure = self.app.runtime().memory_pressure();
-        if pressure != octara_model::memory::MemoryPressure::Normal {
+        if pressure != octara_core::model::memory::MemoryPressure::Normal {
             context.set_memory_pressure(pressure);
         }
         self.device = Some(context);
@@ -96,7 +96,7 @@ impl Shell {
             }
         }
         let congested = self.windows.values().any(|host| host.frame_backpressure().defer_background());
-        use octara_model::frame_pacing::FrameBackpressure;
+        use octara_core::model::frame_pacing::FrameBackpressure;
         self.app.runtime_mut().set_frame_backpressure(if congested { FrameBackpressure::Congested } else { FrameBackpressure::Normal });
         for id in shown {
             if let Some(host) = self.windows.get_mut(&id)
@@ -116,8 +116,11 @@ impl Shell {
     }
 
     pub(super) fn draw(&mut self, id: WindowId, trigger: DrawTrigger) -> Result<(), String> {
-        if self.windows.get(&id).is_some_and(|host| !host.ready_for_scene_write()) {
-            return Ok(());
+        if let Some(host) = self.windows.get(&id) {
+            host.poll_gpu_completion();
+            if !host.ready_for_scene_write() {
+                return Ok(());
+            }
         }
         if let Some(result) = self
             .app

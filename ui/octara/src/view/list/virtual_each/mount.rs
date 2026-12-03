@@ -8,9 +8,9 @@ use crate::view::list::{
     viewport_planner::ViewportPlanner,
 };
 use crate::view::{Target, style::Styled};
-use octara_model::scroll::ScrollActivity;
-use octara_runtime::{BuildCx, MountCx, graph::list::ReadList, task::WorkPriority};
-use octara_tree::{NodeChange, Retirement};
+use octara_core::model::scroll::ScrollActivity;
+use octara_core::runtime::{BuildCx, MountCx, graph::list::ReadList, task::WorkPriority};
+use octara_core::tree::{NodeChange, Retirement};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::{
     hash::{Hash, Hasher},

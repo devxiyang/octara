@@ -8,7 +8,7 @@ use crate::{
 };
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
-use octara_model::{image::Image as PixelImage, memory::MemoryPressure};
+use octara_core::model::{image::Image as PixelImage, memory::MemoryPressure};
 use octara_render::{
     GpuScene,
     abi::{CurveTable, GlyphOutline, GlyphPayload, NO_TEXTURE, PRIMS_PER_PAGE, PrimKind, PrimPageDesc},

@@ -5,11 +5,11 @@ use octara::WindowOptions;
 use octara::module::HostLifecycleEvent;
 use octara::runtime::cycle::AppError;
 use octara::runtime::{HostCommand, Input, WindowId};
-use octara_model::ask::{Answer, ServiceError, ServiceOutcome, ServiceRequest};
-use octara_model::geometry::Size;
-use octara_model::input::{HostReply, InteractionEvent};
-use octara_model::native::TypedNativeCommand;
-use octara_model::window::WindowMaterial;
+use octara_core::model::ask::{Answer, ServiceError, ServiceOutcome, ServiceRequest};
+use octara_core::model::geometry::Size;
+use octara_core::model::input::{HostReply, InteractionEvent};
+use octara_core::model::native::TypedNativeCommand;
+use octara_core::model::window::WindowMaterial;
 
 impl Shell {
     fn create_window(&mut self, os: &mut dyn OsHost, id: WindowId) -> Result<(), String> {

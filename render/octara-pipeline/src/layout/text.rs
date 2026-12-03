@@ -1,6 +1,6 @@
 use super::LayoutKernel;
-use octara_model::geometry::{Rect, Size};
-use octara_tree::{DirtyBitmap, NodeId, Tree, TreeDelta};
+use octara_core::model::geometry::{Rect, Size};
+use octara_core::tree::{DirtyBitmap, NodeId, Tree, TreeDelta};
 use std::ops::Range;
 
 #[cfg(feature = "text")]

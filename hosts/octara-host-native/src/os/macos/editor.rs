@@ -14,10 +14,10 @@ use objc2_foundation::{
 };
 use octara::EditorRope;
 use octara::tree::selection::paragraph_at;
-use octara_model::geometry::Point;
-use octara_model::identity::EditorSessionId;
-use octara_model::input::EditorCommand;
-use octara_model::text::{ClauseStyle, MarkedClause, TextEdit};
+use octara_core::model::geometry::Point;
+use octara_core::model::identity::EditorSessionId;
+use octara_core::model::input::EditorCommand;
+use octara_core::model::text::{ClauseStyle, MarkedClause, TextEdit};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::mem::DropGuard;

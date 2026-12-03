@@ -1,6 +1,6 @@
 //! Shared asset staging and URL registration for application packages.
 
-use octara_model::{diagnostics::codes::APP_PACKAGE_INVALID, image::AssetHandle};
+use octara_core::model::{diagnostics::codes::APP_PACKAGE_INVALID, image::AssetHandle};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::fs;

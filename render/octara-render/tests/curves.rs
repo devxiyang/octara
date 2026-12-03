@@ -1,5 +1,5 @@
-use octara_model::geometry::point;
-use octara_model::paint::{FillRule, FontFace, FontId, Path, PathStyle, Stroke, Transform};
+use octara_core::model::geometry::point;
+use octara_core::model::paint::{FillRule, FontFace, FontId, Path, PathStyle, Stroke, Transform};
 use octara_render::curves::{CURVE_FILL_EVEN_ODD, CurveBuf, GlyphBatchRequest, OutlineFont};
 use octara_render::pages::SceneFontInstance;
 use skrifa::{FontRef, MetadataProvider};
@@ -41,7 +41,7 @@ fn strokes_expand_into_closed_outlines_before_banding() {
 
 #[test]
 fn glyph_bands_preserve_the_shaped_face_synthesis_in_em_coordinates() {
-    let data = octara_fonts::cjk::REGULAR;
+    let data: &'static [u8] = include_bytes!("../fonts/NotoSansSC-Regular-subset.ttf");
     let glyph = FontRef::new(data).unwrap().charmap().map('\u{4e2d}').unwrap().to_u32();
     let instance = SceneFontInstance::from(FontFace { id: FontId(1), data: data.into(), index: 0 });
     let mut store = CurveBuf::default();

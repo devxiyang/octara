@@ -1,8 +1,8 @@
 //! Retained or fresh page scopes for application navigation.
 
-use octara_model::style::Display;
-use octara_runtime::{BuildCx, HandlerOutcome, Navigator, ScopeId};
-use octara_tree::Retirement;
+use octara_core::model::style::Display;
+use octara_core::runtime::{BuildCx, HandlerOutcome, Navigator, ScopeId};
+use octara_core::tree::Retirement;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{IntoView, NodeHandle, Styled, View, col, el::build_el};

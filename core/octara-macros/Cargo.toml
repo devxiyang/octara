@@ -1,6 +1,6 @@
 [package]
 name = "octara-macros"
-description = "Octara component provenance and reactive store macros."
+description = "Octara component provenance, reactive store, and shader macros."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,12 @@ publish = true
 [lib]
 proc-macro = true
 
+[features]
+shader = ["dep:octara-shader-compiler", "dep:proc-macro-crate"]
+
 [dependencies]
+octara-shader-compiler = { workspace = true, optional = true }
+proc-macro-crate = { version = "3.5.0", optional = true }
 proc-macro2.workspace = true
 quote.workspace = true
 syn.workspace = true

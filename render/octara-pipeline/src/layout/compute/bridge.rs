@@ -2,8 +2,8 @@
 
 use super::{Compute, LayoutFlags, LayoutText, OctaraStyleRef, is_measure_leaf, native_id, octara_id};
 use crate::layout::slots::virtual_overflow;
-use octara_model::style::{Contain, Display};
-use octara_tree::NodeId;
+use octara_core::model::style::{Contain, Display};
+use octara_core::tree::NodeId;
 use taffy::{
     CacheTree, DetailedGridInfo, DetailedLayoutInfo, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutPartialTree,
     TraversePartialTree,

@@ -6,8 +6,8 @@ use octara::App;
 use octara::module::HostLifecycleEvent;
 use octara::runtime::cycle::{AppError, CycleReceipt};
 use octara::runtime::{Input, WindowId};
-use octara_model::system::SystemEvent;
-use octara_model::window::SystemPreferences;
+use octara_core::model::system::SystemEvent;
+use octara_core::model::window::SystemPreferences;
 use std::time::Duration;
 
 #[cfg(debug_assertions)]
@@ -154,7 +154,7 @@ mod tests {
     use crate::os::{HostWake, OsHost, OsWindow, OsWindowContext, PlatformEvent, PlatformSender, ShellDriver};
     use crate::{NativeAppOptions, ShellConfig, ShellError, ShellTraceStartup};
     use octara::{AppDefinition, WindowOptions, prelude::el};
-    use octara_model::input::InteractionEvent;
+    use octara_core::model::input::InteractionEvent;
     use octara_pipeline::NativeEngine;
     use std::cell::RefCell;
     use std::path::PathBuf;

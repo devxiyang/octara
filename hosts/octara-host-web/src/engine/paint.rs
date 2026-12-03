@@ -2,8 +2,8 @@
 
 use super::DomEngine;
 use octara::tree::{DirtyBitmap, NodeId, Tree};
-use octara_model::capture::{PaintFallback, PaintOutcome};
-use octara_model::custom::BackdropEffect;
+use octara_core::model::capture::{PaintFallback, PaintOutcome};
+use octara_core::model::custom::BackdropEffect;
 
 impl DomEngine {
     pub(super) fn remove_paint(&mut self, node: NodeId) {

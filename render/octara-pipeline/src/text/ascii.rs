@@ -2,7 +2,7 @@
 
 use super::{FontRegistry, Presentation, Run, TextEngine};
 use icu_segmenter::LineSegmenter;
-use octara_model::{
+use octara_core::model::{
     geometry::{Point, Rect},
     paint::Glyph,
     style::Direction,

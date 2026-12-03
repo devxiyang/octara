@@ -131,7 +131,7 @@ impl GpuContext {
     }
 
     /// Allows the atlas to become volatile once the device's glyph readers retire.
-    pub fn set_glyph_memory_pressure(&self, pressure: octara_model::memory::MemoryPressure) {
+    pub fn set_glyph_memory_pressure(&self, pressure: octara_core::model::memory::MemoryPressure) {
         self.glyphs.set_memory_pressure(pressure);
     }
 

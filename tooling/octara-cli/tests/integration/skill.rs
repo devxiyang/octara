@@ -40,8 +40,8 @@ fn the_skill_follows_the_agent_skills_format() {
     // The API reference: an index of modules, a file per module, a large type on its own.
     let (_, index) = files.iter().find(|(p, _)| p == "references/api/index.md").unwrap();
     assert!(index.contains("[`octara`](octara.md)"), "{index}");
-    assert!(index.contains("[`octara_model::theme`](octara_model.theme.md)"), "{index}");
-    assert!(!index.contains("use octara_model::prelude::*"), "facade prelude aliases are listed for their importing crate");
+    assert!(index.contains("[`octara_core::model::theme`](octara_core.model.theme.md)"), "{index}");
+    assert!(!index.contains("use octara_core::model::prelude::*"), "facade prelude aliases are listed for their importing crate");
     let (_, facade) = files.iter().find(|(p, _)| p == "references/api/octara.md").unwrap();
     assert!(facade.contains("- `pub fn text("), "{facade}");
     assert!(files.iter().any(|(_, text)| text.contains("`fn p(self, length: impl Into<Length>) -> Self`")));

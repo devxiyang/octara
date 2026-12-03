@@ -1,15 +1,15 @@
 use super::{BuildOptions, assets::PendingAssets};
 use crate::layout::LayoutKernel;
 use crate::text::{TextBand, TextEngine, TextSink};
-use octara_model::geometry::{Point, Rect, Size, Vec2};
-use octara_model::image::{ExternalTextureKind, MediaAsset, ObjectFit};
-use octara_model::native::NativeSlot;
-use octara_model::paint::{CanvasOp, GlyphRun, Path, PathStyle, Transform};
-use octara_model::style::Visual;
-use octara_model::theme::{Color, ColorToken, Fill, Gradient};
+use octara_core::model::geometry::{Point, Rect, Size, Vec2};
+use octara_core::model::image::{ExternalTextureKind, MediaAsset, ObjectFit};
+use octara_core::model::native::NativeSlot;
+use octara_core::model::paint::{CanvasOp, GlyphRun, Path, PathStyle, Transform};
+use octara_core::model::style::Visual;
+use octara_core::model::theme::{Color, ColorToken, Fill, Gradient};
+use octara_core::tree::{NodeId, Tree};
 use octara_render::abi::*;
 use octara_render::pages::{GpuScene, PageId, SceneTexture};
-use octara_tree::{NodeId, Tree};
 use smallvec::SmallVec;
 use std::ops::Range;
 
@@ -19,7 +19,7 @@ pub(super) struct BuildNode {
     pub active_pages: usize,
     pub has_geometry: bool,
     pub cutout: bool,
-    pub exit: Option<(octara_model::identity::ExitTicket, f64)>,
+    pub exit: Option<(octara_core::model::identity::ExitTicket, f64)>,
     pub z: i32,
     pub spatial: SpatialNode,
     pub spatial_extra: Option<SpatialExtra>,
@@ -324,7 +324,7 @@ impl Writer<'_> {
         }
         for (index, rect) in positions {
             let Some(attachment) = attachments.get(index) else { continue };
-            use octara_model::text::InlineContent;
+            use octara_core::model::text::InlineContent;
             match &attachment.content {
                 InlineContent::Image { image, fit, radius } => {
                     let sample = image.sample();
@@ -358,9 +358,9 @@ impl Writer<'_> {
         let start = [content.x, first.span.origin[1]];
         let style = tree.text_style(self.node);
         let alignment = match style.align {
-            octara_model::text::TextAlign::Center => PARAGRAPH_CENTER,
-            octara_model::text::TextAlign::End | octara_model::text::TextAlign::Right => PARAGRAPH_END,
-            octara_model::text::TextAlign::Justify => PARAGRAPH_JUSTIFY,
+            octara_core::model::text::TextAlign::Center => PARAGRAPH_CENTER,
+            octara_core::model::text::TextAlign::End | octara_core::model::text::TextAlign::Right => PARAGRAPH_END,
+            octara_core::model::text::TextAlign::Justify => PARAGRAPH_JUSTIFY,
             _ => PARAGRAPH_START,
         };
         // CPU Taffy + Parley is the single source of truth for authored paragraph wrapping and

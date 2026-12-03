@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify counter delivery and native presentation through octara.inspect/2."""
+"""Verify counter delivery and native presentation through octara.inspect/1."""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-PROTOCOL = "octara.inspect/2"
+PROTOCOL = "octara.inspect/1"
 
 
 def request(endpoint, command):

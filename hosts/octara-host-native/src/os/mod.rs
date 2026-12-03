@@ -5,15 +5,15 @@ use octara::WindowOptions;
 use octara::module::{HostSurface, HostSurfaceKind};
 use octara::runtime::{Input, WindowId};
 use octara::tree::editor::{Composition, EditorSlot};
-use octara_model::ask::{Ask, AskId, ClipboardItem, ClipboardKinds, Menu, ServiceError, ServiceId, ServiceRequest};
-use octara_model::geometry::{Rect, WindowViewport};
-use octara_model::identity::{EditorSessionId, FrameStamp, TargetGuard};
-use octara_model::input::{CursorStyle, DragItem, HostReply};
-use octara_model::paint::Image;
-use octara_model::semantics::A11yAction;
-use octara_model::text::TextGeometry;
-use octara_model::theme::ColorScheme;
-use octara_model::window::{
+use octara_core::model::ask::{Ask, AskId, ClipboardItem, ClipboardKinds, Menu, ServiceError, ServiceId, ServiceRequest};
+use octara_core::model::geometry::{Rect, WindowViewport};
+use octara_core::model::identity::{EditorSessionId, FrameStamp, TargetGuard};
+use octara_core::model::input::{CursorStyle, DragItem, HostReply};
+use octara_core::model::paint::Image;
+use octara_core::model::semantics::A11yAction;
+use octara_core::model::text::TextGeometry;
+use octara_core::model::theme::ColorScheme;
+use octara_core::model::window::{
     StatusBarStyle, UserAttention, WindowChrome, WindowGeometry, WindowGeometryRequest, WindowLevel, WindowMaterial,
 };
 use octara_pipeline::NativeEngine;
@@ -82,7 +82,7 @@ pub struct HostEvent {
 pub type WindowHostEvent = Input;
 pub type ServiceCleanup = Box<dyn FnOnce()>;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub type NativeHitTest = Box<dyn Fn(octara_model::geometry::Point) -> bool>;
+pub type NativeHitTest = Box<dyn Fn(octara_core::model::geometry::Point) -> bool>;
 
 /// Current editor state is borrowed from the tree only for the duration of synchronization.
 pub struct ActiveEditorView<'a> {
@@ -305,8 +305,8 @@ pub enum FrameClockActivity {
 }
 
 impl FrameClockActivity {
-    pub(crate) fn cadence(self) -> octara_model::frame_pacing::FrameCadence {
-        use octara_model::frame_pacing::FrameCadence;
+    pub(crate) fn cadence(self) -> octara_core::model::frame_pacing::FrameCadence {
+        use octara_core::model::frame_pacing::FrameCadence;
         match self {
             Self::Paused | Self::Idle => FrameCadence::Idle,
             Self::Low => FrameCadence::Low,

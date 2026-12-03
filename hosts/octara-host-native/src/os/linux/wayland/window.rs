@@ -5,11 +5,11 @@ use crate::os::{
 use octara::WindowOptions;
 use octara::module::{HostSurface, HostSurfaceKind, RawNativeSurface};
 use octara::runtime::WindowId;
-use octara_model::ask::{ServiceId, ServiceRequest};
-use octara_model::geometry::{Rect, Size, WindowViewport};
-use octara_model::input::{CursorStyle, DragItem};
-use octara_model::theme::ColorScheme;
-use octara_model::window::{
+use octara_core::model::ask::{ServiceId, ServiceRequest};
+use octara_core::model::geometry::{Rect, Size, WindowViewport};
+use octara_core::model::input::{CursorStyle, DragItem};
+use octara_core::model::theme::ColorScheme;
+use octara_core::model::window::{
     StatusBarStyle, TitlebarStyle, UserAttention, WindowGeometry, WindowGeometryRequest, WindowLevel, WindowMaterial,
 };
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle};
@@ -247,7 +247,7 @@ unsafe impl OsWindow for WaylandWindow {
         Some(self)
     }
 
-    fn pre_present_notify(&mut self, stamp: octara_model::identity::FrameStamp) {
+    fn pre_present_notify(&mut self, stamp: octara_core::model::identity::FrameStamp) {
         let state = &self.native;
         let surface = state.native.wl_surface();
         if let Some(viewport) = &state.viewport
@@ -393,7 +393,7 @@ unsafe impl OsWindow for WaylandWindow {
     fn request_service(&mut self, id: ServiceId, request: ServiceRequest) -> Option<ServiceCleanup> {
         if let ServiceRequest::Print { document } = request {
             let outcome = super::super::printing::present(&document);
-            crate::os::reply(&self.sender, self.native.id, octara_model::input::HostReply::ServiceReply { id, outcome });
+            crate::os::reply(&self.sender, self.native.id, octara_core::model::input::HostReply::ServiceReply { id, outcome });
             return Some(Box::new(|| {}));
         }
         self.shared.clipboard_service(self.native.id, &self.sender, id, request)

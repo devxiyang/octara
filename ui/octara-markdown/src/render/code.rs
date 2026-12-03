@@ -6,7 +6,7 @@ use crate::{
     slots::{BlockSlot, SlotContent, SlotRecord},
 };
 use octara::prelude::*;
-use octara_headless::action::interactive;
+use octara_kit::headless::action::interactive;
 use std::{sync::Arc, time::Duration};
 
 #[derive(Clone)]

@@ -7,8 +7,10 @@ use objc2_app_kit::{
     NSCursor, NSCursorFrameResizeDirections, NSCursorFrameResizePosition, NSEvent, NSEventModifierFlags, NSEventPhase, NSImage,
 };
 use objc2_foundation::{NSPoint, NSSize};
-use octara_model::geometry::{Point, Vec2};
-use octara_model::input::{CursorStyle, GestureEvent, GesturePhase, InteractionEvent, Key, KeyEvent, Modifiers, WheelPhase, WheelStage};
+use octara_core::model::geometry::{Point, Vec2};
+use octara_core::model::input::{
+    CursorStyle, GestureEvent, GesturePhase, InteractionEvent, Key, KeyEvent, Modifiers, WheelPhase, WheelStage,
+};
 
 pub(super) fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
     let mut result = Modifiers::empty();

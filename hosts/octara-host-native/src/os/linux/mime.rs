@@ -1,4 +1,4 @@
-use octara_model::{
+use octara_core::model::{
     ask::{ClipboardItem, ServiceError},
     input::DragItem,
 };

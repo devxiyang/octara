@@ -1,5 +1,6 @@
 //! Styled table columns, sorting, resizing, and virtual rows.
 
+use crate::headless::{DataTableState, data::data_table::SortDirection};
 use crate::{
     KitLocale, TOUCH_TARGET,
     action::button::{ButtonVariant, Size},
@@ -10,7 +11,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::{DataTableState, data::data_table::SortDirection};
 use std::{cmp::Ordering, fmt::Display as KeyDisplay, hash::Hash};
 
 use super::{ROW_GROUP, collection_row, reveal_actions, separator};
@@ -213,7 +213,7 @@ fn column_header<K, C>(
     build: &mut BuildCx<'_>,
     state: DataTableState<K, C>,
     column: &C,
-    source: RowSignal<octara_headless::data::data_table::Column>,
+    source: RowSignal<crate::headless::data::data_table::Column>,
     locale: KitLocale,
     sorting: bool,
 ) -> El

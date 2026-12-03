@@ -9,11 +9,11 @@ use super::slots::{virtual_axes, virtual_parent};
 use super::style::{OctaraStyleRef, StyleOverride};
 use super::text::LayoutText;
 use super::work::SubtreeInput;
-use octara_model::geometry::{Edges, Rect, Size, VirtualExtent};
-use octara_model::identity::EntityMap;
-use octara_model::scroll::ScrollAxes;
-use octara_model::style::{Contain, Display, FlexDirection, LayoutLength, LayoutStyle, Overflow, Position};
-use octara_tree::{NodeId, NodeKind, Tree};
+use octara_core::model::geometry::{Edges, Rect, Size, VirtualExtent};
+use octara_core::model::identity::EntityMap;
+use octara_core::model::scroll::ScrollAxes;
+use octara_core::model::style::{Contain, Display, FlexDirection, LayoutLength, LayoutStyle, Overflow, Position};
+use octara_core::tree::{NodeId, NodeKind, Tree};
 use smallvec::SmallVec;
 use taffy::{AvailableSpace, CoreStyle, LayoutContainingBlock, LayoutPartialTree, MaybeResolve, ResolveOrZero};
 

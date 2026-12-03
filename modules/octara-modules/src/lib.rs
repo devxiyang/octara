@@ -1,0 +1,32 @@
+//! Optional native and Web capability modules for Octara.
+
+#[cfg(feature = "audio")]
+pub mod audio;
+#[cfg(feature = "biometrics")]
+pub mod biometrics;
+#[cfg(feature = "camera")]
+pub mod camera;
+#[cfg(feature = "desktop-shell")]
+pub mod desktop_shell;
+#[cfg(feature = "haptics")]
+pub mod haptics;
+#[cfg(feature = "location")]
+pub mod location;
+#[cfg(feature = "network")]
+pub mod network;
+#[cfg(feature = "notifications")]
+pub mod notifications;
+#[cfg(feature = "picker")]
+pub mod picker;
+#[cfg(feature = "release")]
+pub mod release;
+#[cfg(feature = "secure-store")]
+pub mod secure_store;
+#[cfg(feature = "share")]
+pub mod share;
+#[cfg(feature = "storage")]
+pub mod storage;
+#[cfg(feature = "video")]
+pub mod video;
+#[cfg(feature = "webview")]
+pub mod webview;

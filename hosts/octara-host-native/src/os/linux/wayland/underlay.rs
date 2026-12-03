@@ -2,7 +2,7 @@
 
 use super::{Shared, input_region::InputRegion};
 use octara::module::{ModuleError, WaylandUnderlay, WaylandUnderlayFactory};
-use octara_model::identity::FrameStamp;
+use octara_core::model::identity::FrameStamp;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::NonNull;

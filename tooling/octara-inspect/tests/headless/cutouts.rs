@@ -6,7 +6,7 @@ use octara::{
     },
     prelude::*,
 };
-use octara_model::{identity::NativeId, native::TypedNativeProps};
+use octara_core::model::{identity::NativeId, native::TypedNativeProps};
 use octara_render::abi::SCENE_HAS_NATIVE_CUTOUT;
 use std::any::Any;
 
@@ -51,7 +51,7 @@ impl NativeViewFactory for CutoutFactory {
 
 impl NativeViewInstance for CutoutView {
     fn update(&mut self, _: Box<dyn Any>) {}
-    fn place(&mut self, _: &octara_model::native::NativePlacement) {}
+    fn place(&mut self, _: &octara_core::model::native::NativePlacement) {}
     fn call(&mut self, _: CallTicket, _: Box<dyn Any>, _: octara::module::ModuleDispatcher) {}
 }
 

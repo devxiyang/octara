@@ -11,7 +11,7 @@ use crate::{
 use objc2::runtime::ProtocolObject;
 use objc2_core_video::CVPixelBuffer;
 use objc2_metal::*;
-use octara_model::image::{CoreVideoFrame, ExternalTextureHandle};
+use octara_core::model::image::{CoreVideoFrame, ExternalTextureHandle};
 use octara_render::{pages::SceneTexture, video::MediaSampling};
 use std::{
     collections::HashMap,
@@ -295,7 +295,7 @@ fn unpin(residency: &mut Residency, pins: &mut HashMap<usize, usize>, texture: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use octara_model::image::Image;
+    use octara_core::model::image::Image;
 
     #[test]
     fn small_images_share_a_heap_and_trim_only_after_their_readers_retire() {

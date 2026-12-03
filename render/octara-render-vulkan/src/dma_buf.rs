@@ -4,7 +4,7 @@ use crate::{
     memory::{self, Image},
 };
 use ash::{khr, vk};
-use octara_model::image::{ExternalTextureHandle, ExternalTextureKind};
+use octara_core::model::image::{ExternalTextureHandle, ExternalTextureKind};
 use std::{
     os::fd::{AsRawFd, IntoRawFd, OwnedFd},
     sync::Arc,
@@ -156,13 +156,13 @@ pub struct DmaBufVideoFrame {
     pub format: DmaBufVideoFormat,
     pub drm_modifier: u64,
     pub planes: [DmaBufPlane; 2],
-    pub color: octara_model::image::VideoColor,
+    pub color: octara_core::model::image::VideoColor,
 }
 
 pub(crate) struct PlanarImage {
     image: Image,
     pub(crate) views: [vk::ImageView; 2],
-    pub(crate) color: octara_model::image::VideoColor,
+    pub(crate) color: octara_core::model::image::VideoColor,
     pub(crate) ten_bit: bool,
 }
 

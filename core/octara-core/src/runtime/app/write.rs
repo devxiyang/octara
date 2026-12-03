@@ -1,0 +1,217 @@
+//! App and window commands available to an authoring write capability.
+
+use super::{AppCommand, HostCommand, PresentationUpdate};
+use crate::model::ask::{Answer, Ask, PrintDocument, PrintOutcome, ServiceError, ServiceOutcome, ServiceRequest};
+use crate::model::geometry::Vec2;
+use crate::model::identity::{NativeId, WindowId};
+use crate::model::input::{DragItem, EditorEvent, TextEdit};
+use crate::model::native::TypedNativeCommand;
+use crate::model::theme::Theme;
+use crate::model::window::{StatusBarStyle, UserAttention, WindowGeometryRequest, WindowLevel, WindowMaterial, WindowPresentation};
+use crate::runtime::cx::WriteCx;
+use crate::runtime::window::{MountCx, WindowOptions};
+use crate::tree::NodeId;
+use crate::tree::editor::{EditorSession, EditorState};
+use std::ops::Range;
+use std::sync::Arc;
+
+impl WriteCx<'_> {
+    pub fn request_window(&mut self, options: WindowOptions, root: impl FnOnce(&mut MountCx<'_>) + 'static) -> WindowId {
+        let commands = self.commands();
+        let id = commands.windows.insert(());
+        commands.queued.push_back(AppCommand::Open { id, options: Box::new(options), root: Box::new(root) });
+        id
+    }
+
+    pub fn close_window(&mut self, id: WindowId) {
+        self.commands().queued.push_back(AppCommand::Close(id));
+    }
+
+    pub fn set_window_title(&mut self, title: impl Into<Arc<str>>) {
+        self.update_window_presentation(PresentationUpdate::Title(title.into()));
+    }
+
+    pub fn set_window_theme(&mut self, theme: Theme) {
+        self.update_window_presentation(PresentationUpdate::Theme(Box::new(theme)));
+    }
+
+    pub fn set_window_material(&mut self, material: WindowMaterial) {
+        self.update_window_presentation(PresentationUpdate::Material(material));
+    }
+
+    /// Set the iOS status bar style for the current window.
+    pub fn set_window_status_bar(&mut self, status_bar: StatusBarStyle) {
+        self.update_window_presentation(PresentationUpdate::StatusBar(status_bar));
+    }
+
+    /// Set the desktop stacking priority of the current window.
+    pub fn set_window_level(&mut self, level: WindowLevel) {
+        self.update_window_presentation(PresentationUpdate::Level(level));
+    }
+
+    #[doc(hidden)]
+    pub fn start_drag_out(&mut self, items: Vec<DragItem>, contact: Option<crate::model::input::PointerId>) -> bool {
+        if let Some(window) = self.window_id().filter(|_| !items.is_empty()) {
+            let command = HostCommand::StartDragOut { window, contact, items };
+            self.commands().queued.push_back(AppCommand::WindowControl { window, command });
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_window_presentation(&mut self, presentation: WindowPresentation) {
+        self.update_window_presentation(PresentationUpdate::All(Box::new(presentation)));
+    }
+
+    fn update_window_presentation(&mut self, update: PresentationUpdate) {
+        if let Some(window) = self.window_id() {
+            self.commands().queued.push_back(AppCommand::WindowPresentation { window, update });
+        }
+    }
+
+    /// Set the application's platform badge label, or clear it with `None`.
+    pub fn set_app_badge(&mut self, badge: Option<Arc<str>>) {
+        self.commands().queued.push_back(AppCommand::SetAppBadge(badge));
+    }
+
+    /// Request platform attention for the current window, or the application's active window.
+    pub fn request_user_attention(&mut self, attention: UserAttention) {
+        let window = self.window_id();
+        self.commands().queued.push_back(AppCommand::RequestUserAttention { window, attention });
+    }
+
+    pub fn set_window_geometry(&mut self, geometry: WindowGeometryRequest) {
+        self.window_control(|window| HostCommand::SetWindowGeometry { window, geometry });
+    }
+
+    pub fn focus_window(&mut self, window: WindowId) {
+        self.commands().queued.push_back(AppCommand::WindowControl { window, command: HostCommand::FocusWindow { window } });
+    }
+
+    pub fn minimize_window(&mut self) {
+        self.window_control(|window| HostCommand::MinimizeWindow { window });
+    }
+
+    pub fn toggle_maximize_window(&mut self) {
+        self.window_control(|window| HostCommand::ToggleMaximizeWindow { window });
+    }
+
+    fn window_control(&mut self, command: impl FnOnce(WindowId) -> HostCommand) {
+        if let Some(window) = self.window_id() {
+            self.commands().queued.push_back(AppCommand::WindowControl { window, command: command(window) });
+        }
+    }
+
+    pub fn focus(&mut self, test_id: &str) {
+        if let Some(window) = self.window_id() {
+            self.commands().queued.push_back(AppCommand::Focus { window, test_id: Some(test_id.into()) });
+        }
+    }
+
+    pub fn blur(&mut self) {
+        if let Some(window) = self.window_id() {
+            self.commands().queued.push_back(AppCommand::Focus { window, test_id: None });
+        }
+    }
+
+    /// Queues an undoable edit against the current focused editor revision.
+    /// The normal controlled input handler receives the resulting value.
+    pub fn replace_editor_text(&mut self, state: EditorState, range: Range<usize>, text: impl Into<String>) -> bool {
+        let (Some(window), Some(tree)) = (self.window_id(), self.tree) else { return false };
+        let Some(editor) = EditorSession::active(tree) else { return false };
+        let value = editor.editor().rope();
+        if state.composing
+            || editor.state() != Some(state)
+            || range.start > range.end
+            || !value.is_char_boundary(range.start)
+            || !value.is_char_boundary(range.end)
+        {
+            return false;
+        }
+        let event = EditorEvent::Edit {
+            session: state.session,
+            expected_rev: state.revision,
+            edit: TextEdit::Insert { text: text.into(), replacement: Some(range) },
+        };
+        self.commands().queued.push_back(AppCommand::EditorEdit { window, event });
+        true
+    }
+
+    pub fn request_command(&mut self, name: &str) {
+        if let Some(window) = self.window_id() {
+            self.commands().queued.push_back(AppCommand::Command { window, name: name.into(), after_commit: false });
+        }
+    }
+
+    /// Queues an in-process command for the unique mounted typed view with this test ID.
+    /// The instance may respond by emitting a typed native event.
+    pub fn send_typed_native_command<C: 'static>(&mut self, target_test_id: &str, command: C, inspect: Option<serde_json::Value>) -> bool {
+        let (Some(window), Some(tree)) = (self.window_id(), self.tree) else { return false };
+        let [node] = tree.test_ids(target_test_id) else { return false };
+        if !tree.is_live(*node) || !tree.native(*node).is_some_and(|native| native.live && native.props.is_some()) {
+            return false;
+        }
+        let command = TypedNativeCommand {
+            id: NativeId::from(*node),
+            ticket: self.world.module_work.next_ticket(),
+            name: std::any::type_name::<C>(),
+            payload: Box::new(command),
+            inspect,
+        };
+        self.commands().queued.push_back(AppCommand::TypedNativeCommand { window, command });
+        true
+    }
+
+    /// Resolves the command after this update's view and focus changes have committed.
+    pub fn request_command_after_commit(&mut self, name: &str) {
+        if let Some(window) = self.window_id() {
+            self.commands().queued.push_back(AppCommand::Command { window, name: name.into(), after_commit: true });
+        }
+    }
+
+    pub fn scroll_to(&mut self, node: NodeId, offset: Vec2) {
+        if let Some(window) = self.window_id() {
+            self.commands().queued.push_back(AppCommand::Scroll { window, node, offset });
+        }
+    }
+
+    /// Brings the bottom of a scroll container into view and resumes its authored tail following.
+    pub fn scroll_to_end(&mut self, container: &str) {
+        if let Some(window) = self.window_id() {
+            self.commands().queued.push_back(AppCommand::ScrollEnd { window, container: container.into() });
+        }
+    }
+
+    pub fn reveal_row<K: 'static>(&mut self, container: &str, key: K) {
+        if let Some(window) = self.window_id() {
+            self.commands().queued.push_back(AppCommand::Reveal { window, container: container.into(), key: Box::new(key) });
+        }
+    }
+
+    pub fn ask(&mut self, ask: Ask, done: impl FnOnce(&mut WriteCx<'_>, Answer) + 'static) {
+        if let Some(window) = self.window_id() {
+            let scope = self.scope();
+            self.commands().queued.push_back(AppCommand::Ask { window, scope, ask, done: Box::new(done) });
+        }
+    }
+
+    pub fn request_service(&mut self, request: ServiceRequest, done: impl FnOnce(&mut WriteCx<'_>, ServiceOutcome) + 'static) {
+        if let Some(window) = self.window_id() {
+            let scope = self.scope();
+            self.commands().queued.push_back(AppCommand::Service { window, scope, request, done: Box::new(done) });
+        }
+    }
+
+    /// Opens the platform print dialog for an app-supplied text document.
+    pub fn print(&mut self, document: PrintDocument, done: impl FnOnce(&mut WriteCx<'_>, Result<PrintOutcome, ServiceError>) + 'static) {
+        self.request_service(ServiceRequest::Print { document }, move |cx, outcome| {
+            let result = match outcome {
+                ServiceOutcome::Print(outcome) => Ok(outcome),
+                ServiceOutcome::Error(error) => Err(error),
+                _ => Err(ServiceError::Failed),
+            };
+            done(cx, result);
+        });
+    }
+}

@@ -5,11 +5,11 @@ use crate::layout::LayoutKernel;
 use crate::projected::DenseProjected;
 use crate::text::TextEngine;
 use accesskit as ak;
-use octara_model::geometry::Rect;
-use octara_model::identity::TreeId;
-use octara_model::style::Display;
-use octara_tree::semantics::SemanticScope;
-use octara_tree::{DirtyBitmap, NodeId, NodeKind, Tree, TreeDelta};
+use octara_core::model::geometry::Rect;
+use octara_core::model::identity::TreeId;
+use octara_core::model::style::Display;
+use octara_core::tree::semantics::SemanticScope;
+use octara_core::tree::{DirtyBitmap, NodeId, NodeKind, Tree, TreeDelta};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -50,7 +50,7 @@ struct ScopeInput {
     parent: Option<NodeId>,
     owner: Option<NodeId>,
     modal: bool,
-    group: Option<octara_model::overlay::LayerGroupId>,
+    group: Option<octara_core::model::overlay::LayerGroupId>,
 }
 
 impl ScopeInput {

@@ -4,8 +4,8 @@ use super::{
     Shaper, Span, TextWork,
     shape_cache::{ShapeStyle, ShapedParagraph},
 };
-use octara_model::geometry::{Point, Size};
-use octara_model::text::{InlineAlign, InlineAttachment, InlineContent, InlinePill, PillStyle};
+use octara_core::model::geometry::{Point, Size};
+use octara_core::model::text::{InlineAlign, InlineAttachment, InlineContent, InlinePill, PillStyle};
 use parley::{InlineBox, InlineBoxKind, Layout, RangedBuilder, StyleProperty, TextWrapMode, VerticalAlign};
 use std::borrow::Cow;
 use std::hash::Hash;

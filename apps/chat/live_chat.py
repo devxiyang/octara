@@ -13,7 +13,7 @@ class Client:
         self.window = window
 
     def request(self, op, **arguments):
-        request = {"protocol": "octara.inspect/2", "op": op, **arguments}
+        request = {"protocol": "octara.inspect/1", "op": op, **arguments}
         if self.window is not None:
             request["window"] = self.window
         self.stream.write(json.dumps(request).encode() + b"\n")

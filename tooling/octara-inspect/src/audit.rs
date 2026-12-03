@@ -4,7 +4,7 @@ use octara::{
     runtime::{ReactiveWorld, WindowRuntime},
     tree::{NodeFlags, NodeKind, Tree, tables::SemanticsSlot},
 };
-use octara_model::{
+use octara_core::model::{
     diagnostics::{Severity, codes},
     identity::NodeId,
     semantics::{Role, TextClip},
@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-pub use octara_model::audit::{AuditFinding, AuditNode, AuditProvenance};
+pub use octara_core::model::audit::{AuditFinding, AuditNode, AuditProvenance};
 
 /// Inspect a deterministic preorder slice of settled nodes and append findings.
 /// A rule registered in build context receives only the nodes selecting that rule.

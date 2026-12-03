@@ -22,7 +22,7 @@ mod macos {
     use octara::prelude::*;
     use octara::runtime::WindowId;
     use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
-    use octara_webview::{RpcMethod, SchemeResponse, WebViewCommand, WebViewEvent, WebViewProps};
+    use octara_modules::webview::{RpcMethod, SchemeResponse, WebViewCommand, WebViewEvent, WebViewProps};
     use serde_json::json;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -73,7 +73,7 @@ window.octara.call("greet", "WebKit")
             },
             ..Default::default()
         };
-        let app = AppDefinition::new().with_module(octara_webview::module()).window(WindowDefinition::new(options, {
+        let app = AppDefinition::new().with_module(octara_modules::webview::module()).window(WindowDefinition::new(options, {
             let received = received.clone();
             let source = source.clone();
             let moved = moved.clone();
@@ -94,7 +94,7 @@ window.octara.call("greet", "WebKit")
                 el().position(Position::Relative)
                     .size(rel(1.0))
                     .child(
-                        octara_webview::view(move |read: &mut ReadCx<'_>| read.get(props))
+                        octara_modules::webview::view(move |read: &mut ReadCx<'_>| read.get(props))
                             .native_slot(NativeSlot::Underlay)
                             .test_id("bridge")
                             .position(Position::Absolute)
@@ -106,7 +106,7 @@ window.octara.call("greet", "WebKit")
                     )
                     .child(el().position(Position::Absolute).left(30).top(30).size(54).bg(rgb(0x3264a8)))
                     .child(
-                        octara_webview::view(WebViewProps::html(
+                        octara_modules::webview::view(WebViewProps::html(
                             "<!doctype html><title>Cutout fixture</title><body style='background:#d62239'>",
                         ))
                         .native_slot(NativeSlot::Underlay)
@@ -248,7 +248,7 @@ window.octara.call("greet", "WebKit")
                     evaluate(app, window, "data", "({ok: true, data: [1, null, 'value']})")?;
                     evaluate(app, window, "error", "throw new Error('expected evaluation failure')")?;
                     let queued = app
-                        .update_window(window, |write| octara_webview::send_rpc::<Double>(write, "bridge", "double", 21))
+                        .update_window(window, |write| octara_modules::webview::send_rpc::<Double>(write, "bridge", "double", 21))
                         .map_err(|error| ShellError(error.to_string()))?
                         .map_err(|error| ShellError(error.to_string()))?;
                     assert!(queued, "mounted WebKit view accepts RPC");
@@ -357,7 +357,7 @@ window.octara.call("greet", "WebKit")
     }
 
     fn send(app: &mut App, window: WindowId, command: WebViewCommand) -> Result<(), ShellError> {
-        let queued = app.update_window(window, |write| octara_webview::send(write, "bridge", command));
+        let queued = app.update_window(window, |write| octara_modules::webview::send(write, "bridge", command));
         assert!(queued.map_err(|error| ShellError(error.to_string()))?, "mounted WebKit view accepts commands");
         Ok(())
     }

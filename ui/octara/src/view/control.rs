@@ -2,9 +2,9 @@
 
 use super::style::{Styled, rel};
 use super::{Component, El, IntoView, Kind, NodeHandle, Prop, Target, View, el, el::build_el};
-use octara_model::{CacheLine, geometry::Placement, overlay::AnchorTarget, style::Position};
-use octara_runtime::{BuildCx, MountCx, ReadCx, ScopeId};
-use octara_tree::{NodeChange, NodeRef, Retirement, transaction::OverlaySpec};
+use octara_core::model::{CacheLine, geometry::Placement, overlay::AnchorTarget, style::Position};
+use octara_core::runtime::{BuildCx, MountCx, ReadCx, ScopeId};
+use octara_core::tree::{NodeChange, NodeRef, Retirement, transaction::OverlaySpec};
 use std::{
     fmt::Display,
     sync::atomic::{AtomicU64, Ordering},

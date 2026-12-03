@@ -1,19 +1,19 @@
 #![cfg(feature = "paint")]
 
-use octara_model::{
+use octara_core::model::{
     geometry::{Size, WindowViewport},
     identity::TreeId,
     image::{ExternalTextureHandle, ExternalTextureKind},
     native::{NativeSlot, TypedNativeProps},
     style::StyleProp,
 };
+use octara_core::runtime::HostEngine;
+use octara_core::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, Tree, tables::AuthoredStyle, transaction::Retirement};
 use octara_pipeline::NativeEngine;
 use octara_render::{
     abi::{PrimKind, QuadPayload, SCENE_HAS_NATIVE_CUTOUT},
     pages::SceneTexture,
 };
-use octara_runtime::HostEngine;
-use octara_tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, Tree, tables::AuthoredStyle, transaction::Retirement};
 
 #[test]
 fn native_media_frames_reuse_scene_texture_slots_without_cutouts_or_page_updates() {

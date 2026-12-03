@@ -3,14 +3,14 @@
 #[cfg(feature = "paint")]
 use super::TextEngine;
 #[cfg(feature = "paint")]
-use octara_model::geometry::Point;
-use octara_model::geometry::Rect;
+use octara_core::model::geometry::Point;
+use octara_core::model::geometry::Rect;
 use std::ops::Range;
 
 #[cfg(feature = "paint")]
 use crate::layout::LayoutKernel;
 #[cfg(feature = "paint")]
-use octara_tree::{NodeId, Tree};
+use octara_core::tree::{NodeId, Tree};
 
 /// A retained, overscanned slice of a large presentation in the text node's local coordinates.
 #[derive(Clone, Debug, PartialEq)]

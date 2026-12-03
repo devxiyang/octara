@@ -1,16 +1,16 @@
 //! Compile verified scene data into the same transactions as authored Rust views.
 
 use crate::{El, Styled, View, WriteCx, el, text};
-use octara_model::semantics::Role;
-use octara_model::style::{FlexDirection, Length, StyleProp};
-use octara_model::theme::{Color, Fill};
-use octara_tree::tables::{AuthoredStyle, CommandSlot, HandlerId, HandlerKind, SemanticsSlot};
-use octara_tree::{NodeChange, NodeContent, NodeFlags, NodeId, NodeRef, NodeSpec, Transaction, Tree, TxBuilder};
+use octara_core::model::semantics::Role;
+use octara_core::model::style::{FlexDirection, Length, StyleProp};
+use octara_core::model::theme::{Color, Fill};
+use octara_core::tree::tables::{AuthoredStyle, CommandSlot, HandlerId, HandlerKind, SemanticsSlot};
+use octara_core::tree::{NodeChange, NodeContent, NodeFlags, NodeId, NodeRef, NodeSpec, Transaction, Tree, TxBuilder};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-pub const SCENE_FORMAT: &str = "octara.scene/2";
+pub const SCENE_FORMAT: &str = "octara.scene/1";
 
 #[derive(Debug)]
 pub enum SceneError {
@@ -38,7 +38,7 @@ impl std::error::Error for SceneError {}
 /// Layout, styles and a color palette carried by a signed resource's payload.
 ///
 /// Decode after verifying the resource's target and publisher, for example inside
-/// `octara-release`'s prepare callback. Names resolve against app-owned command registrations.
+/// the prepare callback in `octara_modules::release`. Names resolve against app-owned command registrations.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScenePacket {

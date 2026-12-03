@@ -3,7 +3,7 @@ use octara::{
     module::{HostSurface, HostSurfaceKind, NativeViewMounts},
     runtime::{Input, WindowRuntime, cycle::WINDOW_ROUNDS},
 };
-use octara_model::{
+use octara_core::model::{
     identity::{NativeId, WindowId},
     input::HostReply,
     native::NativeChange,
@@ -28,7 +28,7 @@ impl NativeHost {
     pub(super) fn engine_factory(
         config: NativeEngineConfig,
     ) -> impl Fn(WindowId, &octara::WindowOptions) -> Box<dyn octara::HostEngine> + 'static + use<> {
-        move |_, _| Box::new(NativeEngine::new(config).with_telemetry_backend(octara_model::telemetry::FrameBackend::DstHeadless))
+        move |_, _| Box::new(NativeEngine::new(config).with_telemetry_backend(octara_core::model::telemetry::FrameBackend::DstHeadless))
     }
 
     pub(super) fn sync(&mut self, app: &mut App) -> Result<(), AppError> {

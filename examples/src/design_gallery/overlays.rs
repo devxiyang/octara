@@ -2,7 +2,7 @@
 
 use super::{controls, section};
 use octara::prelude::*;
-use octara_icons as icons;
+use octara_kit::icons;
 use octara_kit::{
     BottomSheetState, Command, CommandPaletteState, ContextMenuState, DialogState, DrawerSide, DrawerState, MenuState, PopoverState,
     ToastOptions, ToastQueue, alert_dialog, button, callout, command_palette, context_menu, dialog, drawer, icon_button, menu, popover,

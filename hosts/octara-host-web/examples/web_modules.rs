@@ -10,9 +10,9 @@ mod browser {
         ModuleInstallCx, ModuleLifecycleCx, NativeViewEmitter, NativeViewFactory, NativeViewInstance, OctaraModule, TypedNativeProps,
     };
     use octara::prelude::*;
+    use octara_core::model::identity::NativeId;
+    use octara_core::model::native::{NativePlacement, NativeSlot};
     use octara_host_web::WebApp;
-    use octara_model::identity::NativeId;
-    use octara_model::native::{NativePlacement, NativeSlot};
     use std::any::Any;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;

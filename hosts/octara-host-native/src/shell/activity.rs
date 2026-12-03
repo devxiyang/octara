@@ -5,8 +5,8 @@ use crate::os::{LoopState, OsHost, PlatformEvent, PointerPhase};
 use crate::window::{DisplayPulse, DrawTrigger, HostWindow};
 use octara::module::HostLifecycleEvent;
 use octara::runtime::{Input, WindowId};
-use octara_model::input::{HostReply, InteractionEvent, Modifiers};
-use octara_model::system::{SystemEvent, UrlPayload, UrlSource};
+use octara_core::model::input::{HostReply, InteractionEvent, Modifiers};
+use octara_core::model::system::{SystemEvent, UrlPayload, UrlSource};
 use octara_render::device::DeviceNotice;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -71,8 +71,11 @@ impl Shell {
             .iter_mut()
             .filter_map(|(&id, host)| host.needs_unpaced_frame(now).then_some((id, DrawTrigger::Redraw(now))))
             .collect();
-        for (id, trigger) in ready {
-            self.draw(id, trigger)?;
+        if !ready.is_empty() {
+            for (id, trigger) in ready {
+                self.draw(id, trigger)?;
+            }
+            self.finish_frames()?;
         }
         Ok(())
     }
@@ -322,6 +325,7 @@ impl Shell {
                     self.run_ready_after_clock(os, None)?;
                 }
                 self.draw(window, DrawTrigger::Redraw(Instant::now()))?;
+                self.finish_frames()?;
             }
             #[cfg(target_os = "macos")]
             PlatformEvent::WindowVisibility { window, visible } => {
@@ -351,7 +355,10 @@ impl Shell {
                 }
                 return self.dispatch(window, Input::Host(reply));
             }
-            PlatformEvent::Frame { window, target } => self.draw(window, DrawTrigger::Redraw(target))?,
+            PlatformEvent::Frame { window, target } => {
+                self.draw(window, DrawTrigger::Redraw(target))?;
+                self.finish_frames()?;
+            }
             PlatformEvent::WindowScanout { window, stamp, timestamp_ns } => {
                 if let Some(host) = self.windows.get_mut(&window) {
                     host.poll_gpu_completion();
@@ -377,6 +384,7 @@ impl Shell {
                     self.run_ready(os, Some((window, pulse)))?;
                 }
                 self.draw(window, DrawTrigger::Display(pulse))?;
+                self.finish_frames()?;
                 if let Some(host) = self.windows.get_mut(&window) {
                     host.end_input_tick(flushed_input);
                     if !self.app.runtime().needs_display_frame(window) {

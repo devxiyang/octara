@@ -1,11 +1,11 @@
 //! Composable callbacks for retained node handlers.
 
-use octara_model::{
+use octara_core::model::{
     geometry::Vec2,
     input::{DroppedFile, KeyEvent, PasteEvent},
 };
-use octara_runtime::{HandlerEvent, HandlerOutcome, MountCx, WriteCx};
-use octara_tree::{NodeRef, tables::HandlerKind};
+use octara_core::runtime::{HandlerEvent, HandlerOutcome, MountCx, WriteCx};
+use octara_core::tree::{NodeRef, tables::HandlerKind};
 use smallvec::{SmallVec, smallvec};
 
 type RawHandler = Box<dyn Fn(&mut WriteCx<'_>, &HandlerEvent<'_>) -> HandlerOutcome>;

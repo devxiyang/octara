@@ -32,12 +32,12 @@ use objc2_ui_kit::{
 use octara::WindowOptions;
 use octara::module::{HostSurface, HostSurfaceKind, RawNativeSurface};
 use octara::runtime::WindowId;
-use octara_model::ask::{ClipboardItem, ClipboardKinds, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
-use octara_model::geometry::WindowViewport;
-use octara_model::identity::TargetGuard;
-use octara_model::input::{HostReply, Key, Modifiers};
-use octara_model::theme::ColorScheme;
-use octara_model::window::{StatusBarStyle, WindowGeometry, WindowLevel, WindowMaterial};
+use octara_core::model::ask::{ClipboardItem, ClipboardKinds, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
+use octara_core::model::geometry::WindowViewport;
+use octara_core::model::identity::TargetGuard;
+use octara_core::model::input::{HostReply, Key, Modifiers};
+use octara_core::model::theme::ColorScheme;
+use octara_core::model::window::{StatusBarStyle, WindowGeometry, WindowLevel, WindowMaterial};
 use octara_render::OutputColor;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
 use scene::AreaConnection;

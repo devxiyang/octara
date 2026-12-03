@@ -12,13 +12,16 @@ categories.workspace = true
 publish = true
 links = "octara_scene_abi"
 
+[features]
+default = []
+cjk-fonts = []
+
 [dependencies]
 bytemuck.workspace = true
 half.workspace = true
 kurbo.workspace = true
 skrifa.workspace = true
-octara-model.workspace = true
+octara-core.workspace = true
 png.workspace = true
 
 [dev-dependencies]
-octara-fonts = { workspace = true, features = ["cjk"] }

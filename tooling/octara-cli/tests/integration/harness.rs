@@ -1,7 +1,7 @@
 //! The generated driver builds and acts on real authored application entries.
 
+use octara_core::model::semantics::A11yAction;
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, protocol::Delivery};
-use octara_model::semantics::A11yAction;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
@@ -30,13 +30,13 @@ fn send(input: &mut impl Write, output: &mut impl BufRead, command: AgentCommand
 #[test]
 fn check_inspect_and_run_the_declared_counter() {
     let report: serde_json::Value = serde_json::from_str(&success(counter(&["check", "--json"]).output().unwrap())).unwrap();
-    assert_eq!(report["schema"], "octara.check/2");
+    assert_eq!(report["schema"], "octara.check/1");
     assert_eq!(report["clean"], true);
     assert_eq!(report["cells"], serde_json::json!(["light/phone", "light/desktop", "dark/phone", "dark/desktop"]));
 
     let json = success(counter(&["inspect", "--json", "--size", "390x844", "--theme", "dark"]).output().unwrap());
     let inspected: AgentReceipt = serde_json::from_str(&json).unwrap();
-    assert_eq!(inspected.protocol, "octara.inspect/2");
+    assert_eq!(inspected.protocol, "octara.inspect/1");
     assert!(inspected.progress.settled);
     assert_eq!(inspected.progress.presented_frame, None);
     let snapshot = inspected.snapshot.unwrap();
@@ -74,9 +74,9 @@ fn check_inspect_and_run_the_declared_counter() {
         &script,
         concat!(
             "// observe and stop at the first refused request\n",
-            "{\"protocol\":\"octara.inspect/2\",\"op\":\"observe\"}\n",
+            "{\"protocol\":\"octara.inspect/1\",\"op\":\"observe\"}\n",
             "{\"protocol\":\"unsupported\",\"op\":\"observe\"}\n",
-            "{\"protocol\":\"octara.inspect/2\",\"op\":\"list_windows\"}\n",
+            "{\"protocol\":\"octara.inspect/1\",\"op\":\"list_windows\"}\n",
         ),
     )
     .unwrap();

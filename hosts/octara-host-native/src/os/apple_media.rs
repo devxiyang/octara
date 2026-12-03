@@ -7,7 +7,7 @@ use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider, CGImage, CGImageAlphaInfo,
     CGImageByteOrderInfo, CGInterpolationQuality, kCGColorSpaceSRGB,
 };
-use octara_model::image::{Image, ImageFrame};
+use octara_core::model::image::{Image, ImageFrame};
 use std::ffi::c_void;
 use std::ptr::{NonNull, from_ref, null};
 use std::sync::Arc;

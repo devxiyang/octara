@@ -2,7 +2,7 @@
 
 use super::REQUEST_LIMIT;
 use crate::{AgentReceipt, AgentRequest, protocol::Delivery};
-use octara_model::diagnostics::codes;
+use octara_core::model::diagnostics::codes;
 
 const RESPONSE_LIMIT: usize = 32 * 1024 * 1024;
 

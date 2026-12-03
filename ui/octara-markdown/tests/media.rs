@@ -201,7 +201,7 @@ fn decoded_inline_image_paints_inside_its_attachment_and_retains_alt_text() {
     driver
         .app_mut()
         .update_window(id, |write| {
-            write.set(metadata, Some(LinkPillContent { icon: Some(octara_icons::LINK.into()), ..Default::default() }));
+            write.set(metadata, Some(LinkPillContent { icon: Some(octara_kit::icons::LINK.into()), ..Default::default() }));
         })
         .unwrap();
     let window = driver.app().runtime().window(id).unwrap();

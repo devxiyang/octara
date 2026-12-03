@@ -3,7 +3,7 @@
 use octara::prelude::*;
 
 pub fn with_platform_modules(definition: AppDefinition) -> AppDefinition {
-    definition.with_module(octara_picker::module()).with_module(octara_video::module())
+    definition.with_module(octara_modules::picker::module()).with_module(octara_modules::video::module())
 }
 
 /// Deterministic application definition for the native Inspect launcher.

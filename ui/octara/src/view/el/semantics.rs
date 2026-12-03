@@ -5,12 +5,12 @@ use super::super::{
     prop::{IntoProp, Prop},
 };
 use super::{El, RareProps, ReadSemantics};
-use octara_model::{
+use octara_core::model::{
     input::CursorStyle,
     semantics::{Checked, Live, NumericRange, Orientation, Role, SortDirection},
 };
-use octara_runtime::ReadCx;
-use octara_tree::{NodeFlags, focus::FocusGroup, tables::SemanticsSlot};
+use octara_core::runtime::ReadCx;
+use octara_core::tree::{NodeFlags, focus::FocusGroup, tables::SemanticsSlot};
 use std::sync::Arc;
 
 impl RareProps {

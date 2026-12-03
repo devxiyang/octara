@@ -24,13 +24,13 @@ use self::font_registry::{FontFaces, FontRegistry};
 use self::shape_cache::{Shape, ShapeInput, ShapeWorker, Shaper, Span};
 use crate::layout::LayoutKernel;
 use crate::projected::DenseProjected;
-use octara_model::geometry::{Align, Point, Rect, Size};
-use octara_model::paint::{CanvasText, FontData, FontFace, Glyph, GlyphRun};
-use octara_model::semantics::TextClip;
-use octara_model::telemetry::{CpuTimer, TextWork};
-use octara_model::text::{ClauseStyle, InlineContent, RichSpan, TextAlign, TextGeometry, TextLine, TextPreShaper, TextStyle, Wrap};
-use octara_model::theme::{Color, ColorToken};
-use octara_tree::{DirtyBitmap, NodeId, RetiredNode, Tree, TreeDelta};
+use octara_core::model::geometry::{Align, Point, Rect, Size};
+use octara_core::model::paint::{CanvasText, FontData, FontFace, Glyph, GlyphRun};
+use octara_core::model::semantics::TextClip;
+use octara_core::model::telemetry::{CpuTimer, TextWork};
+use octara_core::model::text::{ClauseStyle, InlineContent, RichSpan, TextAlign, TextGeometry, TextLine, TextPreShaper, TextStyle, Wrap};
+use octara_core::model::theme::{Color, ColorToken};
+use octara_core::tree::{DirtyBitmap, NodeId, RetiredNode, Tree, TreeDelta};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -176,7 +176,7 @@ pub struct TextEngine {
 }
 
 impl TextEngine {
-    pub fn register_caches(&self, coordinator: &octara_runtime::memory::CacheCoordinator) {
+    pub fn register_caches(&self, coordinator: &octara_core::runtime::memory::CacheCoordinator) {
         self.worker.register(coordinator);
     }
 }

@@ -20,7 +20,7 @@ use octara::{
     },
     tree::{NodeKind, editor::EditorSession, tables::HandlerKind},
 };
-use octara_model::{
+use octara_core::model::{
     diagnostics::{Code, codes},
     geometry::{Point, Rect},
     identity::WindowId,
@@ -136,7 +136,7 @@ impl InspectionState {
             return self.events.dispatch(app, host, request);
         }
         if request.protocol != PROTOCOL {
-            receipt.fail(&codes::INSPECT_PROTOCOL, "expected the octara.inspect/2 protocol", false);
+            receipt.fail(&codes::INSPECT_PROTOCOL, "expected the octara.inspect/1 protocol", false);
             return receipt;
         }
         if let Err(error) = host.synchronize(app) {

@@ -7,15 +7,15 @@ use super::super::{
 };
 use super::{Command, El, RareProps};
 use crate::DragEvent;
-use octara_model::{
+use octara_core::model::{
     geometry::Point,
     input::{
         ContextMenuEvent, DragItem, DragPayload, DropAxis, DropEvent, DropHover, DroppedFile, GestureEvent, KeyEvent, LinkEvent, PasteEvent,
     },
     style::StyleProp,
 };
-use octara_runtime::{HandlerEvent, HandlerOutcome, WriteCx};
-use octara_tree::{
+use octara_core::runtime::{HandlerEvent, HandlerOutcome, WriteCx};
+use octara_core::tree::{
     NodeFlags,
     arbiter::InteractionPayload,
     tables::{DropTarget, HandlerKind},

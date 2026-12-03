@@ -14,6 +14,6 @@ publish = true
 [target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))'.dependencies]
 ash = "0.38.0"
 bytemuck.workspace = true
-octara-model.workspace = true
+octara-core.workspace = true
 octara-render.workspace = true
 raw-window-handle = "0.6.2"

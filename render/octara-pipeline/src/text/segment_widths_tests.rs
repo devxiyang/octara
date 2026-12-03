@@ -1,5 +1,5 @@
 use super::*;
-use octara_model::text::{InlineAlign, InlineContent};
+use octara_core::model::text::{InlineAlign, InlineContent};
 use std::hint::black_box;
 use std::time::Instant;
 

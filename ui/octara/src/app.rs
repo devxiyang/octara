@@ -1,14 +1,14 @@
 //! Application and window entry points for author-built views.
 
 use crate::view::{IntoView, View, WindowTooltipLayer};
-use octara_model::ask::Menu;
-use octara_model::input::Chord;
-use octara_model::system::SystemEvent;
-use octara_model::theme::Theme;
-use octara_model::window::{StatusBarStyle, WindowLevel, WindowMaterial, WindowPresentation};
-use octara_runtime::cycle::{AppError, CycleReceipt};
-use octara_runtime::media::MediaCacheBackend;
-use octara_runtime::{
+use octara_core::model::ask::Menu;
+use octara_core::model::input::Chord;
+use octara_core::model::system::SystemEvent;
+use octara_core::model::theme::Theme;
+use octara_core::model::window::{StatusBarStyle, WindowLevel, WindowMaterial, WindowPresentation};
+use octara_core::runtime::cycle::{AppError, CycleReceipt};
+use octara_core::runtime::media::MediaCacheBackend;
+use octara_core::runtime::{
     AppRuntime, BuildCx, HostEngine, Input, MountCx, ReadCx, RestartState, WindowId, WindowOptions, WindowRuntime, WriteCx,
 };
 use std::sync::Arc;
@@ -135,7 +135,7 @@ pub struct PreparedApp {
     startup: Option<Startup>,
     windows: Vec<WindowDefinition>,
     #[cfg(debug_assertions)]
-    dev_restart: Option<Box<octara_runtime::app::DevRestartState>>,
+    dev_restart: Option<Box<octara_core::runtime::app::DevRestartState>>,
 }
 
 impl AppDefinition {

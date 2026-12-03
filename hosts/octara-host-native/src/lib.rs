@@ -24,7 +24,7 @@ pub use shell::ShellFrames;
 use octara::runtime::cycle::CycleReceipt;
 use octara::runtime::{BuildCx, Input, WindowId, WindowOptions};
 use octara::{App, AppDefinition, IntoView, WindowDefinition};
-use octara_model::capture::FrameReceipt;
+use octara_core::model::capture::FrameReceipt;
 use os::OsHost;
 use std::sync::Arc;
 use std::time::Duration;

@@ -1,7 +1,7 @@
 use crate::os::{PlatformEvent, PlatformSender, WindowAccessibility};
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, TreeUpdate};
 use octara::WindowId;
-use octara_model::{geometry::Rect, identity::TargetGuard, semantics::A11yAction};
+use octara_core::model::{geometry::Rect, identity::TargetGuard, semantics::A11yAction};
 use octara_pipeline::NativeEngine;
 
 #[derive(Clone)]

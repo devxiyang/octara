@@ -1,3 +1,4 @@
+use crate::headless::{Choice, Collection, ComboboxState, SelectionModel};
 use crate::{
     KitLocale,
     action::button::{ButtonVariant, Size},
@@ -6,7 +7,6 @@ use crate::{
     theme::parts::{button_part, option_list, option_row, popup_surface},
 };
 use octara::prelude::*;
-use octara_headless::{Choice, Collection, ComboboxState, SelectionModel};
 use std::{fmt::Display, hash::Hash};
 
 type RenderRow<K, T> = Box<dyn FnMut(&mut BuildCx<'_>, &K, RowSignal<T>) -> El>;

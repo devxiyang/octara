@@ -1,13 +1,13 @@
 #![cfg(feature = "paint")]
 
-use octara_model::geometry::{Size, Vec2, WindowViewport};
-use octara_model::identity::{NodeId, TreeId};
-use octara_model::style::{FlexDirection, Length, Overflow, StyleProp};
-use octara_model::text::Wrap;
+use octara_core::model::geometry::{Size, Vec2, WindowViewport};
+use octara_core::model::identity::{NodeId, TreeId};
+use octara_core::model::style::{FlexDirection, Length, Overflow, StyleProp};
+use octara_core::model::text::Wrap;
+use octara_core::runtime::HostEngine;
+use octara_core::tree::tables::AuthoredStyle;
+use octara_core::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree};
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
-use octara_runtime::HostEngine;
-use octara_tree::tables::AuthoredStyle;
-use octara_tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -71,7 +71,7 @@ fn fixture(responsive: bool) -> (Tree, NativeEngine, WindowViewport, [NodeId; 3]
     let mut paragraphs = Vec::new();
     for i in 0..192 {
         let block = tx.create(NodeSpec::new(NodeContent::Box));
-        tx.change(block, style(&[Height(36.into()), Width(width), Shrink(0.0), Contain(octara_model::style::Contain::STRICT)]));
+        tx.change(block, style(&[Height(36.into()), Width(width), Shrink(0.0), Contain(octara_core::model::style::Contain::STRICT)]));
         let paragraph = tx
             .create(NodeSpec::new(NodeContent::Text("A streaming document block with long words that wrap on a narrow viewport.".into())));
         tx.change(paragraph, style(&[TextWrap(Wrap::Words)]));

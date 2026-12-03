@@ -15,12 +15,12 @@ Declare the app entry point in the library crate’s `Cargo.toml` (`[package.met
   - `octara audit -p my-app [--json]` (or `--connect SOCKET`) — detect text clipping, missing accessible names, and invalid focus targets with `provenance.file` and `provenance.line` (exit code 1 on errors).
   - `octara inspect -p my-app [--json]` (or `--connect SOCKET --receipt FILE`) — inspect the semantic tree, geometry, and frame progress; `octara inspect repro` captures reproduction archives.
   - `octara launch -p my-app --socket SOCKET --receipt FILE` — launch the native host with an Inspector Unix socket and a SHA-256 build receipt.
-  - `octara run -p my-app` (or `--connect SOCKET --require-build FILE [--script FILE]`) — drive interactive `octara.inspect/2` sessions (`list_windows`, `observe`, `act`, `painted` screenshot captures).
+  - `octara run -p my-app` (or `--connect SOCKET --require-build FILE [--script FILE]`) — drive interactive `octara.inspect/1` sessions (`list_windows`, `observe`, `act`, `painted` screenshot captures).
   - `octara replay` — rebuild and verify a deterministic reproduction archive.
 - **Develop, deploy, and package**
   - `octara dev -p my-app` — live rebuild and relaunch with persisted state (`--web` for local Wasm dev server, `--ios` for the booted iOS Simulator).
   - `octara run ios -p my-app [--simulator | --device <id>]` — build and deploy directly to an iOS Simulator or physical device.
-  - `octara modules merge` — merge declarative `octara-module.toml` metadata from dependencies into Apple plists, entitlements, framework lists, and Web headers.
+  - `octara modules merge` — merge declarative metadata from enabled `octara-modules` features and custom dependencies into Apple plists, entitlements, framework lists, and Web headers.
   - `octara bundle <macos|ios|linux|web> -p my-app [--out-dir DIR]` — package platform apps and assets.
   - `octara web` / `octara release` — publish standalone Web builds or prepare signed native resource packages.
 
@@ -39,7 +39,7 @@ Declare the app entry point in the library crate’s `Cargo.toml` (`[package.met
 - Use `octara-kit` for ready-made themed controls (`button(label).sm().primary()`, `icon_button`, `switch`, `segmented`, `empty_state`, `command_palette`, `kbd`, `slider`, `progress`, etc.) and customize sub-parts via style slots (`.style_track(...)`, `.style_thumb(...)`, `.style_input(...)`, `.style_title(...)`, `.icon_size(...)`, etc.). Look up any control’s slots with `octara vocab <ControlName>`.
 - Provide `build.provide(KitLocale::zh_cn())` (or another locale) to localize Kit controls in scope.
 - Build custom controls by pairing behavior from `octara_kit::headless` (`Choice`, `SelectionModel`, `PopupOptions`, virtualized `.render(...)` pickers) with themed styling from `octara_kit::theme::parts`.
-- Use `octara-icons` for built-in MIT-licensed **Phosphor Icons** (`PhosphorIcon` in `IconWeight::Regular` and `IconWeight::Fill` via `.to_icon()`, `.filled()`, `.weight(...)`, `by_name`, `by_name_with_weight`, and `search`). Icons inherit the active text color.
+- Use `octara_kit::icons` for built-in MIT-licensed **Phosphor Icons** (`PhosphorIcon` in `IconWeight::Regular` and `IconWeight::Fill` via `.to_icon()`, `.filled()`, `.weight(...)`, `by_name`, `by_name_with_weight`, and `search`). Icons inherit the active text color.
 
 ## Rich text, streaming Markdown, and Composer
 
@@ -54,7 +54,7 @@ Declare the app entry point in the library crate’s `Cargo.toml` (`[package.met
 - Use `input()` / `textarea()`, `TextInput::submit_on_enter()` + `on_submit(...)`, and `observe_composition` for IME-safe editing (`on_key` handles non-composing keys; host adapters use `octara::EditorEvent` and `EditorCommand`).
 - Handle touch and pointer interactions with `.on_gesture(...)`, `.scroll_dismisses_keyboard(...)`, `PullToRefresh`, `TextInput` keyboard traits, `.text_direction(...)`, `El::on_drag_start` / `El::draggable`, and `ServiceRequest::WriteClipboard { items }`.
 - Load native images with `image_source(ImageSource::File(path.into()))` (on Linux, supply a `MediaTransport` via `NativeAppOptions::with_media_transport` for HTTP fetches).
-- Add typed platform capabilities via `octara::module` packages (`octara-webview`, `octara-video`, `octara-picker`, `octara-haptics`, `octara-secure-store`, `octara-notifications`, `octara-desktop-shell`, etc.) registered with `AppDefinition::with_module`. Use each module’s `mock()` in headless tests (disable default features to omit platform bindings).
+- Add typed platform capabilities via `octara-modules` features (`webview`, `video`, `picker`, `haptics`, `secure-store`, `notifications`, `desktop-shell`, `release`, etc.) registered with `AppDefinition::with_module`. Use each module’s `mock()` in headless tests. Disabling default features turns off the platform backends.
 - Register custom native views with `NativeViewFactory`, mount them with `typed_native_view`, and communicate via `WriteCx::send_typed_native_command` / `El::on_typed_native`. Set manifest variables in `octara.toml` and run `octara modules merge` before bundling.
 
 ## Headless testing and live verification loop
@@ -66,7 +66,7 @@ Keep the app library (`my-app`, depending on `octara` and dev-depending on `octa
 - For live native verification:
   1. Run `octara check -p my-app` and `octara audit -p my-app --json`.
   2. Launch with `octara launch -p my-app --socket SOCKET --receipt FILE` (use a fresh socket + receipt after every source change; Cargo rebuilds do not replace an already-staged running process).
-  3. Drive with `octara run --connect SOCKET --require-build FILE` using one `octara.inspect/2` JSON line per request (`list_windows` → `observe` → `act` passing the snapshot’s `target` verbatim; look up payloads with `octara vocab AgentRequest` and `octara vocab AgentAction`).
+  3. Drive with `octara run --connect SOCKET --require-build FILE` using one `octara.inspect/1` JSON line per request (`list_windows` → `observe` → `act` passing the snapshot’s `target` verbatim; look up payloads with `octara vocab AgentRequest` and `octara vocab AgentAction`).
   4. Verify `delivery`, `progress.settled`, `progress.committed_frame`, and `progress.presented_frame`, then confirm state with a follow-up `observe` (or a `painted` capture for pixels). On `STALE_TARGET`, re-observe before retrying.
 - Native hosts render with Metal and `CAMetalDisplayLink` on macOS and iOS. The Web host uses DOM with optional WebGPU. Use Release builds when measuring frame timing.
 

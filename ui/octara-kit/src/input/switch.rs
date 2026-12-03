@@ -1,6 +1,7 @@
 //! Controlled on/off switches.
 
 use super::checkbox::toggle_target;
+use crate::headless::input::switch::SwitchState;
 use crate::{
     action::button::control_methods,
     theme::{
@@ -9,7 +10,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::input::switch::SwitchState;
 use std::sync::Arc;
 
 /// An on/off control bound to a boolean.

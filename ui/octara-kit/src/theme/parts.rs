@@ -1,8 +1,8 @@
 //! Kit styling for caller-authored elements and Headless parts.
 
+use crate::headless::action::interactive;
 use crate::{ButtonVariant, Size, TOUCH_TARGET};
 use octara::prelude::*;
-use octara_headless::action::interactive;
 
 /// Gives a control a keyboard-visible focus outline and disabled styling.
 pub fn focus_outline<C>(element: El<C>) -> El<C> {

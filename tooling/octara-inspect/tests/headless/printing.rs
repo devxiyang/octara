@@ -1,5 +1,5 @@
 use super::*;
-use octara_model::ask::{PrintDocument, PrintOutcome};
+use octara_core::model::ask::{PrintDocument, PrintOutcome};
 use std::sync::{Arc, Mutex};
 
 #[test]

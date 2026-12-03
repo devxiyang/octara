@@ -5,7 +5,7 @@ mod inputs;
 mod overlays;
 
 use octara::prelude::*;
-use octara_icons as icons;
+use octara_kit::icons;
 use octara_kit::{
     Card, Tone, avatar, badge, breadcrumb, button, button_group, callout, card, chip, empty_state, headless::Choice, icon_button, kbd,
     pagination, progress, scroll_area, segmented, skeleton, spinner, stepper, tabs, toggle_button,

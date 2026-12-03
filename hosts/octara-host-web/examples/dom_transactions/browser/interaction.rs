@@ -5,11 +5,11 @@ use js_sys::Function;
 use octara::runtime::engine::HostEngine;
 use octara::tree::tables::{AuthoredStyle, SemanticsSlot};
 use octara::tree::{NodeChange, NodeContent, NodeSpec, Retirement, RuntimeOp, Tree, TreeId};
+use octara_core::model::geometry::Point;
+use octara_core::model::semantics::Relations;
+use octara_core::model::style::{Length, Position, StyleProp};
+use octara_core::model::theme::Theme;
 use octara_host_web::DomEngine;
-use octara_model::geometry::Point;
-use octara_model::semantics::Relations;
-use octara_model::style::{Length, Position, StyleProp};
-use octara_model::theme::Theme;
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 use web_sys::{HtmlElement, HtmlInputElement};
 
@@ -145,8 +145,8 @@ mod modal_native {
         CallTicket, HostSurface, ModuleCallCx, ModuleDispatcher, ModuleError, ModuleId, ModuleInstallCx, NativeViewEmitter,
         NativeViewFactory, NativeViewInstance, OctaraModule,
     };
-    use octara_model::identity::NativeId;
-    use octara_model::native::{NativePlacement, NativeSlot};
+    use octara_core::model::identity::NativeId;
+    use octara_core::model::native::{NativePlacement, NativeSlot};
     use std::any::Any;
     use web_sys::HtmlElement;
 
@@ -253,9 +253,9 @@ pub fn mount_dom_modal() -> Result<ModalFixture, JsValue> {
 #[wasm_bindgen]
 pub fn run_dom_pointer_styles() -> Result<(), JsValue> {
     use octara::tree::NodeFlags;
-    use octara_model::input::CursorStyle;
-    use octara_model::semantics::Role;
-    use octara_model::style::{State, UserSelect, When};
+    use octara_core::model::input::CursorStyle;
+    use octara_core::model::semantics::Role;
+    use octara_core::model::style::{State, UserSelect, When};
 
     let browser = web_sys::window().unwrap();
     let document = browser.document().unwrap();
@@ -391,7 +391,7 @@ pub fn run_dom_pointer_styles() -> Result<(), JsValue> {
 
 #[wasm_bindgen]
 pub fn run_dom_local_stacking() -> Result<(), JsValue> {
-    use octara_model::style::Radius;
+    use octara_core::model::style::Radius;
 
     let document = web_sys::window().unwrap().document().unwrap();
     let surface = document.create_element("div")?.dyn_into::<HtmlElement>()?;

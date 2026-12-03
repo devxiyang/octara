@@ -1,6 +1,6 @@
 use super::color;
-use octara_model::backdrop::BackdropFilter;
-use octara_model::theme::Color;
+use octara_core::model::backdrop::BackdropFilter;
+use octara_core::model::theme::Color;
 use std::fmt::Write;
 
 pub(super) fn style(

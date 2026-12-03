@@ -46,7 +46,7 @@ fn metadata_updates_link_presentation_without_changing_its_destination() {
         .update_window(window, |write| {
             write.set(
                 metadata,
-                Some(LinkPillContent { label: Some("Issue title".into()), icon: Some(octara_icons::HASH.into()), tint: Some(tint) }),
+                Some(LinkPillContent { label: Some("Issue title".into()), icon: Some(octara_kit::icons::HASH.into()), tint: Some(tint) }),
             );
         })
         .unwrap();
@@ -80,7 +80,10 @@ fn metadata_updates_link_presentation_without_changing_its_destination() {
     driver
         .app_mut()
         .update_window(window, |write| {
-            write.set(metadata, Some(LinkPillContent { label: Some("".into()), icon: Some(octara_icons::HASH.into()), tint: Some(tint) }));
+            write.set(
+                metadata,
+                Some(LinkPillContent { label: Some("".into()), icon: Some(octara_kit::icons::HASH.into()), tint: Some(tint) }),
+            );
         })
         .unwrap();
     let tree = driver.app().runtime().window(window).unwrap().tree();
@@ -137,7 +140,7 @@ fn pill_consumes_inline_media_inside_its_link_range() {
         .app_mut()
         .open_window(WindowOptions::default(), |build| {
             let config = MarkdownConfig::document()
-                .link_pill_content(|_, _| Some(LinkPillContent { icon: Some(octara_icons::HASH.into()), ..Default::default() }));
+                .link_pill_content(|_, _| Some(LinkPillContent { icon: Some(octara_kit::icons::HASH.into()), ..Default::default() }));
             markdown_with(build, "See [first ![](https://example.test/image) and last](https://example.test/link).", config)
                 .test_id("markdown")
         })

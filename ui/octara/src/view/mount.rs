@@ -8,7 +8,7 @@ use super::super::{
     text::{TextContent, mount_buffer, resolve_image_source},
 };
 use super::{Content, EditorContent, El, HotProps, Semantics, StyleEntry};
-use octara_model::{
+use octara_core::model::{
     geometry::LayoutBox,
     image::ImageSource,
     motion::Curve,
@@ -16,11 +16,11 @@ use octara_model::{
     semantics::Role,
     style::{CompiledStyle, StyleProp, When},
 };
-use octara_runtime::{
+use octara_core::runtime::{
     MountCx, ReadCx,
     media::{MediaResolver, VideoAdapter},
 };
-use octara_tree::{
+use octara_core::tree::{
     NodeChange, NodeContent, NodeFlags, NodeRef, NodeSpec, RowKey,
     editor::EditorBackend,
     overlay::{LayerGroupId, LayerPolicy},

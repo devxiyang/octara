@@ -3,9 +3,9 @@ use crate::inspector::{InspectHost, app_error_code};
 use crate::protocol::devtools::{LayoutProbe, LivePatch, ThemeTokens};
 use octara::runtime::devtools::ThemeProbe;
 use octara::{App, AppError, CycleReceipt};
-use octara_model::diagnostics::codes;
-use octara_model::identity::WindowId;
-use octara_model::theme::{Color, ColorToken, Theme};
+use octara_core::model::diagnostics::codes;
+use octara_core::model::identity::WindowId;
+use octara_core::model::theme::{Color, ColorToken, Theme};
 
 pub(crate) fn apply(app: &mut App, host: &mut impl InspectHost, id: WindowId, patch: LivePatch, receipt: &mut AgentReceipt) {
     let window = app.runtime().window(id).expect("validated window");

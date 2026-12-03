@@ -3,9 +3,9 @@
 use super::compute::virtual_auto_axes;
 use super::kernel::{LayoutFlags, LayoutKernel, Projection};
 use super::viewport::{Frame, rect_size};
-use octara_model::geometry::{Point, Size, Vec2, VirtualExtent};
-use octara_model::scroll::ScrollAxes;
-use octara_tree::{NodeId, Tree, TreeDelta};
+use octara_core::model::geometry::{Point, Size, Vec2, VirtualExtent};
+use octara_core::model::scroll::ScrollAxes;
+use octara_core::tree::{NodeId, Tree, TreeDelta};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum PaintSpace {

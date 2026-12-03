@@ -1,7 +1,7 @@
 use octara::runtime::WindowId;
-use octara_model::geometry::{Point, Vec2};
-use octara_model::input::{GestureEvent, GesturePhase, InteractionEvent, Modifiers, PointerId, WheelPhase, WheelStage};
-use octara_model::telemetry::FrameInputWork;
+use octara_core::model::geometry::{Point, Vec2};
+use octara_core::model::input::{GestureEvent, GesturePhase, InteractionEvent, Modifiers, PointerId, WheelPhase, WheelStage};
+use octara_core::model::telemetry::FrameInputWork;
 use std::time::Duration;
 
 #[derive(Default)]
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn offers_drag_out_only_after_the_native_contact_crosses_slop() {
-        use octara_model::input::{Button, DragItem, PointerKind};
+        use octara_core::model::input::{Button, DragItem, PointerKind};
 
         for offers_items in [false, true] {
             let mut app = App::new(|_, _| Box::new(NativeEngine::new(Default::default())));

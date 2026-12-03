@@ -1,11 +1,11 @@
 //! A virtual tree with indentation and branch disclosure controls.
 
+use crate::headless::{TreeViewState, data::tree_view::TreeRow};
 use crate::{
     TOUCH_TARGET, row_value,
     theme::builder::{Root, impl_styled},
 };
 use octara::prelude::*;
-use octara_headless::{TreeViewState, data::tree_view::TreeRow};
 use std::hash::Hash;
 
 use super::{ROW_GROUP, collection_row, reveal_actions};
@@ -129,7 +129,7 @@ fn branch_row<K: Clone + Eq + Hash + 'static>(state: TreeViewState<K>, key: &K, 
             if *branch == "leaf" {
                 return spacer().grow(0.0).w(sp(6.5)).when(When::Touch, |style| style.min_w(TOUCH_TARGET)).a11y_hidden();
             }
-            let glyph = if *branch == "expanded" { octara_icons::CARET_DOWN } else { octara_icons::CARET_RIGHT };
+            let glyph = if *branch == "expanded" { crate::icons::CARET_DOWN } else { crate::icons::CARET_RIGHT };
             let key = key.clone();
             el().size(sp(6.5))
                 .when(When::Touch, |style| style.min_w(TOUCH_TARGET).min_h(TOUCH_TARGET))

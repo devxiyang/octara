@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use octara_model::paint::{FontFace, FontId};
+use octara_core::model::paint::{FontFace, FontId};
 use octara_render::{
     GpuScene,
     abi::{GlyphPayload, PRIMS_PER_PAGE, PrimHeader, PrimKind, SpatialExtra, SpatialNode},
@@ -67,7 +67,7 @@ fn glyph_scene(face_id: u64, bytes: &'static [u8], ids: &[u32], count: usize, co
 fn cold_cjk_draws_ten_thousand_characters_and_warm_capture_has_no_misses() {
     let _device = DEVICE_TEST.lock().unwrap();
     let Some(gpu) = gpu() else { return };
-    let font = octara_fonts::cjk::REGULAR;
+    let font = octara_render::fonts::cjk::REGULAR;
     let ids = cjk_ids(font, 48);
     let _visible_window = WindowGpuState::new(gpu.clone()).unwrap();
     assert_eq!(gpu.glyph_atlas_bytes(), 0);
@@ -88,7 +88,7 @@ fn cold_cjk_draws_ten_thousand_characters_and_warm_capture_has_no_misses() {
 fn large_and_transformed_glyphs_draw_curves_without_atlas_raster() {
     let _device = DEVICE_TEST.lock().unwrap();
     let Some(gpu) = gpu() else { return };
-    let font = octara_fonts::cjk::REGULAR;
+    let font = octara_render::fonts::cjk::REGULAR;
     let ids = cjk_ids(font, 8);
     let mut scene = glyph_scene(0x464f_4c4c, font, &ids, 8, 8, 12.0);
     let base = capture(gpu.clone(), &scene, 96, 16, 1.0, 0.0).unwrap();
@@ -111,7 +111,7 @@ fn large_and_transformed_glyphs_draw_curves_without_atlas_raster() {
 fn eight_font_instances_evict_old_slots_within_the_atlas_budget() {
     let _device = DEVICE_TEST.lock().unwrap();
     let Some(gpu) = gpu() else { return };
-    let fonts = [octara_fonts::cjk::REGULAR, octara_fonts::cjk::SEMIBOLD];
+    let fonts = [octara_render::fonts::cjk::REGULAR, octara_render::fonts::cjk::SEMIBOLD];
     let ids = fonts.map(|font| cjk_ids(font, 512));
     let mut seed = GpuScene::default();
     for instance in 0..8 {
@@ -179,7 +179,7 @@ fn cold_cjk_gpu_prepare_p50_meets_the_budget() {
     use octara_render_metal::FrameParameters;
     let _device = DEVICE_TEST.lock().unwrap();
     let Some(gpu) = gpu() else { return };
-    let font = octara_fonts::cjk::REGULAR;
+    let font = octara_render::fonts::cjk::REGULAR;
     let ids = cjk_ids(font, 48);
     let descriptor = unsafe {
         MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::RGBA8Unorm_sRGB, 1000, 1000, false)
@@ -217,7 +217,7 @@ fn windows_share_atlas_reads_and_misses_on_the_same_queue() {
 
     let _device = DEVICE_TEST.lock().unwrap();
     let Some(gpu) = gpu() else { return };
-    let font = octara_fonts::cjk::REGULAR;
+    let font = octara_render::fonts::cjk::REGULAR;
     let ids = cjk_ids(font, 8);
     let scene = glyph_scene(0x4445_5643, font, &ids, 8, 8, 14.0);
     let mut first = WindowGpuState::new(gpu.clone()).unwrap();
@@ -270,7 +270,7 @@ fn visible_glyphs_beyond_the_atlas_budget_keep_analytic_coverage() {
     const COLUMNS: usize = 64;
     const CELL: usize = 14;
     const COUNT: usize = 3700;
-    let font = octara_fonts::cjk::REGULAR;
+    let font = octara_render::fonts::cjk::REGULAR;
     let ids = cjk_ids(font, COUNT);
     let mut scene = GpuScene::default();
     scene.fonts.push(FontFace { id: FontId(0x4f56_4552), data: font.into(), index: 0 }.into());

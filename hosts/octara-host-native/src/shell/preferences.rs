@@ -1,7 +1,7 @@
 use super::Shell;
 use crate::os::OsHost;
 use octara::runtime::Input;
-use octara_model::{input::HostReply, window::SystemPreferences};
+use octara_core::model::{input::HostReply, window::SystemPreferences};
 
 impl Shell {
     pub(super) fn refresh_system_preferences(&mut self, os: &dyn OsHost) -> Result<(), String> {

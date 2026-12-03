@@ -1,7 +1,7 @@
 //! Retained projection tables with separate cycle undo and per-round diff journals.
 
-use octara_model::identity::EntityMap;
-use octara_tree::{DirtyBitmap, NodeId};
+use octara_core::model::identity::EntityMap;
+use octara_core::tree::{DirtyBitmap, NodeId};
 
 /// Each slot has one active generation, with all displaced values retained for rollback.
 pub(crate) struct DenseProjected<T> {

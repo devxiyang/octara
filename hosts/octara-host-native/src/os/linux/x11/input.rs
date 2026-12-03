@@ -1,8 +1,8 @@
 use super::{Native, XResult};
 use crate::os::linux::compose::KeySymbol;
 use crate::os::{PlatformEvent, PlatformKey, PointerPhase};
-use octara_model::geometry::{Point, Vec2};
-use octara_model::input::{Button, InteractionEvent, Key, KeyEvent, Modifiers, PointerId, PointerKind, WheelPhase};
+use octara_core::model::geometry::{Point, Vec2};
+use octara_core::model::input::{Button, InteractionEvent, Key, KeyEvent, Modifiers, PointerId, PointerKind, WheelPhase};
 use std::ptr::NonNull;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;

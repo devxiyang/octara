@@ -1,5 +1,7 @@
 //! Octara component provenance and reactive stores.
 
+#[cfg(feature = "shader")]
+mod shader;
 mod store;
 mod ui;
 mod ui_template;
@@ -31,4 +33,18 @@ pub fn ui(attr: TokenStream, item: TokenStream) -> TokenStream {
 pub fn store(item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as DeriveInput);
     store::expand(&input).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// Compiles a WGSL fragment callable into an `octara::ShaderArtifact`.
+#[cfg(feature = "shader")]
+#[proc_macro]
+pub fn octara_shader(input: TokenStream) -> TokenStream {
+    shader::octara_shader(input)
+}
+
+#[cfg(feature = "shader")]
+#[doc(hidden)]
+#[proc_macro]
+pub fn __octara_compile_shader(input: TokenStream) -> TokenStream {
+    shader::__octara_compile_shader(input)
 }

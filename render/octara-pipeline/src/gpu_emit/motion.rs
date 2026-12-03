@@ -1,9 +1,9 @@
 //! The last visible motion of retiring scene entries.
 
 use super::{GpuEmitter, GpuProjection, node::BuildNode, spatial};
-use octara_model::{identity::ExitTicket, motion::Curve};
+use octara_core::model::{identity::ExitTicket, motion::Curve};
+use octara_core::tree::Tree;
 use octara_render::abi::{NO_SPATIAL_NODE, SPATIAL_HAS_CLIP, SPATIAL_TRANSFORM_2D, SpatialExtra, SpatialNode, pack_half2};
-use octara_tree::Tree;
 
 pub(super) fn stage_exit(emitter: &mut GpuEmitter, visible: &GpuProjection, tree: &Tree, ticket: ExitTicket, now: f64) -> Option<f64> {
     let record = visible.nodes.get(ticket.node)?;
@@ -19,7 +19,7 @@ pub(super) fn stage_exit(emitter: &mut GpuEmitter, visible: &GpuProjection, tree
     };
     let deadline = now + f64::from(duration);
     let mut track =
-        spatial::motion(authored, now, [world.world_opacity, 0.0, 0.0, 0.0], [0.0; 4], octara_model::motion::PropClass::Opacity)?;
+        spatial::motion(authored, now, [world.world_opacity, 0.0, 0.0, 0.0], [0.0; 4], octara_core::model::motion::PropClass::Opacity)?;
     track.duration_s = duration;
     let [x, y] = world.world_origin;
     let [sx, sy] = world.world_scale;

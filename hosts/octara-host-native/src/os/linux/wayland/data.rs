@@ -1,9 +1,9 @@
 use super::{NativeEvent, Protocol, Shared, input::Seat, window::WindowState};
 use crate::os::{FileDropPhase, OsHost, PlatformEvent, PlatformSender, ServiceCleanup, ShellDriver};
 use octara::runtime::WindowId;
-use octara_model::ask::{ClipboardItem, ClipboardKinds, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
-use octara_model::geometry::Point;
-use octara_model::input::{DragItem, HostReply};
+use octara_core::model::ask::{ClipboardItem, ClipboardKinds, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
+use octara_core::model::geometry::Point;
+use octara_core::model::input::{DragItem, HostReply};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use smithay_client_toolkit::data_device_manager::{ReadPipe, data_offer::receive};

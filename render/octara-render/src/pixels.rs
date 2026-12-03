@@ -1,6 +1,6 @@
 //! Checked dimensions and pixel conversions shared by capture renderers.
 
-use octara_model::capture::Picture;
+use octara_core::model::capture::Picture;
 
 /// Captures preserve the existing one-pixel minimum, including an empty logical viewport.
 pub fn dimensions(size: (f32, f32), scale: f32) -> Result<(u32, u32), String> {

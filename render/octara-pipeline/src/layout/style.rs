@@ -1,12 +1,12 @@
 //! Converts Octara's resolved layout declarations into native engine input.
 
 use super::calc::CalcArena;
-use octara_model::style::{
+use octara_core::model::style::{
     AlignItems, Contain, Display, FlexDirection, FlexWrap, GridPos, GridRange, JustifyContent, LayoutLength, LayoutStyle, Overflow,
     Position,
 };
 
-use octara_model::geometry::{Edges, Size};
+use octara_core::model::geometry::{Edges, Size};
 
 fn size<T, U>(value: Size<T>, map: impl Fn(T) -> U) -> taffy::Size<U> {
     taffy::Size { width: map(value.width), height: map(value.height) }

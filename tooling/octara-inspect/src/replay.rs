@@ -13,7 +13,7 @@ use octara::{
     },
     tree::editor::EditorSession,
 };
-use octara_model::{
+use octara_core::model::{
     ask::ServiceOutcome,
     identity::{EditorSessionId, WindowId},
     input::{EditorEvent, HostReply, InteractionEvent, Key, KeyEvent},
@@ -145,7 +145,7 @@ impl Event {
             Self::Module(observation)
                 if matches!(
                     observation.payload.as_ref().and_then(serde_json::Value::as_str),
-                    Some(octara_model::privacy::REDACTION_MARKER | "<redacted>")
+                    Some(octara_core::model::privacy::REDACTION_MARKER | "<redacted>")
                 ) =>
             {
                 1

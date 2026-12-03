@@ -7,7 +7,7 @@ use objc2_ui_kit::{
     UIAccessibilitySwitchControlStatusDidChangeNotification, UIAccessibilityVoiceOverStatusDidChangeNotification,
     UIApplicationDidReceiveMemoryWarningNotification, UIContentSizeCategoryDidChangeNotification,
 };
-use octara_model::{memory::MemoryPressure, system::SystemEvent};
+use octara_core::model::{memory::MemoryPressure, system::SystemEvent};
 
 impl IosHost {
     pub(super) fn observe_preferences(&mut self) {

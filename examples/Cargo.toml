@@ -18,16 +18,13 @@ entry = "octara_examples::apps::counter_app"
 system-fonts = ["octara-pipeline/system-fonts"]
 
 [dependencies]
+octara-modules = { workspace = true, features = ["picker", "webview"] }
 octara.workspace = true
-octara-fonts.workspace = true
-octara-icons.workspace = true
 octara-inspect.workspace = true
 octara-kit.workspace = true
 octara-markdown = { workspace = true, features = ["composer", "math", "media"] }
 octara-pipeline = { workspace = true, features = ["paint"] }
-octara-picker.workspace = true
-octara-render.workspace = true
-octara-webview.workspace = true
+octara-render = { workspace = true, features = ["cjk-fonts"] }
 png.workspace = true
 serde_json.workspace = true
 

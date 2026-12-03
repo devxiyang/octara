@@ -1,3 +1,4 @@
+use crate::headless::{Control, SliderState, core::numeric::Range};
 use crate::{
     KitLocale, TOUCH_TARGET,
     theme::{
@@ -6,7 +7,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::{Control, SliderState, core::numeric::Range};
 use std::sync::Arc;
 
 const THUMB_DIAMETER: f32 = 16.0;

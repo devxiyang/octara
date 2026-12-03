@@ -2,13 +2,13 @@
 
 use super::super::style::Styled;
 use super::{El, RareProps};
-use octara_model::{
+use octara_core::model::{
     geometry::Vec2,
     scroll::{ScrollAnchorPolicy, ScrollState, ScrollWindow},
     style::StyleProp,
 };
-use octara_runtime::{HandlerEvent, HandlerOutcome, ReadSignal, Signal, WriteCx};
-use octara_tree::{NodeFlags, arbiter::InteractionPayload, tables::HandlerKind};
+use octara_core::runtime::{HandlerEvent, HandlerOutcome, ReadSignal, Signal, WriteCx};
+use octara_core::tree::{NodeFlags, arbiter::InteractionPayload, tables::HandlerKind};
 
 impl RareProps {
     prop_setters! {
@@ -36,8 +36,8 @@ impl<C> El<C> {
     }
 
     /// Sets how a captured touch scroll dismisses an active soft keyboard.
-    pub fn scroll_dismisses_keyboard(mut self, mode: octara_model::input::ScrollDismissesKeyboard) -> Self {
-        use octara_model::input::ScrollDismissesKeyboard;
+    pub fn scroll_dismisses_keyboard(mut self, mode: octara_core::model::input::ScrollDismissesKeyboard) -> Self {
+        use octara_core::model::input::ScrollDismissesKeyboard;
         self.props.flags.remove(NodeFlags::DISMISS_KEYBOARD_IMMEDIATELY | NodeFlags::DISMISS_KEYBOARD_INTERACTIVELY);
         self.flags(match mode {
             ScrollDismissesKeyboard::Never => NodeFlags::empty(),
@@ -58,7 +58,7 @@ impl<C> El<C> {
     }
 
     /// Sets the visibility of this scrollport's overlay scrollbars.
-    pub fn scrollbar(self, visibility: octara_model::style::ScrollbarVisibility) -> Self {
+    pub fn scrollbar(self, visibility: octara_core::model::style::ScrollbarVisibility) -> Self {
         self.style(StyleProp::Scrollbar(visibility))
     }
 
@@ -71,7 +71,7 @@ impl<C> El<C> {
     }
 
     /// Observes direct overscroll changes and the end or cancellation of a touch pull.
-    pub fn on_overscroll(self, f: impl Fn(&mut WriteCx<'_>, octara_model::input::OverscrollEvent) + 'static) -> Self {
+    pub fn on_overscroll(self, f: impl Fn(&mut WriteCx<'_>, octara_core::model::input::OverscrollEvent) + 'static) -> Self {
         self.handle(HandlerKind::Overscroll, move |write, event| {
             if let HandlerEvent::Interaction { payload: InteractionPayload::Overscroll(overscroll), .. } = *event {
                 f(write, overscroll);

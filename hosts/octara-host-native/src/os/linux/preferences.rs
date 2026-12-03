@@ -1,6 +1,6 @@
 use crate::os::{PlatformEvent, PlatformSender};
 use futures_lite::{StreamExt, future};
-use octara_model::theme::ColorScheme;
+use octara_core::model::theme::ColorScheme;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};

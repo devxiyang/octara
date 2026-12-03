@@ -11,8 +11,8 @@ use crate::protocol::devtools::{BoxModel, CausalCycle, DevtoolsSnapshot, Reactiv
 use crate::{AgentReceipt, InspectHost};
 use octara::runtime::arena::NodeKind;
 use octara::{App, WindowRuntime};
-use octara_model::geometry::{Edges, Rect};
-use octara_model::identity::WindowId;
+use octara_core::model::geometry::{Edges, Rect};
+use octara_core::model::identity::WindowId;
 
 #[derive(Default)]
 pub(crate) struct Observations {

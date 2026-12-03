@@ -5,7 +5,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{NSDraggingItem, NSImage, NSPasteboardWriting, NSWorkspace};
 use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSSize, NSString, NSURL};
-use octara_model::input::DragItem;
+use octara_core::model::input::DragItem;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::ptr::NonNull;

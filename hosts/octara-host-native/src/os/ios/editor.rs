@@ -19,9 +19,9 @@ use objc2_ui_kit::{
     UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange, UITextSelectionRect, UITextStorageDirection, UITouch, UIView,
 };
 use octara::EditorRope;
-use octara_model::geometry::{Point, Rect};
-use octara_model::input::{EditorCommand, Key, KeyEvent, Modifiers};
-use octara_model::text::{
+use octara_core::model::geometry::{Point, Rect};
+use octara_core::model::input::{EditorCommand, Key, KeyEvent, Modifiers};
+use octara_core::model::text::{
     AutoCapitalize, Autocorrect, ClauseStyle, InputTraits, KeyboardType, MarkedClause, ReturnKeyType, TextContentType, TextEdit,
 };
 use serde_json::{Value, json};

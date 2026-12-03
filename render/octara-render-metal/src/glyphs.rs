@@ -12,7 +12,7 @@ use bytemuck::bytes_of;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::NSString;
 use objc2_metal::*;
-use octara_model::memory::MemoryPressure;
+use octara_core::model::memory::MemoryPressure;
 use octara_render::abi::SceneRootPush;
 
 use crate::{
@@ -40,6 +40,7 @@ pub(crate) struct GlyphStage {
     pub(crate) outlines: Mutex<OutlineCache>,
     device: Retained<Device>,
     atlas: Arc<AtlasLifetime>,
+    allocate_fence: Retained<ProtocolObject<dyn MTLFence>>,
     texture_fence: Retained<ProtocolObject<dyn MTLFence>>,
     map: Buffer,
     slots: Buffer,
@@ -77,6 +78,7 @@ impl GlyphWork {
 impl GlyphStage {
     pub(crate) fn new(device: &Device, library: &Library) -> Result<Self, MetalError> {
         let mut residency = Residency::new(device, "Octara glyph atlas residency")?;
+        let allocate_fence = device.newFence().ok_or("Could not allocate the glyph allocate fence")?;
         let texture_fence = device.newFence().ok_or("Could not allocate the glyph atlas fence")?;
         let map = tracked_buffer(device, outlines::OUTLINE_CAPACITY * 16)?;
         let slots = tracked_buffer(device, ATLAS_SLOTS * 8)?;
@@ -106,6 +108,7 @@ impl GlyphStage {
             outlines: Mutex::new(OutlineCache::default()),
             device: library.device(),
             atlas: AtlasLifetime::new(),
+            allocate_fence,
             texture_fence,
             map,
             slots,
@@ -171,7 +174,9 @@ impl GlyphStage {
         compute.set_pipeline(&self.allocate);
         compute.set_buffer(5, &self.state, 0);
         compute.dispatch_groups(size(1), size(GLYPH_THREADS));
-        compute.update_fence(culling);
+        // Signal a dedicated fence after glyph_allocate. Reusing `culling` here lets Metal 4's
+        // merged compute encoder satisfy the render pass wait with `cull_compute`'s earlier signal.
+        compute.update_fence(&self.allocate_fence);
         compute.finish();
 
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -181,22 +186,22 @@ impl GlyphStage {
         color.setLoadAction(MTLLoadAction::Load);
         color.setStoreAction(MTLStoreAction::Store);
         let raster = frame.render(&pass, profiler, RenderProfile::Glyphs)?;
-        raster.wait_fence(culling, MTLRenderStages::Vertex | MTLRenderStages::Fragment);
+        raster.wait_fence(&self.allocate_fence, MTLRenderStages::Vertex | MTLRenderStages::Fragment);
         raster.wait_fence(&self.texture_fence, MTLRenderStages::Fragment);
         raster.set_pipeline(&self.raster);
         raster.set_vertex_bytes(0, bytes_of(&push));
         raster.set_vertex_buffer(1, &work.jobs, 0);
         raster.draw_indirect(&work.commands, DRAW_OFFSET);
         raster.update_fence(&self.texture_fence, MTLRenderStages::Fragment);
-        raster.update_fence(culling, MTLRenderStages::Fragment);
         raster.finish();
         Ok(lease)
     }
 
     pub(crate) fn bind(&self, pass: &impl RenderEncoder, lease: &GlyphRead) {
-        // The atlas lives in an argument buffer inherited by indirect commands. The fence orders its
-        // accesses across consecutive encoders on the shared queue.
-        pass.wait_fence(&self.texture_fence, MTLRenderStages::Fragment);
+        // The vertex stage reads `self.map` (written by glyph_allocate) and the fragment stage
+        // samples the atlas texture (written by glyph_raster). Waiting on `texture_fence` for
+        // both stages orders both reads after glyph_allocate and glyph_raster.
+        pass.wait_fence(&self.texture_fence, MTLRenderStages::Vertex | MTLRenderStages::Fragment);
         pass.set_vertex_buffer(2, &self.map, 0);
         pass.set_vertex_bytes(3, bytes_of(&lease.generation));
         pass.set_fragment_buffer(4, &lease.allocation.arguments, 0);

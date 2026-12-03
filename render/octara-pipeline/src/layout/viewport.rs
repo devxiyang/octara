@@ -10,11 +10,11 @@ use super::slots::PaintSpace;
 use super::text::LayoutText;
 use super::work::{SubtreeInput, SubtreeWork};
 use crate::projected::DenseProjected;
-use octara_model::geometry::{Edges, LayoutBox, Point, Rect, Size, Vec2};
-use octara_model::scroll::ScrollActivity;
-use octara_model::style::{Contain, Display};
-use octara_runtime::engine::ScrollRange;
-use octara_tree::{DirtyBitmap, NodeFlags, NodeId, RuntimeOp, ScrollUpdate, Tree};
+use octara_core::model::geometry::{Edges, LayoutBox, Point, Rect, Size, Vec2};
+use octara_core::model::scroll::ScrollActivity;
+use octara_core::model::style::{Contain, Display};
+use octara_core::runtime::engine::ScrollRange;
+use octara_core::tree::{DirtyBitmap, NodeFlags, NodeId, RuntimeOp, ScrollUpdate, Tree};
 use taffy::{CoreStyle, MaybeResolve, ResolveOrZero};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -175,7 +175,7 @@ impl LayoutKernel {
     }
 
     fn resize_offscreen(&self, tree: &Tree, node: NodeId, parent: FrameContext, input: SubtreeInput) -> bool {
-        use octara_model::style::{Overflow, Shadows};
+        use octara_core::model::style::{Overflow, Shadows};
 
         let visual = tree.visual(node);
         if visual.ring.is_some()
@@ -187,7 +187,7 @@ impl LayoutKernel {
                 let visual = tree.visual(at);
                 visual.transform.is_some()
                     || visual.translation.is_some()
-                    || visual.motion.layout != octara_model::motion::Curve::Instant
+                    || visual.motion.layout != octara_core::model::motion::Curve::Instant
                     || tree.scroll(at).is_some_and(|scroll| scroll.track.is_some())
             })
         {

@@ -2,6 +2,7 @@ use super::{
     ComboboxState,
     parts::{PickerParts, combobox_options, picker_methods},
 };
+use crate::headless::{Choice, core::overlay::AnchorPosition};
 use crate::{
     KitLocale,
     input::test_part,
@@ -12,7 +13,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::{Choice, core::overlay::AnchorPosition};
 use std::{fmt::Display, hash::Hash};
 
 type EditorFactory = Box<dyn FnMut(&mut BuildCx<'_>) -> TextInput>;

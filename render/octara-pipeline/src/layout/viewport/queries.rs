@@ -198,11 +198,11 @@ impl LayoutKernel {
     pub(in crate::layout) fn accepted_node_geometry(
         &self,
         node: NodeId,
-    ) -> Option<(octara_tree::NodeGeometry, octara_tree::NodeGeometryContext)> {
+    ) -> Option<(octara_core::tree::NodeGeometry, octara_core::tree::NodeGeometryContext)> {
         let frame = self.projected_frame(node)?;
         Some((
-            octara_tree::NodeGeometry { layout: self.geometry(node)?, bounds: frame.bounds },
-            octara_tree::NodeGeometryContext {
+            octara_core::tree::NodeGeometry { layout: self.geometry(node)?, bounds: frame.bounds },
+            octara_core::tree::NodeGeometryContext {
                 clip_parent: frame.clip_parent,
                 scroll_parent: frame.scroll_parent,
                 clip_axes: frame.clip_axes,

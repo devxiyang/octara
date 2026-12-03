@@ -13,18 +13,15 @@ publish = true
 
 [features]
 default = ["layout", "text", "paint", "a11y"]
-layout = ["dep:bitflags", "dep:octara-kernel", "dep:octara-model", "dep:octara-runtime", "dep:octara-tree", "dep:rustc-hash", "dep:smallvec", "dep:taffy"]
+layout = ["dep:bitflags", "dep:octara-core", "dep:rustc-hash", "dep:smallvec", "dep:taffy"]
 text = ["layout", "dep:color", "dep:icu_segmenter", "dep:linebender_resource_handle", "dep:parley", "dep:unicode-segmentation"]
 paint = ["text", "dep:memmap2", "dep:octara-render"]
 a11y = ["paint", "dep:accesskit"]
 system-fonts = ["text", "parley/system"]
 
 [dependencies]
-octara-kernel = { workspace = true, optional = true }
-octara-model = { workspace = true, optional = true }
+octara-core = { workspace = true, optional = true }
 octara-render = { workspace = true, optional = true }
-octara-runtime = { workspace = true, optional = true }
-octara-tree = { workspace = true, optional = true }
 accesskit = { workspace = true, optional = true }
 bitflags = { workspace = true, optional = true }
 color = { workspace = true, optional = true }

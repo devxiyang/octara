@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 
-use octara_model::geometry::{Size, Vec2, WindowViewport};
-use octara_model::input::HostReply;
-use octara_model::semantics::{A11yAction, Checked, Relations, Role, TextPosition};
-use octara_model::style::{FlexDirection, Length, Overflow, State, StyleProp, When};
-use octara_runtime::engine::AccessibilityConsumer;
-use octara_tree::overlay::LayerPolicy;
-use octara_tree::tables::{AuthoredStyle, HandlerId, HandlerKind, SemanticsSlot};
-use octara_tree::transaction::OverlaySpec;
-use octara_tree::{NodeChange, NodeContent, NodeFlags, NodeSpec, Retirement, RuntimeOp, ScrollUpdate};
+use octara_core::model::geometry::{Size, Vec2, WindowViewport};
+use octara_core::model::input::HostReply;
+use octara_core::model::semantics::{A11yAction, Checked, Relations, Role, TextPosition};
+use octara_core::model::style::{FlexDirection, Length, Overflow, State, StyleProp, When};
+use octara_core::runtime::engine::AccessibilityConsumer;
+use octara_core::tree::overlay::LayerPolicy;
+use octara_core::tree::tables::{AuthoredStyle, HandlerId, HandlerKind, SemanticsSlot};
+use octara_core::tree::transaction::OverlaySpec;
+use octara_core::tree::{NodeChange, NodeContent, NodeFlags, NodeSpec, Retirement, RuntimeOp, ScrollUpdate};
 
 use super::*;
 

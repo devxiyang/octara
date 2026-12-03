@@ -1,6 +1,6 @@
 use octara::WindowRuntime;
 use octara::runtime::task::{WorkerPool, WorkerQos};
-use octara_model::{
+use octara_core::model::{
     custom::{BackdropEffect, LiveShaderArtifact, ShaderMaterial, SpirVEntry},
     identity::NodeId,
     paint::PaintProgram,

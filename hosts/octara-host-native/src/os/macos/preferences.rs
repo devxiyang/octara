@@ -10,7 +10,7 @@ use objc2_foundation::{
     NSArray, NSCurrentLocaleDidChangeNotification, NSDictionary, NSKeyValueObservingOptions, NSNotificationCenter,
     NSObjectNSKeyValueObserverRegistration, NSString, ns_string,
 };
-use octara_model::theme::ColorScheme;
+use octara_core::model::theme::ColorScheme;
 use std::ffi::c_void;
 
 define_class!(

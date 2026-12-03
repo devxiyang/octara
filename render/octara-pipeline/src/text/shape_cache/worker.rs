@@ -184,7 +184,7 @@ impl ShapeWorker {
         Self(Arc::new(ShapeCacheOwner { generation: RwLock::new(Arc::new(ShapeCache::new(registry))) }))
     }
 
-    pub(in crate::text) fn register(&self, coordinator: &octara_runtime::memory::CacheCoordinator) {
+    pub(in crate::text) fn register(&self, coordinator: &octara_core::runtime::memory::CacheCoordinator) {
         coordinator.register(&self.0);
     }
 

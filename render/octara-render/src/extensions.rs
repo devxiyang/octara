@@ -6,7 +6,7 @@
 //! scene primitives through `PaintProgram`.
 
 use crate::abi::{GPU_SCENE_ABI_VERSION, SceneRoot};
-use octara_model::paint::PaintProgram;
+use octara_core::model::paint::PaintProgram;
 
 /// A GPU allocation registered with the device's residency and retirement tables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

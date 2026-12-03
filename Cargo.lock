@@ -2655,91 +2655,25 @@ dependencies = [
 
 [[package]]
 name = "octara"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
- "octara-kernel",
+ "octara-core",
  "octara-macros",
- "octara-model",
- "octara-release",
- "octara-runtime",
- "octara-tree",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
  "smallvec",
- "tempfile",
-]
-
-[[package]]
-name = "octara-audio"
-version = "0.1.15"
-dependencies = [
- "block2 0.6.2",
- "js-sys",
- "objc2 0.6.5",
- "objc2-audio-toolbox",
- "objc2-av-foundation",
- "objc2-avf-audio",
- "objc2-core-audio",
- "objc2-core-foundation",
- "objc2-foundation 0.3.2",
- "octara",
- "octara-inspect",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
-name = "octara-biometrics"
-version = "0.1.15"
-dependencies = [
- "block2 0.6.2",
- "futures-lite",
- "js-sys",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
- "octara",
- "octara-inspect",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "zbus",
-]
-
-[[package]]
-name = "octara-camera"
-version = "0.1.15"
-dependencies = [
- "block2 0.6.2",
- "dispatch2",
- "js-sys",
- "objc2 0.6.5",
- "objc2-av-foundation",
- "objc2-core-foundation",
- "objc2-core-media",
- "objc2-core-video",
- "objc2-foundation 0.3.2",
- "octara",
- "octara-inspect",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]
 name = "octara-chat"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "octara",
- "octara-icons",
  "octara-inspect",
  "octara-kit",
  "octara-markdown",
- "octara-picker",
+ "octara-modules",
  "reqwest",
  "serde",
  "serde_json",
@@ -2749,13 +2683,12 @@ dependencies = [
 
 [[package]]
 name = "octara-chat-desktop"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "octara",
  "octara-chat",
  "octara-host-native",
- "octara-picker",
- "octara-video",
+ "octara-modules",
  "reqwest",
  "serde",
  "serde_json",
@@ -2763,18 +2696,18 @@ dependencies = [
 
 [[package]]
 name = "octara-cli"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "clap",
  "flate2",
  "libc",
  "notify",
  "octara",
+ "octara-core",
  "octara-inspect",
  "octara-kit",
  "octara-markdown",
- "octara-model",
- "octara-release",
+ "octara-modules",
  "plist",
  "prettyplease",
  "proc-macro2",
@@ -2788,56 +2721,42 @@ dependencies = [
 ]
 
 [[package]]
-name = "octara-desktop-shell"
-version = "0.1.15"
+name = "octara-core"
+version = "0.2.0"
 dependencies = [
- "async-lock",
- "futures-lite",
+ "bitflags",
+ "color",
  "getrandom 0.4.3",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "octara",
- "octara-inspect",
- "png",
- "tempfile",
- "zbus",
-]
-
-[[package]]
-name = "octara-devtools"
-version = "0.1.15"
-dependencies = [
- "octara",
- "octara-inspect",
- "octara-kit",
+ "kurbo",
+ "rustc-hash 2.1.3",
+ "serde",
  "serde_json",
- "tempfile",
+ "slotmap",
+ "smallvec",
+ "unicode-segmentation",
+ "web-time",
 ]
 
 [[package]]
 name = "octara-examples"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "octara",
- "octara-fonts",
- "octara-icons",
  "octara-inspect",
  "octara-kit",
  "octara-markdown",
- "octara-picker",
+ "octara-modules",
  "octara-pipeline",
  "octara-render",
  "octara-render-metal",
  "octara-render-vulkan",
- "octara-webview",
  "png",
  "serde_json",
 ]
 
 [[package]]
 name = "octara-examples-desktop"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "libc",
  "objc2 0.6.5",
@@ -2846,22 +2765,16 @@ dependencies = [
  "objc2-metal 0.3.2",
  "objc2-web-kit",
  "octara",
- "octara-devtools",
  "octara-examples",
- "octara-fonts",
  "octara-host-native",
- "octara-icons",
  "octara-inspect",
  "octara-kit",
+ "octara-macros",
  "octara-markdown",
- "octara-picker",
+ "octara-modules",
  "octara-pipeline",
- "octara-release",
  "octara-render",
  "octara-render-metal",
- "octara-shader-macros",
- "octara-video",
- "octara-webview",
  "serde",
  "serde_json",
  "tempfile",
@@ -2869,34 +2782,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "octara-fonts"
-version = "0.1.15"
-
-[[package]]
-name = "octara-haptics"
-version = "0.1.15"
-dependencies = [
- "js-sys",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-ui-kit",
- "octara",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "octara-headless"
-version = "0.1.15"
-dependencies = [
- "octara",
- "octara-inspect",
- "octara-pipeline",
-]
-
-[[package]]
 name = "octara-host-native"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -2918,7 +2805,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit",
  "octara",
- "octara-model",
+ "octara-core",
  "octara-pipeline",
  "octara-render",
  "octara-render-metal",
@@ -2944,13 +2831,13 @@ dependencies = [
 
 [[package]]
 name = "octara-host-web"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "js-sys",
  "octara",
- "octara-headless",
- "octara-model",
+ "octara-core",
+ "octara-kit",
  "rustc-hash 2.1.3",
  "serde_json",
  "unicode-segmentation",
@@ -2960,31 +2847,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "octara-icons"
-version = "0.1.15"
-dependencies = [
- "octara",
- "octara-kernel",
- "octara-model",
- "octara-pipeline",
- "octara-render",
- "octara-render-metal",
- "octara-render-vulkan",
- "octara-svg",
- "png",
- "serde_json",
-]
-
-[[package]]
 name = "octara-inspect"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
  "js-sys",
  "octara",
- "octara-kernel",
- "octara-model",
+ "octara-core",
  "octara-pipeline",
  "octara-render",
  "octara-shader-compiler",
@@ -2997,43 +2867,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "octara-kernel"
-version = "0.1.15"
-
-[[package]]
 name = "octara-kit"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
+ "kurbo",
  "octara",
- "octara-headless",
- "octara-icons",
+ "octara-core",
  "octara-inspect",
+ "octara-pipeline",
  "octara-render",
-]
-
-[[package]]
-name = "octara-location"
-version = "0.1.15"
-dependencies = [
- "futures-lite",
- "js-sys",
- "objc2 0.6.5",
- "objc2-core-location",
- "objc2-foundation 0.3.2",
- "octara",
- "octara-inspect",
- "serde",
+ "octara-render-metal",
+ "octara-render-vulkan",
+ "png",
+ "roxmltree",
  "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "zbus",
+ "tempfile",
 ]
 
 [[package]]
 name = "octara-macros"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
+ "octara-shader-compiler",
+ "proc-macro-crate",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -3041,99 +2897,79 @@ dependencies = [
 
 [[package]]
 name = "octara-markdown"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "aho-corasick",
  "memchr",
  "octara",
- "octara-headless",
- "octara-icons",
  "octara-inspect",
+ "octara-kit",
  "octara-render",
  "pulldown-cmark",
  "skrifa",
 ]
 
 [[package]]
-name = "octara-model"
-version = "0.1.15"
-dependencies = [
- "bitflags",
- "color",
- "getrandom 0.4.3",
- "kurbo",
- "octara-kernel",
- "serde",
- "serde_json",
- "slotmap",
- "smallvec",
- "web-time",
-]
-
-[[package]]
-name = "octara-network"
-version = "0.1.15"
+name = "octara-modules"
+version = "0.2.0"
 dependencies = [
  "async-io",
+ "async-lock",
  "block2 0.6.2",
  "dispatch2",
+ "futures-lite",
+ "gdkx11",
+ "getrandom 0.4.3",
+ "gtk",
+ "javascriptcore-rs",
  "js-sys",
  "libc",
- "octara",
- "octara-inspect",
- "serde",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "octara-notifications"
-version = "0.1.15"
-dependencies = [
- "block2 0.6.2",
- "futures-lite",
- "js-sys",
+ "libloading",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-audio-toolbox",
+ "objc2-av-foundation",
+ "objc2-avf-audio",
+ "objc2-core-audio",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-location",
+ "objc2-core-media",
+ "objc2-core-video",
  "objc2-foundation 0.3.2",
+ "objc2-photos-ui",
+ "objc2-quartz-core 0.3.2",
+ "objc2-security",
  "objc2-ui-kit",
+ "objc2-uniform-type-identifiers",
  "objc2-user-notifications",
+ "objc2-web-kit",
  "octara",
+ "octara-host-native",
  "octara-inspect",
+ "png",
+ "raw-window-handle",
+ "reqwest",
+ "rfd",
+ "ring",
+ "rustix 1.1.6",
+ "secret-service",
  "serde",
  "serde_json",
+ "sha2",
+ "soup3",
+ "tempfile",
+ "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "webkit2gtk",
  "zbus",
 ]
 
 [[package]]
-name = "octara-picker"
-version = "0.1.15"
-dependencies = [
- "block2 0.6.2",
- "js-sys",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-foundation 0.3.2",
- "objc2-photos-ui",
- "objc2-ui-kit",
- "objc2-uniform-type-identifiers",
- "octara",
- "raw-window-handle",
- "rfd",
- "rustix 1.1.6",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
 name = "octara-pipeline"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "bitflags",
@@ -3141,11 +2977,8 @@ dependencies = [
  "icu_segmenter",
  "linebender_resource_handle",
  "memmap2",
- "octara-kernel",
- "octara-model",
+ "octara-core",
  "octara-render",
- "octara-runtime",
- "octara-tree",
  "parley",
  "rustc-hash 2.1.3",
  "smallvec",
@@ -3154,33 +2987,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "octara-release"
-version = "0.1.15"
-dependencies = [
- "reqwest",
- "ring",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
-]
-
-[[package]]
 name = "octara-render"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "half",
  "kurbo",
- "octara-fonts",
- "octara-model",
+ "octara-core",
  "png",
  "skrifa",
 ]
 
 [[package]]
 name = "octara-render-metal"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "block2 0.6.2",
  "bytemuck",
@@ -3193,8 +3013,7 @@ dependencies = [
  "objc2-io-surface",
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
- "octara-fonts",
- "octara-model",
+ "octara-core",
  "octara-render",
  "raw-window-handle",
  "skrifa",
@@ -3202,172 +3021,20 @@ dependencies = [
 
 [[package]]
 name = "octara-render-vulkan"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "ash",
  "bytemuck",
- "octara-model",
+ "octara-core",
  "octara-render",
  "raw-window-handle",
 ]
 
 [[package]]
-name = "octara-runtime"
-version = "0.1.15"
-dependencies = [
- "octara-kernel",
- "octara-model",
- "octara-tree",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
- "slotmap",
- "smallvec",
-]
-
-[[package]]
-name = "octara-secure-store"
-version = "0.1.15"
-dependencies = [
- "futures-lite",
- "js-sys",
- "objc2-core-foundation",
- "objc2-security",
- "octara",
- "octara-inspect",
- "secret-service",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "zbus",
-]
-
-[[package]]
 name = "octara-shader-compiler"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "naga",
-]
-
-[[package]]
-name = "octara-shader-macros"
-version = "0.1.15"
-dependencies = [
- "octara",
- "octara-shader-compiler",
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "octara-share"
-version = "0.1.15"
-dependencies = [
- "block2 0.6.2",
- "futures-lite",
- "getrandom 0.4.3",
- "js-sys",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "objc2-ui-kit",
- "objc2-uniform-type-identifiers",
- "octara",
- "octara-inspect",
- "serde_json",
- "tempfile",
- "url",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "zbus",
-]
-
-[[package]]
-name = "octara-storage"
-version = "0.1.15"
-dependencies = [
- "js-sys",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
- "octara",
- "octara-inspect",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "wasm-bindgen",
- "wasm-bindgen-futures",
-]
-
-[[package]]
-name = "octara-svg"
-version = "0.1.15"
-dependencies = [
- "kurbo",
- "octara-model",
- "roxmltree",
-]
-
-[[package]]
-name = "octara-tree"
-version = "0.1.15"
-dependencies = [
- "bitflags",
- "octara-kernel",
- "octara-model",
- "rustc-hash 2.1.3",
- "serde_json",
- "smallvec",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "octara-video"
-version = "0.1.15"
-dependencies = [
- "objc2 0.6.5",
- "objc2-av-foundation",
- "objc2-core-foundation",
- "objc2-core-video",
- "objc2-foundation 0.3.2",
- "objc2-quartz-core 0.3.2",
- "octara",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
-name = "octara-webview"
-version = "0.1.15"
-dependencies = [
- "block2 0.6.2",
- "gdkx11",
- "getrandom 0.4.3",
- "gtk",
- "javascriptcore-rs",
- "libloading",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "objc2-quartz-core 0.3.2",
- "objc2-ui-kit",
- "objc2-web-kit",
- "octara",
- "octara-host-native",
- "octara-inspect",
- "serde",
- "serde_json",
- "sha2",
- "soup3",
- "url",
- "wasm-bindgen",
- "web-sys",
- "webkit2gtk",
 ]
 
 [[package]]
@@ -3535,9 +3202,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"

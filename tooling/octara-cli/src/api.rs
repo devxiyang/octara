@@ -19,10 +19,7 @@ use std::process::Command;
 /// The framework's public crates, in the order the API lists them.
 pub const CRATES: &[&str] = &[
     "octara",
-    "octara-model",
-    "octara-runtime",
-    "octara-tree",
-    "octara-headless",
+    "octara-core",
     "octara-kit",
     "octara-markdown",
     "octara-inspect",
@@ -32,15 +29,9 @@ pub const CRATES: &[&str] = &[
     "octara-render",
     "octara-render-metal",
     "octara-render-vulkan",
-    "octara-release",
-    "octara-icons",
-    "octara-fonts",
-    "octara-svg",
     "octara-macros",
-    "octara-webview",
-    "octara-video",
-    "octara-picker",
-    "octara-haptics",
+    "octara-shader-compiler",
+    "octara-modules",
 ];
 
 /// This workspace's directory, where the CLI was built from.

@@ -1,6 +1,6 @@
 use super::*;
-use octara_model::identity::TreeId;
-use octara_model::theme::{Color, Theme};
+use octara_core::model::identity::TreeId;
+use octara_core::model::theme::{Color, Theme};
 
 #[test]
 fn overlapping_scroll_and_hover_keep_presenting_at_the_display_cadence() {

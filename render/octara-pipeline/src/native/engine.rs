@@ -2,10 +2,10 @@
 
 use super::*;
 #[cfg(feature = "a11y")]
-use octara_runtime::task::WorkerQos;
+use octara_core::runtime::task::WorkerQos;
 
 impl HostEngine for NativeEngine {
-    fn register_caches(&mut self, caches: &Arc<octara_runtime::memory::CacheCoordinator>) {
+    fn register_caches(&mut self, caches: &Arc<octara_core::runtime::memory::CacheCoordinator>) {
         self.text.register_caches(caches);
     }
 
@@ -200,7 +200,7 @@ impl HostEngine for NativeEngine {
             profile.commit(self.work_counters());
             self.profile = Some(profile);
         }
-        let editor = octara_tree::editor::EditorSession::active(tree);
+        let editor = octara_core::tree::editor::EditorSession::active(tree);
         let editor_stamp = editor.as_ref().map(|session| (session.id(), session.editor().document_rev()));
         let editor_caret = editor.as_ref().filter(|_| self.window_active).and_then(|session| {
             let node = session.id().node;
@@ -265,7 +265,7 @@ impl HostEngine for NativeEngine {
     }
 
     #[cfg(debug_assertions)]
-    fn devtools_layout(&self, tree: &Tree, node: NodeId) -> octara_model::devtools::LayoutDetails {
+    fn devtools_layout(&self, tree: &Tree, node: NodeId) -> octara_core::model::devtools::LayoutDetails {
         let mut details = self.layout.devtools_details(tree, node);
         let projection = self.input_projection(tree, self.input_time());
         if projection.affects_bounds(node) {
@@ -278,12 +278,12 @@ impl HostEngine for NativeEngine {
         details
     }
 
-    fn virtual_viewport_size(&self, node: NodeId) -> Option<octara_model::geometry::Size> {
+    fn virtual_viewport_size(&self, node: NodeId) -> Option<octara_core::model::geometry::Size> {
         let client = self.layout.local_client(node)?;
-        Some(octara_model::geometry::Size::new(client.w, client.h))
+        Some(octara_core::model::geometry::Size::new(client.w, client.h))
     }
 
-    fn virtual_row_size(&self, node: NodeId) -> Option<octara_model::geometry::Size> {
+    fn virtual_row_size(&self, node: NodeId) -> Option<octara_core::model::geometry::Size> {
         self.layout.resolved_virtual_row_size(node)
     }
 

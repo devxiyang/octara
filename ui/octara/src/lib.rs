@@ -6,7 +6,7 @@ mod app;
 mod authoring;
 #[doc(hidden)]
 pub mod component_search {
-    pub use octara_kernel::{BitPattern, BitSearchIndex};
+    pub use octara_core::kernel::{BitPattern, BitSearchIndex};
 }
 pub mod declarative;
 #[cfg(any(feature = "preset-mobile", feature = "preset-web-lite", feature = "preset-tui", feature = "preset-dst"))]
@@ -14,24 +14,24 @@ pub mod preset;
 mod router;
 pub mod module {
     //! Explicit application modules and platform view extension points.
-    pub use octara_model::identity::NativeId;
-    pub use octara_model::native::{
+    pub use octara_core::model::identity::NativeId;
+    pub use octara_core::model::native::{
         NativeChange, NativeMeasureRequest, NativePlacement, NativeSlot, TypedNativeCommand, TypedNativeEvent, TypedNativeProps,
     };
-    pub use octara_runtime::module::*;
+    pub use octara_core::runtime::module::*;
 }
 pub mod view;
 
 pub use app::{App, AppDefinition, PreparedApp, Window, WindowActions, WindowDefinition};
-pub use octara_model as model;
-pub use octara_model::diagnostics;
-pub use octara_runtime as runtime;
-pub use octara_tree as tree;
+pub use octara_core::model;
+pub use octara_core::model::diagnostics;
+pub use octara_core::runtime;
+pub use octara_core::tree;
 pub use router::{RouteCodec, Router};
 pub use view::*;
 
 pub use authoring::*;
-pub use octara_model::{
+pub use octara_core::model::{
     capture::{CaptureSource, FrameReceipt, PaintFallback, PaintOutcome, PaintSample, Picture},
     identity::{EditorSessionId, TargetGuard},
     input::{
@@ -41,10 +41,12 @@ pub use octara_model::{
     privacy::{Redacted, SensitiveCx},
     text::{AtomicRange, CommitKind, TextEdit},
 };
-pub use octara_runtime::cycle::{AppError, CycleReceipt};
-pub use octara_runtime::media::{CancellationToken, LoadedMedia, MediaFuture, MediaLoader, MediaProgress, MediaRequest, VideoAdapter};
-pub use octara_runtime::{AppRuntime, CommitOutput, HostCommand, HostEngine, Input, ProjectError, ProjectFeedback, WindowRuntime};
-pub use octara_tree::{
+pub use octara_core::runtime::cycle::{AppError, CycleReceipt};
+pub use octara_core::runtime::media::{
+    CancellationToken, LoadedMedia, MediaFuture, MediaLoader, MediaProgress, MediaRequest, VideoAdapter,
+};
+pub use octara_core::runtime::{AppRuntime, CommitOutput, HostCommand, HostEngine, Input, ProjectError, ProjectFeedback, WindowRuntime};
+pub use octara_core::tree::{
     NodeId, Tree, TreeDelta,
     editor::{EditorBackend, EditorRichText, EditorRope, EditorSession, EditorState},
 };

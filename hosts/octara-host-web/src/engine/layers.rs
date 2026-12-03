@@ -3,7 +3,7 @@
 use super::{DomEngine, Pending};
 use js_sys::Set;
 use octara::tree::{NodeId, Tree};
-use octara_model::overlay::FocusTrapFeatures;
+use octara_core::model::overlay::FocusTrapFeatures;
 use rustc_hash::FxHashSet;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{Element, HtmlElement, MutationObserver, MutationObserverInit};

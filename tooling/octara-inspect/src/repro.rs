@@ -14,7 +14,7 @@ pub use verify::{RecordedMocks, Verification};
 use crate::replay::{ClockMode, Event, Replay, ReplayError};
 use flate2::{Compression, read::MultiGzDecoder, write::GzEncoder};
 use octara::{App, AppError, CycleReceipt, runtime::RestartState};
-use octara_model::{geometry::WindowViewport, identity::WindowId, window::SystemPreferences};
+use octara_core::model::{geometry::WindowViewport, identity::WindowId, window::SystemPreferences};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt,

@@ -9,7 +9,7 @@ use std::time::Duration;
 fn launch<V: IntoView>(root: impl FnOnce(&mut BuildCx<'_>) -> V + 'static) -> (HeadlessDriver, WindowId) {
     let mut driver = HeadlessDriver::default();
     let definition = AppDefinition::new()
-        .with_module(octara_webview::mock())
+        .with_module(octara_modules::webview::mock())
         .window(WindowDefinition::new(window_options("Example", 800.0, 600.0), root));
     let window = driver.launch(definition).unwrap()[0];
     (driver, window)
@@ -424,9 +424,9 @@ fn release_workspace_reorders_keyed_checks_and_announces_menu_actions() {
 #[test]
 fn note_window_actions_affect_only_the_opened_window() {
     let (mut driver, window) = launch(apps::windows);
-    driver.stub_module_call::<octara_picker::PickFiles>(|request| {
+    driver.stub_module_call::<octara_modules::picker::PickFiles>(|request| {
         assert!(request.multiple);
-        Ok(vec![octara_picker::PickedFile {
+        Ok(vec![octara_modules::picker::PickedFile {
             path: None,
             name: "note.txt".into(),
             media_type: "text/plain".into(),

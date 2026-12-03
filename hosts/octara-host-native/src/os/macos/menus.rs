@@ -5,8 +5,8 @@ use objc2::runtime::{AnyObject, NSObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem};
 use objc2_foundation::{NSProcessInfo, NSString};
-use octara_model::ask::{Menu, MenuItem};
-use octara_model::input::Chord;
+use octara_core::model::ask::{Menu, MenuItem};
+use octara_core::model::input::Chord;
 use std::cell::RefCell;
 
 /// One of the app's items: its command, its keys, whether it is enabled now.

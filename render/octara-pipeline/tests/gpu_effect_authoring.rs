@@ -1,6 +1,6 @@
 #![cfg(feature = "paint")]
 
-use octara_model::{
+use octara_core::model::{
     backdrop::{BackdropBlendMode, BackdropFilter},
     geometry::{Size, WindowViewport},
     identity::TreeId,
@@ -8,15 +8,15 @@ use octara_model::{
     style::{Radius, StyleProp},
     theme::{Color, Fill},
 };
+use octara_core::runtime::HostEngine;
+use octara_core::tree::{
+    NodeChange, NodeContent, NodeId, NodeSpec, Tree,
+    tables::{AuthoredStyle, CustomPaintBinding, PaintSlot},
+};
 use octara_pipeline::NativeEngine;
 use octara_render::{
     abi::{BackdropParameters, BackdropPayload, EXTENSION_MESH, EXTENSION_TILE, ExtensionPayload, PrimKind, pack_half4, unpack_half2},
     extensions::{MaterialBinding, MaterialId, MeshBinding, MeshPipelineId},
-};
-use octara_runtime::HostEngine;
-use octara_tree::{
-    NodeChange, NodeContent, NodeId, NodeSpec, Tree,
-    tables::{AuthoredStyle, CustomPaintBinding, PaintSlot},
 };
 
 fn paint(program: impl Into<PaintProgram>, params: [f32; 4]) -> NodeChange {

@@ -96,7 +96,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y glslang-tools libfontconfig-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@v2
       - name: Native host and protected modules
-        run: cargo clippy --locked --target "${{ matrix.target }}" --all-targets -p octara-host-native -p octara-biometrics -p octara-location -p octara-secure-store -- -D warnings
+        run: cargo clippy --locked --target "${{ matrix.target }}" --all-targets -p octara-host-native -p octara-modules --features octara-modules/biometrics,octara-modules/location,octara-modules/secure-store -- -D warnings
 
   android:
     name: Android library cross-check
@@ -128,13 +128,13 @@ jobs:
       - name: Warm scroll, paint edits, and frame tail latency
         run: cargo test --locked --release -p octara-pipeline --test hot_frame -- --nocapture
       - name: Warm reactive propagation
-        run: cargo test --locked --release -p octara-runtime --test memo_storage -- --nocapture
+        run: cargo test --locked --release -p octara-core --test memo_storage -- --nocapture
       - name: Draw scheduling and paragraph wrapping
         run: cargo test --locked --release -p octara-render -p octara-pipeline --lib -- --nocapture
       - name: Warm hardening primitives
-        run: cargo test --locked --release -p octara-kernel --test allocations warm_timers_streams_and_membership_use_no_heap_allocations
+        run: cargo test --locked --release -p octara-core --test allocations warm_timers_streams_and_membership_use_no_heap_allocations
       - name: 100,000-item search ceiling
-        run: cargo run --locked --release -p octara-kernel --example bit_search_bench -- --check
+        run: cargo run --locked --release -p octara-core --example bit_search_bench -- --check
 
   test:
     name: Test (${{ matrix.os }})
@@ -245,7 +245,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          printf '%s\n' '{"protocol":"octara.inspect/2","op":"capture","source":"painted"}' |
+          printf '%s\n' '{"protocol":"octara.inspect/1","op":"capture","source":"painted"}' |
             cargo run -q -p octara-cli -- run --manifest-path examples/Cargo.toml --json > capture.jsonl
           python3 -c 'import json; result = json.load(open("capture.jsonl")); assert result["ok"] and result["progress"]["settled"]'
       - uses: actions/upload-artifact@v7

@@ -5,13 +5,13 @@ use super::super::{
     style::{StylePatch, Styled},
 };
 use super::{El, HotProps, RareProps, StyleEntry};
-use octara_model::{
+use octara_core::model::{
     motion::{Curve, TranslationTrack},
     paint::{PaintInput, PaintProgram},
     style::{CompiledStyle, Display, State, StyleProp, Transform3D, When},
     theme::{ColorValue, Fill, Theme, ThemePatch},
 };
-use octara_runtime::ReadCx;
+use octara_core::runtime::ReadCx;
 
 type StyleOverride = fn(StylePatch) -> StylePatch;
 
@@ -193,7 +193,7 @@ impl<C> El<C> {
 
     /// Filters the content behind this box using its corner radii and clip.
     /// The filter supplies the fill and the ordinary border draws over its result.
-    pub fn backdrop_filter(self, filter: octara_model::backdrop::BackdropFilter) -> Self {
+    pub fn backdrop_filter(self, filter: octara_core::model::backdrop::BackdropFilter) -> Self {
         self.paint(filter, PaintInput::default())
     }
 

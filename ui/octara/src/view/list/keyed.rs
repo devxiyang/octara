@@ -1,9 +1,9 @@
 //! Row identity, child scopes, and mounting shared by both list kinds.
 
 use crate::view::{El, NodeHandle, Target, control::next_region, el::build_el};
-use octara_model::{geometry::Size, identity::LogicalGroupKey};
-use octara_runtime::{BuildCx, MountCx, ScopeId, Signal, graph::list::RowSignal};
-use octara_tree::{Retirement, RowKey};
+use octara_core::model::{geometry::Size, identity::LogicalGroupKey};
+use octara_core::runtime::{BuildCx, MountCx, ScopeId, Signal, graph::list::RowSignal};
+use octara_core::tree::{Retirement, RowKey};
 use rustc_hash::FxHashSet;
 
 pub(super) struct MountedRow {

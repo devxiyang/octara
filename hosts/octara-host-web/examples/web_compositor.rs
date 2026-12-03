@@ -8,12 +8,12 @@ mod browser {
     use octara::runtime::engine::HostEngine;
     use octara::tree::tables::{AuthoredStyle, CustomPaintBinding, PaintSlot};
     use octara::tree::{NodeChange, NodeContent, NodeSpec, Retirement, RuntimeOp, Tree, TreeId};
+    use octara_core::model::capture::{PaintFallback, PaintOutcome, PaintReceipt};
+    use octara_core::model::geometry::{Size, WindowViewport};
+    use octara_core::model::image::{ExternalTextureHandle, ImageState, MediaAsset};
+    use octara_core::model::motion::Curve;
+    use octara_core::model::style::LayoutLength;
     use octara_host_web::{DomEngine, WebApp, WebCanvas};
-    use octara_model::capture::{PaintFallback, PaintOutcome, PaintReceipt};
-    use octara_model::geometry::{Size, WindowViewport};
-    use octara_model::image::{ExternalTextureHandle, ImageState, MediaAsset};
-    use octara_model::motion::Curve;
-    use octara_model::style::LayoutLength;
     use std::cell::Cell;
     use std::rc::Rc;
     use std::time::Duration;
@@ -145,8 +145,8 @@ mod browser {
 
     #[cfg(feature = "webgpu")]
     fn direct_pass() -> El {
+        use octara_core::model::custom::CustomComputePass;
         use octara_host_web::WebGpuPassEncoder;
-        use octara_model::custom::CustomComputePass;
         use web_sys::{
             GpuAutoLayoutMode, GpuBindGroupDescriptor, GpuBindGroupEntry, GpuComputePipelineDescriptor, GpuProgrammableStage,
             GpuShaderModuleDescriptor,

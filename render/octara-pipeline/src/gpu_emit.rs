@@ -17,16 +17,16 @@ pub(crate) use node::radius;
 use assets::PendingAssets;
 use color::ColorLane;
 use node::{BuildNode, NodePage};
-use octara_model::geometry::WindowViewport;
-use octara_model::identity::{EntityMap, ExitTicket};
-use octara_model::input::HostReply;
-use octara_model::paint::Image;
-use octara_model::telemetry::PaintMetrics;
-use octara_model::theme::{Color, ColorToken};
+use octara_core::model::geometry::WindowViewport;
+use octara_core::model::identity::{EntityMap, ExitTicket};
+use octara_core::model::input::HostReply;
+use octara_core::model::paint::Image;
+use octara_core::model::telemetry::PaintMetrics;
+use octara_core::model::theme::{Color, ColorToken};
+use octara_core::tree::arbiter::{ScrollbarHit, ScrollbarKey};
+use octara_core::tree::{DirtyBitmap, NodeId, RetiredNode, Tree, TreeDelta};
 use octara_render::abi::{ChunkBounds, PRIMS_PER_PAGE, PrimHeader, PrimPayload, SCENE_HAS_NATIVE_CUTOUT};
 use octara_render::pages::{EpochReclaimer, GpuScene, PageError, PageId};
-use octara_tree::arbiter::{ScrollbarHit, ScrollbarKey};
-use octara_tree::{DirtyBitmap, NodeId, RetiredNode, Tree, TreeDelta};
 use smallvec::SmallVec;
 use std::time::Duration;
 
@@ -540,7 +540,7 @@ impl GpuEmitter {
         tree: &Tree,
         layout: &LayoutKernel,
         node: NodeId,
-        pos: octara_model::geometry::Point,
+        pos: octara_core::model::geometry::Point,
     ) -> Option<ScrollbarHit> {
         spatial::scrollbar_hit(tree, layout, node, pos, self.hovered, self.dragged)
     }

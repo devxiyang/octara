@@ -1,9 +1,9 @@
+use crate::headless::{FieldsetState, input::field as headless};
 use crate::{
     input::test_part,
     theme::builder::{Root, impl_styled},
 };
 use octara::prelude::*;
-use octara_headless::{FieldsetState, input::field as headless};
 
 type BuildContent = Box<dyn FnOnce(&mut BuildCx<'_>) -> View>;
 

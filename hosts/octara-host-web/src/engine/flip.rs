@@ -3,9 +3,9 @@
 use super::DomEngine;
 use js_sys::{Array, Float32Array};
 use octara::tree::{NodeId, Tree};
-use octara_model::geometry::Rect;
-use octara_model::motion::{Curve, FlipTrack};
-use octara_model::style::{Mat4, Visual};
+use octara_core::model::geometry::Rect;
+use octara_core::model::motion::{Curve, FlipTrack};
+use octara_core::model::style::{Mat4, Visual};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::fmt::Write;

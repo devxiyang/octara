@@ -1,7 +1,7 @@
 //! Embedded color glyph images. Contour rendering stays on the GPU.
 
 use crate::pages::SceneFontInstance;
-use octara_model::paint::Image;
+use octara_core::model::paint::Image;
 use png::{ColorType, Decoder, Transformations};
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,

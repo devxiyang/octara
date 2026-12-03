@@ -9,7 +9,7 @@ use octara::runtime::{
     cycle::CycleReceipt,
     engine::{HostTraceEvent, HostTraceStartup},
 };
-use octara_model::{diagnostics::Diagnostic, telemetry::FrameSample};
+use octara_core::model::{diagnostics::Diagnostic, telemetry::FrameSample};
 use std::{
     cell::RefCell,
     collections::BTreeMap,

@@ -29,7 +29,7 @@ pub use submit::{SubmitBackend, SubmitTiming};
 pub use surface::{MetalDrawableTarget, MetalFrameReport, MetalFrameTimestamps, MetalSurface, capture_picture};
 pub use window::{FrameParameters, FrameStats, WindowGpuState};
 
-use octara_model::diagnostics::{Diagnostic, codes};
+use octara_core::model::diagnostics::{Diagnostic, codes};
 use std::fmt;
 
 /// An initialization, command recording, or readback failure reported by Metal.

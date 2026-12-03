@@ -2,8 +2,8 @@
 
 use super::{ExtentCache, MeasureHeight, MountBudget, PrefetchHint};
 use crate::view::El;
-use octara_model::identity::LogicalGroupKey;
-use octara_runtime::{BuildCx, graph::list::RowSignal};
+use octara_core::model::identity::LogicalGroupKey;
+use octara_core::runtime::{BuildCx, graph::list::RowSignal};
 use std::{fmt, sync::Arc};
 
 type Placeholder<K, T> = dyn Fn(&mut BuildCx<'_>, &K, RowSignal<T>) -> El;

@@ -65,7 +65,7 @@ impl Chip {
             .child(self.label.min_w(0).text_overflow(TextOverflow::Ellipsis).style_patch(&self.label_style));
         if let Some(item) = self.remove_item {
             let label = KitLocale::get(build).remove_item.replace("{item}", &item);
-            let remove = icon_button(octara_icons::X).label(label).size(sp(5.0));
+            let remove = icon_button(crate::icons::X).label(label).size(sp(5.0));
             let remove = if let Some(configure) = self.remove { configure(remove) } else { remove };
             chip = chip.pr(sp(0.5)).child(remove);
         }

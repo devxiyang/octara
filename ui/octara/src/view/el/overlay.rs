@@ -2,9 +2,9 @@
 
 use super::super::{IntoView, behavior::Handler, control::Portal, prop::IntoProp};
 use super::{El, RareProps};
-use octara_model::geometry::Placement;
-use octara_runtime::{BuildCx, ReadCx, WriteCx};
-use octara_tree::{
+use octara_core::model::geometry::Placement;
+use octara_core::runtime::{BuildCx, ReadCx, WriteCx};
+use octara_core::tree::{
     overlay::{LayerGroupId, LayerPolicy},
     tables::HandlerKind,
 };
@@ -60,7 +60,7 @@ impl<C> El<C> {
     pub fn overlay_target(
         mut self,
         placement: Placement,
-        target: impl IntoProp<Option<octara_model::overlay::AnchorTarget>>,
+        target: impl IntoProp<Option<octara_core::model::overlay::AnchorTarget>>,
         open: impl FnMut(&mut ReadCx<'_>) -> bool + 'static,
         content: impl FnMut(&mut BuildCx<'_>) -> El + 'static,
     ) -> Self {

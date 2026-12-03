@@ -2,9 +2,9 @@
 
 use super::super::prop::{IntoProp, Prop};
 use super::{Content, El, RareProps, element};
-use octara_model::native::{NativeSlot, TypedNativeProps};
-use octara_runtime::{HandlerEvent, HandlerOutcome, WriteCx};
-use octara_tree::{NodeContent, tables::HandlerKind};
+use octara_core::model::native::{NativeSlot, TypedNativeProps};
+use octara_core::runtime::{HandlerEvent, HandlerOutcome, WriteCx};
+use octara_core::tree::{NodeContent, tables::HandlerKind};
 
 impl RareProps {
     prop_setters! {

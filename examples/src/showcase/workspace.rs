@@ -1,12 +1,12 @@
 //! A release review workspace built from styled Kit widgets and an unstyled checkbox part.
 
 use octara::prelude::*;
-use octara_icons::{ARROW_LEFT, ARROW_RIGHT, PACKAGE};
 use octara_kit::headless::{
     Control, DataTableState, SelectionModel, TreeViewState,
     data::data_table::{Column, ColumnWidth, SortMode},
     data::tree_view::TreeItem,
 };
+use octara_kit::icons::{ARROW_LEFT, ARROW_RIGHT, PACKAGE};
 use octara_kit::{
     Command, CommandPaletteState, ToastOptions, ToastQueue, Tone, badge, button, command_palette, data_table, icon_button, text_area,
     toast_viewport, tree_view,

@@ -1,5 +1,7 @@
 //! Styled modal dialogs with Headless focus and dismissal.
 
+pub use crate::headless::DialogState;
+use crate::headless::{BottomSheetState, core::close::close_button};
 use crate::{
     KitLocale, icon_button,
     theme::{
@@ -8,8 +10,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-pub use octara_headless::DialogState;
-use octara_headless::{BottomSheetState, core::close::close_button};
 
 use super::slide_over::DrawerSide;
 
@@ -222,7 +222,7 @@ impl ModalParts {
                     .align(AlignItems::Center)
                     .gap_3()
                     .child(title)
-                    .child(close_button(icon_button(octara_icons::X).label(locale.close).build()).test_id(format!("{id}-close"))),
+                    .child(close_button(icon_button(crate::icons::X).label(locale.close).build()).test_id(format!("{id}-close"))),
             ),
         );
         let helper = (!self.description.trim().is_empty()).then(|| {

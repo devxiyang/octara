@@ -1,13 +1,13 @@
+use crate::headless::{
+    FieldState,
+    input::{field as headless, form::FormState},
+};
 use crate::{
     TOUCH_TARGET,
     input::test_part,
     theme::builder::{Root, impl_styled},
 };
 use octara::prelude::*;
-use octara_headless::{
-    FieldState,
-    input::{field as headless, form::FormState},
-};
 
 /// The helper text and application validation of a field.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

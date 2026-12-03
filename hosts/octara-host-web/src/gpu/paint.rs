@@ -1,10 +1,10 @@
 use octara::tree::tables::CustomPaintBinding;
-use octara_model::capture::PaintFallback;
-use octara_model::custom::{CustomComputePass, CustomPass, CustomPassMode, ShaderMaterial};
-use octara_model::geometry::Rect;
-use octara_model::identity::NodeId;
-use octara_model::memory::MemoryPressure;
-use octara_model::paint::{PaintInput, PaintMount, PaintProgram};
+use octara_core::model::capture::PaintFallback;
+use octara_core::model::custom::{CustomComputePass, CustomPass, CustomPassMode, ShaderMaterial};
+use octara_core::model::geometry::Rect;
+use octara_core::model::identity::NodeId;
+use octara_core::model::memory::MemoryPressure;
+use octara_core::model::paint::{PaintInput, PaintMount, PaintProgram};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};

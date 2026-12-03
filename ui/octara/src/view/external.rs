@@ -1,7 +1,7 @@
 use std::ops::Range;
 
-use octara_model::geometry::{Rect, Size, VirtualExtent};
-use octara_tree::external::{ExtentAxis, ExternalExtentSource, external_extent_range};
+use octara_core::model::geometry::{Rect, Size, VirtualExtent};
+use octara_core::tree::external::{ExtentAxis, ExternalExtentSource, external_extent_range};
 
 /// Visible rows and columns of an external extent snapshot.
 #[derive(Clone, Debug, PartialEq)]

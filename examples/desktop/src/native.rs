@@ -12,7 +12,10 @@ pub fn run_app(app: AppDefinition) -> Result<(), ShellError> {
 }
 
 pub fn run_named_app(app: AppDefinition, _entry: Option<&str>) -> Result<(), ShellError> {
-    let app = app.with_module(octara_webview::module()).with_module(octara_video::module()).with_module(octara_picker::module());
+    let app = app
+        .with_module(octara_modules::webview::module())
+        .with_module(octara_modules::video::module())
+        .with_module(octara_modules::picker::module());
     #[cfg(unix)]
     if let Some(path) = std::env::var_os("OCTARA_INSPECT") {
         return unix::run(app, &path, _entry);
@@ -37,7 +40,7 @@ mod unix {
         let transport = UnixTransport::bind(path).map_err(|error| ShellError(error.to_string()))?;
         let build = std::env::var("OCTARA_INSPECT_BUILD").ok().map(|digest| BuildIdentity { digest, pid: std::process::id() });
         #[cfg(all(debug_assertions, feature = "devtools"))]
-        let app = octara_devtools::DevtoolsExt::with_devtools(app, std::path::PathBuf::from(path));
+        let app = octara_kit::devtools::DevtoolsExt::with_devtools(app, std::path::PathBuf::from(path));
         let inspector = Inspector::default();
         #[cfg(debug_assertions)]
         let inspector = if let Some(entry) = _entry { inspector.with_repro_app(entry) } else { inspector };

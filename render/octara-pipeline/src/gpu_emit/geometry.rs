@@ -1,7 +1,7 @@
 use super::GpuProjection;
 use super::node::from_edges;
-use octara_model::geometry::{Point, Rect};
-use octara_model::identity::{NativeId, NodeId};
+use octara_core::model::geometry::{Point, Rect};
+use octara_core::model::identity::{NativeId, NodeId};
 use octara_render::abi::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

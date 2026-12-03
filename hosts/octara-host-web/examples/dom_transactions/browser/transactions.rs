@@ -7,13 +7,13 @@ use octara::tree::editor::EditorSlot;
 use octara::tree::tables::SemanticsSlot;
 use octara::tree::transaction::OverlaySpec;
 use octara::tree::{NodeChange, NodeContent, NodeId, NodeSpec, Retirement, RuntimeOp, ScrollUpdate, Tree, TreeDelta, TreeId};
+use octara_core::model::geometry::{Placement, Point, Rect, Vec2};
+use octara_core::model::paint::{Icon, Image, NodeIcon, ObjectFit, Path};
+use octara_core::model::semantics::Relations;
+use octara_core::model::style::{FlexDirection, Length, Overflow, StyleProp};
+use octara_core::model::text::{InputTraits, KeyboardType, TextContentType};
+use octara_core::model::theme::Theme;
 use octara_host_web::{DomEngine, MeasureMode};
-use octara_model::geometry::{Placement, Point, Rect, Vec2};
-use octara_model::paint::{Icon, Image, NodeIcon, ObjectFit, Path};
-use octara_model::semantics::Relations;
-use octara_model::style::{FlexDirection, Length, Overflow, StyleProp};
-use octara_model::text::{InputTraits, KeyboardType, TextContentType};
-use octara_model::theme::Theme;
 use std::sync::Arc;
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 use web_sys::{HtmlElement, HtmlInputElement};
@@ -105,7 +105,7 @@ pub fn run_dom_transactions(force_fallback: bool) -> Result<(), JsValue> {
     tx.change(
         overlay,
         NodeChange::Overlay(OverlaySpec {
-            target: Some((octara_model::overlay::AnchorTarget::Node(editor.into()), Placement::BELOW)),
+            target: Some((octara_core::model::overlay::AnchorTarget::Node(editor.into()), Placement::BELOW)),
             ..Default::default()
         }),
     );

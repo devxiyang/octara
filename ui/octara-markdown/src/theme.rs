@@ -2,7 +2,7 @@
 
 use super::CalloutKind;
 use octara::prelude::*;
-use octara_icons as icons;
+use octara_kit::icons;
 
 /// A themed Markdown stylesheet. Lengths and colors may refer to the window's theme.
 #[derive(Clone, Copy, Debug, PartialEq)]

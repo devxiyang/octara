@@ -1,6 +1,6 @@
 use super::*;
 use accesskit::{Node, TreeId, TreeInfo};
-use octara_model::identity::TreeId as OctaraTreeId;
+use octara_core::model::identity::TreeId as OctaraTreeId;
 
 const ROOT: NodeId = NodeId(1);
 const REGION: NodeId = NodeId(2);

@@ -1,7 +1,7 @@
 //! Pixel bands and scroll deadbands for a vertical virtual viewport.
 
 use super::extent_index::ExtentIndex;
-use octara_model::{
+use octara_core::model::{
     geometry::Vec2,
     scroll::{ScrollState, ScrollWindow},
 };
@@ -113,7 +113,7 @@ fn nonnegative(value: f32) -> f64 {
 mod tests {
     use super::*;
     use crate::VirtualOptions;
-    use octara_runtime::ReactiveWorld;
+    use octara_core::runtime::ReactiveWorld;
 
     fn extent(count: usize) -> ExtentIndex<usize> {
         let mut world = ReactiveWorld::new();

@@ -6,9 +6,9 @@ use super::{
     line_block::{BLOCK_LINES, LineDocument, LineLayout},
     shape_cache::LineRequest,
 };
-use octara_model::geometry::Size;
-use octara_model::text::{InlineAttachment, RichSpan, TextShapeRequest, TextStyle, Wrap};
-use octara_tree::{NodeId, Tree};
+use octara_core::model::geometry::Size;
+use octara_core::model::text::{InlineAttachment, RichSpan, TextShapeRequest, TextStyle, Wrap};
+use octara_core::tree::{NodeId, Tree};
 use smallvec::SmallVec;
 use std::{
     ops::Range,

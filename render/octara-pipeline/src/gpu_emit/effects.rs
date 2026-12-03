@@ -4,12 +4,12 @@ use super::{
     GpuProjection, SceneNode,
     node::{BuildNode, Writer, edges, packed},
 };
-use octara_model::{backdrop::BackdropFilter, custom::BackdropEffect, geometry::Rect, style::Visual};
+use octara_core::model::{backdrop::BackdropFilter, custom::BackdropEffect, geometry::Rect, style::Visual};
+use octara_core::tree::{NodeId, Tree};
 use octara_render::{
     abi::{BackdropParameters, BackdropPayload, EXTENSION_MESH, EXTENSION_TILE, ExtensionPayload, PrimKind, pack_half2, pack_half4},
     extensions::{MaterialBinding, MeshBinding},
 };
-use octara_tree::{NodeId, Tree};
 
 #[derive(Default)]
 pub(super) struct DraftEffects {

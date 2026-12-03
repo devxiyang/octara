@@ -4,10 +4,10 @@ use super::{
     Decoration, Document, PillPaint, Presentation, Run, SpanEdge, TextEngine, inline,
     shape_cache::{LineRequest, line_width},
 };
-use octara_model::geometry::{Point, Rect};
-use octara_model::paint::Glyph;
-use octara_model::semantics::TextClip;
-use octara_model::text::{TextAlign, TextFragment, TextLine, Wrap};
+use octara_core::model::geometry::{Point, Rect};
+use octara_core::model::paint::Glyph;
+use octara_core::model::semantics::TextClip;
+use octara_core::model::text::{TextAlign, TextFragment, TextLine, Wrap};
 use parley::PositionedLayoutItem;
 use smallvec::SmallVec;
 use std::ops::Range;

@@ -19,7 +19,7 @@ impl HostWindow {
         self.surface.set_window_active(self.application_active && self.native_visible && !self.suspended);
     }
 
-    pub fn set_gpu_memory_pressure(&self, pressure: octara_model::memory::MemoryPressure) {
+    pub fn set_gpu_memory_pressure(&self, pressure: octara_core::model::memory::MemoryPressure) {
         self.surface.set_surface_memory_pressure(pressure);
     }
 }

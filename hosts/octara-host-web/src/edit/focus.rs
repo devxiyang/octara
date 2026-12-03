@@ -25,7 +25,7 @@ impl Driver {
                 && tree
                     .focus()
                     .and_then(|node| tree.node(node))
-                    .is_none_or(|node| node.state.contains(octara_model::style::State::FOCUS_VISIBLE) == visible)
+                    .is_none_or(|node| node.state.contains(octara_core::model::style::State::FOCUS_VISIBLE) == visible)
             {
                 return Ok(());
             }

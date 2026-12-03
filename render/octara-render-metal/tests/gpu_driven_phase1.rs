@@ -6,7 +6,7 @@ use objc2_core_video::{
     kCVPixelBufferMetalCompatibilityKey, kCVPixelFormatType_32BGRA, kCVReturnSuccess,
 };
 use objc2_metal::*;
-use octara_model::paint::Image;
+use octara_core::model::paint::Image;
 use octara_render::{
     abi::*,
     pages::{GpuScene, SceneTexture},

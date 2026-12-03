@@ -15,8 +15,8 @@ use objc2_ui_kit::{
     UITraitCollection, UIView, UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
 };
 use octara::runtime::WindowId;
-use octara_model::geometry::Point;
-use octara_model::input::{Button, Key, KeyEvent, Modifiers, PointerId, PointerKind};
+use octara_core::model::geometry::Point;
+use octara_core::model::input::{Button, Key, KeyEvent, Modifiers, PointerId, PointerKind};
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;

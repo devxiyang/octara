@@ -1,7 +1,7 @@
-//! The octara.inspect/2 command and receipt schema.
+//! The octara.inspect/1 command and receipt schema.
 
 use octara::runtime::RestartState;
-use octara_model::{
+use octara_core::model::{
     audit::AuditFinding,
     capture::{CaptureSource, PaintReceipt, PaintSample, Picture},
     diagnostics::{Code, Diagnostic},
@@ -19,7 +19,7 @@ pub mod events;
 pub mod repro;
 use devtools::{DevtoolsSnapshot, LivePatch};
 
-pub const PROTOCOL: &str = "octara.inspect/2";
+pub const PROTOCOL: &str = "octara.inspect/1";
 pub type TargetRef = TargetGuard;
 
 /// The full allocation identity, including the generation of a reused window slot.

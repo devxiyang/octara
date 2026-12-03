@@ -1,7 +1,7 @@
 use crate::protocol::devtools::{DevtoolsSnapshot, GpuPage, HUD_ROOT, HUD_VISUALIZATION, OverdrawTile};
 use octara::WindowRuntime;
-use octara_model::geometry::Rect;
-use octara_model::identity::DirtyBitmap;
+use octara_core::model::geometry::Rect;
+use octara_core::model::identity::DirtyBitmap;
 use octara_pipeline::GpuProjection;
 use octara_render::{
     GpuScene,

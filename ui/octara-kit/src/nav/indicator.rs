@@ -1,7 +1,7 @@
 //! A retained presentation layer that follows the selected tab or segment.
 
+use crate::headless::Choice;
 use octara::prelude::*;
-use octara_headless::Choice;
 use std::hash::Hash;
 
 #[derive(Clone, Copy)]

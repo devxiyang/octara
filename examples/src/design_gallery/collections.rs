@@ -2,7 +2,7 @@
 
 use super::{section, tiles};
 use octara::prelude::*;
-use octara_icons as icons;
+use octara_kit::icons;
 use octara_kit::{
     PullToRefresh, SplitPaneOptions, SplitPaneState, avatar, badge, data_table, disclosure,
     headless::{

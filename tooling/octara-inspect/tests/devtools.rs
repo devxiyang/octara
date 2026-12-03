@@ -1,10 +1,10 @@
 #![cfg(all(debug_assertions, feature = "native", not(target_arch = "wasm32")))]
 
 use octara::prelude::*;
+use octara_core::model::style::Contain;
+use octara_core::model::theme::{ColorToken, FontSizeToken, RadiusToken, TextScale, rgb};
 use octara_inspect::protocol::devtools::{LayoutProbe, LivePatch, ReactiveKind, ThemeTokens};
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, HeadlessDriver, Inspector};
-use octara_model::style::Contain;
-use octara_model::theme::{ColorToken, FontSizeToken, RadiusToken, TextScale, rgb};
 use std::time::{Duration, Instant};
 
 fn inspect(driver: &mut HeadlessDriver, window: WindowId, command: AgentCommand) -> AgentReceipt {
@@ -86,7 +86,7 @@ fn reactive_dag_reports_early_cutoffs_and_updates_from_the_action_cycle() {
         inspect(
             &mut driver,
             window,
-            AgentCommand::Act { target, action: AgentAction::Accessibility { action: octara_model::semantics::A11yAction::Press } }
+            AgentCommand::Act { target, action: AgentAction::Accessibility { action: octara_core::model::semantics::A11yAction::Press } }
         )
         .ok
     );

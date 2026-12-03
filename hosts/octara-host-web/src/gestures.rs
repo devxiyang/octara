@@ -1,8 +1,8 @@
 use crate::{Driver, modifiers};
 use octara::App;
 use octara::runtime::{Input, WindowId, cycle::AppError};
-use octara_model::geometry::Point;
-use octara_model::input::{GestureEvent, GesturePhase, InteractionEvent, Modifiers, PointerId};
+use octara_core::model::geometry::Point;
+use octara_core::model::input::{GestureEvent, GesturePhase, InteractionEvent, Modifiers, PointerId};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;

@@ -1,7 +1,7 @@
 use super::{apple, linux, web};
 use crate::app_package::{invalid, require_directory};
 use octara_cli::harness;
-use octara_model::image::AssetHandle;
+use octara_core::model::image::AssetHandle;
 use quote::ToTokens;
 use serde::Deserialize;
 use std::{

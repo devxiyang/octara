@@ -5,28 +5,53 @@ layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Curves
 layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Bands { CurveBand item[]; };
 layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Quadratics { QuadraticBezier item[]; };
 
-// Solve the ray intersection with a half-open parameter interval so adjoining curves
-// share each endpoint. Fractional contributions analytically filter along the ray.
-vec2 ray_crossing(float t,vec2 origin,vec2 linear,vec2 quadratic,float inverse_width) {
-    if (t < 0.0 || t >= 1.0) { return vec2(0); }
-    float x=(origin.x + t*(linear.x+t*quadratic.x))*inverse_width;
-    float orientation=sign(linear.y+2.0*quadratic.y*t);
-    return vec2(orientation*clamp(x+0.5,0.0,1.0),max(0.0,1.0-2.0*abs(x)));
+// Root eligibility is classified strictly from shifted endpoint signs (Slug method)
+// so adjoining curves sharing a vertex always agree on whether the ray crossed it,
+// preventing single-scanline winding leaks at horizontal caps and tangent seams.
+vec2 ray_contribution(float t,vec2 p0,vec2 a,vec2 b,float inverse_width,float sign_dir) {
+    t=clamp(t,0.0,1.0);
+    float x=((a.x*t-2.0*b.x)*t+p0.x)*inverse_width;
+    return vec2(sign_dir*clamp(x+0.5,0.0,1.0),max(0.0,1.0-2.0*abs(x)));
 }
 
 vec2 curve_ray(vec2 p,QuadraticBezier curve,float inverse_width,bool vertical) {
-    vec2 a=v2(curve.start), b=v2(curve.control), c=v2(curve.end);
-    if (vertical) { p=p.yx; a=a.yx; b=b.yx; c=c.yx; }
-    vec2 origin=a-p, linear=2.0*(b-a), quadratic=a-2.0*b+c;
-    if (abs(quadratic.y)<1.e-7) {
-        return abs(linear.y)<1.e-7 ? vec2(0) : ray_crossing(-origin.y/linear.y,origin,linear,quadratic,inverse_width);
+    vec2 s=v2(curve.start), c=v2(curve.control), e=v2(curve.end);
+    if (vertical) { p=p.yx; s=s.yx; c=c.yx; e=e.yx; }
+    vec2 p0=s-p, p1=c-p, p2=e-p;
+    uint code=(p0.y>0.0?1u:0u)|(p1.y>0.0?2u:0u)|(p2.y>0.0?4u:0u);
+    if (code==0u || code==7u) { return vec2(0); }
+    bool use_t1=((0x2Eu>>code)&1u)!=0u;
+    bool use_t2=((0x74u>>code)&1u)!=0u;
+
+    vec2 a=p0-2.0*p1+p2;
+    vec2 b=p0-p1;
+    float discriminant=p1.y*p1.y-p0.y*p2.y;
+    if (use_t1 && use_t2 && discriminant<=0.0) { return vec2(0); }
+    float d=sqrt(max(discriminant,0.0));
+    float t1, t2;
+    if (abs(a.y)<=abs(b.y)*1.e-4) {
+        t1=p0.y/(2.0*b.y);
+        t2=t1;
+    } else if (b.y>=0.0) {
+        float q=b.y+d;
+        t1=q>0.0 ? (p0.y/q) : 0.0;
+        t2=q/a.y;
+    } else {
+        float q=b.y-d;
+        t1=q/a.y;
+        t2=p0.y/q;
     }
-    float determinant=linear.y*linear.y-4.0*quadratic.y*origin.y;
-    if (determinant<=0.0) { return vec2(0); }
-    float q=-0.5*(linear.y+(linear.y>=0.0?1.0:-1.0)*sqrt(determinant));
-    vec2 first=ray_crossing(q/quadratic.y,origin,linear,quadratic,inverse_width);
-    vec2 second=ray_crossing(origin.y/q,origin,linear,quadratic,inverse_width);
-    return vec2(first.x+second.x,max(first.y,second.y));
+
+    vec2 result=vec2(0);
+    if (use_t1) {
+        vec2 first=ray_contribution(t1,p0,a,b,inverse_width,-1.0);
+        result=vec2(result.x+first.x,max(result.y,first.y));
+    }
+    if (use_t2) {
+        vec2 second=ray_contribution(t2,p0,a,b,inverse_width,1.0);
+        result=vec2(result.x+second.x,max(result.y,second.y));
+    }
+    return result;
 }
 
 vec2 band_coverage(CurveTable table,vec4 rect,uint first,uint count,vec2 p,float pixel,bool vertical) {

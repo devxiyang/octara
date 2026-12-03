@@ -2,8 +2,8 @@
 
 use super::{Contact, GrabContact, Pinch, PointerFocus, Protocol};
 use crate::os::PointerPhase;
-use octara_model::geometry::Point;
-use octara_model::input::{Button, GesturePhase, PointerId};
+use octara_core::model::geometry::Point;
+use octara_core::model::input::{Button, GesturePhase, PointerId};
 use wayland_client::backend::ObjectId;
 use wayland_client::protocol::{wl_pointer, wl_touch};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};

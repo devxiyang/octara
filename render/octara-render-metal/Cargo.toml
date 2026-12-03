@@ -12,7 +12,7 @@ publish = true
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 bytemuck.workspace = true
-octara-model.workspace = true
+octara-core.workspace = true
 octara-render.workspace = true
 block2.workspace = true
 dispatch2 = { version = "0.3.1", features = ["block2"] }
@@ -40,5 +40,5 @@ objc2-metal = { workspace = true, features = [
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDictionary", "CFNumber"] }
-octara-fonts.workspace = true
 skrifa.workspace = true
+octara-render = { workspace = true, features = ["cjk-fonts"] }

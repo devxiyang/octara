@@ -1,7 +1,7 @@
 //! Browser theme color and the page's synchronous close decision.
 
 use crate::{Driver, css};
-use octara_model::theme::Color;
+use octara_core::model::theme::Color;
 use std::cell::{Cell, RefCell};
 use std::rc::Weak;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};

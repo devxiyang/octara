@@ -1,10 +1,10 @@
 //! Projection and logical offsets for rich DOM text.
 
 use crate::{css, dom, image};
-use octara_model::geometry::{Edges, Size};
-use octara_model::paint::{CanvasOp, FillRule, PathStyle};
-use octara_model::text::{InlineAlign, InlineAttachment, InlineContent, InlinePill, PillStyle, TextStyle};
-use octara_model::theme::{Color, Fill, Theme};
+use octara_core::model::geometry::{Edges, Size};
+use octara_core::model::paint::{CanvasOp, FillRule, PathStyle};
+use octara_core::model::text::{InlineAlign, InlineAttachment, InlineContent, InlinePill, PillStyle, TextStyle};
+use octara_core::model::theme::{Color, Fill, Theme};
 use std::fmt::Write as _;
 use std::ops::Range;
 use wasm_bindgen::{JsCast, JsValue};
@@ -115,11 +115,11 @@ pub(crate) fn attachment(
                 img.set_attribute("alt", "")?;
                 img.set_attribute("draggable", "false")?;
                 let fit = match fit {
-                    octara_model::paint::ObjectFit::Fill => "fill",
-                    octara_model::paint::ObjectFit::Contain => "contain",
-                    octara_model::paint::ObjectFit::Cover => "cover",
-                    octara_model::paint::ObjectFit::ScaleDown => "scale-down",
-                    octara_model::paint::ObjectFit::None => "none",
+                    octara_core::model::paint::ObjectFit::Fill => "fill",
+                    octara_core::model::paint::ObjectFit::Contain => "contain",
+                    octara_core::model::paint::ObjectFit::Cover => "cover",
+                    octara_core::model::paint::ObjectFit::ScaleDown => "scale-down",
+                    octara_core::model::paint::ObjectFit::None => "none",
                 };
                 img.set_attribute(
                     "style",
@@ -298,7 +298,7 @@ pub(crate) fn placeholder(doc: &Document, value: &str, theme: &Theme) -> Result<
     element.set_attribute(SOURCE, "")?;
     element.set_attribute("aria-hidden", "true")?;
     element.set_attribute("contenteditable", "false")?;
-    let color = css::color(theme.get(octara_model::theme::ColorToken::TextMuted));
+    let color = css::color(theme.get(octara_core::model::theme::ColorToken::TextMuted));
     element.set_attribute("style", &format!("position:absolute;pointer-events:none;color:{color};"))?;
     element.set_text_content(Some(value));
     Ok(element)

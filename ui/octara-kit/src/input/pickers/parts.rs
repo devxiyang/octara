@@ -1,4 +1,5 @@
 use super::PickerLocale;
+use crate::headless::PopoverState;
 use crate::{
     KitLocale,
     action::button::{ButtonVariant, Size},
@@ -7,7 +8,6 @@ use crate::{
     theme::parts::{button_part, popup_surface},
 };
 use octara::prelude::*;
-use octara_headless::PopoverState;
 
 #[derive(Default)]
 pub(super) struct PickerParts {

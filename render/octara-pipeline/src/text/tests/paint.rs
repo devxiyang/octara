@@ -2,10 +2,10 @@ use super::*;
 
 #[test]
 fn centers_leaf_text_and_link_geometry_inside_the_content_box() {
-    use octara_model::style::{AlignItems, FlexDirection, JustifyContent, StyleProp};
-    use octara_tree::NodeChange;
-    use octara_tree::tables::{AuthoredStyle, LinkSlot};
-    use octara_tree::transaction::RichText;
+    use octara_core::model::style::{AlignItems, FlexDirection, JustifyContent, StyleProp};
+    use octara_core::tree::NodeChange;
+    use octara_core::tree::tables::{AuthoredStyle, LinkSlot};
+    use octara_core::tree::transaction::RichText;
 
     let mut tree = Tree::new(TreeId::new([3, 5], 4), Default::default());
     let mut delta = tree.initial_delta();
@@ -66,10 +66,10 @@ fn centers_leaf_text_and_link_geometry_inside_the_content_box() {
 
 #[test]
 fn paints_wrapped_pills_in_the_glyph_band_and_keeps_full_height_selection() {
-    use octara_model::style::{LineHeight, StyleProp};
-    use octara_tree::NodeChange;
-    use octara_tree::tables::AuthoredStyle;
-    use octara_tree::transaction::RichText;
+    use octara_core::model::style::{LineHeight, StyleProp};
+    use octara_core::tree::NodeChange;
+    use octara_core::tree::tables::AuthoredStyle;
+    use octara_core::tree::transaction::RichText;
 
     let mut tree = Tree::new(TreeId::new([3, 5], 5), Default::default());
     let mut delta = tree.initial_delta();
@@ -151,10 +151,10 @@ fn shapes_italic_tracking_and_tabular_digits_and_extracts_decorations() {
 
 #[test]
 fn projects_partially_visible_links_and_masks_editor_graphemes() {
-    use octara_model::style::{Length, StyleProp};
-    use octara_tree::NodeChange;
-    use octara_tree::tables::{AuthoredStyle, EditorSlot, LinkSlot};
-    use octara_tree::transaction::RichText;
+    use octara_core::model::style::{Length, StyleProp};
+    use octara_core::tree::NodeChange;
+    use octara_core::tree::tables::{AuthoredStyle, EditorSlot, LinkSlot};
+    use octara_core::tree::transaction::RichText;
 
     let mut tree = Tree::new(TreeId::new([3, 5], 3), Default::default());
     let mut delta = tree.initial_delta();
@@ -206,12 +206,12 @@ fn projects_partially_visible_links_and_masks_editor_graphemes() {
 #[test]
 fn worker_pre_shape_reuses_exact_width_through_native_projection() {
     use crate::{NativeEngine, NativeEngineConfig};
-    use octara_model::style::StyleProp;
-    use octara_model::text::{InlinePill, TextShapeRequest};
-    use octara_runtime::HostEngine;
-    use octara_tree::NodeChange;
-    use octara_tree::tables::AuthoredStyle;
-    use octara_tree::transaction::RichText;
+    use octara_core::model::style::StyleProp;
+    use octara_core::model::text::{InlinePill, TextShapeRequest};
+    use octara_core::runtime::HostEngine;
+    use octara_core::tree::NodeChange;
+    use octara_core::tree::tables::AuthoredStyle;
+    use octara_core::tree::transaction::RichText;
 
     let width = 112.0;
     let content: Arc<str> = "Alpha token beta\nGamma token delta epsilon zeta".into();
@@ -282,7 +282,7 @@ fn worker_pre_shape_reuses_exact_width_through_native_projection() {
 
 #[test]
 fn worker_handle_follows_font_registration_without_reusing_old_shapes() {
-    use octara_model::text::TextShapeRequest;
+    use octara_core::model::text::TextShapeRequest;
 
     let mut engine = TextEngine::new(false);
     let worker = engine.pre_shaper();

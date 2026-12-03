@@ -190,7 +190,7 @@ fn check(startup: fn() -> AppDefinition, options: CheckOptions) -> Result<CheckR
     if options.accept.iter().any(|rule| rule.why.trim().is_empty() || codes::lookup(&rule.code).is_none()) {
         return Err("check acceptance needs a registered diagnostic code and a reason".into());
     }
-    let mut report = CheckReport { schema: "octara.check/2", clean: true, cells: Vec::new(), findings: Vec::new(), accepted: Vec::new() };
+    let mut report = CheckReport { schema: "octara.check/1", clean: true, cells: Vec::new(), findings: Vec::new(), accepted: Vec::new() };
     for theme in themes {
         for size in &sizes {
             let cell = format!("{}/{}", theme.name(), size.name);

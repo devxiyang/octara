@@ -1,7 +1,7 @@
 //! Native bindless sampling metadata for video planes.
 
 use bytemuck::{Pod, Zeroable};
-use octara_model::image::VideoColor;
+use octara_core::model::image::VideoColor;
 
 /// Indexed by the luma texture slot in a bindless table.
 #[repr(C)]

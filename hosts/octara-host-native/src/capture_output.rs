@@ -1,6 +1,6 @@
 //! Off-thread PNG encoding and publication of native capture pixels.
 
-use octara_model::capture::Picture;
+use octara_core::model::capture::Picture;
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, BufWriter};

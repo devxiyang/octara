@@ -1,7 +1,7 @@
 use super::TextEngine;
 use crate::layout::{LayoutKernel, LayoutText, SubtreeWork, TextMeasure};
-use octara_model::geometry::{Rect, Size, WindowViewport};
-use octara_tree::{DirtyBitmap, NodeId, RuntimeOp, Tree, TreeDelta};
+use octara_core::model::geometry::{Rect, Size, WindowViewport};
+use octara_core::tree::{DirtyBitmap, NodeId, RuntimeOp, Tree, TreeDelta};
 use std::ops::Range;
 
 impl LayoutKernel {

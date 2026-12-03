@@ -4,10 +4,10 @@ use crate::dom::DomHandle;
 use octara::module::{HostSurface, HostSurfaceKind, ModuleDispatcher, NativeViewMounts};
 use octara::runtime::{Input, WindowId, cycle::WINDOW_ROUNDS};
 use octara::{App, AppError};
-use octara_model::geometry::Rect;
-use octara_model::identity::NativeId;
-use octara_model::input::HostReply;
-use octara_model::native::{NativeChange, NativePlacement, TypedNativeCommand};
+use octara_core::model::geometry::Rect;
+use octara_core::model::identity::NativeId;
+use octara_core::model::input::HostReply;
+use octara_core::model::native::{NativeChange, NativePlacement, TypedNativeCommand};
 use std::collections::BTreeMap;
 use web_sys::{DomRect, HtmlElement};
 

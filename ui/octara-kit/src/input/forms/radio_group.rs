@@ -1,3 +1,4 @@
+use crate::headless::{Choice, Control, RadioGroupState};
 use crate::{
     TOUCH_TARGET,
     input::test_part,
@@ -5,7 +6,6 @@ use crate::{
     theme::builder::{Root, impl_styled},
 };
 use octara::prelude::*;
-use octara_headless::{Choice, Control, RadioGroupState};
 use std::{fmt::Display as KeyDisplay, hash::Hash};
 
 /// A radio group with a retained list of choices and roving keyboard focus.

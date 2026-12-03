@@ -3,7 +3,7 @@ use crate::{
     layout::LayoutKernel,
     text::{TextBand, TextEngine},
 };
-use octara_tree::{DirtyBitmap, NodeId, Tree};
+use octara_core::tree::{DirtyBitmap, NodeId, Tree};
 
 pub(super) fn refresh(projection: &GpuProjection, tree: &Tree, layout: &LayoutKernel, text: &TextEngine, dirty: &mut DirtyBitmap) {
     for (node, band) in projection.text_bands.iter() {

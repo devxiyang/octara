@@ -1,7 +1,7 @@
 //! Load GTK only when an application requests a print dialog.
 
 use libloading::Library;
-use octara_model::ask::{PrintDocument, PrintOutcome, ServiceError, ServiceOutcome};
+use octara_core::model::ask::{PrintDocument, PrintOutcome, ServiceError, ServiceOutcome};
 use std::ffi::{CString, c_char, c_int, c_uint, c_void};
 use std::ops::Range;
 use std::ptr::{self, NonNull};

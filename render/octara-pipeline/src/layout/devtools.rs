@@ -1,8 +1,8 @@
 use super::LayoutKernel;
-use octara_model::devtools::LayoutDetails;
-use octara_model::geometry::{Edges, Rect};
-use octara_model::style::{Display, FlexDirection, Position};
-use octara_tree::{NodeId, Tree};
+use octara_core::model::devtools::LayoutDetails;
+use octara_core::model::geometry::{Edges, Rect};
+use octara_core::model::style::{Display, FlexDirection, Position};
+use octara_core::tree::{NodeId, Tree};
 
 impl LayoutKernel {
     pub(crate) fn devtools_details(&self, tree: &Tree, node: NodeId) -> LayoutDetails {

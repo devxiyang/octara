@@ -20,13 +20,13 @@ use octara::runtime::engine::AccessibilityConsumer;
 use octara::runtime::{AppRuntime, WindowId, WindowRuntime};
 use octara::tree::editor::EditorSession;
 use octara::tree::resolve_cursor;
-use octara_model::geometry::{Point, Size, WindowViewport};
-use octara_model::identity::TargetGuard;
-use octara_model::input::{CursorStyle, DroppedFile, Modifiers};
-use octara_model::native::NativeChange;
-use octara_model::telemetry::FrameTelemetryTicket;
-use octara_model::theme::{ColorToken, Theme};
-use octara_model::window::WindowChrome;
+use octara_core::model::geometry::{Point, Size, WindowViewport};
+use octara_core::model::identity::TargetGuard;
+use octara_core::model::input::{CursorStyle, DroppedFile, Modifiers};
+use octara_core::model::native::NativeChange;
+use octara_core::model::telemetry::FrameTelemetryTicket;
+use octara_core::model::theme::{ColorToken, Theme};
+use octara_core::model::window::WindowChrome;
 use octara_pipeline::{NativeEngine, NativeFrame};
 use octara_render::OutputColor;
 use octara_render::{device::DeviceGeneration, presentation::FrameProgress};
@@ -106,7 +106,7 @@ pub(crate) struct HostWindow {
     pub file_drop: Option<FileDrop>,
     pub chrome: WindowChrome,
     pub initial_fullscreen: bool,
-    pub service_cleanup: std::collections::HashMap<octara_model::ask::ServiceId, crate::os::ServiceCleanup>,
+    pub service_cleanup: std::collections::HashMap<octara_core::model::ask::ServiceId, crate::os::ServiceCleanup>,
     presentation: Presentation,
     surface_info: Option<SurfaceInfo>,
     requested_size: [u32; 2],
@@ -116,7 +116,7 @@ pub(crate) struct HostWindow {
     resize_draw: Option<DrawTrigger>,
     transparent: bool,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    color_space: octara_model::window::WindowColorSpace,
+    color_space: octara_core::model::window::WindowColorSpace,
     draw: Option<PendingDraw>,
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     outlines: outlines::OutlinePreparation,
@@ -307,7 +307,7 @@ impl HostWindow {
         self.pending_resize && (self.os.physical_size() != self.requested_size || self.os.in_live_resize() != self.live_resize)
     }
 
-    pub(super) fn frame_backpressure(&self) -> octara_model::frame_pacing::FrameBackpressure {
+    pub(super) fn frame_backpressure(&self) -> octara_core::model::frame_pacing::FrameBackpressure {
         self.pacing.backpressure()
     }
 

@@ -3,7 +3,7 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSPrintInfo, NSPrintOperation, NSPrintingPaginationMode, NSTextView, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-use octara_model::ask::{PrintDocument, PrintOutcome, ServiceError, ServiceOutcome};
+use octara_core::model::ask::{PrintDocument, PrintOutcome, ServiceError, ServiceOutcome};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

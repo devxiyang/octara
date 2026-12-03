@@ -1,6 +1,6 @@
 use std::mem::{align_of, offset_of, size_of};
 
-use octara_model::diagnostics::{Severity, codes};
+use octara_core::model::diagnostics::{Severity, codes};
 use octara_render::abi::*;
 use octara_render::capabilities::{VulkanCapabilities, require_apple7};
 use octara_render::extensions::{ShaderBinary, ShaderEntry};

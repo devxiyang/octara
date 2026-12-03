@@ -15,7 +15,7 @@ use octara::{
         cycle::{AppError, CycleReceipt},
     },
 };
-use octara_model::{
+use octara_core::model::{
     ask::{PrintOutcome, ServiceError, ServiceId, ServiceOutcome},
     capture::{CaptureSource, PaintSample, Picture},
     identity::WindowId,

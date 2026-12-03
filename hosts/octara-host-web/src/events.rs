@@ -128,7 +128,7 @@ impl Driver {
                     let tree = app.runtime().window(id).ok_or(AppError::UnknownWindow(id))?.tree();
                     let Some(slot) = tree.scroll(node) else { return Ok(false) };
                     let at_end = match slot.policy.anchor {
-                        octara_model::scroll::ScrollAnchorPolicy::FollowTail { threshold_px } => {
+                        octara_core::model::scroll::ScrollAnchorPolicy::FollowTail { threshold_px } => {
                             let max_y = (element.scroll_height() - element.client_height()).max(0) as f32;
                             offset.y >= max_y - threshold_px.max(0.0)
                         }

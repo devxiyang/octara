@@ -1,5 +1,7 @@
 //! Two resizable panes with an accessible divider and collapse controls.
 
+use crate::headless::{Pane, SplitPaneState};
+use crate::icons;
 use crate::{
     KitLocale,
     action::button::{ButtonVariant, Size},
@@ -9,8 +11,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::{Pane, SplitPaneState};
-use octara_icons as icons;
 
 /// A resizable pair of panes controlled by a headless split state.
 #[must_use]

@@ -1,6 +1,6 @@
 //! Validation shared by native device initialization and GPU smoke tests.
 
-use octara_model::diagnostics::{Diagnostic, codes};
+use octara_core::model::diagnostics::{Diagnostic, codes};
 
 /// The native GPU initialization error retained by hosts and inspection tools.
 #[derive(Clone, Debug, PartialEq, Eq)]

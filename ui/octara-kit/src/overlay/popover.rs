@@ -1,11 +1,11 @@
 //! Styled nonmodal popup surfaces.
 
+pub use crate::headless::PopoverState;
 use crate::theme::{
     builder::{Root, impl_styled},
     parts::popup_surface,
 };
 use octara::prelude::*;
-pub use octara_headless::PopoverState;
 
 /// Placement and sizing shared by Kit's anchored popups.
 #[derive(Clone, Debug, PartialEq)]

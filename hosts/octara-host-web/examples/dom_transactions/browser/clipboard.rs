@@ -8,8 +8,8 @@ use web_sys::HtmlElement;
 #[wasm_bindgen]
 pub async fn run_clipboard_writes() -> Result<(), JsValue> {
     use js_sys::Object;
+    use octara_core::model::ask::{ClipboardItem, ServiceError, ServiceOutcome, ServiceRequest};
     use octara_host_web::WebApp;
-    use octara_model::ask::{ClipboardItem, ServiceError, ServiceOutcome, ServiceRequest};
     use std::{cell::Cell, rc::Rc};
 
     let browser = web_sys::window().unwrap();

@@ -1,6 +1,7 @@
 //! A compact, equal-width radio group.
 
 use super::indicator::Indicator;
+use crate::headless::{Choice, RadioGroupState};
 use crate::{
     action::button::{ButtonVariant, Size},
     row_value,
@@ -10,7 +11,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::{Choice, RadioGroupState};
 use std::{fmt::Display as KeyDisplay, hash::Hash};
 
 /// A radio group with a shared selection indicator.

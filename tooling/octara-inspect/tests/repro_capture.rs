@@ -1,8 +1,8 @@
 #![cfg(all(debug_assertions, feature = "native", not(target_arch = "wasm32")))]
 
 use octara::prelude::*;
+use octara_core::model::semantics::A11yAction;
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, HeadlessDriver, Inspector, conformance, repro::Archive};
-use octara_model::semantics::A11yAction;
 
 const ENTRY: &str = "fixture::startup";
 

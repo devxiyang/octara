@@ -1,9 +1,9 @@
 //! Labeled actions with an exposed pressed state.
 
 use super::button::{Button, ButtonVariant, Size, appearance_methods, control_methods, raw_button};
+use crate::headless::action::toggle::ToggleState;
 use crate::theme::feedback::emit_haptic;
 use octara::prelude::*;
-use octara_headless::action::toggle::ToggleState;
 use std::sync::Arc;
 
 /// A button that toggles a controlled pressed state.

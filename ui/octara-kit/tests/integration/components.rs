@@ -22,7 +22,7 @@ fn controls_update_bindings_before_application_handlers() {
                 let accepted = w.get(draft);
                 w.update(observed, |out| out.push(accepted));
             }))
-            .child(icon_button(octara_icons::COPY).label("Copy").test_id("copy"))
+            .child(icon_button(octara_kit::icons::COPY).label("Copy").test_id("copy"))
             .child(button("Confirm").primary().test_id("primary").on_press(|_| {}))
             .child(button("Disabled").test_id("disabled").disabled(true).on_press(|_| panic!("disabled button activated")))
     });

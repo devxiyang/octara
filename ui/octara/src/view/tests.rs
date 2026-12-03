@@ -1,8 +1,8 @@
 use crate::{App, Input, prelude::*};
-use octara_model::input::{ContactTarget, EditorEvent};
-use octara_model::style::Overflow;
-use octara_runtime::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
-use octara_tree::{NodeId, RuntimeOp, ScrollUpdate, Tree, TreeDelta, editor::EditorSession};
+use octara_core::model::input::{ContactTarget, EditorEvent};
+use octara_core::model::style::Overflow;
+use octara_core::runtime::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
+use octara_core::tree::{NodeId, RuntimeOp, ScrollUpdate, Tree, TreeDelta, editor::EditorSession};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering::Relaxed},

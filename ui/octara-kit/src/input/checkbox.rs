@@ -1,5 +1,7 @@
 //! Bound boolean and mixed-state checkboxes.
 
+use crate::headless::input::checkbox::{CheckValue, CheckboxState};
+use crate::icons;
 use crate::{
     action::button::{TOUCH_TARGET, control_methods},
     theme::{
@@ -9,8 +11,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::input::checkbox::{CheckValue, CheckboxState};
-use octara_icons as icons;
 use std::sync::Arc;
 
 /// A checkbox controlled by a boolean or [`Checked`]. Activating a mixed checkbox checks it.

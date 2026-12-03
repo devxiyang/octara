@@ -2,7 +2,7 @@
 
 use super::*;
 
-use octara_model::paint::{Path, PathStyle, Transform};
+use octara_core::model::paint::{Path, PathStyle, Transform};
 
 #[cfg(feature = "paint")]
 #[derive(Default)]

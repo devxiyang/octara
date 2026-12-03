@@ -1,5 +1,5 @@
-use octara_model::geometry::Rect;
-use octara_model::paint::{NodeIcon, Path, PathStyle, Transform};
+use octara_core::model::geometry::Rect;
+use octara_core::model::paint::{NodeIcon, Path, PathStyle, Transform};
 
 pub(crate) fn each_shape(icon: &NodeIcon, rect: Rect, mut emit: impl FnMut(&Path, &PathStyle, Transform)) {
     let view = icon.view_box;

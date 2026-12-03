@@ -3,8 +3,8 @@
 use super::DomEngine;
 use octara::runtime::engine::ProjectFeedback;
 use octara::tree::{ExitTicket, NodeId, RetiredNode, Tree, TreeDelta};
-use octara_model::input::HostReply;
-use octara_model::motion::{Curve, PropClass, Track};
+use octara_core::model::input::HostReply;
+use octara_core::model::motion::{Curve, PropClass, Track};
 use rustc_hash::FxHashMap;
 use std::time::Duration;
 use wasm_bindgen::prelude::*;

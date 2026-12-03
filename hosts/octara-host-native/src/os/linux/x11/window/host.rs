@@ -244,7 +244,7 @@ unsafe impl OsWindow for X11Window {
         let window = self.state.id;
         if let ServiceRequest::Print { document } = request {
             let outcome = crate::os::linux::printing::present(&document);
-            crate::os::reply(&sender, window, octara_model::input::HostReply::ServiceReply { id, outcome });
+            crate::os::reply(&sender, window, octara_core::model::input::HostReply::ServiceReply { id, outcome });
             return Some(Box::new(|| {}));
         }
         self.clipboard.request(id, request, move |reply| crate::os::reply(&sender, window, reply))

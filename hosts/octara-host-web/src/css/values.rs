@@ -1,9 +1,9 @@
 //! CSS scalar values and shared declaration writers.
 
-use octara_model::motion::{Curve, Motion};
-use octara_model::paint::ObjectFit;
-use octara_model::style::{Contain, LayoutLength};
-use octara_model::theme::Color;
+use octara_core::model::motion::{Curve, Motion};
+use octara_core::model::paint::ObjectFit;
+use octara_core::model::style::{Contain, LayoutLength};
+use octara_core::model::theme::Color;
 use std::fmt::Write;
 
 pub(super) fn transitions(css: &mut String, motion: Motion) {

@@ -31,7 +31,7 @@ use super::prop::{IntoProp, Prop, ReadValue};
 use super::style::{StylePatch, Styled};
 use super::text::TextContent;
 use super::{Component, IntoView, View};
-use octara_model::{
+use octara_core::model::{
     geometry::{LayoutBox, Vec2},
     image::{ImageSource, ImageState, VideoSource},
     input::CopyFormat,
@@ -42,8 +42,8 @@ use octara_model::{
     style::{CompiledStyle, FlexDirection, StyleProp, When},
     theme::ThemePatch,
 };
-use octara_runtime::{ReadCx, ReadSignal, Signal, WriteCx, window::CopiedText};
-use octara_tree::{
+use octara_core::runtime::{ReadCx, ReadSignal, Signal, WriteCx, window::CopiedText};
+use octara_core::tree::{
     NodeContent, NodeFlags,
     editor::{EditorBackend, EditorRichText, EditorSlot, EditorState},
     overlay::{LayerGroupId, LayerPolicy},
@@ -123,7 +123,7 @@ struct RareProps {
     scroll: Option<Signal<Vec2>>,
     scroll_window: Option<(ReadSignal<ScrollWindow>, Signal<ScrollState>)>,
     scroll_state: Option<Signal<ScrollState>>,
-    text_reveal: Option<Prop<Option<octara_model::motion::TextReveal>>>,
+    text_reveal: Option<Prop<Option<octara_core::model::motion::TextReveal>>>,
     copy_selection: Option<CopySelection>,
     copy_formats: Vec<(CopyFormat, CopySelection)>,
     id: Option<Prop<Arc<str>>>,

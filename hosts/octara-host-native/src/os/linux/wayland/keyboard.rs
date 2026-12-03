@@ -2,7 +2,7 @@ use super::{NativeEvent, Protocol};
 use crate::os::PlatformKey;
 use crate::os::linux::compose::KeySymbol;
 use octara::runtime::WindowId;
-use octara_model::input::{Key, KeyEvent, Modifiers};
+use octara_core::model::input::{Key, KeyEvent, Modifiers};
 use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt;

@@ -19,7 +19,7 @@ use crate::{
 };
 use inline::inline_view;
 use octara::prelude::*;
-use octara_icons as icons;
+use octara_kit::icons;
 use std::fmt;
 use std::mem::{Discriminant, discriminant};
 use std::ops::Deref;
@@ -710,7 +710,7 @@ pub fn default_spoiler(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
         .child(show(
             move |r| !r.get(visible),
             move |_| {
-                focus_outline(octara_headless::action::interactive::button(text(caption)))
+                focus_outline(octara_kit::headless::action::interactive::button(text(caption)))
                     .align_self(AlignItems::Start)
                     .rounded(RadiusToken::Sm)
                     .px(sp(2.0))

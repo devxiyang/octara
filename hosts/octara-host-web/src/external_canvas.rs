@@ -1,7 +1,7 @@
 //! Registration of producer-owned canvases for direct browser composition.
 
 use crate::dom;
-use octara_model::image::{ExternalTextureHandle, ExternalTextureKind};
+use octara_core::model::image::{ExternalTextureHandle, ExternalTextureKind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::wasm_bindgen;

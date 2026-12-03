@@ -5,12 +5,12 @@ fn main() {}
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod browser {
     use octara::prelude::*;
-    use octara_headless::{
+    use octara_host_web::WebApp;
+    use octara_kit::headless::{
         Choice, ContextMenuState, Control, MenuState,
         input::field::{self, FieldState},
         nav::tabs::{Activation, Orientation, TabsState},
     };
-    use octara_host_web::WebApp;
     use wasm_bindgen::prelude::*;
     use web_sys::HtmlElement;
 

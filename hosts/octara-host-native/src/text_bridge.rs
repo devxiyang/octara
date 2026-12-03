@@ -5,15 +5,15 @@ use octara::EditorRope;
 use octara::runtime::Input;
 use octara::tree::editor::{EditorMirror, EditorSlot};
 #[cfg(any(target_os = "macos", target_os = "ios", test))]
-use octara_model::geometry::Point;
-use octara_model::geometry::Rect;
-use octara_model::identity::EditorSessionId;
+use octara_core::model::geometry::Point;
+use octara_core::model::geometry::Rect;
+use octara_core::model::identity::EditorSessionId;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-use octara_model::input::EditorCommand;
-use octara_model::input::EditorEvent;
+use octara_core::model::input::EditorCommand;
+use octara_core::model::input::EditorEvent;
 #[cfg(any(target_os = "macos", target_os = "ios", test))]
-use octara_model::text::TextLine;
-use octara_model::text::{InputTraits, TextEdit, TextGeometry};
+use octara_core::model::text::TextLine;
+use octara_core::model::text::{InputTraits, TextEdit, TextGeometry};
 use std::collections::VecDeque;
 use std::ops::Range;
 

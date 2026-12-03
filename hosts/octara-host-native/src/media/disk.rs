@@ -2,7 +2,7 @@
 
 use octara::MediaCacheBackend;
 use octara::runtime::media::HttpMediaEntry;
-use octara_model::CacheLine;
+use octara_core::model::CacheLine;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::fs;

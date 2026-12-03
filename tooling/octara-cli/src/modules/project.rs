@@ -50,6 +50,8 @@ struct Resolve {
 #[derive(Deserialize)]
 struct Node {
     id: String,
+    #[serde(default)]
+    features: Vec<String>,
     deps: Vec<Dependency>,
 }
 
@@ -177,7 +179,17 @@ fn dependency_manifests(metadata: &Metadata, root: &str) -> Result<Vec<PathBuf>,
         let node = nodes.get(id).ok_or_else(|| format!("cargo metadata has no resolve node for `{id}`"))?;
         let package = packages.get(id).ok_or_else(|| format!("cargo metadata has no package for `{id}`"))?;
         if id != root {
-            manifests.push(parent(&package.manifest_path)?.join("octara-module.toml"));
+            let root_dir = parent(&package.manifest_path)?;
+            manifests.push(root_dir.join("octara-module.toml"));
+            let feature_dir = root_dir.join("manifests");
+            if package.name == "octara-modules" {
+                for feature in &node.features {
+                    let candidate = feature_dir.join(format!("{feature}.toml"));
+                    if candidate.is_file() {
+                        manifests.push(candidate);
+                    }
+                }
+            }
         }
         pending.extend(node.deps.iter().filter(|dep| dep.dep_kinds.iter().any(|kind| kind.kind.is_none())).map(|dep| dep.pkg.as_str()));
     }

@@ -2,14 +2,14 @@
 
 use super::{CursorStyle, FrameClockActivity, NativeViewMounts, PendingNativeViews, Presentation, WindowChrome};
 use super::{HostWindow, NativeSurfaceSession, OsWindow, WindowId};
-use octara_model::input::Modifiers;
+use octara_core::model::input::Modifiers;
 
 impl HostWindow {
     pub fn new(
         id: WindowId,
         os: Box<dyn OsWindow>,
         transparent: bool,
-        _color_space: octara_model::window::WindowColorSpace,
+        _color_space: octara_core::model::window::WindowColorSpace,
     ) -> Result<Self, String> {
         let mut os = os;
         let requested_size = os.physical_size();

@@ -10,14 +10,14 @@ use super::text::{LayoutText, TextMeasure};
 use super::viewport::{ContentAnchor, EditorProjection, Frame, rect_size};
 use super::work::SubtreeWork;
 use crate::projected::DenseProjected;
-use octara_model::geometry::{Rect, Size, Vec2, WindowViewport};
-use octara_model::identity::EntityMap;
-use octara_model::overlay::AnchorTarget;
-use octara_model::scroll::ScrollAxes;
-use octara_model::style::{Contain, State};
-use octara_model::telemetry::LayoutWork;
-use octara_model::text::TextStyle;
-use octara_tree::{DirtyBitmap, NodeId, NodeKind, RetiredNode, RuntimeOp, Tree, TreeDelta};
+use octara_core::model::geometry::{Rect, Size, Vec2, WindowViewport};
+use octara_core::model::identity::EntityMap;
+use octara_core::model::overlay::AnchorTarget;
+use octara_core::model::scroll::ScrollAxes;
+use octara_core::model::style::{Contain, State};
+use octara_core::model::telemetry::LayoutWork;
+use octara_core::model::text::TextStyle;
+use octara_core::tree::{DirtyBitmap, NodeId, NodeKind, RetiredNode, RuntimeOp, Tree, TreeDelta};
 use smallvec::SmallVec;
 use std::{collections::BTreeSet, sync::RwLock, time::Duration};
 
@@ -155,7 +155,7 @@ impl LayoutKernel {
         viewport: WindowViewport,
         text: &mut impl LayoutText,
     ) -> bool {
-        use octara_tree::DirtyMask;
+        use octara_core::tree::DirtyMask;
         let supported = !delta.dirty_mask().intersects(DirtyMask::STRUCTURE | DirtyMask::LAYOUT)
             && delta.paint_dirty.iter().all(|node| delta.paint_color.contains(&node) || delta.spatial_only.contains(&node))
             && delta.overlay_dirty.is_empty()

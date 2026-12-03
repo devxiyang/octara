@@ -2,13 +2,13 @@
 
 use super::{AccessibilityWork, Entry, Run, ScopeInput, Staging, TEXT_RUN_TAG, node_identity};
 use accesskit as ak;
-use octara_model::identity::{EntityMap, TargetGuard, TreeId};
-use octara_model::input::HostReply;
-use octara_model::semantics::{A11yAction, TextPosition};
+use octara_core::model::identity::{EntityMap, TargetGuard, TreeId};
+use octara_core::model::input::HostReply;
+use octara_core::model::semantics::{A11yAction, TextPosition};
+use octara_core::runtime::engine::AccessibilityConsumer;
+use octara_core::tree::semantics::SemanticScope;
+use octara_core::tree::{DirtyBitmap, NodeId, Tree};
 use octara_render::abi::{WORLD_CLIPPED_OUT, WORLD_VISIBLE, WorldSpatial};
-use octara_runtime::engine::AccessibilityConsumer;
-use octara_tree::semantics::SemanticScope;
-use octara_tree::{DirtyBitmap, NodeId, Tree};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Mutex};
 

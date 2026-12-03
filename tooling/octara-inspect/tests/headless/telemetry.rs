@@ -1,7 +1,7 @@
 use super::{act, options, target};
 use octara::prelude::*;
+use octara_core::model::telemetry::{FrameBackend, FrameCapabilities, FrameTelemetrySnapshot};
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, HeadlessDriver};
-use octara_model::telemetry::{FrameBackend, FrameCapabilities, FrameTelemetrySnapshot};
 
 fn read(driver: &mut HeadlessDriver, window: WindowId) -> FrameTelemetrySnapshot {
     let request = serde_json::json!({

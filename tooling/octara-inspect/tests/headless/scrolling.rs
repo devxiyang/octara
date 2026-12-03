@@ -1,7 +1,7 @@
 use super::{HeadlessDriver, Input, InteractionEvent, PointerId, PointerKind, driver, options, target};
 use octara::NodeId;
 use octara::prelude::*;
-use octara_model::{
+use octara_core::model::{
     input::{HostReply, WheelPhase, WheelStage},
     motion::{Curve, Spring},
 };
@@ -490,7 +490,7 @@ fn virtual_prefetch_mounts_visible_rows_first_and_resumes_on_frame_ticks() {
 
 #[test]
 fn virtual_parked_rows_resume_by_identity_and_cache_restores_the_latest_scroll() {
-    use octara_model::telemetry::VirtualSlotResidency;
+    use octara_core::model::telemetry::VirtualSlotResidency;
     use std::{cell::Cell, rc::Rc};
 
     let mut driver = driver();

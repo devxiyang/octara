@@ -15,3 +15,6 @@ pub use pages::GpuScene;
 pub use pixels::OutputColor;
 
 pub mod video;
+
+#[cfg(feature = "cjk-fonts")]
+pub mod fonts;

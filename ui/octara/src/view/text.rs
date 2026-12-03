@@ -1,19 +1,19 @@
 //! Rich text and incremental text-buffer bindings.
 
 use super::prop::{IntoProp, Prop, static_prop};
-use octara_model::{
+use octara_core::model::{
     image::ImageSource,
     text::{InlineAttachment, InlineContent, RichSpan},
 };
-use octara_runtime::{
+use octara_core::runtime::{
     MountCx, TextBuffer,
     graph::{delta::Changes, text_buf::TextEdit},
     media::MediaResolver,
 };
-use octara_tree::{NodeChange, NodeRef, tables::LinkSlot, transaction::RichText};
+use octara_core::tree::{NodeChange, NodeRef, tables::LinkSlot, transaction::RichText};
 use std::sync::Arc;
 
-pub use octara_model::text::RichSpan as Span;
+pub use octara_core::model::text::RichSpan as Span;
 
 /// A string with styled UTF-8 ranges and links.
 #[derive(Clone, Debug, Default, PartialEq)]

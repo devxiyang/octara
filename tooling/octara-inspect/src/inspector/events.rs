@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use octara::{App, model::identity::WindowId};
-use octara_kernel::{DeltaRead, DeltaRing};
+use octara_core::kernel::{DeltaRead, DeltaRing};
 
 use super::{InspectHost, Inspector, app_error_code, codes};
 use crate::protocol::{

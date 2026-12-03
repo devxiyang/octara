@@ -12,18 +12,16 @@ import sys
 # Spec 30 assigns each crate a canonical directory without changing its Cargo name.
 CRATE_DOMAINS = {
     "core": {
-        "octara-kernel", "octara-model", "octara-macros", "octara-shader-compiler", "octara-shader-macros",
-        "octara-tree", "octara-runtime",
+        "octara-core", "octara-macros", "octara-shader-compiler",
     },
     "ui": {
-        "octara", "octara-headless", "octara-kit", "octara-markdown",
-        "octara-icons", "octara-fonts", "octara-svg",
+        "octara", "octara-kit", "octara-markdown",
     },
     "render": {
         "octara-pipeline", "octara-render", "octara-render-metal", "octara-render-vulkan",
     },
     "hosts": {"octara-host-native", "octara-host-web"},
-    "tooling": {"octara-devtools", "octara-inspect", "octara-release", "octara-cli"},
+    "tooling": {"octara-inspect", "octara-cli"},
 }
 
 APP_DIRS = {
@@ -42,70 +40,45 @@ CANONICAL_DIRS = {
 # Dev dependencies can host integration tests without entering the shipped library graph.
 # Applications and examples may opt into optional modules.
 ALLOWED = {
-    "octara-kernel": set(),
-    "octara-model": {"octara-kernel"},
-    "octara-macros": set(),
+    "octara-core": set(),
+    "octara-macros": {"octara-shader-compiler"},
     "octara-shader-compiler": set(),
-    "octara-shader-macros": {"octara-shader-compiler"},
-    "octara-fonts": set(),
-    "octara-release": set(),
-    "octara-icons": {"octara-kernel", "octara-model"},
-    "octara-svg": {"octara-model"},
-    "octara-tree": {"octara-kernel", "octara-model"},
-    "octara-runtime": {"octara-kernel", "octara-model", "octara-tree"},
-    "octara": {"octara-kernel", "octara-model", "octara-tree", "octara-runtime", "octara-macros"},
-    "octara-headless": {"octara"},
-    "octara-kit": {"octara", "octara-headless", "octara-icons"},
-    "octara-markdown": {"octara", "octara-headless", "octara-icons"},
-    "octara-pipeline": {"octara-kernel", "octara-model", "octara-tree", "octara-runtime", "octara-render"},
-    "octara-render": {"octara-kernel", "octara-model"},
-    "octara-render-metal": {"octara-kernel", "octara-model", "octara-render"},
-    "octara-render-vulkan": {"octara-kernel", "octara-model", "octara-render"},
+    "octara": {"octara-core", "octara-macros"},
+    "octara-kit": {"octara", "octara-core", "octara-inspect"},
+    "octara-markdown": {"octara", "octara-kit"},
+    "octara-pipeline": {"octara-core", "octara-render"},
+    "octara-render": {"octara-core"},
+    "octara-render-metal": {"octara-core", "octara-render"},
+    "octara-render-vulkan": {"octara-core", "octara-render"},
     "octara-host-native": {
-        "octara", "octara-model", "octara-pipeline", "octara-render", "octara-render-metal", "octara-render-vulkan",
+        "octara", "octara-core", "octara-pipeline", "octara-render", "octara-render-metal", "octara-render-vulkan",
     },
-    "octara-host-web": {"octara", "octara-model"},
-    "octara-inspect": {"octara", "octara-kernel", "octara-model", "octara-pipeline", "octara-render", "octara-shader-compiler"},
-    "octara-devtools": {"octara", "octara-kit", "octara-inspect"},
-    "octara-cli": {"octara", "octara-model", "octara-inspect", "octara-release"},
-    "octara-chat": {"octara", "octara-icons", "octara-kit", "octara-markdown"},
+    "octara-host-web": {"octara", "octara-core"},
+    "octara-inspect": {"octara", "octara-core", "octara-pipeline", "octara-render", "octara-shader-compiler"},
+    "octara-cli": {"octara", "octara-core", "octara-inspect", "octara-modules"},
+    "octara-chat": {"octara", "octara-kit", "octara-markdown"},
     "octara-chat-desktop": {"octara", "octara-chat", "octara-host-native"},
     "octara-examples": {
-        "octara", "octara-fonts", "octara-icons",
-        "octara-kit", "octara-markdown", "octara-pipeline", "octara-render", "octara-inspect", "octara-render-metal", "octara-render-vulkan",
+        "octara", "octara-kit", "octara-markdown", "octara-pipeline", "octara-render", "octara-inspect",
+        "octara-render-metal", "octara-render-vulkan",
     },
     "octara-examples-desktop": {
-        "octara", "octara-devtools", "octara-examples", "octara-host-native", "octara-icons",
-        "octara-inspect", "octara-kit", "octara-pipeline", "octara-render", "octara-release",
+        "octara", "octara-examples", "octara-host-native", "octara-inspect", "octara-kit",
+        "octara-pipeline", "octara-render",
     },
 }
 
-MODULE_ALLOWED = {"octara", "octara-icons", "octara-kit"}
-MODULE_CROSS_PLATFORM_DEPS = {"serde", "serde_json", "url"}
-OFFICIAL_MODULES = {
-    "octara-audio",
-    "octara-biometrics",
-    "octara-camera",
-    "octara-desktop-shell",
-    "octara-haptics",
-    "octara-location",
-    "octara-network",
-    "octara-notifications",
-    "octara-picker",
-    "octara-secure-store",
-    "octara-share",
-    "octara-storage",
-    "octara-video",
-    "octara-webview",
-}
+MODULE_ALLOWED = {"octara", "octara-kit"}
+MODULE_CROSS_PLATFORM_DEPS = {"reqwest", "ring", "serde", "serde_json", "sha2", "tempfile", "url"}
+OFFICIAL_MODULES = {"octara-modules"}
 SHARED_STATE = re.compile(r"\b(?:Rc\s*::\s*new\b|RefCell\b|todo\s*!)")
 CORE_RC = re.compile(r"\bRc\b")
 RENDER_THREADS = re.compile(r"\bstd\s*::\s*thread\b")
 
 
-AUTHORING_PACKAGES = ("octara-headless", "octara-kit", "octara-markdown", *APP_DIRS)
+AUTHORING_PACKAGES = ("octara-markdown", *APP_DIRS)
 INTERNAL_IMPORT = re.compile(
-    r"\boctara_(?:kernel|model|runtime|tree)\b"
+    r"\boctara_core\b"
     r"|\boctara\s*::\s*(?:model|runtime|tree)\b"
     r"|\boctara\s*::\s*\{[^;]*?\b(?:model|runtime|tree)\s*(?=::|as\b|[,}])"
 )
@@ -116,24 +89,24 @@ SOURCE_DOMAINS = (*CRATE_DOMAINS, "modules", "apps", "examples")
 # modules use tests.rs, tests/, or *_tests.rs.
 IGNORED_RUST_DIRS = {".git", "target", "tests", "benches"}
 EXEMPT_RUST_FILES = {
-    "core/octara-kernel/src/test_support.rs",  # Unit test helpers.
-    "ui/octara-icons/src/phosphor.rs",  # Generated static icon data.
+    "core/octara-core/src/kernel/test_support.rs",  # Unit test helpers.
+    "ui/octara-kit/src/icons/phosphor.rs",  # Generated static icon data.
 }
 
 # Wave U0 baselines. Do not grow these files. Remove each entry when the file
 # reaches the hard limit or is deleted as part of its assigned cleanup wave.
 TEMPORARY_RUST_LIMITS = {
     # U1: Style and theme kernel cleanup.
-    "core/octara-model/src/motion.rs": (786, "U1"),
+    "core/octara-core/src/model/motion.rs": (786, "U1"),
     # U2: Authoring and remaining handwritten source cleanup.
     "apps/chat/src/ui.rs": (1438, "U2"),
-    "core/octara-runtime/src/cycle/scroll.rs": (879, "U2"),
-    "core/octara-runtime/src/graph/list/mod.rs": (739, "U2"),
-    "core/octara-runtime/src/graph/list/seq.rs": (842, "U2"),
-    "core/octara-runtime/src/window.rs": (1437, "U2"),
-    "core/octara-tree/src/editor/document.rs": (656, "U2"),
-    "core/octara-tree/src/editor/rope.rs": (611, "U2"),
-    "modules/octara-audio/src/lib.rs": (602, "U2"),
+    "core/octara-core/src/runtime/cycle/scroll.rs": (879, "U2"),
+    "core/octara-core/src/runtime/graph/list/mod.rs": (739, "U2"),
+    "core/octara-core/src/runtime/graph/list/seq.rs": (842, "U2"),
+    "core/octara-core/src/runtime/window.rs": (1437, "U2"),
+    "core/octara-core/src/tree/editor/document.rs": (656, "U2"),
+    "core/octara-core/src/tree/editor/rope.rs": (611, "U2"),
+    "modules/octara-modules/src/audio/mod.rs": (602, "U2"),
     "tooling/octara-cli/src/api/source.rs": (1013, "U2"),
     "ui/octara-markdown/src/ast.rs": (742, "U2"),
     "ui/octara-markdown/src/cache.rs": (650, "U2"),
@@ -192,9 +165,6 @@ def violations(metadata):
                 ):
                     errors.append(f"forbidden development dependency: {name} -> {target}")
                 continue
-            if name == "octara-kernel" or (name == "octara-headless" and target != "octara"):
-                errors.append(f"forbidden production dependency: {name} -> {target}")
-                continue
             in_repo = path is not None and (
                 path.is_relative_to(root) or resolved_path.is_relative_to(root)
             )
@@ -208,7 +178,7 @@ def violations(metadata):
                 expected = directories[target].relative_to(root)
                 errors.append(f"production dependency {name} -> {target}: expected path {expected}")
     errors.extend(authoring_import_violations(root, directories, (*AUTHORING_PACKAGES, *sorted(modules))))
-    component_packages = sorted(modules | {"octara-headless", "octara-kit", "octara-markdown"})
+    component_packages = sorted(modules | {"octara-kit", "octara-markdown"})
     for name in component_packages:
         errors.extend(state_violations(root, directories[name], SHARED_STATE))
     errors.extend(state_violations(root, root / "core", CORE_RC))

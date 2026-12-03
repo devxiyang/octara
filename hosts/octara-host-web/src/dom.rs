@@ -4,11 +4,11 @@ use crate::measure::MeasureMode;
 use crate::undo::DomUndoLog;
 use js_sys::WeakMap;
 use octara::tree::{NodeFlags, NodeId, NodeKind, Tree};
-use octara_model::capture::{PaintOutcome, PaintReceipt};
-use octara_model::identity::TreeId;
-use octara_model::input::ContactTarget;
-use octara_model::semantics::{Checked, Live, Orientation, Role, SortDirection};
-use octara_model::style::State;
+use octara_core::model::capture::{PaintOutcome, PaintReceipt};
+use octara_core::model::identity::TreeId;
+use octara_core::model::input::ContactTarget;
+use octara_core::model::semantics::{Checked, Live, Orientation, Role, SortDirection};
+use octara_core::model::style::State;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::fmt::Write;
@@ -485,8 +485,8 @@ fn aria_role(role: Role) -> Option<&'static str> {
     })
 }
 
-pub(crate) fn icon(doc: &Document, icon: &octara_model::paint::NodeIcon) -> Result<Element, JsValue> {
-    use octara_model::paint::{FillRule, PathStyle};
+pub(crate) fn icon(doc: &Document, icon: &octara_core::model::paint::NodeIcon) -> Result<Element, JsValue> {
+    use octara_core::model::paint::{FillRule, PathStyle};
 
     const SVG: &str = "http://www.w3.org/2000/svg";
     let svg = doc.create_element_ns(Some(SVG), "svg")?;
@@ -516,8 +516,8 @@ pub(crate) fn icon(doc: &Document, icon: &octara_model::paint::NodeIcon) -> Resu
     Ok(svg)
 }
 
-pub(crate) fn svg_stroke(element: &Element, stroke: &octara_model::paint::Stroke, color: &str) -> Result<(), JsValue> {
-    use octara_model::paint::{LineCap, LineJoin};
+pub(crate) fn svg_stroke(element: &Element, stroke: &octara_core::model::paint::Stroke, color: &str) -> Result<(), JsValue> {
+    use octara_core::model::paint::{LineCap, LineJoin};
 
     element.set_attribute("fill", "none")?;
     element.set_attribute("stroke", color)?;
@@ -547,8 +547,8 @@ pub(crate) fn svg_stroke(element: &Element, stroke: &octara_model::paint::Stroke
     Ok(())
 }
 
-pub(crate) fn svg_path(path: &octara_model::paint::Path) -> String {
-    use octara_model::paint::PathCmd;
+pub(crate) fn svg_path(path: &octara_core::model::paint::Path) -> String {
+    use octara_core::model::paint::PathCmd;
 
     let mut data = String::new();
     for command in path.commands() {

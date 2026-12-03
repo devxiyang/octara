@@ -4,7 +4,7 @@ use objc2::MainThreadMarker;
 use objc2_core_foundation::{CGRect, CGSize};
 use objc2_foundation::{NSError, NSString};
 use objc2_ui_kit::{UIPrintInfo, UIPrintInteractionController, UISimpleTextPrintFormatter, UIView};
-use octara_model::ask::{PrintDocument, PrintOutcome, ServiceError, ServiceOutcome};
+use octara_core::model::ask::{PrintDocument, PrintOutcome, ServiceError, ServiceOutcome};
 use std::cell::Cell;
 use std::ptr::NonNull;
 use std::sync::Arc;

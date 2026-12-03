@@ -1,7 +1,7 @@
 //! Offline outline conversion and per-axis curve bands.
 
 use kurbo::{Affine, BezPath, PathSeg, Point, QuadBez, Shape};
-use octara_model::paint::{FillRule, LineCap, LineJoin, Path, PathCmd, PathStyle, Transform};
+use octara_core::model::paint::{FillRule, LineCap, LineJoin, Path, PathCmd, PathStyle, Transform};
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
     instance::{LocationRef, NormalizedCoord, Size},
@@ -156,7 +156,7 @@ impl CurveBuf {
     pub fn add_path(&mut self, path: &Path, style: &PathStyle, transform: Transform) -> Option<CurveRange> {
         let mut bez = BezPath::new();
         for cmd in path.commands() {
-            let point = |p: octara_model::geometry::Point| Point::new(f64::from(p.x), f64::from(p.y));
+            let point = |p: octara_core::model::geometry::Point| Point::new(f64::from(p.x), f64::from(p.y));
             match *cmd {
                 PathCmd::MoveTo(p) => bez.move_to(point(p)),
                 PathCmd::LineTo(p) => bez.line_to(point(p)),
@@ -251,6 +251,7 @@ impl CurveBuf {
             entries.sort_by(|&a, &b| control_bounds(&curves[b], 1 - axis)[1].total_cmp(&control_bounds(&curves[a], 1 - axis)[1]));
             let start = f64::from(bounds[axis]);
             let extent = f64::from(bounds[axis + 2]) - start;
+            let pad = (extent * 1e-5).max(1e-6) as f32;
             for band in 0..count {
                 let bound = |i| (start + i as f64 * extent / count as f64) as f32;
                 let interval = [bound(band), bound(band + 1)];
@@ -261,7 +262,7 @@ impl CurveBuf {
                         .copied()
                         .filter(|&entry| {
                             let [min, max] = control_bounds(&curves[entry], axis);
-                            min <= interval[1] && max >= interval[0]
+                            min <= interval[1] + pad && max >= interval[0] - pad
                         })
                         .map(|entry| first_curve + entry as u32),
                 );

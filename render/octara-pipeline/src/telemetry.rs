@@ -1,4 +1,4 @@
-use octara_model::telemetry::{FrameStageTimings, FrameWork, LayoutWork, PaintMetrics, TextWork};
+use octara_core::model::telemetry::{FrameStageTimings, FrameWork, LayoutWork, PaintMetrics, TextWork};
 use std::time::Duration;
 
 #[derive(Default)]

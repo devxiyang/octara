@@ -1,13 +1,15 @@
 //! Value-polymorphic style methods shared by elements and conditional style patches.
 
 use crate::TextOverflow;
-use octara_model::motion::{Curve, FlipMode};
-use octara_model::style::{
+use octara_core::model::motion::{Curve, FlipMode};
+use octara_core::model::style::{
     AlignItems, Contain, Direction, Display, FlexDirection, FlexWrap, JustifyContent, Overflow, Position, StyleProp, Transform3D,
 };
-pub use octara_model::style::{FontSize, Length, LineHeight, Radius, Ring, Shadows, State, When};
-use octara_model::text::{FontWeight, TextAlign, Wrap};
-use octara_model::theme::{ColorToken, ColorValue, Family, Fill, FontSizeToken, MaterialToken, MotionToken, RadiusToken, ShadowToken};
+pub use octara_core::model::style::{FontSize, Length, LineHeight, Radius, Ring, Shadows, State, When};
+use octara_core::model::text::{FontWeight, TextAlign, Wrap};
+use octara_core::model::theme::{
+    ColorToken, ColorValue, Family, Fill, FontSizeToken, MaterialToken, MotionToken, RadiusToken, ShadowToken,
+};
 use smallvec::SmallVec;
 
 /// A length in logical pixels.
@@ -444,7 +446,7 @@ pub trait Styled: Sized {
     }
 
     /// Configure a scrollport and select its scrollable axes.
-    fn scroll_policy(self, policy: octara_model::scroll::ScrollPolicy) -> Self {
+    fn scroll_policy(self, policy: octara_core::model::scroll::ScrollPolicy) -> Self {
         self.style(StyleProp::scroll_policy(policy))
     }
 

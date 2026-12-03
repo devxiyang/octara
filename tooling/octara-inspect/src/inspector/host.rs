@@ -1,6 +1,6 @@
 use crate::protocol::Capture;
 use octara::{App, AppError, runtime::WindowRuntime};
-use octara_model::{capture::CaptureSource, identity::WindowId};
+use octara_core::model::{capture::CaptureSource, identity::WindowId};
 use std::time::Duration;
 
 /// The presentation observations and capture sources supplied by an inspection host.

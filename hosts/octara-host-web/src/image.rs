@@ -1,9 +1,9 @@
 //! Direct RGBA uploads, with the old sample retained only while an upload is speculative.
 
-use octara_model::geometry::{Align, Edges, Rect, Size};
-use octara_model::paint::{CanvasOp, CanvasText, FillRule, LineCap, LineJoin, PathStyle, Sample};
-use octara_model::text::TextStyle;
-use octara_model::theme::{Color, Fill, Theme};
+use octara_core::model::geometry::{Align, Edges, Rect, Size};
+use octara_core::model::paint::{CanvasOp, CanvasText, FillRule, LineCap, LineJoin, PathStyle, Sample};
+use octara_core::model::text::TextStyle;
+use octara_core::model::theme::{Color, Fill, Theme};
 use wasm_bindgen::{Clamped, JsCast, JsValue};
 use web_sys::{CanvasRenderingContext2d, CanvasWindingRule, Document, HtmlCanvasElement, ImageData};
 
@@ -58,7 +58,7 @@ pub(crate) fn draw(
     for op in operations {
         match op {
             CanvasOp::Path { path, style, fill, transform } => {
-                use octara_model::paint::PathCmd;
+                use octara_core::model::paint::PathCmd;
 
                 context.save();
                 context.transform(

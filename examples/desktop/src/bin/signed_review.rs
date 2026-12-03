@@ -5,7 +5,7 @@ mod macos {
     use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask};
     use octara::prelude::*;
     use octara_examples::window_options;
-    use octara_release::{Channel, Check, Policy, ReleaseTarget, Session, Staged, Startup, Store, public_key};
+    use octara_modules::release::{Channel, Check, Policy, ReleaseTarget, Session, Staged, Startup, Store, public_key};
     use serde::{Deserialize, Serialize};
     use std::fs::{self, File};
     use std::io::{self, Read, Write};

@@ -6,9 +6,9 @@ use super::{
     line_block::LineLayout,
 };
 use crate::layout::LayoutKernel;
-use octara_model::geometry::{Point, Rect, Size, Vec2};
-use octara_model::text::TextGeometry;
-use octara_tree::{NodeId, Tree};
+use octara_core::model::geometry::{Point, Rect, Size, Vec2};
+use octara_core::model::text::TextGeometry;
+use octara_core::tree::{NodeId, Tree};
 use std::{ops::Range, sync::Arc};
 
 const INPUT_WIDTH: f32 = 160.0;

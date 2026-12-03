@@ -1,6 +1,6 @@
 [package]
 name = "octara-kit"
-description = "Themed Octara components built on octara-headless."
+description = "Themed controls, headless interaction parts, Phosphor icons, and SVG utilities for Octara."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,12 +10,47 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 publish = true
+# The Phosphor icons are under the MIT license: LICENSE-PHOSPHOR.
+
+[features]
+default = ["themed", "headless", "icons"]
+headless = []
+icons = []
+themed = ["headless", "icons"]
+svg = ["dep:roxmltree", "dep:kurbo"]
+devtools = ["themed", "dep:octara-inspect", "dep:serde_json", "dep:tempfile"]
 
 [dependencies]
 octara.workspace = true
-octara-headless.workspace = true
-octara-icons.workspace = true
+octara-core.workspace = true
+kurbo = { workspace = true, optional = true }
+roxmltree = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+octara-inspect = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+
+[build-dependencies]
+octara-core.workspace = true
 
 [dev-dependencies]
 octara-inspect.workspace = true
+octara-pipeline = { workspace = true, features = ["paint", "a11y"] }
 octara-render.workspace = true
+png.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
+octara-render-metal.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))'.dev-dependencies]
+octara-render-vulkan.workspace = true
+
+[[example]]
+name = "gallery"
+required-features = ["icons"]
+
+[[example]]
+name = "generate"
+required-features = ["icons", "svg"]

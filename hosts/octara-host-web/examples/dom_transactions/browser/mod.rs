@@ -3,11 +3,11 @@
 use octara::runtime::engine::HostEngine;
 use octara::tree::tables::AuthoredStyle;
 use octara::tree::{NodeChange, Tree, TreeDelta};
+use octara_core::model::geometry::{Rect, Size, WindowViewport};
+use octara_core::model::paint::{Canvas, CanvasOp, Path};
+use octara_core::model::style::StyleProp;
+use octara_core::model::theme::rgb;
 use octara_host_web::DomEngine;
-use octara_model::geometry::{Rect, Size, WindowViewport};
-use octara_model::paint::{Canvas, CanvasOp, Path};
-use octara_model::style::StyleProp;
-use octara_model::theme::rgb;
 use std::sync::Arc;
 use std::time::Duration;
 use wasm_bindgen::JsCast;

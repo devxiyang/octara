@@ -14,7 +14,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, NSString};
 use octara::{TitlebarStyle, WindowId, WindowOptions};
-use octara_model::window::WindowLevel;
+use octara_core::model::window::WindowLevel;
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
@@ -148,7 +148,7 @@ impl ContentView {
         // SAFETY: AppKit keeps the view hierarchy stable through main-thread hit testing.
         let parent = unsafe { self.superview() };
         let point = self.convertPoint_fromView(point, parent.as_deref());
-        let logical = octara_model::geometry::Point::new(point.x as f32, point.y as f32);
+        let logical = octara_core::model::geometry::Point::new(point.x as f32, point.y as f32);
         if self.ivars().hit_test.borrow().as_ref().is_some_and(|hit| hit(logical))
             && let Some(hit) = native.hitTest(point).filter(|hit| !std::ptr::eq(&**hit, native))
         {

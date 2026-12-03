@@ -7,7 +7,7 @@ mod web;
 
 use crate::{AppArgs, app_package::copy_file, modules};
 use octara_cli::harness::{self, BundleBuild};
-use octara_model::diagnostics::codes::{BUNDLE_TOOL_FAILED, BUNDLE_TOOL_MISSING};
+use octara_core::model::diagnostics::codes::{BUNDLE_TOOL_FAILED, BUNDLE_TOOL_MISSING};
 use std::{
     fmt::Write as _,
     fs,

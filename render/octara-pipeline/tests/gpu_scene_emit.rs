@@ -1,15 +1,15 @@
 #![cfg(feature = "paint")]
 
-use octara_model::geometry::{Size, Vec2, WindowViewport};
-use octara_model::identity::TreeId;
-use octara_model::scroll::{ActiveScrollTrack, ScrollActivity, ScrollState, ScrollTrack};
-use octara_model::style::{FlexDirection, Length, Overflow, ScrollbarVisibility, StyleProp};
-use octara_model::theme::{Color, Fill};
+use octara_core::model::geometry::{Size, Vec2, WindowViewport};
+use octara_core::model::identity::TreeId;
+use octara_core::model::scroll::{ActiveScrollTrack, ScrollActivity, ScrollState, ScrollTrack};
+use octara_core::model::style::{FlexDirection, Length, Overflow, ScrollbarVisibility, StyleProp};
+use octara_core::model::theme::{Color, Fill};
+use octara_core::runtime::HostEngine;
+use octara_core::tree::tables::AuthoredStyle;
+use octara_core::tree::{DirtyMask, NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
 use octara_pipeline::NativeEngine;
 use octara_render::abi::{MOTION_MOMENTUM, PARAGRAPH_REFLOW, PrimKind, SPATIAL_SCROLL, SolidPayload};
-use octara_runtime::HostEngine;
-use octara_tree::tables::AuthoredStyle;
-use octara_tree::{DirtyMask, NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
 
 fn style(properties: impl IntoIterator<Item = StyleProp>) -> NodeChange {
     NodeChange::Style(Box::new(AuthoredStyle { base: properties.into_iter().collect(), ..AuthoredStyle::default() }))
@@ -206,11 +206,11 @@ fn scroll_publishes_descriptors_and_keeps_page_bytes_stable() {
 
 #[test]
 fn anchor_and_selection_are_authored_as_spatial_and_range_descriptors() {
-    use octara_model::geometry::Placement;
-    use octara_model::overlay::AnchorTarget;
+    use octara_core::model::geometry::Placement;
+    use octara_core::model::overlay::AnchorTarget;
+    use octara_core::tree::NodeFlags;
+    use octara_core::tree::transaction::OverlaySpec;
     use octara_render::abi::{ANCHOR_AUTO_FLIP, SPATIAL_ANCHORED};
-    use octara_tree::NodeFlags;
-    use octara_tree::transaction::OverlaySpec;
 
     let mut tree = Tree::new(TreeId::new([3, 17], 3), Default::default());
     let mut tx = tree.transaction();

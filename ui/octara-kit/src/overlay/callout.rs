@@ -1,12 +1,12 @@
 //! Inline announcements with semantic iconography.
 
 use super::badge::tone_color;
+use crate::icons;
 use crate::{
     Tone,
     theme::builder::{Root, impl_styled},
 };
 use octara::prelude::*;
-use octara_icons as icons;
 
 /// An inline status or alert with optional supporting text and actions.
 #[must_use]

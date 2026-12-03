@@ -1,12 +1,12 @@
 //! Constant node descriptions emitted by the UI macro.
 
 use super::{Component, Kind, View, region::mount_template_children};
-use octara_model::{
+use octara_core::model::{
     semantics::Role,
     style::{CompiledStyle, StyleProp},
 };
-use octara_runtime::MountCx;
-use octara_tree::{
+use octara_core::runtime::MountCx;
+use octara_core::tree::{
     NodeChange, NodeContent, NodeFlags, NodeRef, NodeSpec,
     tables::{AuthoredStyle, SemanticsSlot},
 };

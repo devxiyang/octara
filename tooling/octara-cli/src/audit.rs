@@ -1,6 +1,6 @@
 use crate::{AppArgs, WindowArgs, json_to, session::Session};
+use octara_core::model::diagnostics::Severity;
 use octara_inspect::{AgentCommand, AgentReceipt, AuditFinding, protocol::WindowRef};
-use octara_model::diagnostics::Severity;
 use serde::Serialize;
 use std::{fmt::Write as _, path::Path, process::ExitCode};
 

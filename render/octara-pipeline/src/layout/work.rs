@@ -8,7 +8,7 @@ use super::slots::SlotConstraints;
 use super::text::LayoutText;
 #[cfg(feature = "text")]
 use crate::text::{LayoutTextResult, LayoutTextSource, TextEngine};
-use octara_tree::{NodeId, Tree};
+use octara_core::tree::{NodeId, Tree};
 use std::time::Duration;
 
 #[cfg(feature = "text")]

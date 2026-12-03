@@ -2,6 +2,7 @@ use super::{
     Date, PickerLocale,
     parts::{PickerParts, picker_locale, picker_methods},
 };
+use crate::headless::{Control, input::pickers::DatePickerState};
 use crate::{
     TOUCH_TARGET, icon_button,
     input::test_part,
@@ -12,7 +13,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-use octara_headless::{Control, input::pickers::DatePickerState};
 use std::ops::RangeInclusive;
 
 /// A Gregorian calendar with inclusive bounds and keyboard navigation.
@@ -61,9 +61,9 @@ impl IntoView for DatePicker {
 
 fn calendar_panel(panel: El, id: Option<&str>, state: DatePickerState, locale: PickerLocale) -> El {
     let (previous, next, direction) = if locale.right_to_left {
-        (octara_icons::CARET_RIGHT, octara_icons::CARET_LEFT, FlexDirection::RowReverse)
+        (crate::icons::CARET_RIGHT, crate::icons::CARET_LEFT, FlexDirection::RowReverse)
     } else {
-        (octara_icons::CARET_LEFT, octara_icons::CARET_RIGHT, FlexDirection::Row)
+        (crate::icons::CARET_LEFT, crate::icons::CARET_RIGHT, FlexDirection::Row)
     };
     let caption = test_part(text(move |r: &mut ReadCx<'_>| locale.format_month(state.month(r))), id, "month")
         .role(Role::Heading)

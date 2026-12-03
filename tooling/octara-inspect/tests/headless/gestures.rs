@@ -1,7 +1,7 @@
 use super::{driver, options, target};
 use octara::{CycleReceipt, Input, prelude::*, tree::overlay::LayerPolicy};
+use octara_core::model::input::{Button, ContactTarget, InteractionEvent, Modifiers, PointerId, PointerKind};
 use octara_inspect::HeadlessDriver;
-use octara_model::input::{Button, ContactTarget, InteractionEvent, Modifiers, PointerId, PointerKind};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const POINTER: PointerId = PointerId(1);

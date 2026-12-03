@@ -1,11 +1,11 @@
 //! Width-specific metrics over persistent, compact logical line blocks.
 
 use super::{Document, Presentation, TextEngine, ascii::AsciiFastScanner, document::Paragraph, shape_cache::LineRequest};
-use octara_model::{
+use octara_core::model::{
     geometry::Size,
     text::{TextLine, TextStyle},
 };
-use octara_tree::editor::EditorRope;
+use octara_core::tree::editor::EditorRope;
 use std::{
     ops::Range,
     sync::{Arc, Mutex, OnceLock},
