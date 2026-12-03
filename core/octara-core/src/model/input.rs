@@ -15,7 +15,9 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 
+mod timing;
 mod transfer;
+pub use timing::{InputTimestamps, TimedPacket};
 pub use transfer::{DragItem, DragPayload, DragPointer, DragPreview, DropAxis, DropEvent, DropHover, DropPosition};
 
 /// How a logical rich-text link was targeted.

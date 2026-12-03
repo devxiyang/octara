@@ -1,14 +1,14 @@
 use octara::runtime::WindowId;
 use octara_core::model::geometry::{Point, Vec2};
-use octara_core::model::input::{GestureEvent, GesturePhase, InteractionEvent, Modifiers, PointerId, WheelPhase, WheelStage};
+use octara_core::model::input::{
+    GestureEvent, GesturePhase, InputTimestamps, InteractionEvent, Modifiers, PointerId, TimedPacket, WheelPhase, WheelStage,
+};
 use octara_core::model::telemetry::FrameInputWork;
-use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct FrameInput {
     pub window: Option<WindowId>,
-    pub packets: Vec<InteractionEvent>,
-    timestamps: Vec<Option<Duration>>,
+    pub packets: Vec<TimedPacket<InteractionEvent>>,
     pub cursor: Option<(Point, Modifiers)>,
     pub work: Option<FrameInputWork>,
 }
@@ -16,61 +16,71 @@ pub(super) struct FrameInput {
 impl FrameInput {
     #[cfg(test)]
     pub fn push(&mut self, event: InteractionEvent, can_coalesce_wheel: impl FnOnce(Point) -> bool) {
-        self.push_at(event, None, can_coalesce_wheel);
+        self.push_packet(TimedPacket::at(event, None), true, can_coalesce_wheel);
     }
 
-    pub fn push_at(&mut self, event: InteractionEvent, time: Option<Duration>, can_coalesce_wheel: impl FnOnce(Point) -> bool) {
+    pub fn push_packet(
+        &mut self,
+        packet: TimedPacket<InteractionEvent>,
+        coalesce_pointer: bool,
+        can_coalesce_wheel: impl FnOnce(Point) -> bool,
+    ) {
+        let event = packet.event;
         if let Some(work) = &mut self.work {
             work.raw_packets += 1;
             work.raw_pointer_moves += usize::from(matches!(event, InteractionEvent::PointerMove { .. }));
         }
-        if let InteractionEvent::PointerMove { id, .. } = event
-            && let Some(index) =
-                self.packets.iter().enumerate().rev().take_while(|(_, packet)| !matches!(packet, InteractionEvent::Wheel { .. })).find_map(
-                    |(index, packet)| match packet {
-                        InteractionEvent::PointerMove { id: previous, .. } if *previous == id => Some(index),
-                        _ => None,
-                    },
-                )
+        if coalesce_pointer
+            && let InteractionEvent::PointerMove { id, .. } = event
+            && let Some(index) = self
+                .packets
+                .iter()
+                .enumerate()
+                .rev()
+                .take_while(|(_, packet)| !matches!(packet.event, InteractionEvent::Wheel { .. }))
+                .find_map(|(index, packet)| match packet.event {
+                    InteractionEvent::PointerMove { id: previous, .. } if previous == id => Some(index),
+                    _ => None,
+                })
         {
             self.packets.remove(index);
-            self.timestamps.remove(index);
         }
         if let InteractionEvent::Gesture(next) = event {
-            let prior =
-                self.packets.iter().enumerate().rev().take_while(|(_, packet)| !matches!(packet, InteractionEvent::Wheel { .. })).find_map(
-                    |(index, packet)| match *packet {
-                        InteractionEvent::Gesture(previous) if std::mem::discriminant(&previous) == std::mem::discriminant(&next) => {
-                            Some((index, previous))
-                        }
-                        _ => None,
-                    },
-                );
+            let prior = self
+                .packets
+                .iter()
+                .enumerate()
+                .rev()
+                .take_while(|(_, packet)| !matches!(packet.event, InteractionEvent::Wheel { .. }))
+                .find_map(|(index, packet)| match packet.event {
+                    InteractionEvent::Gesture(previous) if std::mem::discriminant(&previous) == std::mem::discriminant(&next) => {
+                        Some((index, previous))
+                    }
+                    _ => None,
+                });
             if let Some((index, previous)) = prior
                 && let Some(gesture) = combine_gesture(previous, next)
             {
-                self.packets.remove(index);
-                self.timestamps.remove(index);
-                self.packets.push(InteractionEvent::Gesture(gesture));
-                self.timestamps.push(time);
+                let previous = self.packets.remove(index);
+                let timestamps = merge_timestamps(previous.timestamps, packet.timestamps);
+                self.packets.push(TimedPacket { event: InteractionEvent::Gesture(gesture), timestamps });
                 return;
             }
         }
         // A cursor crossing divides wheel input because it may change the scroll target.
         match (self.packets.last_mut(), event) {
             (
-                Some(InteractionEvent::Wheel { pos, delta, mods, phase }),
+                Some(TimedPacket { event: InteractionEvent::Wheel { pos, delta, mods, phase }, timestamps }),
                 InteractionEvent::Wheel { pos: next_pos, delta: next, mods: next_mods, phase: next_phase },
             ) if (*pos, *mods, *phase) == (next_pos, next_mods, next_phase)
                 && same_wheel_direction(*delta, next)
                 && can_coalesce_wheel(next_pos) =>
             {
                 *delta = Vec2::new(delta.x + next.x, delta.y + next.y);
-                *self.timestamps.last_mut().expect("queued wheel timestamp") = time;
+                *timestamps = merge_timestamps(*timestamps, packet.timestamps);
             }
-            (_, event) => {
-                self.packets.push(event);
-                self.timestamps.push(time);
+            _ => {
+                self.packets.push(packet);
             }
         }
     }
@@ -81,15 +91,22 @@ impl FrameInput {
         Some(work)
     }
 
-    pub fn drain(&mut self) -> impl Iterator<Item = (InteractionEvent, Option<Duration>)> + '_ {
-        self.packets.drain(..).zip(self.timestamps.drain(..))
+    pub fn drain(&mut self) -> impl Iterator<Item = TimedPacket<InteractionEvent>> + '_ {
+        self.packets.drain(..)
     }
 
     pub fn wheel_phase(&self) -> Option<WheelPhase> {
-        self.packets.iter().rev().find_map(|event| match *event {
+        self.packets.iter().rev().find_map(|packet| match packet.event {
             InteractionEvent::Wheel { phase, .. } => Some(phase),
             _ => None,
         })
+    }
+}
+
+fn merge_timestamps(previous: Option<InputTimestamps>, latest: Option<InputTimestamps>) -> Option<InputTimestamps> {
+    match (previous, latest) {
+        (Some(previous), Some(latest)) => Some(InputTimestamps::new(previous.first.min(latest.first), previous.last.max(latest.last))),
+        _ => previous.or(latest),
     }
 }
 
@@ -151,6 +168,10 @@ mod tests {
     use octara_pipeline::NativeEngine;
     use std::time::Duration;
 
+    fn events(input: &FrameInput) -> Vec<InteractionEvent> {
+        input.packets.iter().map(|packet| packet.event).collect()
+    }
+
     fn wheel(pos: Point, delta_y: f32) -> InteractionEvent {
         InteractionEvent::Wheel {
             pos,
@@ -172,7 +193,7 @@ mod tests {
         input.push(wheel(b, 4.0), |_| true);
         input.push(wheel(b, -5.0), |_| true);
         assert_eq!(
-            input.packets,
+            events(&input),
             [cursor(a, Modifiers::empty()), wheel(a, 10.0), cursor(b, Modifiers::empty()), wheel(b, 4.0), wheel(b, -5.0)]
         );
     }
@@ -181,10 +202,10 @@ mod tests {
     fn keeps_the_new_modifiers_when_the_cursor_does_not_move() {
         let at = Point::new(12.0, 8.0);
         let mut input = FrameInput::default();
-        input.push_at(cursor(at, Modifiers::empty()), Some(Duration::from_millis(1)), |_| false);
-        input.push_at(cursor(at, Modifiers::SHIFT), Some(Duration::from_millis(6)), |_| false);
-        assert_eq!(input.packets, [cursor(at, Modifiers::SHIFT)]);
-        assert_eq!(input.timestamps, [Some(Duration::from_millis(6))]);
+        input.push_packet(TimedPacket::at(cursor(at, Modifiers::empty()), Some(Duration::from_millis(1))), true, |_| false);
+        let latest = TimedPacket::at(cursor(at, Modifiers::SHIFT), Some(Duration::from_millis(6)));
+        input.push_packet(latest, true, |_| false);
+        assert_eq!(input.packets, [latest]);
     }
 
     #[test]
@@ -195,7 +216,7 @@ mod tests {
         for event in [move_to(1, 1.0), move_to(2, 2.0), move_to(1, 3.0), wheel, move_to(1, 4.0)] {
             input.push(event, |_| true);
         }
-        assert_eq!(input.packets, [move_to(2, 2.0), move_to(1, 3.0), wheel, move_to(1, 4.0)]);
+        assert_eq!(events(&input), [move_to(2, 2.0), move_to(1, 3.0), wheel, move_to(1, 4.0)]);
         assert_eq!(input.take_work(), Some(FrameInputWork { raw_packets: 5, dispatched_packets: 4, raw_pointer_moves: 4 }));
     }
 
@@ -226,7 +247,88 @@ mod tests {
         {
             input.push(event, |_| true);
         }
-        assert_eq!(input.packets, [pinch(6.0, 6.0, 1.0, Modifiers::empty()), rotate(1.0, 1.0), shift]);
+        assert_eq!(events(&input), [pinch(6.0, 6.0, 1.0, Modifiers::empty()), rotate(1.0, 1.0), shift]);
+    }
+
+    #[test]
+    fn coalesced_wheel_and_gesture_packets_keep_the_source_span() {
+        let at = Point::new(10.0, 20.0);
+        let gesture = |scale, delta_scale| {
+            InteractionEvent::Gesture(GestureEvent::Pinch {
+                phase: GesturePhase::Changed,
+                scale,
+                delta_scale,
+                anchor: at,
+                modifiers: Modifiers::empty(),
+            })
+        };
+        let mut input = FrameInput::default();
+        for (ms, event) in [(2, wheel(at, 2.0)), (5, wheel(at, 3.0)), (7, gesture(2.0, 2.0)), (11, gesture(3.0, 1.5))] {
+            input.push_packet(TimedPacket::at(event, Some(Duration::from_millis(ms))), false, |_| true);
+        }
+        assert_eq!(events(&input), [wheel(at, 5.0), gesture(3.0, 3.0)]);
+        let spans: Vec<_> = input.packets.iter().map(|packet| packet.timestamps.unwrap()).collect();
+        assert_eq!(
+            spans,
+            [(2, 5), (7, 11)].map(|(first, last)| InputTimestamps::new(Duration::from_millis(first), Duration::from_millis(last)))
+        );
+    }
+
+    #[test]
+    fn retains_every_touch_movement_sample() {
+        let mut input = FrameInput::default();
+        for ms in [10, 25, 40] {
+            let event = InteractionEvent::PointerMove { id: PointerId(1), pos: Point::new(0.0, ms as f32), mods: Modifiers::empty() };
+            input.push_packet(TimedPacket::at(event, Some(Duration::from_millis(ms))), false, |_| false);
+        }
+        let timestamps: Vec<_> = input.drain().map(|packet| packet.timestamps.unwrap().last).collect();
+        assert_eq!(timestamps, [10, 25, 40].map(Duration::from_millis));
+    }
+
+    #[test]
+    fn a_delayed_batch_orders_hold_deadlines_within_the_contact() {
+        use octara_core::model::input::{Button, PointerKind};
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        for (distance, up_at, expected) in [(20.0, 120, 0), (0.0, 600, 1)] {
+            let holds = Rc::new(Cell::new(0));
+            let observed = holds.clone();
+            let mut app = App::new(|_, _| Box::new(NativeEngine::new(Default::default())));
+            let id = app
+                .open_window(WindowOptions::default(), move |_| {
+                    el().w(100).h(100).on_gesture(move |_, gesture| {
+                        if matches!(gesture, GestureEvent::LongPress { phase: GesturePhase::Started, .. }) {
+                            observed.set(observed.get() + 1);
+                        }
+                        true
+                    })
+                })
+                .unwrap();
+            let start = Point::new(5.0, 5.0);
+            let pos = Point::new(start.x + distance, start.y);
+            let target = app.runtime().window(id).unwrap().hit_test(start).unwrap();
+            let pointer = PointerId(1);
+            let mods = Modifiers::empty();
+            let inputs = [
+                (
+                    10,
+                    InteractionEvent::PointerDown {
+                        id: pointer,
+                        kind: PointerKind::Touch,
+                        target,
+                        pos: start,
+                        button: Button::Primary,
+                        mods,
+                    },
+                ),
+                (100, InteractionEvent::PointerMove { id: pointer, pos, mods }),
+                (up_at, InteractionEvent::PointerUp { id: pointer, target: None, pos, mods }),
+            ]
+            .map(|(ms, event)| TimedPacket::at(Input::Interaction(event), Some(Duration::from_millis(ms))));
+            app.runtime_mut().dispatch_timed_frame_inputs(id, inputs, Some(Duration::from_millis(750))).unwrap();
+            assert_eq!(holds.get(), expected);
+        }
     }
 
     #[test]
@@ -291,7 +393,7 @@ mod tests {
         let wheel = wheel(Point::new(30.0, 70.0), 20.0);
         input.push(wheel, |_| false);
         input.push(wheel, |_| false);
-        assert_eq!(input.packets, [wheel, wheel]);
+        assert_eq!(events(&input), [wheel, wheel]);
     }
 
     #[test]
@@ -307,7 +409,7 @@ mod tests {
         let mut input = FrameInput::default();
         input.push(vertical, |_| true);
         input.push(horizontal, |_| true);
-        assert_eq!(input.packets, [vertical, horizontal]);
+        assert_eq!(events(&input), [vertical, horizontal]);
     }
 
     #[test]
@@ -352,8 +454,8 @@ mod tests {
                 input.push(wheel(pos, 0.5), |pos| runtime.can_coalesce_wheel(pos));
                 samples += 1;
             }
-            assert_eq!(input.packets, [wheel(pos, (samples - before) as f32 * 0.5)], "{hz} Hz frame {frame}");
-            let events = input.drain().map(|(event, time)| (Input::Interaction(event), time));
+            assert_eq!(events(&input), [wheel(pos, (samples - before) as f32 * 0.5)], "{hz} Hz frame {frame}");
+            let events = input.drain().map(|packet| packet.map(Input::Interaction));
             let receipt = app.runtime_mut().dispatch_timed_frame_inputs(id, events, Some(tick)).unwrap();
             assert!(receipt.handled);
             let runtime = app.runtime().window(id).unwrap();

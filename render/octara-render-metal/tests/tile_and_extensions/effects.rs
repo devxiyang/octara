@@ -137,14 +137,16 @@ fn large_blur_uses_a_lazy_heap_and_draws_again_after_purgeability_changes() {
         assert!(sample(&original, 47, 30) < 235);
         assert_eq!(sample(&original, 47, 2), 255);
 
+        // Metal can purge a volatile heap as soon as its last GPU reader retires.
+        let purgeable = |state| matches!(state, Some(MTLPurgeableState::Volatile | MTLPurgeableState::Empty));
         window.set_effect_visible(false);
-        assert_eq!(window.effect_heap_state(), Some(MTLPurgeableState::Volatile));
+        assert!(purgeable(window.effect_heap_state()));
         window.set_effect_visible(true);
         assert_eq!(draw(&mut window, &target), original);
         assert_eq!(window.effect_heap_state(), Some(MTLPurgeableState::NonVolatile));
 
         window.set_effect_memory_pressure(true);
-        assert_eq!(window.effect_heap_state(), Some(MTLPurgeableState::Volatile));
+        assert!(purgeable(window.effect_heap_state()));
         window.set_effect_memory_pressure(false);
         assert_eq!(draw(&mut window, &target), original);
 
@@ -154,7 +156,7 @@ fn large_blur_uses_a_lazy_heap_and_draws_again_after_purgeability_changes() {
         window.submit().unwrap();
         window.wait_for_frame().unwrap();
         assert!(window.ready_for_frame());
-        assert_eq!(window.effect_heap_state(), Some(MTLPurgeableState::Volatile));
+        assert!(purgeable(window.effect_heap_state()));
     });
 }
 

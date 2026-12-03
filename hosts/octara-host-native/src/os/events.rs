@@ -63,6 +63,13 @@ pub enum PlatformEvent {
     Suspended,
     WillTerminate,
     UserWake,
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    GlyphOutlinesReady {
+        window: WindowId,
+        device_generation: u64,
+        surface_generation: u64,
+        request_seq: u64,
+    },
     PlatformReady,
     Lifecycle(HostLifecycleEvent),
     System(SystemEvent),
@@ -86,6 +93,7 @@ pub enum PlatformEvent {
         window: WindowId,
         position: Point,
         modifiers: Modifiers,
+        timestamp: Option<Instant>,
     },
     CursorLeft(WindowId),
     Pointer {
@@ -96,6 +104,7 @@ pub enum PlatformEvent {
         kind: PointerKind,
         button: Button,
         modifiers: Modifiers,
+        timestamp: Option<Instant>,
     },
     Key {
         window: WindowId,
@@ -108,6 +117,7 @@ pub enum PlatformEvent {
     Interaction {
         window: WindowId,
         event: InteractionEvent,
+        timestamp: Option<Instant>,
     },
     FileDrop {
         window: WindowId,

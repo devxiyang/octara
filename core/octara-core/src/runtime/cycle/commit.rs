@@ -1,10 +1,12 @@
 //! Commit tree transactions, retire scope work, and reconcile interaction state.
 
 use super::{AppError, AppRuntime, Routed};
+use crate::model::identity::WindowId;
 use crate::runtime::window::FeedbackSignal;
 use crate::tree::arbiter::InteractionIntent;
 use crate::tree::{NodeRef, RuntimeOp};
 use std::collections::VecDeque;
+use std::time::Duration;
 
 impl AppRuntime {
     // Apply the staged theme before committing buffered tree changes.
@@ -35,7 +37,7 @@ impl AppRuntime {
         }
     }
 
-    pub(super) fn commit(&mut self, routed: &mut VecDeque<Routed>) -> Result<(), AppError> {
+    pub(super) fn commit(&mut self, routed: &mut VecDeque<Routed>, pending_at: Option<(WindowId, Duration)>) -> Result<(), AppError> {
         self.prepare_presentation(routed);
         let now = self.now();
         for window in self.windows.values_mut() {
@@ -82,7 +84,9 @@ impl AppRuntime {
             window.copy_rows.retain(|entry| self.world.is_scope_alive(entry.scope));
             window.authoring.prune(&self.world);
 
-            let decision = window.arbiter.reconcile(&window.tree, now);
+            // A delayed contact can still cancel a hold before its source deadline.
+            let interaction_time = pending_at.filter(|(id, _)| *id == window.id).map_or(now, |(_, at)| now.min(at));
+            let decision = window.arbiter.reconcile(&window.tree, interaction_time);
             self.world.write(window.scope, Some(window.id)).set_if_changed(window.interaction.drag_preview, window.arbiter.drag_preview());
             window.scrollbar_hovered =
                 window.scrollbar_hovered.filter(|key| window.arbiter.pointer_hover_active() && window.tree.is_interactive(key.node));
@@ -93,7 +97,7 @@ impl AppRuntime {
                 Self::note_focus(window, previous, routed);
             }
             routed.extend(decision.intents.into_iter().map(|intent| Routed::Intent(window.id, intent)));
-            if let Some(gesture) = window.arbiter.advance_gestures(&window.tree, now) {
+            if let Some(gesture) = window.arbiter.advance_gestures(&window.tree, interaction_time) {
                 routed.push_back(Routed::Intent(window.id, InteractionIntent::Gesture(gesture)));
             }
         }

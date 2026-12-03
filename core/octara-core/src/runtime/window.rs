@@ -43,6 +43,7 @@ use std::time::Duration;
 
 pub type WindowRoot = Box<dyn FnOnce(&mut MountCx<'_>)>;
 pub type EngineFactory = Box<dyn Fn(WindowId, &WindowOptions) -> Box<dyn HostEngine>>;
+pub(crate) const DEFAULT_FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
 #[derive(Clone)]
 pub struct WindowOptions {
@@ -379,9 +380,9 @@ impl MountCx<'_> {
         self.window.virtual_viewports.push((self.scope, node.into()));
     }
 
-    /// The cadence currently reported by the host.
+    /// The cadence for this window's frame-budgeted work.
     pub fn frame_interval(&self) -> Duration {
-        self.window.frame_interval
+        self.window.frame_interval()
     }
 
     /// Identifies budget periods on the app clock.
@@ -678,7 +679,9 @@ pub struct WindowRuntime {
     node_handles: FxHashMap<NodeId, SmallVec<[NodeHandle; 1]>>,
     pub(crate) feedback: Vec<ScopedFeedback>,
     virtual_viewports: Vec<(ScopeId, NodeRef)>,
+    /// Zero leaves scroll tracks on demand until the host or simulation supplies a cadence.
     pub(crate) frame_interval: Duration,
+    pub(crate) has_host_frame_interval: bool,
     pub(crate) display_frame: Option<Duration>,
     pub(crate) frame_requests: FxHashSet<Trigger>,
     pub(crate) reveal: Vec<ScopedReveal>,
@@ -783,6 +786,7 @@ impl WindowRuntime {
             feedback: Vec::new(),
             virtual_viewports: Vec::new(),
             frame_interval: Duration::ZERO,
+            has_host_frame_interval: false,
             display_frame: None,
             frame_requests: FxHashSet::default(),
             reveal: Vec::new(),

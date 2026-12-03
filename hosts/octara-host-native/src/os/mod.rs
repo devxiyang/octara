@@ -327,7 +327,7 @@ pub trait WindowPresentation {
     fn set_transactional_presentation(&mut self, _native_rev: u64, _transactional: bool, _resizing: bool) {}
     #[cfg(target_os = "linux")]
     fn update_native_input(&mut self, _projection: &octara_pipeline::GpuProjection, _world: &[octara_render::abi::WorldSpatial]) {}
-    fn abandon_native_view_frame(&mut self) {}
+    fn reset_surface_pacing(&mut self) {}
     fn end_frame_tick(&mut self) {}
     fn try_acquire_drawable(
         &mut self,
@@ -345,7 +345,7 @@ pub trait WindowPresentation {
         commit_native_views: &mut dyn FnMut(),
     ) -> Result<DrawablePresent, String> {
         let presented = drawable.present()?;
-        if presented == DrawablePresent::Presented {
+        if presented.is_presented() {
             commit_native_views();
         }
         Ok(presented)

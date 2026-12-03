@@ -1,6 +1,9 @@
 //! Native frame projection and publication.
 
 mod engine;
+mod sample;
+
+pub use sample::{EmitError, HitWorld, PlacementPlan, SampleError, SampleStamp, SampledFrame};
 
 #[cfg(feature = "a11y")]
 use crate::a11y::{AccessKitProjector, AccessPublication, AccessibilityCommit, AccessibilityContext, AccessibilityWork};
@@ -72,6 +75,8 @@ pub struct NativeEngine {
     interaction: InteractionGeometry,
     pub(super) text: TextEngine,
     emitter: GpuEmitter,
+    direct: Option<Box<sample::SampleCache>>,
+    scrollbar_focus: sample::ScrollbarFocus,
     frame_interval: Option<Duration>,
     #[cfg(feature = "a11y")]
     accessibility: AccessKitProjector,
@@ -112,6 +117,8 @@ impl NativeEngine {
             interaction: InteractionGeometry::default(),
             text: TextEngine::new(config.system_fonts),
             emitter: GpuEmitter::default(),
+            direct: None,
+            scrollbar_focus: sample::ScrollbarFocus::default(),
             frame_interval: None,
             #[cfg(feature = "a11y")]
             accessibility: AccessKitProjector::new(access.clone()),
@@ -496,6 +503,13 @@ impl NativeEngine {
     /// Drain the same platform queue with each update's committed scope and scale.
     pub fn take_accessibility_commits(&self) -> Vec<AccessibilityCommit> {
         self.access.take_platform_commits()
+    }
+
+    /// Keep platform updates scoped to the scene which actually submitted.
+    pub fn coalesce_accessibility_for_submission(&self, stamp: octara_core::model::identity::FrameStamp) {
+        if self.latest.as_ref().is_some_and(|frame| frame.number == stamp.native_rev && frame.epoch == stamp.epoch) {
+            self.access.coalesce_for_submission(stamp.tree, stamp.native_rev);
+        }
     }
 
     /// Publish changed platform accessibility bounds from a completed frame.

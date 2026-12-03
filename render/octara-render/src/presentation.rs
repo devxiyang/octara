@@ -185,8 +185,16 @@ impl FrameProgress {
 pub enum DrawablePresent {
     /// The native presenter accepted the drawable.
     Presented,
+    /// The presenter accepted the drawable and requested a swapchain refresh.
+    PresentedSuboptimal,
     /// The presenter rejected the drawable because the surface configuration expired.
     Reconfigure,
+}
+
+impl DrawablePresent {
+    pub const fn is_presented(self) -> bool {
+        matches!(self, Self::Presented | Self::PresentedSuboptimal)
+    }
 }
 
 pub enum DrawableAcquisition<T> {

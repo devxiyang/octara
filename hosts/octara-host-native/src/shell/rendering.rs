@@ -1,7 +1,7 @@
 use super::{CaptureStage, Shell, trace};
 use crate::capture_output::CaptureWriter;
 use crate::os::{NativeGpuContext, NativeSurfaceSession, OsHost, PlatformEvent, PlatformSender};
-use crate::window::{DrawTime, DrawTrigger};
+use crate::window::{DrawTime, DrawTrigger, FrameOutcome};
 use octara::runtime::WindowId;
 use octara_render::{device::DeviceGeneration, presentation::FrameProgress};
 use std::sync::Arc;
@@ -72,53 +72,32 @@ impl Shell {
         Ok(())
     }
 
-    pub(super) fn finish_frames(&mut self) -> Result<(), String> {
-        let Some(generation) = &self.device_generation else { return Ok(()) };
-        let mut shown = Vec::new();
+    pub(super) fn poll_frames(&mut self) {
+        let now = Instant::now();
         for host in self.windows.values_mut() {
-            host.poll_gpu_completion();
-            let Some(runtime) = self.app.runtime().window(host.id) else { continue };
-            host.synchronize_completed_accessibility(runtime);
-            let first = host.presented.is_none();
-            if host.finish_draw(runtime, generation)? {
-                if first {
-                    shown.push(host.id);
-                }
-                self.frames = self.frames.checked_add(1).expect("presentation count exhausted");
-                if let Some(progress) = &host.presented {
-                    if self.first_frame.is_some() && self.first_progress.is_none() {
-                        self.first_progress = Some(progress.clone());
-                    }
-                    if self.config.trace {
-                        trace::presented(host.id, progress.receipt(None));
-                    }
-                }
+            host.poll_frame_progress(now);
+            if let Some(runtime) = self.app.runtime().window(host.id) {
+                host.synchronize_completed_accessibility(runtime);
             }
         }
-        let congested = self.windows.values().any(|host| host.frame_backpressure().defer_background());
         use octara_core::model::frame_pacing::FrameBackpressure;
+        let congested = self.windows.values().any(|host| host.frame_backpressure().defer_background());
         self.app.runtime_mut().set_frame_backpressure(if congested { FrameBackpressure::Congested } else { FrameBackpressure::Normal });
-        for id in shown {
-            if let Some(host) = self.windows.get_mut(&id)
-                && host.externally_paced()
-            {
-                self.use_display_frames(id);
-            }
-            self.refresh_viewport(id)?;
-        }
         if self.first_progress.as_ref().is_some_and(FrameProgress::gpu_complete)
             && let Some(callback) = self.first_frame.take()
             && let Some(progress) = self.first_progress.take()
         {
             callback(progress.receipt(None));
         }
-        Ok(())
     }
 
-    pub(super) fn draw(&mut self, id: WindowId, trigger: DrawTrigger) -> Result<(), String> {
-        if let Some(host) = self.windows.get(&id) {
+    pub(super) fn tick_window(&mut self, id: WindowId, trigger: DrawTrigger) -> Result<(), String> {
+        if let Some(host) = self.windows.get_mut(&id)
+            && let Some(generation) = &self.device_generation
+        {
             host.poll_gpu_completion();
             if !host.ready_for_scene_write() {
+                host.arm_gpu_wake(generation.number());
                 return Ok(());
             }
         }
@@ -130,15 +109,47 @@ impl Shell {
         {
             return Ok(());
         }
-        if let (Some(host), Some(runtime), Some(device), Some(generation)) =
+        let (Some(host), Some(runtime), Some(device), Some(generation)) =
             (self.windows.get_mut(&id), self.app.runtime().window(id), self.device.as_ref(), self.device_generation.as_ref())
-        {
-            let now = Instant::now();
-            let sample =
-                if self.config.manual_clock { self.app.runtime().now() } else { trigger.target().saturating_duration_since(self.started) };
-            let interval = self.app.runtime().frame_interval();
-            let time = DrawTime { sample, now, started: self.started, trigger, interval, trace_stages: self.config.trace_frame_stages };
-            host.draw(runtime, device, generation, time)?;
+        else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        let sample =
+            if self.config.manual_clock { self.app.runtime().now() } else { trigger.target().saturating_duration_since(self.started) };
+        let interval = runtime.frame_interval();
+        let time = DrawTime { sample, now, started: self.started, trigger, interval, trace_stages: self.config.trace_frame_stages };
+        let first = host.presented.is_none();
+        let outcome = host.tick(
+            runtime,
+            device,
+            generation,
+            time,
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            &self.sender,
+        )?;
+        match outcome {
+            FrameOutcome::Submitted(stamp) => {
+                self.frames = self.frames.checked_add(1).expect("presentation count exhausted");
+                if let Some(progress) = &host.presented {
+                    debug_assert_eq!(progress.stamp(), stamp);
+                    if self.first_frame.is_some() && self.first_progress.is_none() {
+                        self.first_progress = Some(progress.clone());
+                    }
+                    if self.config.trace {
+                        trace::presented(host.id, progress.receipt(None));
+                    }
+                }
+                if first {
+                    if host.externally_paced() {
+                        self.use_display_frames(id);
+                    }
+                    self.refresh_viewport(id)?;
+                }
+            }
+            FrameOutcome::Waiting(registration) => debug_assert_eq!(registration.window, id),
+            FrameOutcome::Reconfigure => host.request_frame(),
+            FrameOutcome::Idle => {}
         }
         Ok(())
     }

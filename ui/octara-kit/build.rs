@@ -1,13 +1,15 @@
-use octara_core::kernel::BinaryFuse8;
-use std::{env, fs, path::PathBuf};
-
+#[cfg(feature = "icons")]
 #[path = "src/icons/symbol_key.rs"]
 mod key;
 
+#[cfg(not(feature = "icons"))]
+fn main() {}
+
+#[cfg(feature = "icons")]
 fn main() {
-    if env::var_os("CARGO_FEATURE_ICONS").is_none() {
-        return;
-    }
+    use octara_core::kernel::BinaryFuse8;
+    use std::{env, fs, path::PathBuf};
+
     println!("cargo:rerun-if-changed=src/icons/phosphor.rs");
     println!("cargo:rerun-if-changed=src/icons/symbol_key.rs");
     let source = fs::read_to_string("src/icons/phosphor.rs").expect("generated symbol catalog");

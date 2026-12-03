@@ -14,23 +14,98 @@ publish = true
 [features]
 default = ["platform"]
 platform = []
-audio = ["dep:block2", "dep:js-sys", "dep:objc2", "dep:objc2-audio-toolbox", "dep:objc2-av-foundation", "dep:objc2-avf-audio", "dep:objc2-core-audio", "dep:objc2-core-foundation", "dep:objc2-foundation", "dep:serde_json", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
-biometrics = ["dep:block2", "dep:futures-lite", "dep:js-sys", "dep:objc2", "dep:objc2-foundation", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:zbus"]
-camera = ["dep:block2", "dep:dispatch2", "dep:js-sys", "dep:objc2", "dep:objc2-av-foundation", "dep:objc2-core-foundation", "dep:objc2-core-media", "dep:objc2-core-video", "dep:objc2-foundation", "dep:serde_json", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+audio = [
+    "dep:block2", "dep:js-sys", "dep:objc2", "dep:objc2-audio-toolbox", "dep:objc2-av-foundation",
+    "dep:objc2-avf-audio", "dep:objc2-core-audio", "dep:objc2-core-foundation", "dep:objc2-foundation",
+    "dep:serde_json", "dep:wasm-bindgen", "dep:wasm-bindgen-futures",
+    "web-sys/AbortController", "web-sys/AbortSignal", "web-sys/AnalyserNode", "web-sys/AudioBuffer",
+    "web-sys/AudioBufferSourceNode", "web-sys/AudioContext", "web-sys/AudioContextState",
+    "web-sys/AudioDestinationNode", "web-sys/AudioScheduledSourceNode", "web-sys/AudioWorklet",
+    "web-sys/AudioWorkletNode", "web-sys/AudioWorkletNodeOptions", "web-sys/Blob", "web-sys/BlobPropertyBag",
+    "web-sys/ChannelCountMode", "web-sys/ConstrainDomStringParameters", "web-sys/MediaDeviceInfo",
+    "web-sys/MediaDeviceKind", "web-sys/MediaDevices", "web-sys/MediaStream", "web-sys/MediaStreamAudioSourceNode",
+    "web-sys/MediaStreamConstraints", "web-sys/MediaStreamTrack", "web-sys/MediaTrackConstraints",
+    "web-sys/MessageEvent", "web-sys/MessagePort", "web-sys/Navigator", "web-sys/Url", "web-sys/Window",
+]
+biometrics = [
+    "dep:block2", "dep:futures-lite", "dep:js-sys", "dep:objc2", "dep:objc2-foundation", "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures", "dep:zbus",
+    "web-sys/AbortController", "web-sys/AbortSignal", "web-sys/AuthenticatorAssertionResponse",
+    "web-sys/AuthenticatorResponse", "web-sys/Credential", "web-sys/CredentialRequestOptions",
+    "web-sys/CredentialsContainer", "web-sys/DomException", "web-sys/Navigator", "web-sys/PublicKeyCredential",
+    "web-sys/PublicKeyCredentialDescriptor", "web-sys/PublicKeyCredentialRequestOptions",
+    "web-sys/PublicKeyCredentialType", "web-sys/UserActivation", "web-sys/UserVerificationRequirement",
+    "web-sys/Window",
+]
+camera = [
+    "dep:block2", "dep:dispatch2", "dep:js-sys", "dep:objc2", "dep:objc2-av-foundation",
+    "dep:objc2-core-foundation", "dep:objc2-core-media", "dep:objc2-core-video", "dep:objc2-foundation",
+    "dep:serde_json", "dep:wasm-bindgen", "dep:wasm-bindgen-futures",
+    "web-sys/AbortController", "web-sys/AbortSignal", "web-sys/CanvasRenderingContext2d",
+    "web-sys/ConstrainDomStringParameters", "web-sys/Document", "web-sys/HtmlCanvasElement",
+    "web-sys/HtmlVideoElement", "web-sys/ImageData", "web-sys/MediaDeviceInfo", "web-sys/MediaDeviceKind",
+    "web-sys/MediaDevices", "web-sys/MediaStream", "web-sys/MediaStreamConstraints", "web-sys/MediaStreamTrack",
+    "web-sys/MediaTrackConstraints", "web-sys/Navigator", "web-sys/Window",
+]
 desktop-shell = ["dep:async-lock", "dep:futures-lite", "dep:getrandom", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:png", "dep:tempfile", "dep:zbus"]
-haptics = ["dep:js-sys", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-ui-kit", "dep:wasm-bindgen", "dep:web-sys"]
-location = ["dep:futures-lite", "dep:js-sys", "dep:objc2", "dep:objc2-core-location", "dep:objc2-foundation", "dep:serde", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:zbus"]
-network = ["dep:async-io", "dep:block2", "dep:dispatch2", "dep:js-sys", "dep:libc", "dep:serde", "dep:serde_json", "dep:wasm-bindgen", "dep:web-sys"]
-notifications = ["dep:block2", "dep:futures-lite", "dep:js-sys", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-ui-kit", "dep:objc2-user-notifications", "dep:serde", "dep:serde_json", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:zbus"]
-picker = ["dep:block2", "dep:js-sys", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-foundation", "dep:objc2-photos-ui", "dep:objc2-ui-kit", "dep:objc2-uniform-type-identifiers", "dep:raw-window-handle", "dep:rfd", "dep:rustix", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+haptics = [
+    "dep:js-sys", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-ui-kit", "dep:wasm-bindgen",
+    "web-sys/Navigator", "web-sys/Window",
+]
+location = [
+    "dep:futures-lite", "dep:js-sys", "dep:objc2", "dep:objc2-core-location", "dep:objc2-foundation", "dep:serde",
+    "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:zbus",
+    "web-sys/Coordinates", "web-sys/Geolocation", "web-sys/Navigator", "web-sys/PermissionState",
+    "web-sys/PermissionStatus", "web-sys/Permissions", "web-sys/Position", "web-sys/PositionError",
+    "web-sys/PositionOptions", "web-sys/Window",
+]
+network = [
+    "dep:async-io", "dep:block2", "dep:dispatch2", "dep:js-sys", "dep:libc", "dep:serde", "dep:serde_json",
+    "dep:wasm-bindgen",
+    "web-sys/Event", "web-sys/EventTarget", "web-sys/Navigator", "web-sys/Window",
+]
+notifications = [
+    "dep:block2", "dep:futures-lite", "dep:js-sys", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation",
+    "dep:objc2-ui-kit", "dep:objc2-user-notifications", "dep:serde", "dep:serde_json", "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures", "dep:zbus",
+    "web-sys/DomException", "web-sys/Event", "web-sys/MessageEvent", "web-sys/Navigator", "web-sys/Notification",
+    "web-sys/NotificationOptions", "web-sys/NotificationPermission", "web-sys/PushManager",
+    "web-sys/PushSubscription", "web-sys/PushSubscriptionJson", "web-sys/PushSubscriptionOptionsInit",
+    "web-sys/ServiceWorker", "web-sys/ServiceWorkerContainer", "web-sys/ServiceWorkerRegistration",
+    "web-sys/UserActivation", "web-sys/Window",
+]
+picker = [
+    "dep:block2", "dep:js-sys", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-foundation",
+    "dep:objc2-foundation", "dep:objc2-photos-ui", "dep:objc2-ui-kit", "dep:objc2-uniform-type-identifiers",
+    "dep:raw-window-handle", "dep:rfd", "dep:rustix", "dep:wasm-bindgen", "dep:wasm-bindgen-futures",
+    "web-sys/Document", "web-sys/DomException", "web-sys/Event", "web-sys/EventTarget", "web-sys/File",
+    "web-sys/FileList", "web-sys/FileSystemDirectoryHandle", "web-sys/FileSystemFileHandle", "web-sys/HtmlElement",
+    "web-sys/HtmlInputElement", "web-sys/Navigator", "web-sys/Window",
+]
 release = ["dep:ring", "dep:serde", "dep:serde_json", "dep:sha2", "dep:tempfile"]
 release-signing = ["release"]
 release-http = ["release", "dep:reqwest"]
 secure-store = ["dep:futures-lite", "dep:js-sys", "dep:objc2-core-foundation", "dep:objc2-security", "dep:secret-service", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:zbus"]
-share = ["dep:block2", "dep:futures-lite", "dep:getrandom", "dep:js-sys", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-ui-kit", "dep:objc2-uniform-type-identifiers", "dep:tempfile", "dep:url", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:zbus"]
+share = [
+    "dep:block2", "dep:futures-lite", "dep:getrandom", "dep:js-sys", "dep:objc2", "dep:objc2-app-kit",
+    "dep:objc2-foundation", "dep:objc2-ui-kit", "dep:objc2-uniform-type-identifiers", "dep:tempfile", "dep:url",
+    "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:zbus",
+    "web-sys/File", "web-sys/FilePropertyBag", "web-sys/Navigator", "web-sys/ShareData", "web-sys/Window",
+]
 storage = ["dep:js-sys", "dep:objc2", "dep:objc2-foundation", "dep:serde", "dep:serde_json", "dep:sha2", "dep:tempfile", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
-video = ["dep:objc2", "dep:objc2-av-foundation", "dep:objc2-core-foundation", "dep:objc2-core-video", "dep:objc2-foundation", "dep:objc2-quartz-core", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
-webview = ["dep:block2", "dep:gdkx11", "dep:getrandom", "dep:gtk", "dep:javascriptcore", "dep:libloading", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-graphics", "dep:objc2-foundation", "dep:objc2-quartz-core", "dep:objc2-ui-kit", "dep:objc2-web-kit", "dep:serde", "dep:serde_json", "dep:sha2", "dep:soup", "dep:url", "dep:wasm-bindgen", "dep:web-sys", "dep:webkit2gtk"]
+video = [
+    "dep:objc2", "dep:objc2-av-foundation", "dep:objc2-core-foundation", "dep:objc2-core-video",
+    "dep:objc2-foundation", "dep:objc2-quartz-core", "dep:wasm-bindgen", "dep:wasm-bindgen-futures",
+    "web-sys/Document", "web-sys/HtmlElement", "web-sys/HtmlVideoElement", "web-sys/Url",
+]
+webview = [
+    "dep:block2", "dep:gdkx11", "dep:getrandom", "dep:gtk", "dep:javascriptcore", "dep:libloading", "dep:objc2",
+    "dep:objc2-app-kit", "dep:objc2-core-graphics", "dep:objc2-foundation", "dep:objc2-quartz-core",
+    "dep:objc2-ui-kit", "dep:objc2-web-kit", "dep:serde", "dep:serde_json", "dep:sha2", "dep:soup", "dep:url",
+    "dep:wasm-bindgen", "dep:webkit2gtk",
+    "web-sys/CssStyleDeclaration", "web-sys/Document", "web-sys/Event", "web-sys/HtmlElement",
+    "web-sys/HtmlIFrameElement",
+]
 all = ["audio", "biometrics", "camera", "desktop-shell", "haptics", "location", "network", "notifications", "picker", "release", "release-http", "release-signing", "secure-store", "share", "storage", "video", "webview"]
 
 [dependencies]
@@ -48,7 +123,6 @@ js-sys = { version = "0.3.107", optional = true }
 serde_json = { version = "1.0.154", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 wasm-bindgen-futures = { version = "0.4.80", optional = true }
-web-sys = { version = "0.3.107", optional = true, features = ["AbortController", "AbortSignal", "AddEventListenerOptions", "AnalyserNode", "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioScheduledSourceNode", "AudioWorklet", "AudioWorkletNode", "AudioWorkletNodeOptions", "AuthenticatorAssertionResponse", "AuthenticatorResponse", "BaseAudioContext", "Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "ChannelCountMode", "ConstrainDomStringParameters", "Coordinates", "Credential", "CredentialRequestOptions", "CredentialsContainer", "CssStyleDeclaration", "Document", "DomException", "Element", "Event", "EventTarget", "File", "FileList", "FilePropertyBag", "FileSystemDirectoryHandle", "FileSystemFileHandle", "FileSystemHandle", "Geolocation", "HtmlCanvasElement", "HtmlElement", "HtmlIFrameElement", "HtmlInputElement", "HtmlMediaElement", "HtmlVideoElement", "ImageData", "MediaDeviceInfo", "MediaDeviceKind", "MediaDevices", "MediaStream", "MediaStreamAudioSourceNode", "MediaStreamConstraints", "MediaStreamTrack", "MediaStreamTrackState", "MediaTrackConstraints", "MessageEvent", "MessagePort", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "PermissionState", "PermissionStatus", "Permissions", "Position", "PositionError", "PositionOptions", "PublicKeyCredential", "PublicKeyCredentialDescriptor", "PublicKeyCredentialRequestOptions", "PublicKeyCredentialType", "PushManager", "PushSubscription", "PushSubscriptionJson", "PushSubscriptionOptionsInit", "ServiceWorker", "ServiceWorkerContainer", "ServiceWorkerRegistration", "ShareData", "Url", "UserActivation", "UserVerificationRequirement", "Window", "Worklet"] }
 
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
 block2 = { version = "0.6.2", optional = true }
@@ -86,7 +160,7 @@ rfd = { version = "0.18.0", optional = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { version = "0.3.107", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
-web-sys = { version = "0.3.107", optional = true, features = ["Navigator", "Window"] }
+web-sys = { version = "0.3.107", optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = { version = "0.6.2", optional = true }

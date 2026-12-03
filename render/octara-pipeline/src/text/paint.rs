@@ -18,6 +18,9 @@ pub(crate) trait TextSink {
     fn path(&mut self, path: &Path, style: &PathStyle, transform: Transform, color: Color);
     fn glyphs(&mut self, glyphs: GlyphRun);
     fn selection(&mut self, range: Option<Range<usize>>, color: Color, line_count: usize);
+    fn paints_selection_rects(&self) -> bool {
+        false
+    }
 }
 
 impl TextEngine {
@@ -108,7 +111,15 @@ impl TextEngine {
         } else {
             selected = doc_selection(tree, node);
         }
-        sink.selection(selected, selection_color(), lines.len());
+        if sink.paints_selection_rects() {
+            if let Some(range) = selected {
+                for rect in range_rects(range).filter(|&rect| includes(rect)) {
+                    sink.box_fill(rect, [0.0; 4], Some(selection_color()), None);
+                }
+            }
+        } else {
+            sink.selection(selected, selection_color(), lines.len());
+        }
         let color = |index| brush(rich, index).and_then(|span| span.color).map_or(foreground, |color| color.resolve(theme).0);
         let runs = match band {
             Some(band) if band.lines.is_empty() => &[][..],

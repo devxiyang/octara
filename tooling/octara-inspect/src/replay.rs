@@ -16,7 +16,7 @@ use octara::{
 use octara_core::model::{
     ask::ServiceOutcome,
     identity::{EditorSessionId, WindowId},
-    input::{EditorEvent, HostReply, InteractionEvent, Key, KeyEvent},
+    input::{EditorEvent, HostReply, InputTimestamps, InteractionEvent, Key, KeyEvent, TimedPacket},
     semantics::A11yAction,
     system::SystemEvent,
     window::SystemPreferences,
@@ -83,6 +83,8 @@ pub enum HostEvent {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct TimedInput {
     at: Option<Duration>,
+    #[serde(default)]
+    first_at: Option<Duration>,
     input: RecordedInput,
 }
 
@@ -102,8 +104,12 @@ impl TimedInput {
 impl Serialize for TimedInput {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let channel = serializer.is_human_readable().then(|| self.channel()).flatten();
-        let mut state = serializer.serialize_struct("TimedInput", 2 + usize::from(channel.is_some()))?;
+        let mut state =
+            serializer.serialize_struct("TimedInput", 2 + usize::from(channel.is_some()) + usize::from(self.first_at.is_some()))?;
         state.serialize_field("at", &self.at)?;
+        if let Some(first_at) = self.first_at {
+            state.serialize_field("first_at", &first_at)?;
+        }
         if let Some(channel) = channel {
             state.serialize_field("channel", &channel)?;
         }
@@ -290,8 +296,11 @@ impl Replay {
                     if let Some(open) = keyboard_open {
                         app.runtime_mut().set_keyboard_open(*window, *open);
                     }
-                    let inputs = inputs.iter().filter_map(|TimedInput { at, input }| match input {
-                        RecordedInput::Input(input) => Some(((**input).clone(), *at)),
+                    let inputs = inputs.iter().filter_map(|TimedInput { at, first_at, input }| match input {
+                        RecordedInput::Input(input) => Some(TimedPacket {
+                            event: (**input).clone(),
+                            timestamps: at.map(|last| InputTimestamps::new(first_at.unwrap_or(last), last)),
+                        }),
                         RecordedInput::Redacted(_) => None,
                     });
                     let result = app.runtime_mut().dispatch_timed_frame_inputs(*window, inputs, *time);
@@ -344,17 +353,18 @@ pub(crate) fn input_entry(app: &App, window: WindowId, input: &Input) -> Entry {
 pub(crate) fn frame_entry(
     app: &App,
     window: WindowId,
-    inputs: &[(Input, Option<Duration>)],
+    inputs: &[TimedPacket<Input>],
     time: Option<Duration>,
     keyboard_open: Option<bool>,
 ) -> Entry {
     let inputs = inputs
         .iter()
         .enumerate()
-        .map(|(index, (input, at))| TimedInput {
-            at: *at,
-            input: private_input(app, window, input, index != 0)
-                .map_or_else(|| RecordedInput::Input(Box::new(input.clone())), RecordedInput::Redacted),
+        .map(|(index, packet)| TimedInput {
+            at: packet.timestamps.map(|time| time.last),
+            first_at: packet.timestamps.filter(|time| time.first != time.last).map(|time| time.first),
+            input: private_input(app, window, &packet.event, index != 0)
+                .map_or_else(|| RecordedInput::Input(Box::new(packet.event.clone())), RecordedInput::Redacted),
         })
         .collect();
     Entry { at: app.runtime().now(), event: Event::Frame { window, inputs, time, keyboard_open } }
@@ -448,7 +458,7 @@ fn play_host_event(app: &mut App, event: &HostEvent) -> Result<(), AppError> {
     let runtime = app.runtime_mut();
     match event {
         HostEvent::DisplayFrame { window, time, interval } => {
-            runtime.set_frame_interval(*interval);
+            runtime.set_window_frame_interval(*window, *interval);
             runtime.display_frame(*window, *time);
         }
         HostEvent::UseDisplayFrames(window) => runtime.use_display_frames(*window),

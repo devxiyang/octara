@@ -15,7 +15,7 @@ pub(crate) use text::{PasteTarget, TextInteraction};
 use crate::model::diagnostics::{Diagnostic, codes};
 use crate::model::geometry::Vec2;
 use crate::model::identity::WindowId;
-use crate::model::input::{HostReply, InteractionEvent, LinkEventKind, Modifiers};
+use crate::model::input::{HostReply, InputTimestamps, InteractionEvent, LinkEventKind, Modifiers, TimedPacket};
 use crate::model::style::State;
 use crate::model::system::SystemEvent;
 use crate::model::telemetry::CpuTimer;
@@ -35,7 +35,7 @@ use std::time::Duration;
 
 pub const WINDOW_ROUNDS: usize = 16;
 
-type Incoming = (WindowId, Input, Option<Duration>);
+type Incoming = (WindowId, TimedPacket<Input>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppError {
@@ -74,7 +74,7 @@ pub struct CycleReceipt {
 }
 
 pub(crate) enum Routed {
-    Input(WindowId, Input),
+    Input(WindowId, TimedPacket<Input>),
     Intent(WindowId, InteractionIntent),
     ScrollViewport(WindowId, TouchScrollIntent, Vec2),
     ScrollPost(WindowId, TouchScrollIntent, Vec2),
@@ -85,6 +85,10 @@ pub(crate) enum Routed {
 }
 
 impl Routed {
+    fn input(window: WindowId, input: Input) -> Self {
+        Self::Input(window, TimedPacket::at(input, None))
+    }
+
     fn window(&self) -> WindowId {
         match *self {
             Self::Input(window, _)
@@ -123,7 +127,7 @@ impl AppRuntime {
         {
             return Err(AppError::UnknownWindow(*window));
         }
-        self.run_input_cycle(incoming.into_iter().map(|(window, input)| (window, input, None)), None)
+        self.run_input_cycle(incoming.into_iter().map(|(window, input)| (window, TimedPacket::at(input, None))), None)
     }
 
     /// Dispatch coalesced host inputs in order, publishing the settled frame once.
@@ -133,21 +137,21 @@ impl AppRuntime {
         inputs: impl IntoIterator<Item = Input>,
         time: Option<Duration>,
     ) -> Result<CycleReceipt, AppError> {
-        self.dispatch_timed_frame_inputs(window, inputs.into_iter().map(|input| (input, None)), time)
+        self.dispatch_timed_frame_inputs(window, inputs.into_iter().map(|input| TimedPacket::at(input, None)), time)
     }
 
     /// Dispatch a frame's input with timestamps captured before host-side coalescing.
     pub fn dispatch_timed_frame_inputs(
         &mut self,
         window: WindowId,
-        inputs: impl IntoIterator<Item = (Input, Option<Duration>)>,
+        inputs: impl IntoIterator<Item = TimedPacket<Input>>,
         time: Option<Duration>,
     ) -> Result<CycleReceipt, AppError> {
         self.require_active()?;
         if !self.windows.contains_key(&window) {
             return Err(AppError::UnknownWindow(window));
         }
-        self.run_input_cycle(inputs.into_iter().map(|(input, at)| (window, input, at)), time)
+        self.run_input_cycle(inputs.into_iter().map(|input| (window, input)), time)
     }
 
     fn run_input_cycle(&mut self, incoming: impl Iterator<Item = Incoming>, time: Option<Duration>) -> Result<CycleReceipt, AppError> {
@@ -173,7 +177,7 @@ impl AppRuntime {
 
     fn drive_cycle_rounds(
         &mut self,
-        mut incoming: impl Iterator<Item = Incoming>,
+        incoming: impl Iterator<Item = Incoming>,
         routed: &mut VecDeque<Routed>,
     ) -> Result<CycleReceipt, AppError> {
         self.begin_frame_telemetry();
@@ -188,6 +192,7 @@ impl AppRuntime {
             }
         }
 
+        let mut incoming = incoming.peekable();
         let mut receipt = CycleReceipt::default();
         let mut deferred = incoming.next().and_then(|input| self.prepare_input(input, routed, &mut receipt));
         self.advance_scrolls();
@@ -224,7 +229,12 @@ impl AppRuntime {
             }
 
             let started = self.frame_telemetry_enabled().then(CpuTimer::start);
-            self.commit(routed)?;
+            let pending_at = deferred
+                .as_ref()
+                .map(|(window, packet, _)| (*window, packet))
+                .or_else(|| incoming.peek().map(|(window, packet)| (*window, packet)))
+                .and_then(|(window, packet)| packet.timestamps.map(|time| (window, time.first)));
+            self.commit(routed, pending_at)?;
             if let Some(started) = started {
                 self.record_frame_commit(started);
             }
@@ -243,10 +253,10 @@ impl AppRuntime {
                 if self.world.has_pending_work() {
                     continue;
                 }
-                if let Some((window, input, rehit, time)) = deferred.take() {
+                if let Some((window, input, rehit)) = deferred.take() {
                     if self.windows.contains_key(&window) {
                         let started = self.frame_telemetry_enabled().then(CpuTimer::start);
-                        receipt.delivered |= self.ingress(window, input, rehit, time, routed);
+                        receipt.delivered |= self.ingress(window, input, rehit, routed);
                         if let Some(started) = started {
                             self.record_frame_ingress(window, started.elapsed());
                         }
@@ -254,13 +264,14 @@ impl AppRuntime {
                     rounds = 0;
                     continue;
                 }
-                if let Some(input) = incoming.find(|(id, _, _)| self.windows.contains_key(id)) {
+                if let Some(input) = incoming.find(|(id, _)| self.windows.contains_key(id)) {
                     deferred = self.prepare_input(input, routed, &mut receipt);
                     rounds = 0;
                     continue;
                 }
                 if let Some((id, url)) = self.next_pending_url() {
-                    deferred = self.prepare_input((id, Input::System(SystemEvent::OpenUrl(url)), None), routed, &mut receipt);
+                    deferred =
+                        self.prepare_input((id, TimedPacket::at(Input::System(SystemEvent::OpenUrl(url)), None)), routed, &mut receipt);
                     rounds = 0;
                     continue;
                 }
@@ -289,25 +300,28 @@ impl AppRuntime {
 
     fn prepare_input(
         &mut self,
-        (id, input, time): Incoming,
+        (id, input): Incoming,
         routed: &mut VecDeque<Routed>,
         receipt: &mut CycleReceipt,
-    ) -> Option<(WindowId, Input, bool, Duration)> {
-        let time = time.unwrap_or_else(|| self.now());
+    ) -> Option<(WindowId, TimedPacket<Input>, bool)> {
         let started = self.frame_telemetry_enabled().then(CpuTimer::start);
-        let (rehit, changed) = if matches!(&input, Input::Interaction(_) | Input::Editor(_)) {
+        let (rehit, changed) = if matches!(&input.event, Input::Interaction(_) | Input::Editor(_)) {
             let time = self.scroll_time();
             let window = self.windows.get_mut(&id).expect("input window");
             let rehit = window.has_scroll_tracks() && window.engine.samples_scroll_tracks();
-            (rehit, window.reconcile_scrolls(&mut self.world, time, true))
+            let gesture = input.timestamps.and_then(|time| window.arbiter.advance_gestures(&window.tree, time.first));
+            if let Some(gesture) = gesture {
+                routed.push_back(Routed::Intent(id, InteractionIntent::Gesture(gesture)));
+            }
+            (rehit, window.reconcile_scrolls(&mut self.world, time, true) || gesture.is_some())
         } else {
             (false, false)
         };
         // Settle the sampled scroll geometry before validating the input target.
         let deferred = if changed {
-            Some((id, input, rehit, time))
+            Some((id, input, rehit))
         } else {
-            receipt.delivered |= self.ingress(id, input, rehit, time, routed);
+            receipt.delivered |= self.ingress(id, input, rehit, routed);
             None
         };
         if let Some(started) = started {
@@ -316,10 +330,11 @@ impl AppRuntime {
         deferred
     }
 
-    fn ingress(&mut self, id: WindowId, mut input: Input, rehit: bool, time: Duration, routed: &mut VecDeque<Routed>) -> bool {
+    fn ingress(&mut self, id: WindowId, mut packet: TimedPacket<Input>, rehit: bool, routed: &mut VecDeque<Routed>) -> bool {
+        let time = packet.timestamps.map_or_else(|| self.now(), |time| time.last);
         let window = self.windows.get_mut(&id).expect("input window");
         window.engine.set_interaction_time(time);
-        if rehit && let Input::Interaction(event) = &mut input {
+        if rehit && let Input::Interaction(event) = &mut packet.event {
             match event {
                 InteractionEvent::PointerDown { pos, target, .. } => {
                     let Some(hit) = window.hit_test(*pos) else { return false };
@@ -329,7 +344,7 @@ impl AppRuntime {
                 _ => {}
             }
         }
-        let valid = match &input {
+        let valid = match &packet.event {
             Input::Interaction(InteractionEvent::PointerDown { target, .. }) => {
                 window.settled.is_some()
                     && window.tree.contains_target(target.hit)
@@ -359,7 +374,7 @@ impl AppRuntime {
             if let Some(trace) = &mut self.world.inspection {
                 trace.window = Some(id);
             }
-            routed.push_back(Routed::Input(id, input));
+            routed.push_back(Routed::Input(id, packet));
         }
         valid
     }
@@ -393,9 +408,9 @@ impl AppRuntime {
         }
     }
 
-    fn route_input(&mut self, id: WindowId, input: Input, routed: &mut VecDeque<Routed>) -> bool {
+    fn route_input(&mut self, id: WindowId, packet: TimedPacket<Input>, routed: &mut VecDeque<Routed>) -> bool {
         let Some(window) = self.windows.get_mut(&id) else { return false };
-        match &input {
+        match &packet.event {
             Input::Interaction(
                 InteractionEvent::PointerDown { .. }
                 | InteractionEvent::PointerCancel { .. }
@@ -410,8 +425,11 @@ impl AppRuntime {
             | Input::Host(HostReply::ScrollChanged { .. } | HostReply::Paste(_)) => window.tooltip.dismiss(),
             _ => {}
         }
-        match input {
-            Input::Interaction(event) => self.route_interaction(id, event, routed),
+        match packet.event {
+            Input::Interaction(event) => {
+                let timestamps = packet.timestamps.unwrap_or_else(|| InputTimestamps::new(self.now(), self.now()));
+                self.route_interaction(id, event, timestamps, routed)
+            }
             Input::Editor(event) => self.route_editor(id, event, routed),
             Input::Host(reply) => self.route_host(id, reply, routed),
             Input::System(event) => match event {

@@ -5,7 +5,7 @@ use octara_core::model::capture::FrameReceipt;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use octara_core::model::identity::FrameStamp;
 use octara_core::model::identity::WindowId;
-use octara_core::model::input::InteractionEvent;
+use octara_core::model::input::{InteractionEvent, TimedPacket};
 use octara_core::model::telemetry::FrameInputWork;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use octara_render_metal::MetalFrameTimestamps;
@@ -22,14 +22,23 @@ pub(crate) fn display_tick(window: WindowId, pulse: DisplayPulse, started: Insta
     eprintln!("{record}");
 }
 
-pub(crate) fn frame_input(window: WindowId, packets: &[InteractionEvent], work: FrameInputWork, target: Option<Instant>, started: Instant) {
+pub(crate) fn frame_input(
+    window: WindowId,
+    packets: &[TimedPacket<InteractionEvent>],
+    work: FrameInputWork,
+    target: Option<Instant>,
+    started: Instant,
+) {
+    let timestamps = packets.iter().filter_map(|packet| packet.timestamps);
     let record = serde_json::json!({
         "event": "frame_input",
         "window": window,
         "raw_packets": work.raw_packets,
         "raw_pointer_moves": work.raw_pointer_moves,
         "dispatched_packets": work.dispatched_packets,
-        "dispatched_pointer_moves": packets.iter().filter(|event| matches!(event, InteractionEvent::PointerMove { .. })).count(),
+        "dispatched_pointer_moves": packets.iter().filter(|packet| matches!(packet.event, InteractionEvent::PointerMove { .. })).count(),
+        "first_input_ns": timestamps.clone().map(|time| time.first.as_nanos()).min(),
+        "last_input_ns": timestamps.map(|time| time.last.as_nanos()).max(),
         "dispatch_ns": started.elapsed().as_nanos(),
         "display_target_ns": target.map(|target| target.saturating_duration_since(started).as_nanos()),
     });

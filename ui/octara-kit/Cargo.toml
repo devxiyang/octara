@@ -15,7 +15,7 @@ publish = true
 [features]
 default = ["themed", "headless", "icons"]
 headless = []
-icons = []
+icons = ["dep:octara-core"]
 themed = ["headless", "icons"]
 svg = ["dep:roxmltree", "dep:kurbo"]
 devtools = ["themed", "dep:octara-inspect", "dep:serde_json", "dep:tempfile"]
@@ -32,7 +32,7 @@ serde_json = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [build-dependencies]
-octara-core.workspace = true
+octara-core = { workspace = true, optional = true }
 
 [dev-dependencies]
 octara-inspect.workspace = true

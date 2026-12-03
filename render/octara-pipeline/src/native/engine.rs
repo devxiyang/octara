@@ -112,8 +112,11 @@ impl HostEngine for NativeEngine {
             let text = self.text.take_layout_time();
             profile.record_layout(layout_time.saturating_sub(text), retire.saturating_add(text));
         }
-        let semantic_time = (!self.config.reduced_motion && self.read_world(|_| ()).is_none()).then_some(now);
+        let semantic_time = (!self.config.reduced_motion && (self.direct.is_some() || self.read_world(|_| ()).is_none())).then_some(now);
         let motion_deadline = self.interaction.project(tree, delta, &self.layout, semantic_time);
+        if let Some(direct) = self.direct.as_mut() {
+            direct.stage(delta, &self.layout, &self.text);
+        }
         let paint_time = self.profile.is_some().then(CpuTimer::start);
         self.scene_stage_deferred |= self.scene_writes_pending || !self.projection.scene.pages_writable();
         if self.scene_stage_deferred {
@@ -180,6 +183,9 @@ impl HostEngine for NativeEngine {
         self.layout.publish_geometry(tree);
         self.layout.commit_stage();
         self.interaction.commit();
+        if let Some(direct) = self.direct.as_mut() {
+            direct.commit();
+        }
         self.text.commit_stage();
         #[cfg(feature = "a11y")]
         let accessibility = self.accessibility.commit(self.frame);
@@ -233,6 +239,9 @@ impl HostEngine for NativeEngine {
         self.staged_scene_inputs.clear_scene_inputs();
         self.layout.rollback_stage();
         self.interaction.rollback();
+        if let Some(direct) = self.direct.as_mut() {
+            direct.rollback();
+        }
         self.text.rollback_stage();
         self.emitter.rollback();
         #[cfg(feature = "a11y")]
@@ -362,6 +371,7 @@ impl HostEngine for NativeEngine {
     }
 
     fn update_scrollbars(&mut self, hovered: Option<ScrollbarKey>, dragged: Option<ScrollbarKey>) -> bool {
+        self.scrollbar_focus = sample::ScrollbarFocus { hovered, dragged };
         self.emitter.set_scrollbar_focus(hovered, dragged)
     }
 

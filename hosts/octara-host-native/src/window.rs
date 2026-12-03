@@ -6,8 +6,11 @@ mod hit_routing;
 mod media_overlay;
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod outlines;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use outlines::tests as outline_test_fixture;
 mod pacing;
 mod render;
+pub(crate) use render::{FrameOutcome, WakeRegistration};
 #[path = "os/surface_session.rs"]
 mod surface;
 
@@ -117,12 +120,13 @@ pub(crate) struct HostWindow {
     transparent: bool,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     color_space: octara_core::model::window::WindowColorSpace,
-    draw: Option<PendingDraw>,
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     outlines: outlines::OutlinePreparation,
     pointer_px: [f32; 2],
     presented_gpu_frame: Option<u64>,
     pacing: pacing::Pacing,
+    next_wake_seq: u64,
+    gpu_wake: Option<WakeRegistration>,
     clock_activity: FrameClockActivity,
     continuous_input: bool,
     cursor: CursorStyle,
@@ -151,7 +155,7 @@ impl HostWindow {
     }
 
     pub fn can_configure(&self, now: Instant) -> bool {
-        self.draw.is_none() && self.configure_needed() && self.redraw_at.is_none_or(|deadline| deadline <= now)
+        self.configure_needed() && self.redraw_at.is_none_or(|deadline| deadline <= now)
     }
 
     pub fn install_world_reader(&self, runtime: &mut AppRuntime) {
@@ -162,7 +166,6 @@ impl HostWindow {
 
     pub fn needs_unpaced_frame(&mut self, now: Instant) -> bool {
         !self.externally_paced()
-            && self.draw.is_none()
             && self.pacing.can_submit()
             && self.redraw_at.is_none_or(|deadline| deadline <= now)
             && self.synchronized.is_some_and(|revision| {
@@ -183,11 +186,7 @@ impl HostWindow {
     }
 
     pub fn begin_frame_input(&mut self) -> bool {
-        let lead = self.clock_activity == FrameClockActivity::Idle
-            && self.draw.is_none()
-            && !self.pending_resize
-            && !self.suspended
-            && !self.configure_needed();
+        let lead = self.clock_activity == FrameClockActivity::Idle && !self.pending_resize && !self.suspended && !self.configure_needed();
         if self.activate_frame_clock() {
             self.continuous_input = true;
             return lead;
@@ -199,7 +198,7 @@ impl HostWindow {
     }
 
     pub fn unpaced_input_ready(&mut self) -> bool {
-        self.draw.is_none() && !self.externally_paced()
+        !self.externally_paced()
     }
 
     pub fn gpu_tracks_active(&self) -> bool {
@@ -252,8 +251,7 @@ impl HostWindow {
 
     pub fn idle_frame_clock_if_clean(&mut self) {
         let externally_paced = self.externally_paced();
-        if self.draw.is_none()
-            && self.presented.as_ref().is_none_or(|progress| !externally_paced || progress.scanout_settled())
+        if self.presented.as_ref().is_none_or(|progress| !externally_paced || progress.scanout_settled())
             && !self.suspended
             && !self.continuous_input
             && !self.pending_resize
@@ -265,6 +263,13 @@ impl HostWindow {
             && self.synchronized.is_none_or(|revision| self.presentation.presented_revision(revision))
         {
             self.set_frame_clock_activity(FrameClockActivity::Idle);
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    pub fn outlines_ready(&mut self, registration: WakeRegistration) {
+        if self.presentation.surface_generation() == registration.surface_generation && self.outlines.accepts_wake(registration) {
+            self.request_frame();
         }
     }
 
@@ -317,7 +322,7 @@ impl HostWindow {
 
     /// Coalesce drag updates at the display clock and publish the final size as soon as possible.
     pub fn resize_for_frame(&mut self, display_target: Option<DisplayPulse>) -> bool {
-        if !self.pending_resize || self.suspended || self.draw.is_some() {
+        if !self.pending_resize || self.suspended {
             return false;
         }
         let active = self.os.in_live_resize();
@@ -352,23 +357,23 @@ impl HostWindow {
 
     pub fn invalidate_surface(&mut self, rebuild: bool) {
         self.presentation.invalidate(rebuild);
+        self.gpu_wake = None;
         self.surface_info = None;
         if !self.live_resize {
             self.requested_extent = self.requested_size;
         }
-        self.draw = None;
         if rebuild {
             self.pacing.reset();
             self.resize_draw = None;
+            if let Some(presentation) = self.os.presentation() {
+                presentation.reset_surface_pacing();
+            }
         }
         self.abandon_native_view_frame();
     }
 
     fn abandon_native_view_frame(&mut self) {
         self.pending_module_views.abandon();
-        if let Some(presentation) = self.os.presentation() {
-            presentation.abandon_native_view_frame();
-        }
     }
 
     pub fn set_suspended(&mut self, suspended: bool) {
@@ -469,7 +474,6 @@ impl HostWindow {
         if let Some(scene) = self.os.scene() {
             scene.sync_back(runtime.back_target());
         }
-        self.synchronize_accessibility(runtime);
         self.request_frame();
     }
 
@@ -488,9 +492,12 @@ impl HostWindow {
 
     fn synchronize_accessibility(&mut self, runtime: &WindowRuntime) {
         if self.accessibility_active
+            && let Some(stamp) = self.presented.as_ref().map(FrameProgress::stamp)
             && let Some(engine) = runtime.host_engine::<NativeEngine>()
+            && engine.latest().is_some_and(|frame| frame.number == stamp.native_rev && frame.epoch == stamp.epoch)
             && let Some(accessibility) = self.os.accessibility()
         {
+            engine.coalesce_accessibility_for_submission(stamp);
             accessibility.synchronize(engine);
         }
     }
@@ -552,7 +559,6 @@ impl HostWindow {
 
 impl Drop for HostWindow {
     fn drop(&mut self) {
-        self.draw = None;
         self.set_frame_clock_activity(FrameClockActivity::Paused);
         for (_, cancel) in self.service_cleanup.drain() {
             cancel();

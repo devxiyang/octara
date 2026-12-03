@@ -60,8 +60,8 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: sudo apt-get update && sudo apt-get install -y glslang-tools libfontconfig-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@v2
-      - name: Default-host and facade dependency budgets
-        run: python3 tools/check_profiles.py
+      - name: Dependency budgets and isolated browser modules
+        run: python3 tools/check_profiles.py --check-web-modules
       - name: Strict facade presets
         run: |
           cargo clippy --locked -p octara --no-default-features --features preset-mobile -- -D warnings

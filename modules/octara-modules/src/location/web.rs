@@ -1,4 +1,4 @@
-use js_sys::{Object, Reflect};
+use js_sys::{Function, Object, Reflect};
 use octara::module::ModuleError;
 use octara::{Receiver, Sender, channel};
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -132,13 +132,14 @@ impl Session {
         });
         // A watch can be cleared on scope cancellation, including a watch used
         // to read just the first position.
-        let id = geolocation
-            .watch_position_with_error_callback_and_options(
-                position.as_ref().unchecked_ref(),
-                Some(error.as_ref().unchecked_ref()),
-                &options,
-            )
-            .map_err(|_| ModuleError::Failed("browser could not start Geolocation".into()))?;
+        // The web-sys signature changes with its unstable API cfg. Keep
+        // catching synchronous failures in both Wasm build profiles.
+        let id = Reflect::get(geolocation.as_ref(), &"watchPosition".into())
+            .and_then(|method| method.dyn_into::<Function>())
+            .and_then(|watch| watch.call3(geolocation.as_ref(), position.as_ref(), error.as_ref(), options.as_ref()))
+            .ok()
+            .and_then(|value| value.as_f64())
+            .ok_or_else(|| ModuleError::Failed("browser could not start Geolocation".into()))? as i32;
         Ok(Self { geolocation, id, _position: position, _error: error, _permission: permission, events })
     }
 

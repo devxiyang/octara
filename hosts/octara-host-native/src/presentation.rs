@@ -32,6 +32,10 @@ impl Presentation {
         self.last_sample = None;
     }
 
+    pub fn surface_generation(&self) -> u64 {
+        self.surface_generation
+    }
+
     pub fn ready(&self, size: [u32; 2]) -> bool {
         self.surface_size == Some(size)
     }

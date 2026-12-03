@@ -6,7 +6,7 @@ use crate::{
     InspectHost, Inspector,
     protocol::{AgentReceipt, AgentRequest, Capture},
 };
-use native::NativeHost;
+use native::{NativeHost, with_sampled_frame};
 use octara::{
     App, AppDefinition,
     module::HostLifecycleEvent,
@@ -21,8 +21,11 @@ use octara_core::model::{
     identity::WindowId,
     input::HostReply,
 };
-use octara_pipeline::{NativeEngine, NativeEngineConfig};
-use octara_render::GpuScene;
+use octara_pipeline::{NativeEngine, NativeEngineConfig, SampledFrame};
+use octara_render::{
+    GpuScene,
+    frame::{FrameView, assets::FrameAssets},
+};
 use std::time::Duration;
 
 pub struct HeadlessDriver {
@@ -61,6 +64,23 @@ impl HeadlessDriver {
     pub fn with_capture(mut self, capture: PaintedCapture) -> Self {
         self.host.capture = Some(capture);
         self
+    }
+
+    /// Retain direct frame records in RAM for draw order and asset assertions.
+    pub fn with_ram_frames(mut self) -> Self {
+        self.host.native.keep_ram_frames();
+        self
+    }
+
+    /// Borrow the most recent direct RAM frame and its resolved CPU assets.
+    pub fn ram_frame(&self, window: WindowId) -> Option<(FrameView<'_>, &FrameAssets)> {
+        self.app.runtime().window(window)?;
+        self.host.native.ram_frame(window)
+    }
+
+    /// Query the committed window's CPU geometry at the current virtual clock time.
+    pub fn with_sampled_frame<R>(&mut self, window: WindowId, read: impl FnOnce(&SampledFrame<'_>) -> R) -> Result<R, AppError> {
+        with_sampled_frame(&mut self.app, window, read)
     }
 
     /// The window's current native scene and frame metadata.

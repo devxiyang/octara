@@ -108,6 +108,7 @@ impl ContentView {
                 kind,
                 button,
                 modifiers,
+                timestamp: crate::os::apple_frame_clock::input_instant(touch.timestamp()),
             });
         }
     }

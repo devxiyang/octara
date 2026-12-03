@@ -24,12 +24,7 @@ impl Factory {
     }
 
     pub(super) fn synchronize(&self, stamp: FrameStamp, changed: bool) {
-        if let Some(current) = self.synchronized.get() {
-            if current != stamp {
-                self.synchronized.set(Some(stamp));
-            }
-        } else if changed {
-            self.synchronized.set(Some(stamp));
+        if changed && self.synchronized.replace(Some(stamp)).is_none() {
             self.for_each(|layer| layer.placement.set_sync());
         }
     }

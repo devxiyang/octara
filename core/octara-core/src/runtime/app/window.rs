@@ -5,7 +5,7 @@ use crate::model::identity::{TreeId, WindowId};
 use crate::model::input::PointerId;
 use crate::model::window::WindowGeometry;
 use crate::runtime::cycle::AppError;
-use crate::runtime::window::{MountCx, WindowOptions, WindowRoot, WindowRuntime};
+use crate::runtime::window::{DEFAULT_FRAME_INTERVAL, MountCx, WindowOptions, WindowRoot, WindowRuntime};
 use crate::tree::NodeId;
 use crate::tree::selection::DocSelection;
 use slotmap::Key;
@@ -47,6 +47,15 @@ impl AppRuntime {
     }
     pub fn windows(&self) -> impl Iterator<Item = (&WindowId, &WindowRuntime)> {
         self.windows.iter()
+    }
+
+    /// Update one window's reported display cadence. Zero leaves the previous cadence in effect.
+    pub fn set_window_frame_interval(&mut self, id: WindowId, interval: Duration) {
+        let Some(window) = self.windows.get_mut(&id).filter(|_| !interval.is_zero()) else { return };
+        window.has_host_frame_interval = true;
+        if window.update_frame_interval(interval) {
+            self.update_text_stream_interval();
+        }
     }
 
     /// Use host display ticks to schedule frame-budgeted work in this window.
@@ -123,11 +132,12 @@ impl AppRuntime {
         if self.frame_telemetry_enabled {
             window.enable_frame_telemetry();
         }
-        window.frame_interval = self.frame_interval();
+        window.update_frame_interval(self.default_frame_interval);
         if let Some(preferences) = &self.host_preferences {
             window.set_style_preferences(preferences);
         }
         self.windows.insert(id, window);
+        self.update_text_stream_interval();
         self.staged_host.push(HostCommand::Opened(id));
     }
 
@@ -141,6 +151,7 @@ impl AppRuntime {
     pub(crate) fn remove_window(&mut self, id: WindowId) {
         self.clear_module_native_surface(id);
         if let Some(mut window) = self.windows.remove(&id) {
+            self.update_text_stream_interval();
             if window.projection_open {
                 window.engine.rollback();
             }
@@ -173,6 +184,27 @@ impl AppRuntime {
 }
 
 impl WindowRuntime {
+    /// The effective window cadence, using 60 Hz while no cadence is configured.
+    pub fn frame_interval(&self) -> Duration {
+        if self.frame_interval.is_zero() { DEFAULT_FRAME_INTERVAL } else { self.frame_interval }
+    }
+
+    /// The most recent cadence reported by this window's display host.
+    pub fn host_frame_interval(&self) -> Option<Duration> {
+        self.has_host_frame_interval.then_some(self.frame_interval)
+    }
+
+    pub(super) fn update_frame_interval(&mut self, interval: Duration) -> bool {
+        if self.frame_interval == interval {
+            return false;
+        }
+        self.frame_interval = interval;
+        for track in self.scroll_engine.tracks.values_mut() {
+            track.set_frame_interval(interval);
+        }
+        true
+    }
+
     #[doc(hidden)]
     pub fn host_engine<T: crate::runtime::HostEngine>(&self) -> Option<&T> {
         (&*self.engine as &dyn std::any::Any).downcast_ref()

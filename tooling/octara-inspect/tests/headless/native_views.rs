@@ -216,3 +216,84 @@ fn callbacks_from_a_failed_mount_are_discarded() {
     driver.advance_to(Duration::from_millis(1)).unwrap();
     assert!(!driver.app_mut().update(|write| write.get(seen)).unwrap());
 }
+
+#[test]
+fn null_and_ram_frames_publish_identical_headless_logic() {
+    use super::{accessible, active_editor, target};
+    use octara::runtime::Input;
+    use octara_core::model::{
+        input::EditorEvent,
+        semantics::A11yAction,
+        text::{CommitKind, TextEdit},
+    };
+    use octara_core::runtime::engine::AccessibilityConsumer;
+    use octara_inspect::HeadlessDriver;
+    use octara_render::frame::DrawKind;
+
+    let run = |mut driver: HeadlessDriver, retains_frame| {
+        let state = Rc::new(RefCell::new(GaugeState::default()));
+        let definition = AppDefinition::new().with_module(GaugeModule(state.clone())).window(WindowDefinition::new(options(), |cx| {
+            let value = cx.signal("initial value".to_owned());
+            col()
+                .w(150)
+                .h(105)
+                .scroll_y()
+                .test_id("port")
+                .child(input().w(130).h(32).shrink(0.0).value(value).on_input(move |w, text| w.set(value, text.into())).test_id("field"))
+                .child(
+                    typed_native_view(KIND, TypedNativeProps::new(GaugeProps(1), None))
+                        .native_slot(NativeSlot::Underlay)
+                        .w(80)
+                        .h(42)
+                        .shrink(0.0)
+                        .test_id("gauge"),
+                )
+                .child(el().h(180).shrink(0.0).bg(rgb(0x203040)))
+        }));
+        let window = driver.launch(definition).unwrap()[0];
+        driver.app().runtime().window(window).unwrap().set_accessibility_active(AccessibilityConsumer::Inspector, true);
+        let field = target(&driver, window, "field");
+        let gauge = NativeId::from(target(&driver, window, "gauge").node().unwrap());
+        let port = target(&driver, window, "port").node().unwrap();
+        accessible(&mut driver, window, field, A11yAction::Focus);
+        let editor = active_editor(&mut driver, window);
+        let event = EditorEvent::Edit {
+            session: editor.session,
+            expected_rev: editor.document_rev,
+            edit: TextEdit::Commit { text: "selected value".into(), selection: (0, 8), kind: CommitKind::Other },
+        };
+        assert!(driver.dispatch(window, Input::Editor(event)).unwrap().handled);
+        driver.app_mut().update_window(window, |w| w.scroll_to(port, Vec2::new(0.0, 9.0))).unwrap();
+        driver.advance_to(Duration::from_millis(16)).unwrap();
+
+        assert_eq!(driver.ram_frame(window).is_some(), retains_frame);
+        if let Some((frame, assets)) = driver.ram_frame(window) {
+            frame.validate().unwrap();
+            assert!(frame.streams.draws.iter().any(|draw| draw.kind() == Some(DrawKind::Cutout)));
+            assert!(frame.streams.draws.iter().any(|draw| match draw.decoded_payload() {
+                Some(octara_render::frame::DrawPayload::Curve(outline)) => assets.curve(outline.curve_space_id).is_some(),
+                _ => false,
+            }));
+        }
+
+        let field_id = field.node().unwrap();
+        driver
+            .with_sampled_frame(window, |sample| {
+                let geometry = sample.geometry(field_id).unwrap();
+                let hit = sample.hit_test(Point::new(8.0, 12.0)).unwrap();
+                assert_eq!(hit.hit, field);
+                let selection = sample.selection(field_id).expect("nonempty editor selection");
+                let caret = sample.editor_caret().expect("active editor caret");
+                let mut a11y = sample.accessibility().expect("active accessibility tree").clone();
+                a11y.nodes.sort_unstable_by_key(|(id, _)| *id);
+                assert!(a11y.nodes.iter().any(|(id, _)| id.0 == u64::from(field_id.bits())));
+                let placement = sample.native_placement(gauge).expect("sampled native view");
+                assert!(placement.visible);
+                assert_eq!(state.borrow().placements.last(), Some(placement));
+                (geometry, hit, selection, caret, a11y, sample.placement_plan.clone())
+            })
+            .unwrap()
+    };
+
+    assert_eq!(run(driver(), false), run(driver().with_ram_frames(), true));
+}

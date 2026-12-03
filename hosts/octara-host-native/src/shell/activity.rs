@@ -23,7 +23,7 @@ impl Shell {
         display_tick: Option<(WindowId, DisplayPulse)>,
     ) -> Result<(), String> {
         self.drain_commands(os)?;
-        self.finish_frames()?;
+        self.poll_frames();
         if self.flush_unpaced_input(None)? {
             self.drain_commands(os)?;
         }
@@ -42,13 +42,19 @@ impl Shell {
             self.drain_commands(os)?;
         }
         self.configure_surfaces(Instant::now())?;
-        let resize_draws: Vec<_> =
-            self.windows.values_mut().filter_map(|host| host.take_resize_draw().map(|trigger| (host.id, trigger))).collect();
+        let resize_draws: Vec<_> = self
+            .windows
+            .values_mut()
+            .filter_map(|host| {
+                let trigger = host.take_resize_draw()?;
+                (!display_tick.is_some_and(|(window, _)| window == host.id)).then_some((host.id, trigger))
+            })
+            .collect();
         if !resize_draws.is_empty() {
             for (window, trigger) in resize_draws {
-                self.draw(window, trigger)?;
+                self.tick_window(window, trigger)?;
             }
-            self.finish_frames()?;
+            self.poll_frames();
         }
         self.capture(os)?;
         let now = Instant::now();
@@ -61,7 +67,7 @@ impl Shell {
             self.drain_commands(os)?;
         }
         for host in self.windows.values_mut() {
-            if host.take_retry(now) || self.app.runtime().needs_display_frame(host.id) {
+            if host.take_retry(now) || host.can_request_cadence(now) && self.app.runtime().needs_display_frame(host.id) {
                 host.request_frame();
             }
         }
@@ -73,9 +79,9 @@ impl Shell {
             .collect();
         if !ready.is_empty() {
             for (id, trigger) in ready {
-                self.draw(id, trigger)?;
+                self.tick_window(id, trigger)?;
             }
-            self.finish_frames()?;
+            self.poll_frames();
         }
         Ok(())
     }
@@ -266,20 +272,21 @@ impl Shell {
         self.physical_event = false;
         let buffered = match event {
             PlatformEvent::CursorMoved { window, .. } | PlatformEvent::Pointer { window, phase: PointerPhase::Moved, .. } => Some(window),
-            PlatformEvent::Interaction { window, event } if frame_input::continuous(event) => Some(window),
+            PlatformEvent::Interaction { window, event, .. } if frame_input::continuous(event) => Some(window),
             _ => None,
         };
-        if self.frame_input.window.is_some_and(|window| Some(window) != buffered)
-            && !matches!(
-                event,
-                PlatformEvent::FrameClockTick { .. }
-                    | PlatformEvent::Frame { .. }
-                    | PlatformEvent::UserWake
-                    | PlatformEvent::WindowRedrawRequested(_)
-                    | PlatformEvent::WindowScanout { .. }
-                    | PlatformEvent::Device { .. }
-            )
-        {
+        let out_of_band = match event {
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            PlatformEvent::GlyphOutlinesReady { .. } => true,
+            PlatformEvent::FrameClockTick { .. }
+            | PlatformEvent::Frame { .. }
+            | PlatformEvent::UserWake
+            | PlatformEvent::WindowRedrawRequested(_)
+            | PlatformEvent::WindowScanout { .. }
+            | PlatformEvent::Device { .. } => true,
+            _ => false,
+        };
+        if self.frame_input.window.is_some_and(|window| Some(window) != buffered) && !out_of_band {
             self.flush_frame_input(None)?;
         }
 
@@ -324,8 +331,8 @@ impl Shell {
                 if self.flush_unpaced_input(Some(window))? {
                     self.run_ready_after_clock(os, None)?;
                 }
-                self.draw(window, DrawTrigger::Redraw(Instant::now()))?;
-                self.finish_frames()?;
+                self.tick_window(window, DrawTrigger::Redraw(Instant::now()))?;
+                self.poll_frames();
             }
             #[cfg(target_os = "macos")]
             PlatformEvent::WindowVisibility { window, visible } => {
@@ -340,14 +347,16 @@ impl Shell {
                 }
                 return self.dispatch(window, Input::Interaction(InteractionEvent::WindowActive(active)));
             }
-            PlatformEvent::CursorMoved { window, position, modifiers } => return self.cursor(os, window, Some(position), modifiers),
-            PlatformEvent::CursorLeft(window) => return self.cursor(os, window, None, Modifiers::empty()),
-            PlatformEvent::Pointer { window, phase, position, id, kind, button, modifiers } => {
-                return self.pointer(os, window, phase, position, (id, kind, button), modifiers);
+            PlatformEvent::CursorMoved { window, position, modifiers, timestamp } => {
+                return self.cursor(os, window, Some(position), modifiers, timestamp);
+            }
+            PlatformEvent::CursorLeft(window) => return self.cursor(os, window, None, Modifiers::empty(), None),
+            PlatformEvent::Pointer { window, phase, position, id, kind, button, modifiers, timestamp } => {
+                return self.pointer(os, window, phase, (position, timestamp), (id, kind, button), modifiers);
             }
             PlatformEvent::Key { window, event } => return self.text_key(window, event),
             PlatformEvent::Editor { window, event } => return self.dispatch(window, Input::Editor(event)),
-            PlatformEvent::Interaction { window, event } => return self.interaction(os, window, event),
+            PlatformEvent::Interaction { window, event, timestamp } => return self.interaction(os, window, event, timestamp),
             PlatformEvent::FileDrop { window, phase, position, paths } => return self.file_drop(window, phase, position, paths),
             PlatformEvent::HostReply { window, reply } => {
                 if matches!(&reply, HostReply::MenuCommand { chord: Some(_), .. }) {
@@ -356,14 +365,18 @@ impl Shell {
                 return self.dispatch(window, Input::Host(reply));
             }
             PlatformEvent::Frame { window, target } => {
-                self.draw(window, DrawTrigger::Redraw(target))?;
-                self.finish_frames()?;
+                self.tick_window(window, DrawTrigger::Redraw(target))?;
+                self.poll_frames();
             }
             PlatformEvent::WindowScanout { window, stamp, timestamp_ns } => {
                 if let Some(host) = self.windows.get_mut(&window) {
                     host.poll_gpu_completion();
                     host.record_scanout(stamp, timestamp_ns);
-                    host.idle_frame_clock_if_clean();
+                    if timestamp_ns.is_none() && host.presented.as_ref().is_some_and(|progress| progress.stamp() == stamp) {
+                        host.request_frame();
+                    } else {
+                        host.idle_frame_clock_if_clean();
+                    }
                 }
             }
             PlatformEvent::FrameClockTick { window, tick } => {
@@ -376,15 +389,15 @@ impl Shell {
                 self.display_frame(window, time, tick.interval);
                 let flushed_input = self.frame_input.window == Some(window) && self.flush_frame_input(Some(pulse.target))?.is_some();
                 if physical {
-                    self.finish_frames()?;
+                    self.poll_frames();
                     self.physical_event = true;
                 } else if flushed_input {
                     self.run_ready_after_clock(os, Some((window, pulse)))?;
                 } else {
                     self.run_ready(os, Some((window, pulse)))?;
                 }
-                self.draw(window, DrawTrigger::Display(pulse))?;
-                self.finish_frames()?;
+                self.tick_window(window, DrawTrigger::Display(pulse))?;
+                self.poll_frames();
                 if let Some(host) = self.windows.get_mut(&window) {
                     host.end_input_tick(flushed_input);
                     if !self.app.runtime().needs_display_frame(window) {
@@ -426,8 +439,21 @@ impl Shell {
                     return self.dispatch(window, Input::Host(HostReply::AccessibilityAction { target, action }));
                 }
             }
+            PlatformEvent::Device { generation, notice: DeviceNotice::FrameCompleted } if generation == self.generation => {
+                for host in self.windows.values_mut() {
+                    host.resume_gpu_wait(generation);
+                }
+            }
             PlatformEvent::Device { generation, notice: DeviceNotice::Failed(error) } if generation == self.generation => {
                 return Err(error);
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            PlatformEvent::GlyphOutlinesReady { window, device_generation, surface_generation, request_seq } => {
+                if device_generation == self.generation
+                    && let Some(host) = self.windows.get_mut(&window)
+                {
+                    host.outlines_ready(crate::window::WakeRegistration { window, device_generation, surface_generation, request_seq });
+                }
             }
             PlatformEvent::UserWake | PlatformEvent::Device { .. } => {}
         }

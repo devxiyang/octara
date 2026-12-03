@@ -1,7 +1,7 @@
 use super::{AppRuntime, HandlerEvent, Routed, WindowRuntime};
 use crate::model::geometry::{Point, Size, Vec2};
 use crate::model::identity::WindowId;
-use crate::model::input::{GesturePhase, OverscrollEvent, WheelPhase, WheelStage};
+use crate::model::input::{GesturePhase, InputTimestamps, OverscrollEvent, WheelPhase, WheelStage};
 use crate::model::motion::Curve;
 use crate::model::scroll::{ActiveScrollTrack, ScrollActivity, ScrollAnchorPolicy, ScrollChaining, ScrollState, ScrollTrack};
 use crate::runtime::ReactiveWorld;
@@ -23,13 +23,12 @@ const REST: f32 = 0.25;
 #[derive(Clone, Copy)]
 pub(super) struct ScrollTime {
     pub now: Duration,
-    pub interval: Duration,
     pub reduced: bool,
 }
 
 impl AppRuntime {
     pub(super) fn scroll_time(&self) -> ScrollTime {
-        ScrollTime { now: self.now(), interval: self.scroll_frame_interval, reduced: self.prefers_reduced_motion() }
+        ScrollTime { now: self.now(), reduced: self.prefers_reduced_motion() }
     }
 
     pub(super) fn advance_scrolls(&mut self) {
@@ -40,8 +39,8 @@ impl AppRuntime {
         }
     }
 
-    pub(super) fn scroll_wheel(&mut self, id: WindowId, pos: Point, delta: Vec2, phase: WheelPhase) -> bool {
-        let time = self.scroll_time();
+    pub(super) fn scroll_wheel(&mut self, id: WindowId, pos: Point, delta: Vec2, phase: WheelPhase, timestamps: InputTimestamps) -> bool {
+        let time = ScrollTime { now: timestamps.last, ..self.scroll_time() };
         let window = self.windows.get_mut(&id).expect("scroll window");
         if window.engine.owns_scroll_physics() {
             return false;
@@ -78,7 +77,7 @@ impl AppRuntime {
             else {
                 return false;
             };
-            window.begin_drag(node, SessionMode::Direct, time.now);
+            window.begin_drag(node, SessionMode::Direct, timestamps.first);
         }
 
         let Some(session) = window.scroll_engine.session.as_ref().filter(|session| !matches!(session.mode, SessionMode::Touch(_))) else {
@@ -134,7 +133,7 @@ impl AppRuntime {
     }
 
     pub(super) fn route_touch_scroll(&mut self, id: WindowId, scroll: TouchScrollIntent, routed: &mut VecDeque<Routed>) -> bool {
-        let time = self.scroll_time();
+        let time = ScrollTime { now: scroll.at, ..self.scroll_time() };
         let Some(source) = scroll.target.node() else { return false };
         let Some(window) = self.windows.get_mut(&id).filter(|window| window.tree.contains_target(scroll.target)) else { return false };
         if scroll.phase == TouchScrollPhase::Start {
@@ -218,8 +217,8 @@ impl AppRuntime {
 
     pub(super) fn route_scrollbar(&mut self, id: WindowId, intent: ScrollbarScroll) -> bool {
         let time = self.scroll_time();
-        let frame_interval = self.frame_interval();
         let window = self.windows.get_mut(&id).expect("scroll window");
+        let frame_interval = window.frame_interval();
         let node = if intent.phase == ScrollbarPhase::Cancel {
             let Some(node) = intent.target.node() else { return false };
             node
@@ -608,7 +607,7 @@ impl WindowRuntime {
         };
         let policy = self.tree.scroll(node).unwrap().policy;
         let mut scheduled = ScheduledScroll { deadline: horizon, horizon, range, sampled_at: time.now, policy, eager };
-        scheduled.set_frame_interval(time.interval);
+        scheduled.set_frame_interval(self.frame_interval);
         self.scroll_engine.tracks.insert(node, scheduled);
         self.write_scroll(node, state, Some(ActiveScrollTrack { track, horizon_time }));
     }
@@ -701,7 +700,7 @@ impl WindowRuntime {
                 continue;
             };
             let resized = range != scheduled.range || slot.policy != scheduled.policy;
-            let eager_now = scheduled.eager && time.interval.is_zero();
+            let eager_now = scheduled.eager && self.frame_interval.is_zero();
             if !time.reduced && !resized && time.now < scheduled.deadline && (!(force || eager_now) || time.now == scheduled.sampled_at) {
                 continue;
             }

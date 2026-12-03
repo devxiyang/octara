@@ -134,22 +134,24 @@ impl AccessPublication {
     }
 
     pub(crate) fn snapshot_full(&self) -> Option<ak::TreeUpdate> {
-        let published = self.0.lock().expect("accessibility publication");
-        let root = node_identity(published.root?);
-        let mut nodes = Vec::new();
-        for (id, entry) in published.entries.iter() {
-            nodes.push((node_identity(id), entry.node.clone()));
-            nodes.extend(entry.runs.iter().map(|run| (run.id, run.node.clone())));
+        self.0.lock().expect("accessibility publication").snapshot_full()
+    }
+
+    /// A skipped frame may supply a delta needed by later deltas, so replace the
+    /// whole batch with the final submitted tree when crossing a skipped revision.
+    pub(crate) fn coalesce_for_submission(&self, tree: TreeId, version: u64) {
+        let mut published = self.0.lock().expect("accessibility publication");
+        if published.tree_id != Some(tree)
+            || !published.platform_updates.as_ref().is_some_and(|commits| commits.iter().any(|commit| commit.version != version))
+        {
+            return;
         }
-        nodes.sort_unstable_by_key(|(id, _)| *id);
-        #[cfg(test)]
-        published.snapshotted.set(nodes.len());
-        Some(ak::TreeUpdate {
-            nodes,
-            tree: Some(ak::TreeInfo::new(root)),
-            tree_id: ak::TreeId::ROOT,
-            focus: node_identity(published.focus?),
-        })
+        if let (Some(context), Some(snapshot)) = (published.context(), published.snapshot_full())
+            && let Some(updates) = &mut published.platform_updates
+        {
+            updates.clear();
+            updates.push(AccessibilityCommit { version, context, update: Arc::new(snapshot) });
+        }
     }
 
     pub(crate) fn node(&self, native: ak::NodeId) -> Option<NodeId> {
@@ -213,6 +215,19 @@ pub(super) struct Published {
 impl Published {
     pub(super) fn active(&self) -> bool {
         self.platform_active || self.inspector_active
+    }
+
+    fn snapshot_full(&self) -> Option<ak::TreeUpdate> {
+        let root = node_identity(self.root?);
+        let mut nodes = Vec::new();
+        for (id, entry) in self.entries.iter() {
+            nodes.push((node_identity(id), entry.node.clone()));
+            nodes.extend(entry.runs.iter().map(|run| (run.id, run.node.clone())));
+        }
+        nodes.sort_unstable_by_key(|(id, _)| *id);
+        #[cfg(test)]
+        self.snapshotted.set(nodes.len());
+        Some(ak::TreeUpdate { nodes, tree: Some(ak::TreeInfo::new(root)), tree_id: ak::TreeId::ROOT, focus: node_identity(self.focus?) })
     }
 
     fn clear_tree(&mut self) {

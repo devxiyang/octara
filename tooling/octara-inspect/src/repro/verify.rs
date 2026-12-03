@@ -97,6 +97,12 @@ impl Archive {
                 options.touch = window.touch;
             }
         })?;
+        let runtime = driver.app_mut().runtime_mut();
+        for window in &self.initial.windows {
+            if let Some(interval) = window.frame_interval {
+                runtime.set_window_frame_interval(window.id, interval);
+            }
+        }
         driver.sync_native_views()?;
         compare(&self.initial.windows, &InitialWindow::capture(driver.app()), "initial windows")?;
         if !is_startup {

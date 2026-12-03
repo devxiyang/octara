@@ -30,6 +30,31 @@ fn cubic_and_open_contours_are_converted_to_closed_quadratics_and_two_band_axes(
 }
 
 #[test]
+fn a_contour_continuing_after_close_is_implicitly_closed_for_both_fill_rules() {
+    let first = Path::new().move_to(point(1.0, 1.0)).line_to(point(4.0, 1.0)).line_to(point(4.0, 4.0)).close();
+    let second_corner = point(8.0, 5.0);
+    let third_corner = point(2.0, 8.0);
+    for continuation in [
+        first.clone().line_to(second_corner).line_to(third_corner),
+        first.clone().line_to(second_corner).curve_to(third_corner, point(8.0, 8.0)),
+        first.line_to(second_corner).cubic_bezier_to(third_corner, point(8.0, 8.0), point(4.0, 9.0)),
+    ] {
+        for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+            let style = PathStyle::Fill(fill);
+            let mut implicit = CurveBuf::default();
+            let mut explicit = CurveBuf::default();
+            let a = implicit.add_path(&continuation, &style, Transform::IDENTITY).unwrap();
+            let b = explicit.add_path(&continuation.clone().close(), &style, Transform::IDENTITY).unwrap();
+            assert_eq!(a, b);
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&implicit.curves), bytemuck::cast_slice::<_, u8>(&explicit.curves));
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&implicit.bands), bytemuck::cast_slice::<_, u8>(&explicit.bands));
+            assert_eq!(implicit.indices, explicit.indices);
+            assert_eq!(implicit.curves.last().unwrap().end, [1.0, 1.0]);
+        }
+    }
+}
+
+#[test]
 fn strokes_expand_into_closed_outlines_before_banding() {
     let path = Path::new().move_to(point(2.0, 6.0)).line_to(point(10.0, 6.0));
     let mut store = CurveBuf::default();

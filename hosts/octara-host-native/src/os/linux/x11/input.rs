@@ -273,6 +273,7 @@ pub(super) fn translate(native: &Native, keyboard: &mut Keyboard, event: Event) 
                 window: window.id,
                 position: position(event.event_x, event.event_y, scale),
                 modifiers: keyboard.modifiers(event.state),
+                timestamp: None,
             })
         }
         Event::LeaveNotify(event) if event.mode == NotifyMode::NORMAL && event.detail != NotifyDetail::INFERIOR => {
@@ -288,6 +289,7 @@ pub(super) fn translate(native: &Native, keyboard: &mut Keyboard, event: Event) 
                 window: window.id,
                 position: position(event.event_x, event.event_y, scale),
                 modifiers: keyboard.modifiers(event.state),
+                timestamp: None,
             })
         }
         Event::ButtonPress(event) => button(native, keyboard, event, true),
@@ -366,6 +368,7 @@ fn button(native: &Native, keyboard: &Keyboard, event: ButtonPressEvent, pressed
             return Some(PlatformEvent::Interaction {
                 window: window.id,
                 event: InteractionEvent::Wheel { pos: point, delta, phase: WheelPhase::Discrete, mods },
+                timestamp: None,
             });
         }
         _ => return None,
@@ -382,6 +385,7 @@ fn button(native: &Native, keyboard: &Keyboard, event: ButtonPressEvent, pressed
         kind: PointerKind::Mouse,
         button,
         modifiers: mods,
+        timestamp: None,
     })
 }
 

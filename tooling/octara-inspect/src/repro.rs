@@ -159,6 +159,9 @@ pub struct InitialWindow {
     pub persistence_key: Option<String>,
     pub viewport: WindowViewport,
     pub touch: bool,
+    /// Display cadence reported for this window at the initial observation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_interval: Option<Duration>,
 }
 
 impl InitialWindow {
@@ -170,6 +173,7 @@ impl InitialWindow {
                 persistence_key: window.options().persistence_key.clone(),
                 viewport: window.options().viewport,
                 touch: window.options().touch,
+                frame_interval: window.host_frame_interval(),
             })
             .collect()
     }

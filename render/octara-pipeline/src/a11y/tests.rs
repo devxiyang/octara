@@ -597,3 +597,4 @@ fn a_buttons_text_child_supplies_its_accessible_name() {
     assert_eq!(applied.nodes[&button].labelled_by(), &[caption]);
     assert_eq!(applied.nodes[&caption].value(), Some("Continue"));
 }
+mod submission;

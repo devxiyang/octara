@@ -7,20 +7,28 @@ use octara::tree::editor::EditorSession;
 use octara_core::model::geometry::Point;
 use octara_core::model::identity::TargetGuard;
 use octara_core::model::input::{
-    Button, ContactTarget, DroppedFile, EditorEvent, HostReply, InteractionEvent, Modifiers, PointerId, PointerKind, TextEdit, WheelPhase,
-    WheelStage,
+    Button, ContactTarget, DroppedFile, EditorEvent, HostReply, InteractionEvent, Modifiers, PointerId, PointerKind, TextEdit, TimedPacket,
+    WheelPhase, WheelStage,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 impl Shell {
+    fn event_time(&self, timestamp: Option<Instant>) -> Duration {
+        timestamp
+            .filter(|_| !self.config.manual_clock)
+            .map(|at| at.saturating_duration_since(self.started))
+            .or_else(|| self.input_time())
+            .unwrap_or_else(|| self.app.runtime().now())
+    }
+
     pub(super) fn dispatch(&mut self, id: WindowId, input: Input) -> Result<bool, String> {
         self.dispatch_at(id, input, None)
     }
 
     fn dispatch_at(&mut self, id: WindowId, input: Input, event_time: Option<Duration>) -> Result<bool, String> {
         self.flush_frame_input(None)?;
-        let time = self.input_time();
+        let time = self.input_time().map(|now| event_time.map_or(now, |at| now.max(at)));
         let resync_editor = matches!(
             input,
             Input::Editor(_) | Input::Interaction(InteractionEvent::WindowActive(_)) | Input::Host(HostReply::FocusChanged { .. })
@@ -41,7 +49,8 @@ impl Shell {
         if let Some(hook) = &mut self.hook {
             hook.before_input(&self.app, id, &input);
         }
-        let receipt = tracing::dispatch_frame_inputs(&mut self.app, &mut self.hook, id, [(input, event_time)], time, keyboard_open);
+        let receipt =
+            tracing::dispatch_frame_inputs(&mut self.app, &mut self.hook, id, [TimedPacket::at(input, event_time)], time, keyboard_open);
         if resync_editor
             && let Some(host) = self.windows.get_mut(&id)
             && let Some(runtime) = self.app.runtime().window(id)
@@ -98,11 +107,11 @@ impl Shell {
         os: &mut dyn OsHost,
         id: WindowId,
         phase: PointerPhase,
-        at: Option<Point>,
+        (at, timestamp): (Option<Point>, Option<Instant>),
         contact: (PointerId, PointerKind, Button),
         mods: Modifiers,
     ) -> Result<bool, String> {
-        let event_time = self.input_time().unwrap_or_else(|| self.app.runtime().now());
+        let event_time = self.event_time(timestamp);
         let Some(host) = self.windows.get(&id) else { return Ok(false) };
         let (pointer, kind, button) = contact;
         let at = at.or_else(|| self.queued_cursor(id).map(|(pos, _)| pos)).or(host.pointer);
@@ -125,7 +134,7 @@ impl Shell {
                 return Ok(false);
             }
             let cursor = (kind == PointerKind::Mouse).then_some((pos, mods));
-            return self.queue_frame_input(os, id, event, cursor);
+            return self.queue_frame_input(os, id, TimedPacket::at(event, Some(event_time)), cursor);
         }
         self.update_mouse_position(id, kind, at, mods);
         let event = match phase {
@@ -211,16 +220,24 @@ impl Shell {
         Ok(false)
     }
 
-    pub(super) fn cursor(&mut self, os: &mut dyn OsHost, id: WindowId, at: Option<Point>, modifiers: Modifiers) -> Result<bool, String> {
+    pub(super) fn cursor(
+        &mut self,
+        os: &mut dyn OsHost,
+        id: WindowId,
+        at: Option<Point>,
+        modifiers: Modifiers,
+        timestamp: Option<Instant>,
+    ) -> Result<bool, String> {
         let Some(host) = self.windows.get(&id) else { return Ok(false) };
         if let Some(at) = at {
             let previous = self.queued_cursor(id).or_else(|| host.pointer.map(|pos| (pos, host.pointer_modifiers)));
             if previous != Some((at, modifiers)) {
-                let time = self.input_time().unwrap_or_else(|| self.app.runtime().now());
+                let time = self.event_time(timestamp);
                 if self.move_physical_pointer(id, at, modifiers, time) {
                     return Ok(false);
                 }
-                return self.queue_frame_input(os, id, frame_input::cursor(at, modifiers), Some((at, modifiers)));
+                let packet = TimedPacket::at(frame_input::cursor(at, modifiers), Some(time));
+                return self.queue_frame_input(os, id, packet, Some((at, modifiers)));
             }
             return Ok(false);
         }
@@ -235,15 +252,22 @@ impl Shell {
         Ok(handled)
     }
 
-    pub(super) fn interaction(&mut self, os: &mut dyn OsHost, id: WindowId, event: InteractionEvent) -> Result<bool, String> {
+    pub(super) fn interaction(
+        &mut self,
+        os: &mut dyn OsHost,
+        id: WindowId,
+        event: InteractionEvent,
+        timestamp: Option<Instant>,
+    ) -> Result<bool, String> {
+        let event_time = Some(self.event_time(timestamp));
         if frame_input::continuous(event) {
-            return self.queue_frame_input(os, id, event, None);
+            return self.queue_frame_input(os, id, TimedPacket::at(event, event_time), None);
         }
         let lead = matches!(
             event,
             InteractionEvent::Wheel { phase: WheelPhase::Direct(WheelStage::Start) | WheelPhase::Momentum(WheelStage::Start), .. }
         ) && self.windows.get_mut(&id).is_some_and(HostWindow::begin_frame_input);
-        let handled = self.dispatch(id, Input::Interaction(event))?;
+        let handled = self.dispatch_at(id, Input::Interaction(event), event_time)?;
         if lead {
             self.drain_commands(os)?;
         }
@@ -278,12 +302,11 @@ impl Shell {
         &mut self,
         os: &mut dyn OsHost,
         id: WindowId,
-        event: InteractionEvent,
+        packet: TimedPacket<InteractionEvent>,
         cursor: Option<(Point, Modifiers)>,
     ) -> Result<bool, String> {
-        let event_time = self.input_time();
         if self.frame_input.window.is_some_and(|window| window != id)
-            || matches!(event, InteractionEvent::Wheel { phase, .. }
+            || matches!(packet.event, InteractionEvent::Wheel { phase, .. }
                 if self.frame_input.wheel_phase().is_some_and(|previous| previous != phase))
         {
             self.flush_frame_input(None)?;
@@ -299,8 +322,10 @@ impl Shell {
         if cursor.is_some() {
             self.frame_input.cursor = cursor;
         }
-        self.frame_input
-            .push_at(event, event_time, |pos| self.app.runtime().window(id).is_some_and(|runtime| runtime.can_coalesce_wheel(pos)));
+        // Native contacts keep every position sample used to estimate release velocity.
+        self.frame_input.push_packet(packet, cursor.is_some(), |pos| {
+            self.app.runtime().window(id).is_some_and(|runtime| runtime.can_coalesce_wheel(pos))
+        });
         if lead {
             let handled = self.flush_frame_input(None)?.unwrap_or(false);
             self.drain_commands(os)?;
@@ -313,7 +338,9 @@ impl Shell {
         let Some(id) = self.frame_input.window.take() else { return Ok(None) };
         let cursor = self.frame_input.cursor.take();
         let work = self.frame_input.take_work();
-        let time = self.input_time();
+        let time = self.input_time().map(|now| {
+            self.frame_input.packets.iter().filter_map(|packet| packet.timestamps.map(|time| time.last)).fold(now, Duration::max)
+        });
         let Some(host) = self.windows.get_mut(&id) else {
             drop(self.frame_input.drain());
             return Ok(None);
@@ -326,8 +353,8 @@ impl Shell {
         let keyboard_open = host.os.scene().is_some_and(|scene| scene.keyboard_open());
         self.app.runtime_mut().set_keyboard_open(id, keyboard_open);
         if let Some(hook) = self.hook.as_mut() {
-            for &event in &self.frame_input.packets {
-                hook.before_input(&self.app, id, &Input::Interaction(event));
+            for packet in &self.frame_input.packets {
+                hook.before_input(&self.app, id, &Input::Interaction(packet.event));
             }
         }
         if let Some(work) = work {
@@ -338,7 +365,7 @@ impl Shell {
                 trace::frame_input(id, &self.frame_input.packets, work, display_target, self.started);
             }
         }
-        let events = self.frame_input.drain().map(|(event, time)| (Input::Interaction(event), time));
+        let events = self.frame_input.drain().map(|packet| packet.map(Input::Interaction));
         let result = tracing::dispatch_frame_inputs(&mut self.app, &mut self.hook, id, events, time, Some(keyboard_open));
         if host.pointer != previous
             && let Some(runtime) = self.app.runtime().window(id)

@@ -4,8 +4,8 @@ use super::{AppRuntime, Routed};
 use crate::model::geometry::Point;
 use crate::model::identity::WindowId;
 use crate::model::input::{
-    ContextMenuEvent, ContextMenuItem, CopyFormat, EditorEvent, InteractionEvent, KeyEvent, LinkEvent, LinkEventKind, Modifiers,
-    PointerKind,
+    ContextMenuEvent, ContextMenuItem, CopyFormat, EditorEvent, InputTimestamps, InteractionEvent, KeyEvent, LinkEvent, LinkEventKind,
+    Modifiers, PointerKind,
 };
 use crate::model::style::State;
 use crate::runtime::app::HostCommand;
@@ -21,9 +21,15 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 impl AppRuntime {
-    pub(super) fn route_interaction(&mut self, id: WindowId, event: InteractionEvent, routed: &mut VecDeque<Routed>) -> bool {
+    pub(super) fn route_interaction(
+        &mut self,
+        id: WindowId,
+        event: InteractionEvent,
+        time: InputTimestamps,
+        routed: &mut VecDeque<Routed>,
+    ) -> bool {
         match event {
-            InteractionEvent::Wheel { pos, delta, phase, .. } => self.scroll_wheel(id, pos, delta, phase),
+            InteractionEvent::Wheel { pos, delta, phase, .. } => self.scroll_wheel(id, pos, delta, phase, time),
             InteractionEvent::BackGesture { id: token, phase } => self.back_gesture(id, token, phase),
             InteractionEvent::Gesture(event) => {
                 let window = self.windows.get_mut(&id).expect("known window");
@@ -82,7 +88,7 @@ impl AppRuntime {
                 {
                     return true;
                 }
-                let now = self.now();
+                let now = time.last;
                 let window = self.windows.get_mut(&id).expect("known window");
                 if matches!(event, InteractionEvent::PointerDown { kind: PointerKind::Touch, .. }) {
                     window.stop_touch_coast();

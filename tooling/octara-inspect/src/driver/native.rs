@@ -6,22 +6,34 @@ use octara::{
 use octara_core::model::{
     identity::{NativeId, WindowId},
     input::HostReply,
-    native::NativeChange,
+    native::{NativeChange, NativePlacement},
 };
-use octara_pipeline::{NativeEngine, NativeEngineConfig};
-use std::collections::BTreeMap;
+use octara_core::{runtime::ProjectError, tree::Tree};
+use octara_pipeline::{EmitError, NativeEngine, NativeEngineConfig, SampleError, SampleStamp, SampledFrame};
+use octara_render::frame::{
+    CurveSpaceId, FrameView, FrameWriter, NullFrameWriter, RamFrame, RamFrameWriter,
+    assets::{
+        AssetError, AssetResolver, CpuAssetResolver, CurveBinding, CurveChunk, FontInstanceKey, FrameAssets, GlyphBinding,
+        ImageBindingSource,
+    },
+};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 #[derive(Default)]
 pub(super) struct NativeHost {
     window_ids: Vec<WindowId>,
     windows: BTreeMap<WindowId, WindowViews>,
+    keep_ram_frames: bool,
 }
 
 #[derive(Default)]
 struct WindowViews {
     mounts: NativeViewMounts,
     changes: Vec<NativeChange>,
-    frame: Option<u64>,
+    sample: Option<SampleStamp>,
+    deadline: Option<Duration>,
+    placements: Vec<NativePlacement>,
+    ram_frame: Option<(RamFrame, FrameAssets)>,
 }
 
 impl NativeHost {
@@ -29,6 +41,15 @@ impl NativeHost {
         config: NativeEngineConfig,
     ) -> impl Fn(WindowId, &octara::WindowOptions) -> Box<dyn octara::HostEngine> + 'static + use<> {
         move |_, _| Box::new(NativeEngine::new(config).with_telemetry_backend(octara_core::model::telemetry::FrameBackend::DstHeadless))
+    }
+
+    pub(super) fn keep_ram_frames(&mut self) {
+        self.keep_ram_frames = true;
+    }
+
+    pub(super) fn ram_frame(&self, id: WindowId) -> Option<(FrameView<'_>, &FrameAssets)> {
+        let (frame, assets) = self.windows.get(&id)?.ram_frame.as_ref()?;
+        Some((frame.view(), assets))
     }
 
     pub(super) fn sync(&mut self, app: &mut App) -> Result<(), AppError> {
@@ -46,34 +67,44 @@ impl NativeHost {
         self.window_ids.clear();
         self.window_ids.extend(runtime.windows().map(|(&id, _)| id));
         let dispatcher = runtime.module_dispatcher();
+        let now = runtime.now();
+        let keep_ram_frames = self.keep_ram_frames;
         let mut replies = Vec::new();
         let mut called_view = false;
         for &id in &self.window_ids {
-            let Some(number) = runtime
-                .window(id)
-                .and_then(|window| window.host_engine::<NativeEngine>())
-                .and_then(NativeEngine::latest)
-                .map(|frame| frame.number)
-            else {
-                continue;
-            };
             let views = self.windows.entry(id).or_default();
-            if views.frame == Some(number) {
-                continue;
-            }
-            views.frame = Some(number);
+            let sampled = runtime
+                .with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| views.sample_frame(id, tree, engine, now, keep_ram_frames))
+                .transpose()?
+                .flatten();
+            let Some((placements, committed)) = sampled else { continue };
             let surface = HostSurface::new(HostSurfaceKind::Headless, Some(id));
-            runtime.with_host_engine_mut::<NativeEngine, _>(id, |_, engine| engine.take_native_changes(&mut views.changes));
             for change in views.changes.drain(..) {
                 let needs_settle = match &change {
                     NativeChange::Create { .. } | NativeChange::Update { .. } => true,
                     NativeChange::Destroy { id } => views.mounts.contains(*id),
-                    NativeChange::Place { placements } => placements.iter().any(|placement| views.mounts.contains(placement.id)),
+                    NativeChange::Place { .. } => continue,
                 };
                 match views.mounts.apply_change(&change, surface, runtime.native_views_mut(), &dispatcher) {
                     Ok(()) => called_view |= needs_settle,
                     Err(error) => runtime.report_native_view_mount_error(&error),
                 }
+            }
+            for placement in &placements {
+                if views.mounts.contains(placement.id)
+                    && views
+                        .placements
+                        .binary_search_by_key(&placement.id.node(), |entry| entry.id.node())
+                        .ok()
+                        .is_none_or(|index| &views.placements[index] != placement)
+                {
+                    views.mounts.place(placement);
+                    called_view = true;
+                }
+            }
+            views.placements = placements;
+            if !committed {
+                continue;
             }
             let window = runtime.window(id).expect("live headless window");
             replies.extend(views.live_replies(window).map(|reply| (id, reply)));
@@ -106,6 +137,31 @@ impl NativeHost {
 }
 
 impl WindowViews {
+    fn sample_frame(
+        &mut self,
+        id: WindowId,
+        tree: &Tree,
+        engine: &mut NativeEngine,
+        now: Duration,
+        keep_ram: bool,
+    ) -> Result<Option<(Vec<NativePlacement>, bool)>, AppError> {
+        let Some(frame) = engine.latest() else { return Ok(None) };
+        let committed = self.sample.is_none_or(|sample| sample.native_revision != frame.number);
+        let tick = self.deadline.is_some_and(|deadline| deadline <= now) && self.sample.is_some_and(|sample| sample.sampled_at < now);
+        if !committed && !tick && (!keep_ram || self.ram_frame.is_some()) {
+            return Ok(None);
+        }
+        let sample = engine.sample(tree, frame.viewport, now).map_err(|error| project_error(id, error))?;
+        self.ram_frame = emit(&sample, keep_ram).map_err(|error| project_error(id, error))?;
+        self.sample = Some(sample.stamp);
+        self.deadline = sample.next_deadline();
+        let placements = sample.placement_plan.placements;
+        if committed {
+            engine.take_native_changes(&mut self.changes);
+        }
+        Ok(Some((placements, committed)))
+    }
+
     fn live_replies<'a>(&'a self, window: &'a WindowRuntime) -> impl Iterator<Item = HostReply> + 'a {
         let tree = window.tree();
         tree.native_nodes().filter_map(|node| {
@@ -113,6 +169,62 @@ impl WindowViews {
             native.props.as_ref()?;
             let live = self.mounts.contains(NativeId::from(node));
             (live != native.live).then(|| HostReply::NativeLive { target: tree.guard(node), live })
+        })
+    }
+}
+
+pub(super) fn with_sampled_frame<R>(app: &mut App, id: WindowId, read: impl FnOnce(&SampledFrame<'_>) -> R) -> Result<R, AppError> {
+    let runtime = app.runtime_mut();
+    let now = runtime.now();
+    runtime
+        .with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| {
+            let viewport = engine.latest().ok_or(SampleError::Uncommitted)?.viewport;
+            engine.sample(tree, viewport, now).map(|sample| read(&sample))
+        })
+        .ok_or(AppError::UnknownWindow(id))?
+        .map_err(|error| project_error(id, error))
+}
+
+fn project_error(window: WindowId, error: impl std::fmt::Display) -> AppError {
+    AppError::Project { window, error: ProjectError(error.to_string()) }
+}
+
+fn emit(sample: &SampledFrame<'_>, keep_ram: bool) -> Result<Option<(RamFrame, FrameAssets)>, EmitError> {
+    let extent = sample.viewport_px();
+    let scale = sample.viewport.scale;
+    if keep_ram {
+        let mut writer = RamFrameWriter::new(extent, scale);
+        let mut resolver = CpuAssetResolver::default();
+        sample.emit(&mut writer, &mut resolver)?;
+        Ok(Some((writer.finish()?, resolver.finish())))
+    } else {
+        let mut writer = NullFrameWriter::new(extent, scale);
+        sample.emit(&mut writer, &mut LogicAssets)?;
+        writer.seal()?;
+        Ok(None)
+    }
+}
+
+/// Reserves no image memory or glyph outlines while validating logical frame emission.
+struct LogicAssets;
+
+impl AssetResolver for LogicAssets {
+    fn resolve_glyph(&mut self, _: &FontInstanceKey, _: u32, _: f32) -> Result<GlyphBinding, AssetError> {
+        Ok(GlyphBinding::Missing)
+    }
+
+    fn resolve_image(&mut self, _: &ImageBindingSource) -> Result<Option<u32>, AssetError> {
+        Ok(None)
+    }
+
+    fn resolve_curve(&mut self, chunk: Arc<CurveChunk>) -> Result<CurveBinding, AssetError> {
+        let range = chunk.range;
+        Ok(CurveBinding {
+            space_id: CurveSpaceId(1),
+            first_band: range.first_band,
+            band_count: range.band_count,
+            bounds: range.bounds,
+            flags: range.flags,
         })
     }
 }

@@ -1,6 +1,6 @@
-use crate::model::module::HostLifecycleEvent;
 use crate::model::system::SystemEvent;
 use crate::model::window::SystemPreferences;
+use crate::model::{input::TimedPacket, module::HostLifecycleEvent};
 use crate::runtime::{Input, RestartState, WindowId};
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ pub enum HostTraceEvent<'a> {
     /// Inputs admitted together after native input normalization and coalescing.
     FrameInputs {
         window: WindowId,
-        inputs: &'a [(Input, Option<Duration>)],
+        inputs: &'a [TimedPacket<Input>],
         /// The host clock value to apply before dispatch, if present.
         time: Option<Duration>,
         /// The keyboard state supplied by a native scene for this dispatch, if available.

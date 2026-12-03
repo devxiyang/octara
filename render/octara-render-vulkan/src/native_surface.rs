@@ -257,7 +257,8 @@ impl GpuContext {
 impl VulkanDrawableTarget {
     pub fn present(self) -> Result<DrawablePresent, String> {
         match self.image.present() {
-            Ok(()) => Ok(DrawablePresent::Presented),
+            Ok(false) => Ok(DrawablePresent::Presented),
+            Ok(true) => Ok(DrawablePresent::PresentedSuboptimal),
             Err(VulkanError::OutOfDate) => Ok(DrawablePresent::Reconfigure),
             Err(error) => Err(error.to_string()),
         }

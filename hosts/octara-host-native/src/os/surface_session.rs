@@ -47,12 +47,13 @@ impl HostWindow {
             transparent,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             color_space: _color_space,
-            draw: None,
             #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             outlines: Default::default(),
             pointer_px: [-1.0, -1.0],
             presented_gpu_frame: None,
             pacing: Default::default(),
+            next_wake_seq: 0,
+            gpu_wake: None,
             clock_activity: FrameClockActivity::Paused,
             continuous_input: false,
             cursor: CursorStyle::Arrow,

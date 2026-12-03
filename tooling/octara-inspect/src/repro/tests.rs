@@ -9,7 +9,10 @@ use octara::{
     runtime::{Input, app::DeterministicRandom},
 };
 use octara_core::model::{
-    input::{ContactTarget, EditorEvent, HostReply, InteractionEvent, Key, KeyEvent, PointerId, PointerKind, TextEdit},
+    input::{
+        ContactTarget, EditorEvent, HostReply, InputTimestamps, InteractionEvent, Key, KeyEvent, PointerId, PointerKind, TextEdit,
+        TimedPacket,
+    },
     memory::MemoryPressure,
     system::{SystemEvent, UrlPayload, UrlSource},
 };
@@ -89,6 +92,7 @@ fn record() -> Archive {
     let early = driver.app_mut().dispatch_system(None, system).unwrap();
     let mut cycles = vec![CycleRecord::new(driver.app().runtime().now(), early)];
     let window = prepared.mount(driver.app_mut(), |_| {}).unwrap()[0];
+    driver.app_mut().runtime_mut().set_window_frame_interval(window, Duration::from_nanos(1_000_000_000 / 60));
     initial.capture_mount(driver.app(), trace.borrow().entries().len());
     driver.sync_native_views().unwrap();
 
@@ -102,7 +106,7 @@ fn record() -> Archive {
     let at = Duration::from_millis(25);
     let interval = Duration::from_nanos(8_333_333);
     trace.borrow_mut().record(replay::host_entry(driver.app(), HostEvent::DisplayFrame { window, time: at, interval }));
-    driver.app_mut().runtime_mut().set_frame_interval(interval);
+    driver.app_mut().runtime_mut().set_window_frame_interval(window, interval);
     driver.app_mut().runtime_mut().display_frame(window, at);
 
     let tree = driver.app().runtime().window(window).unwrap().tree();
@@ -112,7 +116,7 @@ fn record() -> Archive {
     let contact = ContactTarget { hit: target, action: Some(target) };
     let id = PointerId(17);
     let inputs = [
-        (
+        TimedPacket::at(
             Input::Interaction(InteractionEvent::PointerDown {
                 id,
                 kind: PointerKind::Mouse,
@@ -123,8 +127,15 @@ fn record() -> Archive {
             }),
             Some(Duration::from_millis(20)),
         ),
-        (Input::Interaction(InteractionEvent::PointerUp { id, target: Some(contact), pos, mods: Default::default() }), Some(at)),
-        (Input::Host(HostReply::FocusChanged { target: Some(editor), visible: true }), Some(at)),
+        TimedPacket {
+            event: Input::Interaction(InteractionEvent::PointerMove { id, pos, mods: Default::default() }),
+            timestamps: Some(InputTimestamps::new(Duration::from_millis(21), Duration::from_millis(24))),
+        },
+        TimedPacket::at(
+            Input::Interaction(InteractionEvent::PointerUp { id, target: Some(contact), pos, mods: Default::default() }),
+            Some(at),
+        ),
+        TimedPacket::at(Input::Host(HostReply::FocusChanged { target: Some(editor), visible: true }), Some(at)),
     ];
     trace.borrow_mut().record(replay::frame_entry(driver.app(), window, &inputs, Some(at), Some(true)));
     driver.app_mut().runtime_mut().set_keyboard_open(window, true);
@@ -220,7 +231,15 @@ fn captured_inputs_have_explicit_ingress_channels_and_accept_the_original_wire_s
         }
     }
     assert_eq!(channels.into_iter().collect::<Vec<_>>(), ["ime", "key", "pointer", "system"]);
-    assert_eq!(serde_json::from_value::<Replay>(trace).unwrap(), archive.trace);
+    assert_eq!(serde_json::from_value::<Replay>(trace.clone()).unwrap(), archive.trace);
+    for entry in trace["entries"].as_array_mut().unwrap() {
+        if let Some(frame) = entry["event"].get_mut("frame") {
+            let movement = &mut frame["inputs"].as_array_mut().unwrap()[1];
+            assert_eq!(movement.as_object_mut().unwrap().remove("first_at"), Some(json!(Duration::from_millis(21))));
+        }
+    }
+    let original = Archive { trace: serde_json::from_value::<Replay>(trace).unwrap(), ..archive };
+    original.verify(ENTRY, definition(Some(309))).unwrap();
 }
 
 #[test]

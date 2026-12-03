@@ -72,6 +72,22 @@ fn instant_from_media_time(now: Instant, time: f64) -> Instant {
         .unwrap_or(now)
 }
 
+pub(super) fn input_instant(time: f64) -> Option<Instant> {
+    thread_local! {
+        static LAST_INPUT: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    if !time.is_finite() || time <= 0.0 {
+        return None;
+    }
+    let now = Instant::now();
+    let at = instant_from_media_time(now, time).min(now);
+    Some(LAST_INPUT.with(|last| {
+        let at = last.get().map_or(at, |previous| previous.max(at));
+        last.set(Some(at));
+        at
+    }))
+}
+
 pub(super) struct DisplayClock {
     layer: Retained<CAMetalLayer>,
     link: RefCell<Option<Retained<CAMetalDisplayLink>>>,

@@ -1,12 +1,13 @@
 //! AppKit responder and Metal-backed content view.
 
 mod accessibility;
+mod pointer;
 pub(super) use accessibility::Accessibility;
 use accessibility::AccessibilityState;
 
 use super::super::{FileDropPhase, HostWake, PlatformEvent, PlatformKey, PointerPhase};
 use super::editor::{TextInput, marked_attributes};
-use super::input::{GestureState, cursor, key as platform_key, modifiers, wheel};
+use super::input::{GestureState, cursor, key as platform_key, wheel};
 use super::services::file_url_path;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
@@ -21,9 +22,7 @@ use objc2_quartz_core::{CALayer, CAMetalLayer};
 use octara_core::model::ask::ClipboardKinds;
 use octara_core::model::geometry::Point;
 use octara_core::model::identity::{EditorSessionId, WindowId};
-use octara_core::model::input::{
-    Button, CursorStyle, DragItem, EditorCommand, HostReply, InteractionEvent, PasteEvent, PointerId, PointerKind,
-};
+use octara_core::model::input::{CursorStyle, DragItem, EditorCommand, HostReply, InteractionEvent, PasteEvent};
 use std::cell::{Cell, RefCell};
 use std::mem::DropGuard;
 use std::path::PathBuf;
@@ -213,7 +212,7 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
-            self.interaction(wheel(event, self.position(event.locationInWindow())));
+            self.interaction(event, wheel(event, self.position(event.locationInWindow())));
         }
 
         #[unsafe(method(magnifyWithEvent:))]
@@ -221,7 +220,7 @@ define_class!(
             let point = self.position(event.locationInWindow());
             let gesture = self.ivars().gestures.borrow_mut().pinch(event, point);
             if let Some(gesture) = gesture {
-                self.interaction(InteractionEvent::Gesture(gesture));
+                self.interaction(event, InteractionEvent::Gesture(gesture));
             }
         }
 
@@ -230,7 +229,7 @@ define_class!(
             let point = self.position(event.locationInWindow());
             let gesture = self.ivars().gestures.borrow_mut().rotate(event, point);
             if let Some(gesture) = gesture {
-                self.interaction(InteractionEvent::Gesture(gesture));
+                self.interaction(event, InteractionEvent::Gesture(gesture));
             }
         }
 
@@ -442,45 +441,9 @@ impl OctaraView {
         (self.ivars().dispatch)(event, None)
     }
 
-    fn interaction(&self, event: InteractionEvent) {
-        self.emit(PlatformEvent::Interaction { window: self.ivars().id, event });
-    }
-
     fn position(&self, window_point: NSPoint) -> Point {
         let point = self.convertPoint_fromView(window_point, None);
         Point::new(point.x as f32, point.y as f32)
-    }
-
-    fn cursor_moved(&self, event: &NSEvent) {
-        self.emit(PlatformEvent::CursorMoved {
-            window: self.ivars().id,
-            position: self.position(event.locationInWindow()),
-            modifiers: modifiers(event.modifierFlags()),
-        });
-    }
-
-    fn button(&self, event: &NSEvent, phase: PointerPhase) {
-        let button = match event.buttonNumber() {
-            0 => Button::Primary,
-            1 => Button::Secondary,
-            2 => Button::Middle,
-            _ => return,
-        };
-        let input = PlatformEvent::Pointer {
-            window: self.ivars().id,
-            phase,
-            position: Some(self.position(event.locationInWindow())),
-            id: PointerId(0),
-            kind: PointerKind::Mouse,
-            button,
-            modifiers: modifiers(event.modifierFlags()),
-        };
-        if phase == PointerPhase::Moved {
-            let _keep_alive = self.retain();
-            (self.ivars().dispatch)(input, Some(DragEvent { view: self, event }));
-        } else {
-            self.emit(input);
-        }
     }
 
     pub(super) fn start_drag_out(&self, items: &[DragItem]) -> bool {

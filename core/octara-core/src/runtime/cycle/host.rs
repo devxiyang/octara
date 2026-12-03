@@ -368,7 +368,7 @@ impl AppRuntime {
                         self.staged_host.push(HostCommand::Service { window, id: ServiceId(id), request });
                     }
                 }
-                AppCommand::EditorEdit { window, event } => routed.push_back(Routed::Input(window, Input::Editor(event))),
+                AppCommand::EditorEdit { window, event } => routed.push_back(Routed::input(window, Input::Editor(event))),
                 AppCommand::Paste { window, target, event } => {
                     self.deliver_paste(window, Some(target), event, routed);
                 }

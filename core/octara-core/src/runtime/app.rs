@@ -28,7 +28,7 @@ use crate::runtime::cycle::{AppError, CycleReceipt};
 use crate::runtime::graph::value::Signal;
 use crate::runtime::media::{MediaCacheBackend, MediaLoader, MediaScheduler};
 use crate::runtime::task::{TaskScheduler, WorkerPool};
-use crate::runtime::window::{EngineFactory, WindowOptions, WindowRoot, WindowRuntime};
+use crate::runtime::window::{DEFAULT_FRAME_INTERVAL, EngineFactory, WindowOptions, WindowRoot, WindowRuntime};
 use crate::tree::NodeId;
 use serde::{Deserialize, Serialize};
 use slotmap::SlotMap;
@@ -191,7 +191,7 @@ pub struct AppRuntime {
     pub(crate) media: MediaScheduler,
     text_stream_ready_at: Duration,
     text_stream_interval: Duration,
-    pub(crate) scroll_frame_interval: Duration,
+    default_frame_interval: Duration,
     text_stream_deadline: Option<Duration>,
     pub(crate) commands: AppCommands,
     pub(crate) routed: VecDeque<crate::runtime::cycle::Routed>,
@@ -243,8 +243,8 @@ impl AppRuntime {
             tasks: TaskScheduler::new(),
             media,
             text_stream_ready_at: Duration::ZERO,
-            text_stream_interval: Duration::from_nanos(1_000_000_000 / 60),
-            scroll_frame_interval: Duration::ZERO,
+            text_stream_interval: DEFAULT_FRAME_INTERVAL,
+            default_frame_interval: Duration::ZERO,
             text_stream_deadline: None,
             commands: AppCommands::default(),
             routed: VecDeque::new(),
@@ -404,29 +404,32 @@ impl AppRuntime {
         }
     }
 
+    /// Shared text stream cadence, derived from the fastest known window cadence.
     pub fn frame_interval(&self) -> Duration {
         self.text_stream_interval
     }
 
-    /// The cadence supplied by the display host, or zero before its first update.
+    /// Default cadence for windows that have yet to receive a display cadence.
     pub fn host_frame_interval(&self) -> Duration {
-        self.scroll_frame_interval
+        self.default_frame_interval
     }
 
-    /// Updates the host cadence used to publish adjacent text stream edits.
+    /// Sets the default cadence for simulated windows without a display cadence.
     pub fn set_frame_interval(&mut self, interval: Duration) {
-        if interval.is_zero() {
+        if interval.is_zero() || interval == self.default_frame_interval {
             return;
         }
-        if interval != self.scroll_frame_interval {
-            self.scroll_frame_interval = interval;
-            for window in self.windows.values_mut() {
-                window.frame_interval = interval;
-                for track in window.scroll_engine.tracks.values_mut() {
-                    track.set_frame_interval(interval);
-                }
-            }
+        self.default_frame_interval = interval;
+        for window in self.windows.values_mut().filter(|window| !window.has_host_frame_interval) {
+            window.update_frame_interval(interval);
         }
+        self.update_text_stream_interval();
+    }
+
+    fn update_text_stream_interval(&mut self) {
+        let interval = self.windows.values().map(|window| window.frame_interval).filter(|interval| !interval.is_zero()).min();
+        let interval = interval.unwrap_or(self.default_frame_interval);
+        let interval = if interval.is_zero() { DEFAULT_FRAME_INTERVAL } else { interval };
         if interval != self.text_stream_interval {
             if self.text_stream_ready_at != Duration::ZERO {
                 self.text_stream_ready_at = self.text_stream_ready_at.saturating_sub(self.text_stream_interval).saturating_add(interval);

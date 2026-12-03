@@ -222,7 +222,7 @@ impl Driver {
                 .filter(|interval| !interval.is_zero() && *interval <= Duration::from_millis(100));
             let runtime = app.runtime_mut();
             if let Some(interval) = interval {
-                runtime.set_frame_interval(interval);
+                runtime.set_window_frame_interval(window, interval);
             }
             runtime.display_frame(window, self.elapsed_at(received));
             if runtime.frame_telemetry_enabled()

@@ -75,6 +75,22 @@ SHARED_STATE = re.compile(r"\b(?:Rc\s*::\s*new\b|RefCell\b|todo\s*!)")
 CORE_RC = re.compile(r"\bRc\b")
 RENDER_THREADS = re.compile(r"\bstd\s*::\s*thread\b")
 
+# Core paths must resolve to the current layer or to one earlier in this list.
+CORE_LAYERS = ("kernel", "model", "tree", "runtime")
+CORE_REFERENCE = re.compile(
+    r"(?:(?P<absolute>\b(?:crate|octara_core))|(?P<parent>\bsuper(?:\s*::\s*super)*))"
+    r"(?:\s*::\s*|(?P<alias>\s+as\b))"
+    r"|(?P<self_alias>\bextern\s+crate\s+self\b)"
+    r"|(?P<scope>\bmod\s+(?:r#)?[a-zA-Z_]\w*\s*\{|[{}])"
+)
+RUST_PATH_TOKEN = re.compile(r"(?:r#)?[a-zA-Z_]\w*|::|\S")
+RUST_TRIVIA = re.compile(
+    r'//[^\n]*|/\*|\b(?:br|cr|r)(?P<hashes>#{0,255})"'
+    r'|"(?:[^"\\]|\\[\s\S])*"'
+    r"|'(?:[^'\\\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^\n]))'"
+)
+RUST_BLOCK_COMMENT = re.compile(r"/\*|\*/")
+
 
 AUTHORING_PACKAGES = ("octara-markdown", *APP_DIRS)
 INTERNAL_IMPORT = re.compile(
@@ -122,6 +138,97 @@ def authoring_import_violations(root, directories, authoring_packages):
             for match in INTERNAL_IMPORT.finditer(content):
                 line = content.count("\n", 0, match.start()) + 1
                 yield f"{source.relative_to(root)}:{line}: use the Octara authoring facade"
+
+
+def rust_code(content):
+    """Mask comments and literals while preserving positions and line numbers."""
+    parts = []
+    cursor = 0
+    while match := RUST_TRIVIA.search(content, cursor):
+        parts.append(content[cursor:match.start()])
+        end = match.end()
+        if match[0] == "/*":
+            depth = 1
+            end = len(content)
+            for delimiter in RUST_BLOCK_COMMENT.finditer(content, match.end()):
+                depth += 1 if delimiter[0] == "/*" else -1
+                if depth == 0:
+                    end = delimiter.end()
+                    break
+        elif match["hashes"] is not None:
+            terminator = '"' + match["hashes"]
+            closing = content.find(terminator, end)
+            end = len(content) if closing == -1 else closing + len(terminator)
+        parts.append(re.sub(r"[^\n]", " ", content[match.start():end]))
+        cursor = end
+    parts.append(content[cursor:])
+    return "".join(parts)
+
+
+def root_path_targets(code, offset):
+    tokens = RUST_PATH_TOKEN.finditer(code, offset)
+    first = next(tokens, None)
+    if first is None:
+        return
+    if first[0] != "{":
+        yield first
+        return
+    # A grouped use of the root can mix layers, including layer aliases.
+    groups = [True]
+    previous = "{"
+    for token in tokens:
+        starts_member = groups[-1] and previous in ("{", ",")
+        if token[0] == "{":
+            groups.append(starts_member)
+        elif token[0] == "}":
+            groups.pop()
+            if not groups:
+                return
+        elif starts_member and token[0] != ",":
+            yield token
+        previous = token[0]
+
+
+def core_layer_violations(root, directory):
+    source_root = directory / "src"
+    for source in sorted(source_root.rglob("*.rs")):
+        relative = source.relative_to(source_root)
+        if relative == Path("lib.rs"):
+            continue
+        layer = relative.parts[0]
+        if layer not in CORE_LAYERS:
+            yield f"{source.relative_to(root)}: put core source in an explicit layer"
+            continue
+        allowed = CORE_LAYERS[:CORE_LAYERS.index(layer) + 1]
+        code = rust_code(source.read_text(encoding="utf-8"))
+        depth = len(relative.parts) - (relative.name == "mod.rs")
+        scopes = []
+        for path in CORE_REFERENCE.finditer(code):
+            if scope := path["scope"]:
+                if scope == "}":
+                    if scopes:
+                        depth -= scopes.pop()
+                else:
+                    module = scope != "{"
+                    scopes.append(module)
+                    depth += module
+                continue
+            from_root = (
+                path["absolute"] is not None or path["self_alias"] is not None
+                or path["parent"] is not None and path["parent"].count("super") == depth
+            )
+            if path["self_alias"] is not None or path["alias"] is not None:
+                if from_root:
+                    line = code.count("\n", 0, path.start()) + 1
+                    yield f"{source.relative_to(root)}:{line}: name the core layer instead of aliasing the crate root"
+                continue
+            for target in root_path_targets(code, path.end()):
+                name = target[0].removeprefix("r#")
+                line = code.count("\n", 0, target.start()) + 1
+                if name in CORE_LAYERS and name not in allowed:
+                    yield f"{source.relative_to(root)}:{line}: forbidden core dependency: {layer} -> {name}"
+                elif from_root and name not in CORE_LAYERS:
+                    yield f"{source.relative_to(root)}:{line}: name the core layer in the crate-root path"
 
 
 def violations(metadata):
@@ -182,6 +289,7 @@ def violations(metadata):
     for name in component_packages:
         errors.extend(state_violations(root, directories[name], SHARED_STATE))
     errors.extend(state_violations(root, root / "core", CORE_RC))
+    errors.extend(core_layer_violations(root, directories["octara-core"]))
     errors.extend(state_violations(root, directories["octara-render"], RENDER_THREADS))
     return errors
 
@@ -238,7 +346,7 @@ def main():
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Workspace package placement, dependency direction, and Rust file sizes passed.")
+    print("Workspace package placement, crate and core layer dependencies, and Rust file sizes passed.")
     return 0
 
 

@@ -22,7 +22,7 @@ impl AppRuntime {
             }
             let started = window.frame_telemetry().is_some().then(CpuTimer::start);
             window.projection_open = true;
-            window.engine.set_frame_interval(time.interval);
+            window.engine.set_frame_interval(window.frame_interval);
             let feedback = window
                 .engine
                 .project(&window.tree, &window.pending, window.options.viewport, time.now.as_secs_f64())
@@ -41,7 +41,7 @@ impl AppRuntime {
                 if let HostReply::ExitFinished(ticket) = reply {
                     window.finish_exit(&mut self.world, ticket);
                 } else {
-                    routed.push_back(Routed::Input(window.id, Input::Host(reply)));
+                    routed.push_back(Routed::input(window.id, Input::Host(reply)));
                 }
             }
             if let Some(started) = started {

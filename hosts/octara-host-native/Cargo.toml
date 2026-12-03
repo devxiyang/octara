@@ -48,6 +48,7 @@ octara-render-metal.workspace = true
 octara-render-vulkan.workspace = true
 
 [dev-dependencies]
+octara-render = { workspace = true, features = ["cjk-fonts"] }
 pollster = "1.0.3"
 
 [target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]

@@ -516,7 +516,7 @@ impl WindowPresentation for MacWindow {
         CATransaction::setDisableActions(true);
         let _transaction = std::mem::DropGuard::new((), |()| CATransaction::commit());
         let presented = drawable.present()?;
-        if presented != octara_render::presentation::DrawablePresent::Presented {
+        if !presented.is_presented() {
             return Ok(presented);
         }
         commit_native_views();

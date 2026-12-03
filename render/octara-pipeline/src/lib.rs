@@ -29,4 +29,6 @@ pub use a11y::{AccessibilityCommit, AccessibilityContext, AccessibilityWork};
 #[cfg(feature = "paint")]
 pub use gpu_emit::{GpuProjection, NativeCutoutGeometry, NativeHitRegion};
 #[cfg(feature = "paint")]
-pub use native::{NativeEngine, NativeEngineConfig, NativeFrame};
+pub use native::{
+    EmitError, HitWorld, NativeEngine, NativeEngineConfig, NativeFrame, PlacementPlan, SampleError, SampleStamp, SampledFrame,
+};

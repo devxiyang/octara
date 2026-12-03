@@ -71,15 +71,27 @@ impl Surface {
         if state.acquired || state.submission.as_ref().is_some_and(|previous| !previous.is_complete()) {
             return Ok(None);
         }
-        // SAFETY: The acquire semaphore has no pending signal or wait after the preceding timeline value retired.
-        let (index, suboptimal) = match unsafe { swapchain.api.acquire_next_image(swapchain.raw, 0, swapchain.acquire, vk::Fence::null()) }
-        {
-            Ok(image) => image,
-            Err(vk::Result::NOT_READY | vk::Result::TIMEOUT) => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
+        let device = &swapchain.context.device.raw;
+        if state.acquire_pending {
+            // SAFETY: The lock owns fence access and only a signaled fence is reset.
+            if !unsafe { device.get_fence_status(swapchain.acquire_fence) }? {
+                return Ok(None);
+            }
+            unsafe { device.reset_fences(&[swapchain.acquire_fence]) }?;
+            state.acquire_pending = false;
+        }
+        // SAFETY: Both synchronization objects are idle. The slot's render semaphore
+        // can be reused after the presentation engine releases that image.
+        let (index, suboptimal) =
+            match unsafe { swapchain.api.acquire_next_image(swapchain.raw, 0, swapchain.acquire, swapchain.acquire_fence) } {
+                Ok(image) => image,
+                Err(vk::Result::NOT_READY | vk::Result::TIMEOUT) => return Ok(None),
+                Err(error) => return Err(error.into()),
+            };
+        state.acquire_pending = true;
         state.acquired = true;
-        Ok(Some(AcquiredImage { swapchain: swapchain.clone(), index: index as usize, suboptimal, consumed: false, submitted: false }))
+        let release = PresentReleaseToken { swapchain: swapchain.clone(), index: index as usize, handed_back: false };
+        Ok(Some(AcquiredImage { release, suboptimal, submitted: false }))
     }
 }
 
@@ -93,6 +105,7 @@ struct Slot {
 struct SwapchainState {
     submission: Option<Submission>,
     acquired: bool,
+    acquire_pending: bool,
     invalidated: bool,
 }
 
@@ -104,6 +117,7 @@ struct Swapchain {
     extent: vk::Extent2D,
     format: vk::Format,
     acquire: vk::Semaphore,
+    acquire_fence: vk::Fence,
     slots: Vec<Slot>,
     state: Mutex<SwapchainState>,
 }
@@ -180,6 +194,7 @@ impl Swapchain {
             extent,
             format: format.format,
             acquire: vk::Semaphore::null(),
+            acquire_fence: vk::Fence::null(),
             slots: Vec::new(),
             state: Mutex::default(),
         };
@@ -187,6 +202,7 @@ impl Swapchain {
         let semaphore = vk::SemaphoreCreateInfo::default();
         // SAFETY: Swapchain and device live throughout initialization. The guard owns all partial resources.
         result.acquire = unsafe { device.raw.create_semaphore(&semaphore, None) }?;
+        result.acquire_fence = unsafe { device.raw.create_fence(&vk::FenceCreateInfo::default(), None) }?;
         for image in unsafe { result.api.get_swapchain_images(raw) }? {
             let view = image_view(device, image, format.format, vk::ImageAspectFlags::COLOR)?;
             result.slots.push(Slot { image, view, render: vk::Semaphore::null() });
@@ -200,8 +216,13 @@ impl Drop for Swapchain {
     fn drop(&mut self) {
         let _ = self.context.wait_idle();
         let device = &self.context.device.raw;
-        // SAFETY: The graphics/present queue is quiescent before swapchain resources are destroyed.
+        // SAFETY: The graphics/present queue is quiescent. A cancelled acquisition may
+        // never have reached that queue, so wait for the WSI fence before destroying it.
         unsafe {
+            if self.state.get_mut().unwrap().acquire_pending {
+                let _ = device.wait_for_fences(&[self.acquire_fence], true, u64::MAX);
+            }
+            device.destroy_fence(self.acquire_fence, None);
             for slot in &self.slots {
                 device.destroy_image_view(slot.view, None);
                 device.destroy_semaphore(slot.render, None);
@@ -215,11 +236,16 @@ impl Drop for Swapchain {
 /// One acquired native image. Dropping it before presentation retires the swapchain
 /// so a later configure can release the unpresented image and its synchronization.
 pub struct AcquiredImage {
+    release: PresentReleaseToken,
+    suboptimal: bool,
+    submitted: bool,
+}
+
+/// App-side ownership of a swapchain image until WSI accepts it or retires the chain.
+struct PresentReleaseToken {
     swapchain: Arc<Swapchain>,
     index: usize,
-    suboptimal: bool,
-    consumed: bool,
-    submitted: bool,
+    handed_back: bool,
 }
 
 impl AcquiredImage {
@@ -228,39 +254,39 @@ impl AcquiredImage {
     }
 
     pub(crate) fn belongs_to(&self, surface: &Surface) -> bool {
-        surface.current.lock().expect("swapchain lock").as_ref().is_some_and(|current| Arc::ptr_eq(current, &self.swapchain))
+        surface.current.lock().expect("swapchain lock").as_ref().is_some_and(|current| Arc::ptr_eq(current, &self.release.swapchain))
     }
 
     pub(crate) fn context(&self) -> &Arc<GpuContext> {
-        &self.swapchain.context
+        &self.release.swapchain.context
     }
 
     pub(crate) fn target(&self) -> (vk::Image, vk::ImageView, vk::Extent2D, vk::Format) {
-        let slot = &self.swapchain.slots[self.index];
-        (slot.image, slot.view, self.swapchain.extent, self.swapchain.format)
+        let slot = &self.release.swapchain.slots[self.release.index];
+        (slot.image, slot.view, self.release.swapchain.extent, self.release.swapchain.format)
     }
 
     pub(crate) fn sync(&self) -> Result<(vk::Semaphore, vk::Semaphore), VulkanError> {
         if self.submitted {
             return Err(VulkanError::Invalid("the Vulkan drawable is already submitted"));
         }
-        Ok((self.swapchain.acquire, self.swapchain.slots[self.index].render))
+        Ok((self.release.swapchain.acquire, self.release.swapchain.slots[self.release.index].render))
     }
 
     pub(crate) fn submitted(&mut self, submission: Submission) {
-        self.swapchain.state.lock().unwrap().submission = Some(submission);
+        self.release.swapchain.state.lock().unwrap().submission = Some(submission);
         self.submitted = true;
     }
 
-    pub fn present(mut self) -> Result<(), VulkanError> {
+    pub fn present(mut self) -> Result<bool, VulkanError> {
         if !self.submitted {
             return Err(VulkanError::Invalid("the Vulkan drawable must be rendered before presentation"));
         }
-        let swapchain = &self.swapchain;
-        let slot = &swapchain.slots[self.index];
+        let swapchain = &self.release.swapchain;
+        let slot = &swapchain.slots[self.release.index];
         let waits = [slot.render];
         let swapchains = [swapchain.raw];
-        let indices = [self.index as u32];
+        let indices = [self.release.index as u32];
         let info = vk::PresentInfoKHR::default().wait_semaphores(&waits).swapchains(&swapchains).image_indices(&indices);
         let queue = swapchain.context.queue_lock.lock().unwrap();
         // SAFETY: The queue is exclusively locked, and the draw signals the wait semaphore.
@@ -269,18 +295,14 @@ impl AcquiredImage {
         let mut state = swapchain.state.lock().unwrap();
         state.acquired = false;
         state.invalidated |= !matches!(result, Ok(false));
-        self.consumed = true;
-        match result {
-            Ok(false) => Ok(()),
-            Ok(true) => Err(VulkanError::OutOfDate),
-            Err(error) => Err(error.into()),
-        }
+        self.release.handed_back = true;
+        result.map_err(Into::into)
     }
 }
 
-impl Drop for AcquiredImage {
+impl Drop for PresentReleaseToken {
     fn drop(&mut self) {
-        if !self.consumed {
+        if !self.handed_back {
             let mut state = self.swapchain.state.lock().unwrap();
             state.acquired = false;
             state.invalidated = true;

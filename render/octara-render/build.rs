@@ -2,6 +2,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
+#[path = "build/frame.rs"]
+mod frame;
+
 struct Field<'a> {
     name: &'a str,
     scalar: &'a str,
@@ -58,16 +61,17 @@ fn hash(mut state: u64, input: &str) -> u64 {
     state
 }
 
-fn main() {
-    let mut source = String::new();
-    for file in ["src/abi.rs", "src/abi/primitives.rs"] {
-        println!("cargo:rerun-if-changed={file}");
-        source.push_str(&fs::read_to_string(file).unwrap());
-        source.push('\n');
-    }
+struct Abi {
+    layout: String,
+    metal: String,
+    glsl: String,
+    version: u64,
+}
+
+fn generate(source: &str, guard: &str, enums: &[(&str, &str)]) -> Abi {
     let mut lines = source.lines().map(str::trim);
     let mut layout = String::new();
-    let mut metal = String::from("#ifndef OCTARA_GPU_SCENE_ABI\n#define OCTARA_GPU_SCENE_ABI\n");
+    let mut metal = format!("#ifndef {guard}\n#define {guard}\n");
     let mut glsl = metal.clone();
     let mut version = 0xcbf2_9ce4_8422_2325;
 
@@ -81,11 +85,11 @@ fn main() {
             version = hash(version, &format!("{name}:{value};"));
         }
 
-        if line == "pub enum PrimKind {" {
+        if let Some((_, prefix)) = enums.iter().find(|(declaration, _)| line == *declaration) {
             for variant in lines.by_ref().take_while(|line| *line != "}") {
                 let (name, value) = variant.trim_end_matches(',').split_once(" = ").unwrap();
-                writeln!(metal, "#define PRIM_{name} {value}u").unwrap();
-                writeln!(glsl, "#define PRIM_{name} {value}u").unwrap();
+                writeln!(metal, "#define {prefix}_{name} {value}u").unwrap();
+                writeln!(glsl, "#define {prefix}_{name} {value}u").unwrap();
                 version = hash(version, variant);
             }
         }
@@ -125,13 +129,50 @@ fn main() {
         writeln!(layout, "const _: () = assert!(core::mem::align_of::<{name}>() == {alignment});").unwrap();
     }
 
-    writeln!(metal, "#define GPU_SCENE_ABI_VERSION 0x{version:016x}ul\n#endif").unwrap();
-    writeln!(glsl, "#define GPU_SCENE_ABI_VERSION uvec2(0x{:08x}u, 0x{:08x}u)\n#endif", version as u32, (version >> 32) as u32).unwrap();
-    writeln!(layout, "pub const GPU_SCENE_ABI_VERSION: u64 = 0x{version:016x};").unwrap();
+    Abi { layout, metal, glsl, version }
+}
+
+impl Abi {
+    fn write(mut self, out: &std::path::Path, names: [&str; 3], version: &str) {
+        let hash = self.version;
+        writeln!(self.metal, "#define {version} 0x{hash:016x}ul\n#endif").unwrap();
+        writeln!(self.glsl, "#define {version} uvec2(0x{:08x}u, 0x{:08x}u)\n#endif", hash as u32, (hash >> 32) as u32).unwrap();
+        writeln!(self.layout, "pub const {version}: u64 = 0x{hash:016x};").unwrap();
+        for (name, contents) in names.into_iter().zip([self.metal, self.glsl, self.layout]) {
+            fs::write(out.join(name), contents).unwrap();
+        }
+    }
+}
+
+fn main() {
+    let mut source = String::new();
+    for file in ["src/abi.rs", "src/abi/primitives.rs"] {
+        println!("cargo:rerun-if-changed={file}");
+        source.push_str(&fs::read_to_string(file).unwrap());
+        source.push('\n');
+    }
 
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    fs::write(out.join("gpu_scene_abi.metal.h"), metal).unwrap();
-    fs::write(out.join("gpu_scene_abi.glsl"), glsl).unwrap();
-    fs::write(out.join("gpu_scene_abi_layout.rs"), layout).unwrap();
+    generate(&source, "OCTARA_GPU_SCENE_ABI", &[("pub enum PrimKind {", "PRIM")]).write(
+        &out,
+        ["gpu_scene_abi.metal.h", "gpu_scene_abi.glsl", "gpu_scene_abi_layout.rs"],
+        "GPU_SCENE_ABI_VERSION",
+    );
+
+    let frame_file = "src/frame/abi.rs";
+    println!("cargo:rerun-if-changed={frame_file}");
+    println!("cargo:rerun-if-changed=build/frame.rs");
+    let mut frame_source = fs::read_to_string(frame_file).unwrap();
+    for name in ["QuadraticBezier", "CurveBand"] {
+        let declaration = format!("pub struct {name} {{");
+        let (_, body) = source.split_once(&declaration).unwrap();
+        let (fields, _) = body.split_once("\n}").unwrap();
+        writeln!(frame_source, "{declaration}{fields}\n}}").unwrap();
+    }
+    let mut direct =
+        generate(&frame_source, "OCTARA_FRAME_ABI", &[("pub enum FrameStream {", "FRAME_STREAM"), ("pub enum DrawKind {", "FRAME_DRAW")]);
+    let payloads = frame::emit_payloads(&mut direct.metal, &mut direct.glsl, &mut direct.version);
+    fs::write(out.join("frame_payloads.rs"), payloads).unwrap();
+    direct.write(&out, ["frame_abi.h", "frame_abi.glsl", "frame_abi_layout.rs"], "FRAME_ABI_VERSION");
     println!("cargo::metadata=ABI_DIR={}", out.display());
 }

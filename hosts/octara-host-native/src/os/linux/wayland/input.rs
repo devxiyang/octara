@@ -1,4 +1,5 @@
 mod dispatch;
+mod time;
 
 use super::{NativeEvent, Protocol, Shared, data::DataSeat, ime::Ime, keyboard::Keyboard};
 use crate::os::{PlatformEvent, PointerPhase};
@@ -29,6 +30,7 @@ pub(super) struct Seat {
     pointer: Option<Pointer>,
     touch: Option<wl_touch::WlTouch>,
     contacts: HashMap<i32, Contact>,
+    clock: time::InputClock,
 }
 
 pub(super) struct UserSerial {
@@ -96,12 +98,20 @@ impl Pinch {
         }
     }
 
-    fn emit(&self, shared: &Shared, phase: GesturePhase, delta_scale: f32, delta_radians: f32, modifiers: Modifiers) {
+    fn emit(
+        &self,
+        shared: &Shared,
+        phase: GesturePhase,
+        delta_scale: f32,
+        delta_radians: f32,
+        modifiers: Modifiers,
+        timestamp: Option<Instant>,
+    ) {
         for gesture in [
             GestureEvent::Pinch { phase, scale: self.scale, delta_scale, anchor: self.anchor, modifiers },
             GestureEvent::Rotate { phase, radians: self.rotation, delta_radians, anchor: self.anchor, modifiers },
         ] {
-            shared.emit(PlatformEvent::Interaction { window: self.window, event: InteractionEvent::Gesture(gesture) });
+            shared.emit(PlatformEvent::Interaction { window: self.window, event: InteractionEvent::Gesture(gesture), timestamp });
         }
     }
 }
@@ -113,13 +123,16 @@ struct Scroll {
     active: [bool; 2],
     stopped: [bool; 2],
     source: Option<wl_pointer::AxisSource>,
+    delta_at: Option<Instant>,
+    stop_at: Option<Instant>,
 }
 
 impl Scroll {
-    fn emit(&self, shared: &Shared, focus: &PointerFocus, mods: Modifiers, delta: Vec2, phase: WheelPhase) {
+    fn emit(&self, shared: &Shared, focus: &PointerFocus, mods: Modifiers, delta: Vec2, phase: WheelPhase, timestamp: Option<Instant>) {
         shared.emit(PlatformEvent::Interaction {
             window: focus.window,
             event: InteractionEvent::Wheel { pos: focus.position, delta, phase, mods },
+            timestamp,
         });
     }
 
@@ -144,18 +157,20 @@ impl Scroll {
             } else {
                 WheelPhase::Direct(WheelStage::Start)
             };
-            self.emit(shared, focus, mods, Vec2::new(x, y), phase);
+            self.emit(shared, focus, mods, Vec2::new(x, y), phase, self.delta_at);
         }
         let was_active = self.active.contains(&true);
         for index in 0..2 {
             self.active[index] &= !self.stopped[index];
         }
         if was_active && !self.active.contains(&true) {
-            self.emit(shared, focus, mods, Vec2::default(), WheelPhase::Direct(WheelStage::End));
+            self.emit(shared, focus, mods, Vec2::default(), WheelPhase::Direct(WheelStage::End), self.stop_at.max(self.delta_at));
         }
         self.delta = [0.0; 2];
         self.wheel_ticks = [None; 2];
         self.stopped = [false; 2];
+        self.delta_at = None;
+        self.stop_at = None;
     }
 }
 
@@ -204,17 +219,17 @@ impl Seat {
 
     fn cancel_contacts(&mut self, shared: &Shared) {
         for contact in self.contacts.drain().map(|(_, contact)| contact).filter(|contact| contact.serial.is_some()) {
-            contact.emit(shared, PointerPhase::Cancelled, self.keyboard.modifiers);
+            contact.emit(shared, PointerPhase::Cancelled, self.keyboard.modifiers, None);
         }
     }
 }
 
 impl Contact {
-    fn emit(&self, shared: &Shared, phase: PointerPhase, modifiers: Modifiers) {
-        shared.emit(self.event(phase, modifiers));
+    fn emit(&self, shared: &Shared, phase: PointerPhase, modifiers: Modifiers, timestamp: Option<Instant>) {
+        shared.emit(self.event(phase, modifiers, timestamp));
     }
 
-    fn event(&self, phase: PointerPhase, modifiers: Modifiers) -> PlatformEvent {
+    fn event(&self, phase: PointerPhase, modifiers: Modifiers, timestamp: Option<Instant>) -> PlatformEvent {
         PlatformEvent::Pointer {
             window: self.window,
             phase,
@@ -223,6 +238,7 @@ impl Contact {
             kind: PointerKind::Touch,
             button: Button::Primary,
             modifiers,
+            timestamp,
         }
     }
 }
@@ -230,26 +246,26 @@ impl Contact {
 impl Pointer {
     fn leave(&mut self, shared: &Shared, modifiers: Modifiers) {
         if let Some(gesture) = self.gesture.take() {
-            gesture.emit(shared, GesturePhase::Cancelled, 0.0, 0.0, modifiers);
+            gesture.emit(shared, GesturePhase::Cancelled, 0.0, 0.0, modifiers, None);
         }
         let Some(focus) = self.focus.take() else { return };
         if self.scroll.active.contains(&true) {
-            self.scroll.emit(shared, &focus, modifiers, Vec2::default(), WheelPhase::Direct(WheelStage::Cancel));
+            self.scroll.emit(shared, &focus, modifiers, Vec2::default(), WheelPhase::Direct(WheelStage::Cancel), None);
         }
         self.scroll = Scroll::default();
         if self.grab.take().is_some() {
-            shared.emit(focus.button(PointerPhase::Cancelled, Button::Primary, modifiers));
+            shared.emit(focus.button(PointerPhase::Cancelled, Button::Primary, modifiers, None));
         }
         shared.emit(PlatformEvent::CursorLeft(focus.window));
     }
 }
 
 impl PointerFocus {
-    fn motion(&self, shared: &Shared, modifiers: Modifiers) {
-        shared.emit(PlatformEvent::CursorMoved { window: self.window, position: self.position, modifiers });
+    fn motion(&self, shared: &Shared, modifiers: Modifiers, timestamp: Option<Instant>) {
+        shared.emit(PlatformEvent::CursorMoved { window: self.window, position: self.position, modifiers, timestamp });
     }
 
-    fn button(&self, phase: PointerPhase, button: Button, modifiers: Modifiers) -> PlatformEvent {
+    fn button(&self, phase: PointerPhase, button: Button, modifiers: Modifiers, timestamp: Option<Instant>) -> PlatformEvent {
         PlatformEvent::Pointer {
             window: self.window,
             phase,
@@ -258,6 +274,7 @@ impl PointerFocus {
             kind: PointerKind::Mouse,
             button,
             modifiers,
+            timestamp,
         }
     }
 }
@@ -297,12 +314,12 @@ impl Shared {
                 let pointer = seat.pointer.as_mut()?;
                 let focus = pointer.focus.as_ref().filter(|focus| focus.window == window)?;
                 pointer.grab.take_if(|serial| *serial == origin.serial)?;
-                self.emit(focus.button(PointerPhase::Cancelled, Button::Primary, modifiers));
+                self.emit(focus.button(PointerPhase::Cancelled, Button::Primary, modifiers, None));
             }
             GrabContact::Touch(id) => {
                 let contact = seat.contacts.get_mut(&id).filter(|contact| contact.window == window)?;
                 contact.serial.take_if(|serial| *serial == origin.serial)?;
-                contact.emit(self, PointerPhase::Cancelled, modifiers);
+                contact.emit(self, PointerPhase::Cancelled, modifiers, None);
             }
         }
         Some((seat.native.clone(), origin.serial))
@@ -374,6 +391,7 @@ impl Protocol {
                 pointer: None,
                 touch: None,
                 contacts: HashMap::new(),
+                clock: time::InputClock::default(),
             }))
         });
     }

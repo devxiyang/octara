@@ -7,7 +7,7 @@ use octara::runtime::cycle::AppError;
 use octara::runtime::{HostCommand, Input, WindowId};
 use octara_core::model::ask::{Answer, ServiceError, ServiceOutcome, ServiceRequest};
 use octara_core::model::geometry::Size;
-use octara_core::model::input::{HostReply, InteractionEvent};
+use octara_core::model::input::{HostReply, InteractionEvent, TimedPacket};
 use octara_core::model::native::TypedNativeCommand;
 use octara_core::model::window::WindowMaterial;
 
@@ -238,7 +238,7 @@ impl Shell {
                         hook.before_input(&self.app, window, &input);
                     }
                 }
-                let inputs = inputs.map(|input| (input, None));
+                let inputs = inputs.map(|input| TimedPacket::at(input, None));
                 return match tracing::dispatch_frame_inputs(&mut self.app, &mut self.hook, window, inputs, time, Some(keyboard_open)) {
                     Ok(_) | Err(AppError::UnknownWindow(_)) => Ok(()),
                     Err(error) => Err(error.to_string()),

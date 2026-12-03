@@ -6,6 +6,7 @@ use octara::App;
 use octara::module::HostLifecycleEvent;
 use octara::runtime::cycle::{AppError, CycleReceipt};
 use octara::runtime::{Input, WindowId};
+use octara_core::model::input::TimedPacket;
 use octara_core::model::system::SystemEvent;
 use octara_core::model::window::SystemPreferences;
 use std::time::Duration;
@@ -45,7 +46,7 @@ pub(super) fn dispatch_frame_inputs(
     app: &mut App,
     _hook: &mut Option<Box<dyn ShellHook>>,
     window: WindowId,
-    inputs: impl IntoIterator<Item = (Input, Option<Duration>)>,
+    inputs: impl IntoIterator<Item = TimedPacket<Input>>,
     time: Option<Duration>,
     _keyboard_open: Option<bool>,
 ) -> Result<CycleReceipt, AppError> {
@@ -123,7 +124,7 @@ impl Shell {
         if let Some(hook) = hook.as_deref_mut() {
             hook.before_trace(&self.app, event);
         }
-        self.app.runtime_mut().set_frame_interval(interval);
+        self.app.runtime_mut().set_window_frame_interval(window, interval);
         self.app.runtime_mut().display_frame(window, time);
         #[cfg(debug_assertions)]
         if let Some(hook) = hook {
@@ -154,7 +155,7 @@ mod tests {
     use crate::os::{HostWake, OsHost, OsWindow, OsWindowContext, PlatformEvent, PlatformSender, ShellDriver};
     use crate::{NativeAppOptions, ShellConfig, ShellError, ShellTraceStartup};
     use octara::{AppDefinition, WindowOptions, prelude::el};
-    use octara_core::model::input::InteractionEvent;
+    use octara_core::model::input::{InputTimestamps, InteractionEvent};
     use octara_pipeline::NativeEngine;
     use std::cell::RefCell;
     use std::path::PathBuf;
@@ -164,7 +165,7 @@ mod tests {
     #[derive(Debug, PartialEq, Eq)]
     struct Observation {
         now: Duration,
-        timestamps: Vec<Option<Duration>>,
+        timestamps: Vec<Option<InputTimestamps>>,
         receipt: Option<CycleReceipt>,
     }
 
@@ -182,11 +183,11 @@ mod tests {
             assert_eq!(window, self.window);
             assert_eq!(time, Some(self.time));
             assert_eq!(keyboard_open, Some(false));
-            assert!(matches!(inputs[0].0, Input::Interaction(InteractionEvent::WindowActive(true))));
-            assert!(matches!(inputs[1].0, Input::Interaction(InteractionEvent::PointerLeave)));
+            assert!(matches!(inputs[0].event, Input::Interaction(InteractionEvent::WindowActive(true))));
+            assert!(matches!(inputs[1].event, Input::Interaction(InteractionEvent::PointerLeave)));
             self.observations.borrow_mut().push(Observation {
                 now: app.runtime().now(),
-                timestamps: inputs.iter().map(|(_, timestamp)| *timestamp).collect(),
+                timestamps: inputs.iter().map(|packet| packet.timestamps).collect(),
                 receipt,
             });
         }
@@ -216,11 +217,12 @@ mod tests {
         let window = app.open_window(WindowOptions::default(), |_| el()).unwrap();
         let observations = Rc::new(RefCell::new(Vec::new()));
         let time = Duration::from_millis(20);
-        let timestamps = [Some(Duration::from_millis(10)), Some(Duration::from_millis(15))];
+        let timestamps =
+            [(10, 10), (12, 15)].map(|(first, last)| Some(InputTimestamps::new(Duration::from_millis(first), Duration::from_millis(last))));
         let mut hook: Option<Box<dyn ShellHook>> = Some(Box::new(Bridge { window, time, observations: observations.clone() }));
         let inputs = [
-            (Input::Interaction(InteractionEvent::WindowActive(true)), timestamps[0]),
-            (Input::Interaction(InteractionEvent::PointerLeave), timestamps[1]),
+            TimedPacket { event: Input::Interaction(InteractionEvent::WindowActive(true)), timestamps: timestamps[0] },
+            TimedPacket { event: Input::Interaction(InteractionEvent::PointerLeave), timestamps: timestamps[1] },
         ];
         let receipt = dispatch_frame_inputs(&mut app, &mut hook, window, inputs, Some(time), Some(false)).unwrap();
         assert!(receipt.delivered);

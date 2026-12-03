@@ -1,0 +1,224 @@
+//! Plain data shared by the CPU frame writer and native graphics backends.
+
+use bytemuck::{Pod, Zeroable};
+
+pub use crate::abi::{CurveBand, QuadraticBezier};
+use crate::abi::{pack_half4, unpack_half4};
+
+pub const CLIP_ROOT: u32 = u32::MAX;
+pub const CLIP_X_ONLY: u32 = 1;
+pub const CLIP_Y_ONLY: u32 = 2;
+pub const NO_PARAM: u32 = u32::MAX;
+pub const QUAD_GRADIENT: u32 = 1;
+pub const QUAD_SHADOW: u32 = 2;
+pub const GRADIENT_LINEAR: u32 = 0;
+pub const GRADIENT_RADIAL: u32 = 1;
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameStream {
+    Transform = 0,
+    ClipNode = 1,
+    ClipShape = 2,
+    Draw = 3,
+    Gradient = 4,
+    GradientStop = 5,
+    Shadow = 6,
+    VideoColor = 7,
+    QuadraticBezier = 8,
+    CurveBand = 9,
+    CurveIndex = 10,
+}
+
+impl FrameStream {
+    pub const COUNT: usize = 11;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Transform,
+        Self::ClipNode,
+        Self::ClipShape,
+        Self::Draw,
+        Self::Gradient,
+        Self::GradientStop,
+        Self::Shadow,
+        Self::VideoColor,
+        Self::QuadraticBezier,
+        Self::CurveBand,
+        Self::CurveIndex,
+    ];
+
+    pub const fn stride(self) -> u32 {
+        (match self {
+            Self::Transform => size_of::<Transform2D>(),
+            Self::ClipNode => size_of::<ClipNode>(),
+            Self::ClipShape => size_of::<ClipShape>(),
+            Self::Draw => size_of::<DrawItem>(),
+            Self::Gradient => size_of::<GradientParam>(),
+            Self::GradientStop => size_of::<GradientStop>(),
+            Self::Shadow => size_of::<ShadowParam>(),
+            Self::VideoColor => size_of::<VideoColorParam>(),
+            Self::QuadraticBezier => size_of::<QuadraticBezier>(),
+            Self::CurveBand => size_of::<CurveBand>(),
+            Self::CurveIndex => size_of::<u32>(),
+        }) as u32
+    }
+}
+
+/// Counts and canonical staging byte offsets indexed by `FrameStream`.
+/// Every stream begins on a 16-byte boundary, independent of physical storage.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct FrameHeader {
+    pub counts: [u32; 11],
+    pub offsets: [u32; 11],
+    pub viewport_px: [f32; 2],
+    pub scale: f32,
+    pub _pad: [u32; 3],
+}
+
+/// Local-to-target transform and node opacity.
+/// Maps (x, y) to (m[0]*x + m[2]*y + m[4], m[1]*x + m[3]*y + m[5]).
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct Transform2D {
+    pub m: [f32; 6],
+    pub opacity: f32,
+    pub _pad: u32,
+}
+
+impl Transform2D {
+    pub const IDENTITY: Self = Self { m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], opacity: 1.0, _pad: 0 };
+
+    pub fn is_invertible(&self) -> bool {
+        let [xx, yx, xy, yy, _, _] = self.m.map(f64::from);
+        self.m.into_iter().all(f32::is_finite) && (xx * yy - xy * yx).abs() >= 1e-12
+    }
+}
+
+impl Default for Transform2D {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+/// A clip link whose parent is `CLIP_ROOT` or an earlier entry in the clip stream.
+/// Zero flags clip both axes. `CLIP_X_ONLY` and `CLIP_Y_ONLY` select one axis.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct ClipNode {
+    pub parent_id: u32,
+    pub shape_id: u32,
+    pub transform_id: u32,
+    pub flags: u32,
+}
+
+impl Default for ClipNode {
+    fn default() -> Self {
+        Self { parent_id: CLIP_ROOT, shape_id: 0, transform_id: 0, flags: 0 }
+    }
+}
+
+/// A rounded rectangle in the clip's local coordinates.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct ClipShape {
+    pub rect: [f32; 4],
+    /// Top left, top right, bottom right, bottom left.
+    pub radii: [f32; 4],
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawKind {
+    Quad = 0,
+    Glyph = 1,
+    Image = 2,
+    Curve = 3,
+    Cutout = 4,
+}
+
+/// A single ordered instance with local bounds [x0, y0, x1, y1].
+/// Color stores RGBA from least to most significant byte. RGB uses sRGB
+/// encoding after premultiplication in linear light. Alpha is linear.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct DrawItem {
+    pub bounds: [f32; 4],
+    pub kind: u32,
+    pub clip_chain_id: u32,
+    pub transform_id: u32,
+    pub color: u32,
+    pub payload: [u32; 8],
+}
+
+impl Default for DrawItem {
+    fn default() -> Self {
+        Self::new([0.0; 4], CLIP_ROOT, 0, 0, DrawPayload::Quad(QuadDraw::default()))
+    }
+}
+
+/// Start/end coordinates for linear gradients, or center and x/y radii for radial gradients.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GradientParam {
+    pub geometry: [f32; 4],
+    pub kind: u32,
+    pub first_stop: u32,
+    pub stop_count: u32,
+    pub _pad: u32,
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GradientStop {
+    pub position: f32,
+    /// Uses the same encoding as DrawItem::color.
+    pub color: u32,
+    pub _pad: [u32; 2],
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct ShadowParam {
+    pub offset: [f32; 2],
+    pub sigma: f32,
+    pub spread: f32,
+    /// Uses the same encoding as DrawItem::color.
+    pub color: u32,
+    pub flags: u32,
+    pub _pad: [u32; 2],
+}
+
+/// Three rows of [Y coefficient, U coefficient, V coefficient, offset].
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct VideoColorParam {
+    pub matrix: [f32; 12],
+    pub transfer: u32,
+    pub headroom: f32,
+    pub flags: u32,
+    pub _pad: u32,
+}
+
+/// Parameter family determines the stream addressed by the returned index.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ParamRecord {
+    Gradient(GradientParam),
+    GradientStop(GradientStop),
+    Shadow(ShadowParam),
+    VideoColor(VideoColorParam),
+}
+
+/// Space zero addresses frame-transient curves. Other IDs address persistent chunks.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CurveSpaceId(pub u32);
+
+impl CurveSpaceId {
+    pub const TRANSIENT: Self = Self(0);
+}
+
+include!(concat!(env!("OUT_DIR"), "/frame_abi_layout.rs"));
+include!(concat!(env!("OUT_DIR"), "/frame_payloads.rs"));
+
+pub const FRAME_ABI_METAL_HEADER: &str = include_str!(concat!(env!("OUT_DIR"), "/frame_abi.h"));
+pub const FRAME_ABI_GLSL_HEADER: &str = include_str!(concat!(env!("OUT_DIR"), "/frame_abi.glsl"));

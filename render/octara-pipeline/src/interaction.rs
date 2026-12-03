@@ -32,6 +32,10 @@ impl InteractionGeometry {
         InputProjection { tree, layout, motion: &self.layout_motion, now, staged: layout.geometry_is_staged() }
     }
 
+    pub(crate) fn sample_flip(&self, node: NodeId, bounds: Rect, now: f64) -> Option<octara_core::model::motion::FlipSample> {
+        self.layout_motion.get(node)?.sample(bounds, now)
+    }
+
     pub(crate) fn hit_in_world(
         &self,
         layout: &LayoutKernel,
@@ -167,14 +171,14 @@ impl InputProjection<'_> {
     }
 }
 
-fn receives_pointer(tree: &Tree, node: NodeId) -> bool {
+pub(crate) fn receives_pointer(tree: &Tree, node: NodeId) -> bool {
     node != tree.overlay_root()
         && tree.node(node).is_some_and(|core| !core.flags.contains(NodeFlags::POINTER_EVENTS_NONE))
         && tree.is_shown(node)
         && !tree.is_inert(node)
 }
 
-fn contains_node(tree: &Tree, layout: &LayoutKernel, text: &TextEngine, node: NodeId, bounds: Rect, point: Point) -> bool {
+pub(crate) fn contains_node(tree: &Tree, layout: &LayoutKernel, text: &TextEngine, node: NodeId, bounds: Rect, point: Point) -> bool {
     if tree.link(node).is_some() {
         text.link_contains(node, layout, point)
     } else {

@@ -1,7 +1,7 @@
 //! Offline outline conversion and per-axis curve bands.
 
 use kurbo::{Affine, BezPath, PathSeg, Point, QuadBez, Shape};
-use octara_core::model::paint::{FillRule, LineCap, LineJoin, Path, PathCmd, PathStyle, Transform};
+use octara_core::model::paint::{FillRule, FontFace, LineCap, LineJoin, Path, PathCmd, PathStyle, Transform};
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
     instance::{LocationRef, NormalizedCoord, Size},
@@ -43,18 +43,22 @@ pub struct OutlineFont<'a> {
 
 impl<'a> OutlineFont<'a> {
     pub fn new(instance: &'a SceneFontInstance) -> Option<Self> {
-        let font = FontRef::from_index(instance.face.data.as_ref(), instance.face.index).ok()?;
+        Self::from_face(&instance.face, &instance.coords, instance.embolden, instance.skew)
+    }
+
+    pub(crate) fn from_face(face: &'a FontFace, coords: &[i16], embolden: bool, skew: f32) -> Option<Self> {
+        let font = FontRef::from_index(face.data.as_ref(), face.index).ok()?;
         let units_per_em = font.head().ok()?.units_per_em();
-        if units_per_em == 0 || !instance.skew.is_finite() {
+        if units_per_em == 0 || !skew.is_finite() {
             return None;
         }
         let size = f64::from(units_per_em).recip();
-        let shear = f64::from(instance.skew).to_radians().tan();
+        let shear = f64::from(skew).to_radians().tan();
         Some(Self {
             font,
-            coords: instance.coords.iter().copied().map(NormalizedCoord::from_bits).collect(),
+            coords: coords.iter().copied().map(NormalizedCoord::from_bits).collect(),
             normalization: Affine::new([size, 0.0, -shear * size, size, 0.0, 0.0]),
-            embolden: instance.embolden,
+            embolden,
         })
     }
 
@@ -296,7 +300,7 @@ fn close_contours(outline: BezPath) -> BezPath {
                 open = true;
             }
             kurbo::PathEl::ClosePath => open = false,
-            _ => {}
+            kurbo::PathEl::LineTo(_) | kurbo::PathEl::QuadTo(..) | kurbo::PathEl::CurveTo(..) => open = true,
         }
         closed.push(element);
     }

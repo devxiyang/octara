@@ -12,6 +12,7 @@ use octara::runtime::WindowId;
 use octara_core::model::geometry::{Point, Vec2};
 use octara_core::model::input::{GestureEvent, GesturePhase, InteractionEvent, Modifiers, WheelPhase, WheelStage};
 use std::cell::Cell;
+use std::time::Instant;
 
 struct State {
     proxy: PlatformSender,
@@ -20,6 +21,7 @@ struct State {
     rotation: Cell<Option<Sample>>,
     pointer: Cell<Option<Point>>,
     modifiers: Cell<Modifiers>,
+    timestamp: Cell<Option<Instant>>,
 }
 
 #[derive(Clone, Copy)]
@@ -45,6 +47,7 @@ define_class!(
         #[unsafe(method(gestureRecognizer:shouldReceiveEvent:))]
         fn receive_event(&self, _: &UIGestureRecognizer, event: &UIEvent) -> bool {
             self.ivars().modifiers.set(keyboard_modifiers(event.modifierFlags()));
+            self.ivars().timestamp.set(crate::os::apple_frame_clock::input_instant(event.timestamp()));
             true
         }
 
@@ -68,7 +71,7 @@ define_class!(
             };
             state.pointer.set(position);
             state.proxy.send_event(position.map_or(PlatformEvent::CursorLeft(state.window), |position| PlatformEvent::CursorMoved {
-                window: state.window, position, modifiers: state.modifiers.get(),
+                window: state.window, position, modifiers: state.modifiers.get(), timestamp: state.timestamp.get(),
             }));
         }
 
@@ -128,8 +131,8 @@ impl GestureTarget {
     }
 
     fn interaction(&self, event: InteractionEvent) {
-        let State { proxy, window, .. } = self.ivars();
-        proxy.send_event(PlatformEvent::Interaction { window: *window, event });
+        let State { proxy, window, timestamp, .. } = self.ivars();
+        proxy.send_event(PlatformEvent::Interaction { window: *window, event, timestamp: timestamp.get() });
     }
 }
 
@@ -180,6 +183,7 @@ impl Recognizers {
             rotation: Cell::default(),
             pointer: Cell::default(),
             modifiers: Cell::default(),
+            timestamp: Cell::default(),
         };
         // SAFETY: Initialize the NSObject superclass on the UIKit thread.
         let target: Retained<GestureTarget> = unsafe { msg_send![super(mtm.alloc::<GestureTarget>().set_ivars(state)), init] };

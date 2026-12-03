@@ -2,7 +2,7 @@
 
 use super::{DrawTime, DrawTrigger, HostWindow, PendingDraw, acquisition_retry_deadline};
 use crate::os::{DrawableAcquisition, FrameClockActivity, NativeGpuContext};
-use octara::WindowRuntime;
+use octara::{WindowId, WindowRuntime};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use octara_core::model::telemetry::GpuTimingScope;
 use octara_core::model::{
@@ -18,14 +18,68 @@ use octara_render::{
 use std::sync::Arc;
 use std::time::Instant;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WakeRegistration {
+    pub window: WindowId,
+    pub device_generation: u64,
+    pub surface_generation: u64,
+    pub request_seq: u64,
+}
+
+pub(crate) enum FrameOutcome {
+    Submitted(FrameStamp),
+    Waiting(WakeRegistration),
+    Reconfigure,
+    Idle,
+}
+
 impl HostWindow {
-    pub fn draw(
+    pub fn can_request_cadence(&self, now: Instant) -> bool {
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        if self.outlines.worker_pending() {
+            return false;
+        }
+        self.gpu_wake.is_none() && self.redraw_at.is_none_or(|deadline| deadline <= now)
+    }
+
+    pub fn poll_frame_progress(&mut self, now: Instant) {
+        self.poll_gpu_completion();
+        self.pacing.poll(now);
+    }
+
+    pub fn arm_gpu_wake(&mut self, device_generation: u64) -> FrameOutcome {
+        let surface_generation = self.presentation.surface_generation();
+        let registration = *self.gpu_wake.get_or_insert_with(|| {
+            self.next_wake_seq = self.next_wake_seq.checked_add(1).expect("wake request sequence exhausted");
+            WakeRegistration { window: self.id, device_generation, surface_generation, request_seq: self.next_wake_seq }
+        });
+        // GPU completion might have arrived while the frame was being registered.
+        self.resume_gpu_wait(device_generation);
+        FrameOutcome::Waiting(registration)
+    }
+
+    pub fn resume_gpu_wait(&mut self, device_generation: u64) {
+        let Some(registration) = self.gpu_wake else { return };
+        if registration.device_generation != device_generation || registration.surface_generation != self.presentation.surface_generation()
+        {
+            self.gpu_wake = None;
+            return;
+        }
+        self.poll_frame_progress(Instant::now());
+        if self.pacing.can_submit() && self.ready_for_scene_write() {
+            self.gpu_wake = None;
+            self.request_frame();
+        }
+    }
+
+    pub fn tick(
         &mut self,
         runtime: &WindowRuntime,
         device: &Arc<NativeGpuContext>,
         generation: &Arc<DeviceGeneration>,
         time: DrawTime,
-    ) -> Result<Option<FrameStamp>, String> {
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))] sender: &crate::os::PlatformSender,
+    ) -> Result<FrameOutcome, String> {
         let DrawTime { sample, now, started, trigger, interval, trace_stages } = time;
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let _ = trace_stages;
@@ -34,16 +88,17 @@ impl HostWindow {
             DrawTrigger::Display(pulse) => Some(pulse.target),
             _ => None,
         };
-        if self.draw.is_some()
-            || !self.pacing.can_submit()
-            || self.suspended
+        if self.suspended
             || self.configure_needed()
             || self.requested_size.contains(&0)
             || self.redraw_at.is_some_and(|deadline| deadline > now)
         {
-            return Ok(None);
+            return Ok(FrameOutcome::Idle);
         }
-        let Some(engine) = runtime.host_engine::<NativeEngine>() else { return Ok(None) };
+        if !self.pacing.can_submit() {
+            return Ok(self.arm_gpu_wake(generation.number()));
+        }
+        let Some(engine) = runtime.host_engine::<NativeEngine>() else { return Ok(FrameOutcome::Idle) };
         let externally_paced = self.externally_paced();
         let telemetry = runtime.frame_telemetry().map(|telemetry| {
             let mut capabilities = octara_core::model::telemetry::FrameCapabilities::for_backend(crate::shell::native_frame_backend());
@@ -56,16 +111,16 @@ impl HostWindow {
             (telemetry, capabilities)
         });
         if externally_paced && display_target.is_none() {
-            return Ok(None);
+            return Ok(FrameOutcome::Idle);
         }
         // Stop acquiring old viewport frames after seeing a resize on the clock.
         if self.resize_supersedes_frame() {
-            return Ok(None);
+            return Ok(FrameOutcome::Idle);
         }
-        let Some(surface) = self.surface_info else { return Ok(None) };
+        let Some(surface) = self.surface_info else { return Ok(FrameOutcome::Idle) };
         // Freeze the native deltas accumulated through this publication before admitting the draw.
         let Some(frame) = engine.latest().filter(|frame| self.synchronized == Some(frame.number) && frame.epoch == engine.epoch()) else {
-            return Ok(None);
+            return Ok(FrameOutcome::Idle);
         };
         let moving = self.gpu_tracks_active();
         #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -97,23 +152,25 @@ impl HostWindow {
             && pointer_px == self.pointer_px
             && !retry_scanout
         {
-            return Ok(None);
+            return Ok(FrameOutcome::Idle);
         }
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         {
+            use super::outlines::OutlineStatus;
             let outlines = &mut self.outlines;
-            let assets_ready = engine
-                .with_gpu_scene(|projection, _| outlines.prepare(device, generation, &self.surface, &projection.scene))
+            let scope = (self.id, self.presentation.surface_generation(), &mut self.next_wake_seq);
+            let status = engine
+                .with_gpu_scene(|projection, _| outlines.prepare(device, generation, &self.surface, &projection.scene, scope, sender))
                 .transpose()
-                .map_err(|error| error.to_string())?
-                .unwrap_or(false);
-            if !assets_ready {
-                if externally_paced {
-                    self.os.request_redraw();
-                } else {
+                .map_err(|error| error.to_string())?;
+            match status {
+                Some(OutlineStatus::Ready) => {}
+                Some(OutlineStatus::Waiting(registration)) => return Ok(FrameOutcome::Waiting(registration)),
+                Some(OutlineStatus::Retry(registration)) => {
                     self.redraw_at = Some(now + interval);
+                    return Ok(FrameOutcome::Waiting(registration));
                 }
-                return Ok(None);
+                None => return Ok(FrameOutcome::Idle),
             }
         }
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
@@ -200,7 +257,7 @@ impl HostWindow {
                     )
                 }) else {
                     self.abandon_native_view_frame();
-                    return Ok(None);
+                    return Ok(FrameOutcome::Idle);
                 };
                 match result {
                     Ok(frame) => {
@@ -212,9 +269,8 @@ impl HostWindow {
                             DrawTrigger::Display(pulse) => Some(pulse.target),
                             _ => None,
                         };
-                        self.draw =
-                            Some(PendingDraw { frame, pointer_px, telemetry: ticket, budget, deadline, admitted_at: now, resizing });
-                        return Ok(Some(stamp));
+                        let pending = PendingDraw { frame, pointer_px, telemetry: ticket, budget, deadline, admitted_at: now, resizing };
+                        return self.present_frame(runtime, generation, pending);
                     }
                     Err(GpuError::Busy) if !externally_paced => self.redraw_at = Some(now + interval),
                     Err(GpuError::Busy) => {}
@@ -225,21 +281,31 @@ impl HostWindow {
             retry @ (DrawableAcquisition::WaitingForClock | DrawableAcquisition::Retry | DrawableAcquisition::RetryAfter(_)) => {
                 self.redraw_at = acquisition_retry_deadline(&retry, now, externally_paced, interval);
             }
-            DrawableAcquisition::Reconfigure => self.invalidate_surface(false),
-            DrawableAcquisition::Lost => self.invalidate_surface(true),
+            DrawableAcquisition::Reconfigure => {
+                self.invalidate_surface(false);
+                return Ok(FrameOutcome::Reconfigure);
+            }
+            DrawableAcquisition::Lost => {
+                self.invalidate_surface(true);
+                return Ok(FrameOutcome::Reconfigure);
+            }
             DrawableAcquisition::Suspended => {}
         }
         self.abandon_native_view_frame();
-        Ok(None)
+        Ok(FrameOutcome::Idle)
     }
 
-    pub fn finish_draw(&mut self, runtime: &WindowRuntime, generation: &DeviceGeneration) -> Result<bool, String> {
-        let Some(engine) = runtime.host_engine::<NativeEngine>() else { return Ok(false) };
+    fn present_frame(
+        &mut self,
+        runtime: &WindowRuntime,
+        generation: &DeviceGeneration,
+        pending: PendingDraw,
+    ) -> Result<FrameOutcome, String> {
+        let engine = runtime.host_engine::<NativeEngine>().expect("the renderer admitted this window");
         self.pacing.poll(Instant::now());
-        let Some(pending) = self.draw.take() else { return Ok(false) };
         if generation.is_lost() {
             self.invalidate_surface(true);
-            return Ok(false);
+            return Ok(FrameOutcome::Reconfigure);
         }
         let frame = pending.frame;
         let telemetry = runtime.frame_telemetry().zip(pending.telemetry);
@@ -261,12 +327,12 @@ impl HostWindow {
         {
             self.abandon_native_view_frame();
             self.request_frame();
-            return Ok(false);
+            return Ok(FrameOutcome::Reconfigure);
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let suboptimal = false;
+        let mut suboptimal = false;
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        let suboptimal = frame.target.suboptimal();
+        let mut suboptimal = frame.target.suboptimal();
         self.os.pre_present_notify(frame.stamp);
         let mut commit_native_views = || {
             self.pending_module_views.commit(frame.stamp.native_rev, frame.stamp.epoch, |_, placement, retired| {
@@ -280,20 +346,21 @@ impl HostWindow {
         let presented = match self.os.presentation() {
             Some(presentation) => presentation.present_with_native_views(frame.target, frame.stamp.native_rev, &mut commit_native_views),
             None => frame.target.present().inspect(|&presented| {
-                if presented == DrawablePresent::Presented {
+                if presented.is_presented() {
                     commit_native_views();
                 }
             }),
         };
         match presented {
             Ok(DrawablePresent::Presented) => {}
+            Ok(DrawablePresent::PresentedSuboptimal) => suboptimal = true,
             Ok(DrawablePresent::Reconfigure) => {
                 self.invalidate_surface(false);
-                return Ok(false);
+                return Ok(FrameOutcome::Reconfigure);
             }
             Err(_) if generation.is_lost() => {
                 self.invalidate_surface(true);
-                return Ok(false);
+                return Ok(FrameOutcome::Reconfigure);
             }
             Err(error) => return Err(error),
         }
@@ -308,6 +375,7 @@ impl HostWindow {
         }
         let first = self.presentation.did_present(frame.stamp);
         self.record_presented(frame.progress);
+        self.synchronize_accessibility(runtime);
         if first {
             if !self.externally_paced() {
                 self.os.show();
@@ -342,7 +410,7 @@ impl HostWindow {
                 }
             }
         }
-        Ok(true)
+        Ok(FrameOutcome::Submitted(frame.stamp))
     }
 
     pub(crate) fn record_presented(&mut self, progress: FrameProgress) {
