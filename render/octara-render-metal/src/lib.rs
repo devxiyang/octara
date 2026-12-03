@@ -6,6 +6,7 @@ mod assets;
 mod compute;
 mod context;
 mod cull;
+mod direct;
 mod effects;
 mod extensions;
 mod external;
@@ -20,6 +21,10 @@ mod target;
 mod window;
 
 pub use context::GpuContext;
+pub use direct::{
+    MetalCustomCapabilities, MetalCustomCompute, MetalCustomGraphics, MetalCustomPass, MetalCustomPassContext, MetalDirectFrameStats,
+    MetalFrameSession,
+};
 pub use external::{
     MetalTextureCache, MetalTextureFence, external_texture_from_iosurface, external_texture_from_iosurface_with_fence,
     external_texture_from_metal, external_texture_from_metal_with_fence, publish_metal_texture_frame,

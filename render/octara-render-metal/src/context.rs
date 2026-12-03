@@ -5,6 +5,7 @@ use crate::{
     assets::Assets,
     compute::SpatialCompute,
     cull::CullCompute,
+    direct::Pipelines,
     effects::{EffectPipelines, Kawase},
     glyphs::GlyphStage,
     media::ImageReadiness,
@@ -16,6 +17,7 @@ use dispatch2::DispatchData;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{NSArray, NSProcessInfo, NSString};
 use objc2_metal::*;
+use octara_render::frame::assets::DeviceAssets;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
@@ -47,6 +49,13 @@ pub(crate) struct PassPipelines {
 pub struct GpuContext {
     device: Retained<Device>,
     pub(crate) queue: Queue,
+    legacy: Option<LegacyContext>,
+    frame: Mutex<Option<Arc<Pipelines>>>,
+    frame_assets: Mutex<Option<DeviceAssets>>,
+    pub(crate) frame_submissions: Mutex<u64>,
+}
+
+pub(crate) struct LegacyContext {
     pub(crate) pipelines: [(MTLPixelFormat, PassPipelines); 5],
     pub(crate) spatial_compute: SpatialCompute,
     pub(crate) cull_compute: CullCompute,
@@ -61,7 +70,7 @@ pub struct GpuContext {
     _archive: Archive,
 }
 
-type ContextKey = (u64, SubmitBackend);
+type ContextKey = (u64, SubmitBackend, bool);
 static DEVICES: Mutex<Option<HashMap<ContextKey, Weak<GpuContext>>>> = Mutex::new(None);
 
 impl GpuContext {
@@ -73,12 +82,12 @@ impl GpuContext {
     /// Uses the default device with an explicit submission backend.
     pub fn system_default_with_backend(backend: SubmitBackend) -> Result<Arc<Self>, MetalError> {
         let device = MTLCreateSystemDefaultDevice().ok_or_else(|| MetalError::unsupported("No Metal device was found"))?;
-        Self::shared_context(device, backend, None)
+        Self::shared_context(device, backend, true, None)
     }
 
     /// Obtains or creates the shared context for this device.
     pub fn for_device(device: Retained<Device>) -> Result<Arc<Self>, MetalError> {
-        Self::shared_context(device, SubmitBackend::preferred(), None)
+        Self::shared_context(device, SubmitBackend::preferred(), true, None)
     }
 
     /// Replaces a lost command queue while preserving the device that owns mapped scene pages.
@@ -87,15 +96,35 @@ impl GpuContext {
         if device.registryID() != self.device.registryID() {
             return Err(MetalError::unsupported("The default Metal device changed while native scene pages were mapped"));
         }
-        Self::shared_context(self.device.clone(), self.submit_backend(), Some(self))
+        Self::shared_context(self.device.clone(), self.submit_backend(), true, Some(self))
     }
 
-    fn shared_context(device: Retained<Device>, backend: SubmitBackend, retired: Option<&Arc<Self>>) -> Result<Arc<Self>, MetalError> {
+    /// Uses the default Apple GPU without initializing the paged scene renderer.
+    pub fn system_default_frame() -> Result<Arc<Self>, MetalError> {
+        Self::system_default_frame_with_backend(SubmitBackend::preferred())
+    }
+
+    pub fn system_default_frame_with_backend(backend: SubmitBackend) -> Result<Arc<Self>, MetalError> {
+        let device = MTLCreateSystemDefaultDevice().ok_or_else(|| MetalError::unsupported("No Metal device was found"))?;
+        Self::shared_context(device, backend, false, None)
+    }
+
+    pub fn renew_default_frame(self: &Arc<Self>) -> Result<Arc<Self>, MetalError> {
+        let device = MTLCreateSystemDefaultDevice().ok_or_else(|| MetalError::unsupported("No Metal device was found"))?;
+        Self::shared_context(device, self.submit_backend(), false, Some(self))
+    }
+
+    fn shared_context(
+        device: Retained<Device>,
+        backend: SubmitBackend,
+        legacy: bool,
+        retired: Option<&Arc<Self>>,
+    ) -> Result<Arc<Self>, MetalError> {
         validate_device(&device)?;
         if backend == SubmitBackend::Metal4 && !SubmitBackend::metal4_available() {
             return Err(MetalError::unsupported("Metal 4 requires macOS 26 or iOS 26"));
         }
-        let id = (device.registryID(), backend);
+        let id = (device.registryID(), backend, legacy);
         let mut devices = DEVICES.lock().expect("Metal device registry");
         let devices = devices.get_or_insert_with(HashMap::new);
         if let Some(context) = devices.get(&id).and_then(Weak::upgrade)
@@ -103,7 +132,16 @@ impl GpuContext {
         {
             return Ok(context);
         }
-        let context = Arc::new(Self::new(device, backend)?);
+        let queue = Queue::new(&device, backend)?;
+        let legacy = legacy.then(|| LegacyContext::new(&device, &queue)).transpose()?;
+        let context = Arc::new(Self {
+            device,
+            queue,
+            legacy,
+            frame: Mutex::new(None),
+            frame_assets: Mutex::default(),
+            frame_submissions: Mutex::new(0),
+        });
         devices.retain(|_, old| old.strong_count() != 0);
         devices.insert(id, Arc::downgrade(&context));
         Ok(context)
@@ -132,21 +170,63 @@ impl GpuContext {
 
     /// Allows the atlas to become volatile once the device's glyph readers retire.
     pub fn set_glyph_memory_pressure(&self, pressure: octara_core::model::memory::MemoryPressure) {
-        self.glyphs.set_memory_pressure(pressure);
+        let policy = self.frame_assets.lock().expect("Metal frame assets").clone();
+        if let Some(assets) = &policy {
+            assets.set_memory_pressure(pressure);
+        }
+        if let Some(pipelines) = self.frame.lock().expect("Metal frame pipelines").as_ref() {
+            pipelines.set_pressure(pressure != octara_core::model::memory::MemoryPressure::Normal, policy.as_ref());
+        }
+        if let Some(legacy) = &self.legacy {
+            legacy.glyphs.set_memory_pressure(pressure);
+        }
     }
 
     /// Maximum resident glyph-coverage storage for this device.
     pub fn glyph_atlas_bytes(&self) -> usize {
-        self.glyphs.atlas_bytes()
+        if let Some(legacy) = &self.legacy {
+            legacy.glyphs.atlas_bytes()
+        } else {
+            self.frame.lock().expect("Metal frame pipelines").as_ref().map_or(0, |pipelines| pipelines.atlas_bytes())
+        }
     }
 
     /// Reclaim unused images and shared heap blocks after their readers retire.
     pub fn trim_unused_images(&self) {
-        self.assets.lock().expect("Metal assets").trim();
+        if let Some(legacy) = &self.legacy {
+            legacy.assets.lock().expect("Metal assets").trim();
+        }
     }
 
-    fn new(device: Retained<Device>, backend: SubmitBackend) -> Result<Self, MetalError> {
-        let queue = Queue::new(&device, backend)?;
+    pub(crate) fn legacy(&self) -> &LegacyContext {
+        self.legacy.as_ref().expect("this operation requires a paged Metal context")
+    }
+
+    /// CPU reservations shared by all direct frame sessions for this queue generation.
+    pub fn frame_assets(&self, generation: u64) -> DeviceAssets {
+        let mut slot = self.frame_assets.lock().expect("Metal frame assets");
+        let assets = slot.get_or_insert_with(|| DeviceAssets::new(generation, 16));
+        assets.replace_device(generation);
+        assets.clone()
+    }
+
+    pub(crate) fn frame_asset_policy(&self) -> Option<DeviceAssets> {
+        self.frame_assets.lock().expect("Metal frame assets").clone()
+    }
+
+    pub(crate) fn frame_pipelines(&self) -> Result<Arc<Pipelines>, MetalError> {
+        let mut frame = self.frame.lock().expect("Metal frame pipelines");
+        if let Some(pipelines) = &*frame {
+            return Ok(pipelines.clone());
+        }
+        let pipelines = Arc::new(Pipelines::new(&self.device, self.queue.clone())?);
+        *frame = Some(pipelines.clone());
+        Ok(pipelines)
+    }
+}
+
+impl LegacyContext {
+    fn new(device: &Device, queue: &Queue) -> Result<Self, MetalError> {
         let library = device
             .newLibraryWithData_error(&DispatchData::from_static_bytes(METALLIB))
             .map_err(|error| format!("Could not open OctaraCore.metallib: {error}"))?;
@@ -196,7 +276,7 @@ impl GpuContext {
                     glyph: create(&glyph_vertex, &glyph_fragment, true)?,
                     curve: create(&curve_vertex, &curve_fragment, true)?,
                     cutout: create(&cutout_vertex, &cutout_fragment, false)?,
-                    effects: EffectPipelines::new(&device, &library, &archive, format)?,
+                    effects: EffectPipelines::new(device, &library, &archive, format)?,
                 },
             ))
         };
@@ -207,9 +287,9 @@ impl GpuContext {
             pipeline(MTLPixelFormat::RGBA8Unorm)?,
             pipeline(MTLPixelFormat::RGBA16Float)?,
         ];
-        let opaque_depth = depth_state(&device, true)?;
-        let alpha_depth = depth_state(&device, false)?;
-        let mut assets = Assets::new(&device, queue.clone(), &library)?;
+        let opaque_depth = depth_state(device, true)?;
+        let alpha_depth = depth_state(device, false)?;
+        let mut assets = Assets::new(device, queue.clone(), &library)?;
         for (_, pass) in &pipelines {
             for state in [&pass.opaque, &pass.cutout, &pass.quad, &pass.shadow, &pass.glyph, &pass.curve] {
                 assets.resident(ProtocolObject::from_ref(&**state));
@@ -221,13 +301,13 @@ impl GpuContext {
         let asset_residency = SharedResidency::new(assets.residency_set());
         let image_readiness = assets.image_readiness();
         let assets = Mutex::new(assets);
-        let spatial_compute = SpatialCompute::new(&device, &library)?;
-        let cull_compute = CullCompute::new(&device, &library)?;
-        let kawase = Kawase::new(&device, &library)?;
-        let glyphs = GlyphStage::new(&device, &library)?;
-        match &queue {
+        let spatial_compute = SpatialCompute::new(device, &library)?;
+        let cull_compute = CullCompute::new(device, &library)?;
+        let kawase = Kawase::new(device, &library)?;
+        let glyphs = GlyphStage::new(device, &library)?;
+        match queue {
             Queue::Metal4(queue) => {
-                let bootstrap = Metal4Window::new(&device)?;
+                let bootstrap = Metal4Window::new(device)?;
                 let frame = bootstrap.begin(queue)?;
                 glyphs.initialize(&frame)?;
                 let prepared = frame.finish()?;
@@ -244,8 +324,6 @@ impl GpuContext {
         }
         let extensions = crate::extensions::Registry::new(&library)?;
         Ok(Self {
-            device,
-            queue,
             pipelines,
             spatial_compute,
             cull_compute,

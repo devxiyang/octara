@@ -12,7 +12,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_core_video::CVPixelBuffer;
 use objc2_metal::*;
 use octara_core::model::image::{CoreVideoFrame, ExternalTextureHandle};
-use octara_render::{pages::SceneTexture, video::MediaSampling};
+use octara_render::{frame::assets::ImageBindingSource, pages::SceneTexture, video::MediaSampling};
 use std::{
     collections::HashMap,
     ptr,
@@ -166,27 +166,41 @@ impl Assets {
         window: u64,
         position: usize,
     ) -> Result<Arc<TextureSlot>, MetalError> {
-        if let SceneTexture::Stream(frame) = source {
-            return self.stream(device, AssetKey::Stream { window, position }, frame);
+        match source {
+            SceneTexture::Pixels(sample) => self.pixels(device, sample),
+            SceneTexture::External(handle) => self.external_slot(device, handle),
+            SceneTexture::Stream(frame) => self.stream(device, AssetKey::Stream { window, position }, frame),
         }
-        let key = match source {
-            SceneTexture::Pixels(sample) => AssetKey::Pixels { source: sample.source().id(), revision: sample.frame().version },
-            SceneTexture::External(handle) => AssetKey::External(handle.clone()),
-            SceneTexture::Stream(_) => unreachable!("handled as a stable stream"),
-        };
+    }
+
+    pub(crate) fn frame_image(&mut self, device: &Device, image: &ImageBindingSource) -> Result<Arc<TextureSlot>, MetalError> {
+        match image {
+            ImageBindingSource::Pixels(sample) => self.pixels(device, sample),
+            ImageBindingSource::External(handle) => match self.external_slot(device, handle) {
+                Ok(slot) => Ok(slot),
+                Err(error) => image.pixel_fallback().map_or(Err(error), |sample| self.pixels(device, sample)),
+            },
+        }
+    }
+
+    fn pixels(&mut self, device: &Device, sample: &octara_core::model::image::Sample) -> Result<Arc<TextureSlot>, MetalError> {
+        let frame = sample.frame();
+        let key = AssetKey::Pixels { source: sample.source().id(), revision: frame.version };
         if let Some(slot) = self.lookup(&key) {
             return Ok(slot);
         }
-        let image = match source {
-            SceneTexture::Pixels(sample) => {
-                let frame = sample.frame();
-                let (width, height, pixels): (_, _, &[u8]) =
-                    if frame.width == 0 || frame.height == 0 { (1, 1, &[0; 4]) } else { (frame.width, frame.height, &frame.rgba) };
-                ImageAsset::Prepared(self.images.prepare(device, width as usize, height as usize, pixels)?)
-            }
-            SceneTexture::External(handle) => self.external(device, handle)?,
-            SceneTexture::Stream(_) => unreachable!("handled as a stable stream"),
-        };
+        let (width, height, pixels): (_, _, &[u8]) =
+            if frame.width == 0 || frame.height == 0 { (1, 1, &[0; 4]) } else { (frame.width, frame.height, &frame.rgba) };
+        let image = ImageAsset::Prepared(self.images.prepare(device, width as usize, height as usize, pixels)?);
+        self.insert(key, image, false, None)
+    }
+
+    fn external_slot(&mut self, device: &Device, handle: &ExternalTextureHandle) -> Result<Arc<TextureSlot>, MetalError> {
+        let key = AssetKey::External(handle.clone());
+        if let Some(slot) = self.lookup(&key) {
+            return Ok(slot);
+        }
+        let image = self.external(device, handle)?;
         self.insert(key, image, false, None)
     }
 
@@ -307,7 +321,7 @@ mod tests {
         let pixels = [255u8; 128 * 128 * 4];
         let first = SceneTexture::Pixels(Image::rgba(128, 128, pixels.as_slice()).sample());
         let second = SceneTexture::Pixels(Image::rgba(128, 128, pixels.as_slice()).sample());
-        let mut assets = context.assets.lock().unwrap();
+        let mut assets = context.legacy().assets.lock().unwrap();
         let (a, b) = assets
             .load(|assets| Ok((assets.image(context.device(), &first, 1, 0)?, assets.image(context.device(), &second, 1, 1)?)))
             .unwrap();

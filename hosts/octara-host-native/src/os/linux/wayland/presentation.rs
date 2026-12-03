@@ -203,8 +203,8 @@ impl WindowPresentation for WaylandWindow {
         self.transactional = transactional;
     }
 
-    fn update_native_input(&mut self, projection: &octara_pipeline::GpuProjection, world: &[octara_render::abi::WorldSpatial]) {
-        self.native.underlays.update_input(projection, world);
+    fn update_native_input(&mut self, size: octara_core::model::geometry::Size, hits: &octara_pipeline::NativeHitRegions) {
+        self.native.underlays.update_input(size, hits);
     }
 
     fn reset_surface_pacing(&mut self) {
@@ -320,7 +320,7 @@ mod tests {
         let now = Instant::now();
         assert!(clock.queue_tick(now).is_some());
 
-        let (mut outlines, registration, events) = cold_batch();
+        let (mut outlines, assets, registration, events) = cold_batch();
         let finish_job = start_worker(&mut outlines);
         assert!(!clock.finish_tick());
         assert!(events.try_recv().is_err());
@@ -337,9 +337,8 @@ mod tests {
         assert!(outlines.accepts_wake(wake));
         assert!(clock.queue_tick(now + Duration::from_millis(2)).is_some());
 
-        let batch = prepared_batch(&mut outlines);
-        assert_eq!(batch.entries.len(), 1);
-        assert!(batch.entries[0].2.is_some());
+        let binding = glyph_after_wake(&mut outlines, &assets);
+        assert_ne!(binding, octara_render::frame::assets::GlyphBinding::Missing);
         let submitted = stamp(1);
         assert!(clock.track_feedback(submitted).is_none());
         clock.frame_pending.set(Some(submitted));

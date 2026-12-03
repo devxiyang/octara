@@ -104,7 +104,7 @@ impl Fixture {
         let frame = Metal3Frame::new(queue).unwrap();
         frame.use_residency(self.residency.set());
         let fence = self.context.device().newFence().unwrap();
-        self.context.spatial_compute.encode(&frame, &root, &fence, counts, None).unwrap();
+        self.context.legacy().spatial_compute.encode(&frame, &root, &fence, counts, None).unwrap();
         let prepared = frame.finish().unwrap();
         prepared.submit(None, false, None::<fn(SubmitResult)>).unwrap();
         let timing = prepared.wait().unwrap();

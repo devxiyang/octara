@@ -36,10 +36,10 @@ impl Factory {
         }
     }
 
-    pub(super) fn update_input(&self, projection: &octara_pipeline::GpuProjection, world: &[octara_render::abi::WorldSpatial]) {
+    pub(super) fn update_input(&self, size: octara_core::model::geometry::Size, hits: &octara_pipeline::NativeHitRegions) {
         let mut input = self.input.borrow_mut();
         if self.mounted.borrow().iter().any(|layer| layer.strong_count() != 0) {
-            input.update(&self.shared.compositor, &self.parent, projection, world);
+            input.update(&self.shared.compositor, &self.parent, size, hits);
         } else {
             input.clear(&self.parent);
         }

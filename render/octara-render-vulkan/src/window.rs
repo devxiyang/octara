@@ -85,6 +85,9 @@ struct Target<'a> {
 
 impl WindowGpuState {
     pub fn new(context: Arc<GpuContext>) -> Result<Self, VulkanError> {
+        if context.supports_frames() {
+            return Err(VulkanError::Invalid("the paged renderer requires a paged Vulkan context"));
+        }
         let scene = SceneBuffers::new(&context)?;
         let commands = Commands::new(&context.device)?;
         Ok(Self {
@@ -213,13 +216,13 @@ impl WindowGpuState {
             if self.backdrop.as_ref().is_none_or(|frame| !frame.matches(extent, draw_records)) {
                 self.backdrop = Some(backdrop::BackdropFrame::new(&self.context, extent, draw_records)?);
             }
-            Some(self.context.backdrop.resolve(target.format)?)
+            Some(self.context.paged().backdrop.resolve(target.format)?)
         } else {
             self.backdrop = None;
             None
         };
         let working_format = if has_backdrop { backdrop::LINEAR_COLOR } else { target.format };
-        let pipelines = self.context.pipelines.draws(working_format)?;
+        let pipelines = self.context.paged().pipelines.draws(working_format)?;
         self.extensions.draws.prepare_pipelines(&self.context, working_format)?;
         let generated = !has_backdrop && self.context.device.generated_commands.is_some();
         if generated && self.generated.as_ref().is_none_or(|draws| !draws.matches(pipelines)) {
@@ -265,7 +268,7 @@ impl WindowGpuState {
 
         let started = Instant::now();
         let command = self.commands.begin()?;
-        let layout = self.context.pipelines.layout;
+        let layout = self.context.paged().pipelines.layout;
         let address = SceneRootPush { scene_root_ptr: self.scene.root.address };
         let push_stages = pipeline_stages(&self.context.device);
         if let Some(profiler) = &self.extensions.profiler {
@@ -282,7 +285,7 @@ impl WindowGpuState {
                 (vk::PipelineStageFlags2::ALL_COMMANDS, vk::AccessFlags2::MEMORY_WRITE),
                 (vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE),
             );
-            raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::COMPUTE, self.context.pipelines.stages);
+            raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::COMPUTE, self.context.paged().pipelines.stages);
             let dispatch = |count, y, op| {
                 if count > 0 {
                     raw.cmd_dispatch_base(command, 0, y, op, count, 1, 1);
@@ -315,7 +318,7 @@ impl WindowGpuState {
             }
             dispatch(selection_count.div_ceil(WORKGROUP_SIZE), 0, 7);
             if let Some(blocks) = self.scene.prefixes.pending() {
-                raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::COMPUTE, self.context.pipelines.prefix);
+                raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::COMPUTE, self.context.paged().pipelines.prefix);
                 for (mode, groups) in [blocks, 1, blocks].into_iter().enumerate() {
                     if groups > 0 {
                         raw.cmd_dispatch_base(command, 0, 0, mode as u32, groups, root.prefix_list_count, 1);
@@ -343,7 +346,7 @@ impl WindowGpuState {
                 profiler.sample(command, Stage::Expand, true);
                 profiler.sample(command, Stage::Cull, false);
             }
-            raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::COMPUTE, self.context.pipelines.cull);
+            raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::COMPUTE, self.context.paged().pipelines.cull);
             dispatch(root.page_order_count, 0, 0);
             dispatch(1, 0, 1);
             dispatch(root.page_order_count, 0, 2);

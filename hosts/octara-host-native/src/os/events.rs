@@ -63,7 +63,6 @@ pub enum PlatformEvent {
     Suspended,
     WillTerminate,
     UserWake,
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     GlyphOutlinesReady {
         window: WindowId,
         device_generation: u64,

@@ -1,14 +1,16 @@
 //! Sampled logical transforms and clip chains shared by paint and input.
 use super::scrollbar::{self, Bar, BarActivity};
-use crate::interaction::{InteractionGeometry, contains_node, receives_pointer};
+use crate::interaction::{InteractionGeometry, receives_pointer};
 use crate::layout::LayoutKernel;
 use crate::text::TextEngine;
 use octara_core::model::geometry::{Point, Rect, Size, Vec2, WindowViewport};
 use octara_core::model::identity::EntityMap;
+use octara_core::model::input::ContactTarget;
 use octara_core::model::motion::{PropClass, TextRevealSample, TextRevealTrack, Track};
 use octara_core::model::overlay::AnchorTarget;
 use octara_core::model::style::{Display, Mat4, Position};
-use octara_core::tree::{NodeId, Tree};
+use octara_core::tree::arbiter::ScrollbarHit;
+use octara_core::tree::{NodeId, NodeKind, Tree};
 use octara_render::frame::abi::{CLIP_ROOT, CLIP_X_ONLY, CLIP_Y_ONLY, ClipShape, Transform2D};
 use std::time::Duration;
 
@@ -28,6 +30,14 @@ fn matrix(m: Mat4) -> Option<[f32; 6]> {
     }
     let w = m[3][3];
     Some([m[0][0] / w, m[0][1] / w, m[1][0] / w, m[1][1] / w, m[3][0] / w, m[3][1] / w])
+}
+
+fn lift([xx, yx, xy, yy, x, y]: [f32; 6]) -> Mat4 {
+    [[xx, yx, 0.0, 0.0], [xy, yy, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, y, 0.0, 1.0]]
+}
+
+fn compose_3d(parent: Mat4, local: Mat4) -> Mat4 {
+    local.map(|column| std::array::from_fn(|row| parent.iter().zip(column).map(|(basis, value)| basis[row] * value).sum()))
 }
 
 fn compose(p: [f32; 6], l: [f32; 6]) -> [f32; 6] {
@@ -128,7 +138,19 @@ impl LogicalClip {
     }
 }
 
+#[derive(Clone)]
+struct HitEntry {
+    contact: ContactTarget,
+    radii: [f32; 4],
+    fragments: Option<Box<[Rect]>>,
+}
+
+#[derive(Clone)]
 pub(super) struct NodeGeometry {
+    parent: Option<NodeId>,
+    hit: Option<HitEntry>,
+    world_3d: Option<Box<Mat4>>,
+    interactive: bool,
     pub(super) transform: Transform2D,
     pub(super) local: Rect,
     pub(super) bounds: Rect,
@@ -141,9 +163,21 @@ pub(super) struct NodeGeometry {
     pub(super) bars: [Option<Bar>; 2],
     pub(super) reveal: Option<TextRevealSample>,
     pub(super) scroll_offset: Vec2,
+    pub(super) scrolling_text: bool,
     base: Point,
     shift: Vec2,
     pub(super) inverse: [f32; 6],
+}
+
+impl NodeGeometry {
+    pub(super) fn text_transform(&self) -> Transform2D {
+        let delta = [1.0, 0.0, 0.0, 1.0, -self.scroll_offset.x, -self.scroll_offset.y];
+        Transform2D { m: compose(self.transform.m, delta), ..self.transform }
+    }
+
+    pub(super) fn frozen(&self) -> Self {
+        Self { hit: None, parent: None, world_3d: None, interactive: false, bars: [None; 2], ..self.clone() }
+    }
 }
 
 pub(super) struct Geometry {
@@ -153,11 +187,11 @@ pub(super) struct Geometry {
     pub(super) visited: usize,
     pub(super) next_deadline: Option<Duration>,
     pub(super) viewport: Rect,
-    pub(super) unsupported_projection: bool,
+    pub(super) unsupported_projection: Vec<NodeId>,
     pub(super) has_translucency: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Motion {
     opacity: EntityMap<Track>,
     reveal: EntityMap<TextRevealTrack>,
@@ -195,7 +229,7 @@ impl Geometry {
             visited: 0,
             next_deadline: None,
             viewport,
-            unsupported_projection: false,
+            unsupported_projection: Vec::new(),
             has_translucency: false,
         };
         // Tree paint order contains physical rows only. Virtual list cardinality is not traversed.
@@ -226,7 +260,10 @@ impl Geometry {
     fn sample_node(&mut self, input: &GeometryInputs<'_>, motion: &mut Motion, node: NodeId) -> Option<NodeGeometry> {
         let GeometryInputs { tree, layout, text, interaction, viewport, now, committed_at, interval, reduced_motion, scrollbar_focus: _ } =
             *input;
-        if tree.layout_style_ref(node).display == Display::None || (tree.overlay(node).is_some() && !tree.is_shown(node)) {
+        if !tree.is_live(node)
+            || tree.layout_style_ref(node).display == Display::None
+            || (tree.overlay(node).is_some() && !tree.is_shown(node))
+        {
             return None;
         }
         let visual = tree.visual(node);
@@ -261,14 +298,30 @@ impl Geometry {
         if let Some(flip) = flip {
             local_transform = compose(local_transform, matrix(flip.transform.device_matrix(rect, 1.0))?);
         }
-        if let Some(transform) = visual.transform {
-            let Some(authored) = matrix(transform.device_matrix(rect, 1.0)) else {
-                self.unsupported_projection = true;
-                return None;
-            };
-            local_transform = compose(local_transform, authored);
+        let authored = visual.transform.map(|transform| transform.device_matrix(rect, 1.0));
+        if authored.is_some_and(|matrix| !matrix.into_iter().flatten().all(f32::is_finite)) {
+            return None;
         }
-        let transform = compose(parent.map_or(IDENTITY, |parent| parent.transform.m), local_transform);
+        let parent_plane = parent.map_or(IDENTITY, |parent| parent.transform.m);
+        let parent_3d = parent.and_then(|parent| parent.world_3d.as_deref()).copied();
+        let compose_depth = parent_3d.is_some() || authored.is_some_and(|m| m != lift(matrix(m).unwrap_or(IDENTITY)));
+        let (transform, world_3d) = if compose_depth {
+            let parent = parent_3d.unwrap_or_else(|| lift(parent_plane));
+            let local = lift(local_transform);
+            let world = compose_3d(parent, authored.map_or(local, |authored| compose_3d(local, authored)));
+            if !world.into_iter().flatten().all(f32::is_finite) {
+                return None;
+            }
+            if let Some(affine) = matrix(world) {
+                (affine, Some(Box::new(world)))
+            } else {
+                self.unsupported_projection.push(node);
+                (compose(parent_plane, local_transform), None)
+            }
+        } else {
+            let local = authored.and_then(matrix).map_or(local_transform, |affine| compose(local_transform, affine));
+            (compose(parent_plane, local), None)
+        };
         let inverse = inverse(transform)?;
         let scroll = tree.scroll(node);
         let active_scroll = scroll.and_then(|slot| slot.track).filter(|_| !reduced_motion);
@@ -334,7 +387,28 @@ impl Geometry {
         {
             self.schedule(now.saturating_add(interval));
         }
+        let hit = receives_pointer(tree, node).then(|| {
+            let action = std::iter::successors(Some(node), |&candidate| tree.logical_parent(candidate)).find(|&candidate| {
+                let kind = tree.node(candidate).map(|core| core.kind);
+                matches!(kind, Some(NodeKind::TextInput | NodeKind::Link))
+                    || tree.has_activation_handler(candidate)
+                    || tree.is_focusable(candidate)
+            });
+            let fragments = tree.link(node).map(|_| {
+                let base = layout.bounds(node).unwrap_or_default();
+                text.link_window_rects(node, layout).map(|rect| offset(rect, -base.x, -base.y)).collect()
+            });
+            HitEntry {
+                contact: ContactTarget { hit: tree.guard(node), action: action.map(|action| tree.guard(action)) },
+                radii: rect.corner_radii(visual.radius),
+                fragments,
+            }
+        });
         Some(NodeGeometry {
+            parent: physical_parent,
+            hit,
+            world_3d,
+            interactive: !bars.iter().all(Option::is_none) && tree.is_interactive(node),
             transform: Transform2D { m: transform, opacity: 1.0, _pad: 0 },
             local: rect,
             bounds: rect_bounds(transform, rect),
@@ -346,6 +420,7 @@ impl Geometry {
             bars,
             reveal,
             scroll_offset,
+            scrolling_text: text_clip.is_some(),
             base,
             shift,
             inverse,
@@ -366,12 +441,29 @@ impl Geometry {
     fn anchor(&self, input: &GeometryInputs<'_>, target: AnchorTarget) -> Option<Rect> {
         match target {
             AnchorTarget::Node(node) => self.nodes.get(node).map(|sample| sample.bounds).or_else(|| input.layout.bounds(node)),
-            AnchorTarget::EditorCaret(node) => self.project_rect(node, input.layout, input.text.caret(node, input.layout)?),
-            AnchorTarget::TextSelection(node) => {
-                self.project_rect(node, input.layout, input.text.selection_rect(input.tree, input.layout, node)?)
-            }
+            AnchorTarget::EditorCaret(node) => self.editor_caret(node, input.layout, input.text),
+            AnchorTarget::TextSelection(node) => self.selection(node, input.tree, input.layout, input.text),
             AnchorTarget::Point(_) | AnchorTarget::Rect(_) => target.fixed_rect(),
         }
+    }
+
+    pub(super) fn editor_caret(&self, node: NodeId, layout: &LayoutKernel, text: &TextEngine) -> Option<Rect> {
+        if text.scroll_clip(node).is_some() {
+            let sample = self.nodes.get(node)?;
+            let rect = rect_bounds(sample.text_transform().m, text.local_caret(node)?).intersect(&sample.child_clip_bounds);
+            return (!rect.is_empty()).then_some(rect);
+        }
+        self.project_rect(node, layout, text.caret(node, layout)?)
+    }
+
+    pub(super) fn selection(&self, node: NodeId, tree: &Tree, layout: &LayoutKernel, text: &TextEngine) -> Option<Rect> {
+        let mut rect = text.selection_rect(tree, layout, node)?;
+        if text.scroll_clip(node).is_some() {
+            let settled = layout.visual_scroll_offset(node);
+            let current = self.nodes.get(node)?.scroll_offset;
+            rect = offset(rect, settled.x - current.x, settled.y - current.y);
+        }
+        self.project_rect(node, layout, rect)
     }
 
     pub(super) fn project_rect(&self, node: NodeId, layout: &LayoutKernel, rect: Rect) -> Option<Rect> {
@@ -393,24 +485,37 @@ impl Geometry {
         true
     }
 
-    pub(super) fn hit(&self, tree: &Tree, layout: &LayoutKernel, text: &TextEngine, pos: Point) -> Option<NodeId> {
+    pub(super) fn hit(&self, pos: Point) -> Option<ContactTarget> {
         if !self.viewport.contains(pos) {
             return None;
         }
         self.order.iter().rev().filter(|(_, leaving)| !leaving).find_map(|&(node, _)| {
             let sample = &self.nodes[node];
-            if sample.total_opacity <= 0.0
-                || !sample.clip_bounds.contains(pos)
-                || !self.clip_contains(sample.clip, pos)
-                || !receives_pointer(tree, node)
-            {
+            let hit = sample.hit.as_ref()?;
+            if sample.total_opacity <= 0.0 || !sample.clip_bounds.contains(pos) || !self.clip_contains(sample.clip, pos) {
                 return None;
             }
             let local = point(sample.inverse, pos);
-            let bounds = layout.bounds(node)?;
-            let source = Point::new(local.x + bounds.x, local.y + bounds.y);
-            (sample.local.contains(local) && contains_node(tree, layout, text, node, bounds, source)).then_some(node)
+            let contains = hit.fragments.as_ref().map_or_else(
+                || sample.local.contains_rounded(local, hit.radii),
+                |fragments| sample.local.contains(local) && fragments.iter().any(|rect| rect.contains(local)),
+            );
+            contains.then_some(hit.contact)
         })
+    }
+
+    pub(super) fn scrollbar_hit(&self, position: Point) -> Option<ScrollbarHit> {
+        let hit = self.hit(position)?.hit.node()?;
+        std::iter::successors(Some(hit), |&node| self.nodes.get(node)?.parent)
+            .filter_map(|node| {
+                let sampled = self.nodes.get(node)?;
+                if !sampled.interactive || !self.clip_contains(sampled.child_clip, position) {
+                    return None;
+                }
+                let local = self.local_point(node, position)?;
+                sampled.bars.into_iter().flatten().find_map(|bar| bar.hit(local))
+            })
+            .last()
     }
 
     pub(super) fn local_point(&self, node: NodeId, pos: Point) -> Option<Point> {

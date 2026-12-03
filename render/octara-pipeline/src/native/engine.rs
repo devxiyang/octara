@@ -118,29 +118,39 @@ impl HostEngine for NativeEngine {
             direct.stage(delta, &self.layout, &self.text);
         }
         let paint_time = self.profile.is_some().then(CpuTimer::start);
-        self.scene_stage_deferred |= self.scene_writes_pending || !self.projection.scene.pages_writable();
-        if self.scene_stage_deferred {
-            self.staged_scene_inputs.accumulate_scene_inputs(delta);
-            self.staged_scene_inputs.scroll_dirty.union_with(self.layout.scroll_changed());
-            for (node, change) in self.layout.paint_changes() {
-                self.staged_scene_inputs.scroll_dirty.insert(node);
-                if change.local {
+        let emitted = if self.direct_rendering {
+            let submitted = self.submitted.as_deref().map(|(_, frame)| frame).filter(|frame| frame.stamp.tree == tree.id());
+            self.direct.as_mut().expect("direct paint state").stage_retirement(
+                tree,
+                delta,
+                submitted,
+                sampled_at,
+                self.config.reduced_motion,
+            )
+        } else {
+            self.scene_stage_deferred |= self.scene_writes_pending || !self.projection.scene.pages_writable();
+            if self.scene_stage_deferred {
+                self.staged_scene_inputs.accumulate_scene_inputs(delta);
+                self.staged_scene_inputs.scroll_dirty.union_with(self.layout.scroll_changed());
+                for (node, change) in self.layout.paint_changes() {
+                    self.staged_scene_inputs.scroll_dirty.insert(node);
+                    if change.local {
+                        self.staged_scene_inputs.paint_color.remove(node);
+                        self.staged_scene_inputs.spatial_only.remove(node);
+                        self.staged_scene_inputs.paint_dirty.insert(node);
+                    }
+                }
+                for node in self.text.changed().iter() {
                     self.staged_scene_inputs.paint_color.remove(node);
                     self.staged_scene_inputs.spatial_only.remove(node);
                     self.staged_scene_inputs.paint_dirty.insert(node);
                 }
             }
-            for node in self.text.changed().iter() {
-                self.staged_scene_inputs.paint_color.remove(node);
-                self.staged_scene_inputs.spatial_only.remove(node);
-                self.staged_scene_inputs.paint_dirty.insert(node);
-            }
-        }
-        let options = self.scene_options(viewport, now);
-        let emitted = self
-            .emitter
-            .project(&self.projection, tree, delta, &self.layout, &mut self.text, options)
-            .map_err(|error| ProjectError(error.to_string()))?;
+            let options = self.scene_options(viewport, now);
+            self.emitter
+                .project(&self.projection, tree, delta, &self.layout, &mut self.text, options)
+                .map_err(|error| ProjectError(error.to_string()))?
+        };
         if let (Some(profile), Some(paint_time)) = (&mut self.profile, paint_time.and_then(CpuTimer::elapsed)) {
             profile.record_paint(paint_time);
         }
@@ -152,6 +162,7 @@ impl HostEngine for NativeEngine {
         {
             let workers = self.semantic_workers();
             let access_active = self.access.active();
+            let direct_rendering = self.direct_rendering;
             let accessibility = &mut self.accessibility;
             let layout = &self.layout;
             let text = &mut self.text;
@@ -159,7 +170,7 @@ impl HostEngine for NativeEngine {
             let sample = self.interaction.projection(tree, layout, now);
             let mut project = move || {
                 accessibility.project(tree, delta, layout, text, viewport.scale, verify);
-                if access_active {
+                if access_active && !direct_rendering {
                     accessibility.project_visual_bounds(layout, &sample);
                 }
             };
@@ -184,21 +195,27 @@ impl HostEngine for NativeEngine {
         self.layout.commit_stage();
         self.interaction.commit();
         if let Some(direct) = self.direct.as_mut() {
-            direct.commit();
+            if self.latest.as_ref().is_some_and(|latest| latest.tree != tree.id()) {
+                **direct = sample::SampleCache::default();
+            } else {
+                direct.commit();
+            }
         }
         self.text.commit_stage();
         #[cfg(feature = "a11y")]
-        let accessibility = self.accessibility.commit(self.frame);
+        let accessibility = self.accessibility.commit(self.frame, !self.direct_rendering);
         let epoch = self.advance_epoch();
         let (native_changes, measurements) = self.native.commit(epoch);
         self.pending_native_changes.extend(native_changes);
-        self.projection.sampled_at = now.as_secs_f64();
-        if self.scene_stage_deferred {
-            self.pending_scene_inputs.accumulate_scene_inputs(&self.staged_scene_inputs);
-            self.scene_writes_pending = true;
-            self.emitter.rollback();
-        } else {
-            self.emitter.commit(&mut self.projection, tree, self.frame);
+        if !self.direct_rendering {
+            self.projection.sampled_at = now.as_secs_f64();
+            if self.scene_stage_deferred {
+                self.pending_scene_inputs.accumulate_scene_inputs(&self.staged_scene_inputs);
+                self.scene_writes_pending = true;
+                self.emitter.rollback();
+            } else {
+                self.emitter.commit(&mut self.projection, tree, self.frame);
+            }
         }
         self.scene_stage_deferred = false;
         self.staged_scene_inputs.clear_scene_inputs();
@@ -214,11 +231,17 @@ impl HostEngine for NativeEngine {
         });
         let editor_geometry = editor.as_ref().and_then(|session| self.text.geometry(session.id().node, &self.layout));
         self.latest = Some(NativeFrame {
+            tree: tree.id(),
             number: self.frame,
             epoch,
             sampled_at: now,
             viewport,
-            scene_revision: self.projection.revision(),
+            scene_revision: if self.direct_rendering { self.frame } else { self.projection.revision() },
+            has_native_cutout: tree.native_nodes().any(|node| {
+                tree.native(node).is_some_and(|view| {
+                    view.live && view.props.is_some() && view.slot != octara_core::model::native::NativeSlot::Media && tree.is_shown(node)
+                })
+            }),
             text_work: self.text_work(),
             #[cfg(feature = "a11y")]
             accessibility,
@@ -254,6 +277,14 @@ impl HostEngine for NativeEngine {
     }
 
     fn hit_test_at(&self, tree: &Tree, pos: Point, time: Duration) -> Option<ContactTarget> {
+        if self.direct_rendering {
+            let mut contact = self.submitted()?.1.hit_world().hit_test(pos)?;
+            if !tree.contains_target(contact.hit) {
+                return None;
+            }
+            contact.action = contact.action.filter(|&action| tree.contains_target(action));
+            return Some(contact);
+        }
         let hit = match self.read_world(|world| self.interaction.hit_in_world(&self.layout, tree, &self.text, pos, world)) {
             Some(hit) => hit,
             None => self.input_projection(tree, time).hit(tree, &self.text, pos),
@@ -297,6 +328,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn interaction_bounds(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
+        if self.direct_rendering {
+            return self.submitted()?.1.hit_world().bounds(node);
+        }
         let bounds = self.layout.bounds(node)?;
         if let Some(bounds) = self
             .read_world(|world| {
@@ -312,6 +346,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn interaction_local_point(&self, tree: &Tree, node: NodeId, pos: Point) -> Option<Point> {
+        if self.direct_rendering {
+            return self.submitted()?.1.hit_world().local_point(node, pos);
+        }
         if let Some(local) = self.read_world(|world| source_point(world.get(node.index() as usize)?, pos)).flatten() {
             return Some(local);
         }
@@ -326,10 +363,20 @@ impl HostEngine for NativeEngine {
 
     fn caret_rect(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
         (tree.focus() == Some(node)).then_some(())?;
+        if self.direct_rendering {
+            let publication = self.submitted()?.1;
+            return publication
+                .editor_stamp
+                .filter(|(id, revision)| id.node == node && tree.editor(node).is_some_and(|editor| editor.document_rev() == *revision))
+                .and(publication.editor_caret);
+        }
         self.input_projection(tree, self.input_time()).rect(node, self.text.caret(node, &self.layout)?, true)
     }
 
     fn selection_rect(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
+        if self.direct_rendering {
+            return self.submitted()?.1.selection(node);
+        }
         self.input_projection(tree, self.input_time()).rect(node, self.text.selection_rect(tree, &self.layout, node)?, true)
     }
 
@@ -338,6 +385,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn text_pointer_hit(&self, tree: &Tree, node: NodeId, pos: Point) -> Option<(usize, usize)> {
+        if self.direct_rendering {
+            return self.submitted()?.1.text_hit(node, pos);
+        }
         self.text.hit_text(node, &self.layout, self.text_source_point(tree, node, pos, false)?)
     }
 
@@ -358,6 +408,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn scrollbar_hit(&self, tree: &Tree, position: Point) -> Option<ScrollbarHit> {
+        if self.direct_rendering {
+            return self.submitted()?.1.scrollbar_hit(position).filter(|hit| tree.is_interactive(hit.key.node));
+        }
         let projection = self.input_projection(tree, self.input_time());
         let hit = projection.hit(tree, &self.text, position)?;
         // A parent's scrollbar paints over its descendants.
@@ -371,8 +424,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn update_scrollbars(&mut self, hovered: Option<ScrollbarKey>, dragged: Option<ScrollbarKey>) -> bool {
-        self.scrollbar_focus = sample::ScrollbarFocus { hovered, dragged };
-        self.emitter.set_scrollbar_focus(hovered, dragged)
+        let focus = sample::ScrollbarFocus { hovered, dragged };
+        let changed = std::mem::replace(&mut self.scrollbar_focus, focus) != focus;
+        if self.direct_rendering { changed } else { self.emitter.set_scrollbar_focus(hovered, dragged) }
     }
 
     fn native_reply(&mut self, reply: &HostReply) {

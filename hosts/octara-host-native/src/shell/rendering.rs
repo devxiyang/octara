@@ -1,9 +1,18 @@
 use super::{CaptureStage, Shell, trace};
 use crate::capture_output::CaptureWriter;
 use crate::os::{NativeGpuContext, NativeSurfaceSession, OsHost, PlatformEvent, PlatformSender};
-use crate::window::{DrawTime, DrawTrigger, FrameOutcome};
+use crate::window::{DrawTime, DrawTrigger, FrameOutcome, PreparedWindowFrame, SampleRequest};
 use octara::runtime::WindowId;
-use octara_render::{device::DeviceGeneration, presentation::FrameProgress};
+use octara_core::model::capture::Picture;
+use octara_pipeline::NativeEngine;
+use octara_render::{
+    device::DeviceGeneration,
+    frame::{
+        FrameView, RamFrameWriter,
+        assets::{CpuAssetResolver, DeviceAssets, FrameAssets, PreparedFrameAssets},
+    },
+    presentation::FrameProgress,
+};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -22,10 +31,10 @@ impl Shell {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let context = {
             let _ = surface;
-            NativeGpuContext::system_default()
+            NativeGpuContext::system_default_frame()
         };
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        let context = NativeGpuContext::for_surface(surface.physical_surface());
+        let context = NativeGpuContext::for_frame_surface(surface.physical_surface());
         self.install_device(context.map_err(|error| error.to_string())?);
         Ok(())
     }
@@ -35,6 +44,7 @@ impl Shell {
         self.device_generation = Some(Self::track_device(self.generation, &self.sender));
         let pressure = self.app.runtime().memory_pressure();
         if pressure != octara_core::model::memory::MemoryPressure::Normal {
+            context.frame_assets(self.generation);
             context.set_memory_pressure(pressure);
         }
         self.device = Some(context);
@@ -44,13 +54,15 @@ impl Shell {
         if self.device_generation.as_ref().is_some_and(|generation| generation.is_lost()) {
             let old = self.device.take().expect("lost device");
             let generation = self.device_generation.take().expect("lost device generation");
+            let successor = generation.number().checked_add(1).expect("device generation exhausted");
+            old.frame_assets(generation.number()).replace_device(successor);
             old.drain(&generation);
             self.retired.clear();
             for host in self.windows.values_mut() {
                 host.invalidate_surface(true);
             }
             #[cfg(any(target_os = "macos", target_os = "ios"))]
-            self.install_device(old.renew_default().map_err(|error| error.to_string())?);
+            self.install_device(old.renew_default_frame().map_err(|error| error.to_string())?);
             #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             if let Some(host) = self.windows.values().next() {
                 let surface = host.surface();
@@ -65,7 +77,7 @@ impl Shell {
             self.retired.clear();
         }
         for host in self.windows.values_mut().filter(|host| host.can_configure(now)) {
-            if host.configure(device, generation, self.app.runtime_mut())? {
+            if host.configure(device, generation)? {
                 host.request_frame();
             }
         }
@@ -76,9 +88,6 @@ impl Shell {
         let now = Instant::now();
         for host in self.windows.values_mut() {
             host.poll_frame_progress(now);
-            if let Some(runtime) = self.app.runtime().window(host.id) {
-                host.synchronize_completed_accessibility(runtime);
-            }
         }
         use octara_core::model::frame_pacing::FrameBackpressure;
         let congested = self.windows.values().any(|host| host.frame_backpressure().defer_background());
@@ -92,23 +101,6 @@ impl Shell {
     }
 
     pub(super) fn tick_window(&mut self, id: WindowId, trigger: DrawTrigger) -> Result<(), String> {
-        if let Some(host) = self.windows.get_mut(&id)
-            && let Some(generation) = &self.device_generation
-        {
-            host.poll_gpu_completion();
-            if !host.ready_for_scene_write() {
-                host.arm_gpu_wake(generation.number());
-                return Ok(());
-            }
-        }
-        if let Some(result) = self
-            .app
-            .runtime_mut()
-            .with_host_engine_mut::<octara_pipeline::NativeEngine, _>(id, |tree, engine| engine.flush_scene_updates(tree))
-            && !result.map_err(|error| error.to_string())?
-        {
-            return Ok(());
-        }
         let (Some(host), Some(runtime), Some(device), Some(generation)) =
             (self.windows.get_mut(&id), self.app.runtime().window(id), self.device.as_ref(), self.device_generation.as_ref())
         else {
@@ -119,17 +111,57 @@ impl Shell {
             if self.config.manual_clock { self.app.runtime().now() } else { trigger.target().saturating_duration_since(self.started) };
         let interval = runtime.frame_interval();
         let time = DrawTime { sample, now, started: self.started, trigger, interval, trace_stages: self.config.trace_frame_stages };
+        let Some(request) = host.plan_frame(runtime, generation.number(), &time) else { return Ok(()) };
+        let assets = device.frame_assets(generation.number());
+
+        if !host.has_prepared(request) {
+            host.retain_prepared(None);
+            if let Some(outcome) = host.poll_outlines(&assets, now, interval)? {
+                debug_assert!(matches!(outcome, FrameOutcome::Waiting(registration) if registration.window == id));
+                return Ok(());
+            }
+            loop {
+                let Some(candidate) = prepare_window_frame(self.app.runtime_mut(), id, request, &assets)? else { return Ok(()) };
+                match candidate {
+                    Candidate::Frame(frame) => {
+                        host.retain_prepared(Some(*frame));
+                        break;
+                    }
+                    Candidate::Outlines(missing) => {
+                        if let Some(outcome) = host.wait_for_outlines(missing, &assets, &self.sender, now, interval)? {
+                            debug_assert!(matches!(outcome, FrameOutcome::Waiting(registration) if registration.window == id));
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+
+        let Some(runtime) = self.app.runtime().window(id) else { return Ok(()) };
         let first = host.presented.is_none();
-        let outcome = host.tick(
-            runtime,
-            device,
-            generation,
-            time,
-            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-            &self.sender,
-        )?;
+        let outcome = host.submit_prepared(runtime, device, generation, &assets, time)?;
         match outcome {
-            FrameOutcome::Submitted(stamp) => {
+            FrameOutcome::Submitted(stamp, publication) => {
+                let already_reported =
+                    runtime.host_engine::<NativeEngine>().and_then(NativeEngine::submitted).is_some_and(|(previous_stamp, previous)| {
+                        previous_stamp.tree == stamp.tree
+                            && previous_stamp.native_rev == stamp.native_rev
+                            && previous.diagnostics() == publication.diagnostics()
+                    });
+                let diagnostics = if already_reported { Vec::new() } else { publication.diagnostics().to_vec() };
+                let installed = self
+                    .app
+                    .runtime_mut()
+                    .with_host_engine_mut::<NativeEngine, _>(id, |_, engine| engine.install_submitted(stamp, *publication));
+                debug_assert_eq!(installed, Some(true));
+                if installed == Some(true) {
+                    for diagnostic in diagnostics {
+                        self.app.runtime_mut().report_diagnostic(diagnostic);
+                    }
+                }
+                if let Some(runtime) = self.app.runtime().window(id) {
+                    host.did_install_frame(runtime);
+                }
                 self.frames = self.frames.checked_add(1).expect("presentation count exhausted");
                 if let Some(progress) = &host.presented {
                     debug_assert_eq!(progress.stamp(), stamp);
@@ -175,24 +207,27 @@ impl Shell {
                 }
             }
             None if self.started.elapsed() >= request.after => {
-                if let (Some(device), Some(host)) = (&self.device, self.windows.values_mut().next()) {
+                if let (Some(device), Some(host)) = (&self.device, self.windows.values().next()) {
                     let at = self.app.runtime().now();
-                    let scale = host.viewport().scale;
-                    let size = host.os.physical_size().map(|axis| axis.max(1));
                     let Some(result) = self
                         .app
-                        .runtime()
-                        .window(host.id)
-                        .and_then(|window| window.host_engine::<octara_pipeline::NativeEngine>())
-                        .and_then(|engine| {
-                            engine.with_gpu_scene(|projection, _| {
-                                device.capture_picture(&projection.scene, size[0], size[1], scale, at.as_secs_f64())
-                            })
+                        .runtime_mut()
+                        .with_host_engine_mut::<NativeEngine, _>(host.id, |tree, engine| {
+                            let viewport = engine.latest()?.viewport;
+                            Some((|| {
+                                let sample = engine.sample_capture(tree, viewport, at).map_err(|error| error.to_string())?;
+                                let mut writer = RamFrameWriter::new(sample.viewport_px(), viewport.scale);
+                                let mut resolver = CpuAssetResolver::default();
+                                sample.emit(&mut writer, &mut resolver).map_err(|error| error.to_string())?;
+                                let frame = writer.finish().map_err(|error| error.to_string())?;
+                                capture_direct_frame(device, frame.view(), &resolver.finish())
+                            })())
                         })
+                        .flatten()
                     else {
                         return Ok(());
                     };
-                    let picture = result.map_err(|error| error.to_string())?;
+                    let picture = result?;
                     if self.capture_writer.is_none() {
                         let setup = os.background_thread_setup().unwrap_or(|| {});
                         self.capture_writer = Some(CaptureWriter::spawn_with_thread_setup(setup).map_err(|error| error.to_string())?);
@@ -216,5 +251,54 @@ impl Shell {
             device.drain(&generation);
         }
         self.retired.clear();
+    }
+}
+
+enum Candidate {
+    Frame(Box<PreparedWindowFrame>),
+    Outlines(octara_render::frame::assets::OutlineRequest),
+}
+
+fn prepare_window_frame(
+    app: &mut octara::runtime::AppRuntime,
+    id: WindowId,
+    request: SampleRequest,
+    assets: &DeviceAssets,
+) -> Result<Option<Candidate>, String> {
+    let start = Instant::now();
+    app.with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| {
+        let sample = engine.sample(tree, request.viewport, request.stamp.sample.sampled_at).map_err(|error| error.to_string())?;
+        let mut writer = RamFrameWriter::new(sample.viewport_px(), request.viewport.scale);
+        let mut resolver = assets.begin().map_err(|error| error.to_string())?;
+        sample.emit(&mut writer, &mut resolver).map_err(|error| error.to_string())?;
+        let PreparedFrameAssets { assets, reservation, missing } = resolver.finish();
+        if let Some(missing) = missing {
+            return Ok(Candidate::Outlines(missing));
+        }
+        let frame = writer.finish().map_err(|error| error.to_string())?;
+        let publication = sample.into_publication();
+        Ok(Candidate::Frame(Box::new(PreparedWindowFrame {
+            frame,
+            assets,
+            reservation,
+            publication,
+            request,
+            prepare_time: start.elapsed(),
+        })))
+    })
+    .transpose()
+}
+
+fn capture_direct_frame(device: &Arc<NativeGpuContext>, view: FrameView<'_>, assets: &FrameAssets) -> Result<Picture, String> {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        let mut capture = octara_render_metal::MetalFrameSession::new(device.clone()).map_err(|error| error.to_string())?;
+        capture.capture(view, assets).map_err(|error| error.to_string())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    {
+        let [width, height] = view.header.viewport_px.map(|axis| (axis.ceil() as u32).max(1));
+        let mut capture = octara_render_vulkan::VulkanFrameCapture::new(device.clone()).map_err(|error| error.to_string())?;
+        capture.capture(view, assets, width, height, [0.0; 4]).map_err(|error| error.to_string())
     }
 }

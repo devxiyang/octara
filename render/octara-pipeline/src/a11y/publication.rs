@@ -21,6 +21,7 @@ pub struct AccessibilityContext {
 }
 
 /// A platform delta with the scope and scale that were current at its commit.
+#[derive(Clone)]
 pub struct AccessibilityCommit {
     pub version: u64,
     pub context: AccessibilityContext,
@@ -151,6 +152,41 @@ impl AccessPublication {
         {
             updates.clear();
             updates.push(AccessibilityCommit { version, context, update: Arc::new(snapshot) });
+        }
+    }
+
+    pub(crate) fn publish_sampled(&self, commit: &AccessibilityCommit, previous: Option<&AccessibilityCommit>) {
+        let mut published = self.0.lock().expect("accessibility publication");
+        if published.platform_active
+            && published.tree_id == Some(commit.context.tree)
+            && let Some(updates) = &mut published.platform_updates
+        {
+            let previous = previous.filter(|_| updates.is_empty());
+            updates.clear();
+            let patch = previous.filter(|previous| previous.context == commit.context).map(|previous| {
+                let nodes = commit
+                    .update
+                    .nodes
+                    .iter()
+                    .filter(|(id, node)| {
+                        previous
+                            .update
+                            .nodes
+                            .binary_search_by_key(id, |(key, _)| *key)
+                            .ok()
+                            .and_then(|index| previous.update.nodes.get(index))
+                            .is_none_or(|(_, before)| before != node)
+                    })
+                    .cloned()
+                    .collect();
+                ak::TreeUpdate { nodes, tree: None, tree_id: commit.update.tree_id, focus: commit.update.focus }
+            });
+            let update = match patch {
+                Some(update) if update.nodes.is_empty() && previous.is_some_and(|previous| previous.update.focus == update.focus) => return,
+                Some(update) => Arc::new(update),
+                None => commit.update.clone(),
+            };
+            updates.push(AccessibilityCommit { update, ..commit.clone() });
         }
     }
 

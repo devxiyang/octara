@@ -18,7 +18,7 @@ use octara_core::model::window::{
 };
 use octara_pipeline::NativeEngine;
 use octara_render::OutputColor;
-use octara_render::presentation::{DrawablePresent, DrawnFrame};
+use octara_render::presentation::DrawablePresent;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -65,7 +65,6 @@ pub fn create_os_host() -> Box<dyn OsHost> {
 pub use octara_render_metal::{GpuContext as NativeGpuContext, MetalDrawableTarget as Drawable, MetalSurface as NativeSurfaceSession};
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub use octara_render_vulkan::{GpuContext as NativeGpuContext, VulkanDrawableTarget as Drawable, VulkanSurface as NativeSurfaceSession};
-pub(crate) type NativeDrawnFrame = DrawnFrame<Drawable>;
 pub type DrawableAcquisition = octara_render::presentation::DrawableAcquisition<Drawable>;
 
 pub struct OsWindowContext<'a> {
@@ -326,7 +325,7 @@ pub trait WindowPresentation {
     }
     fn set_transactional_presentation(&mut self, _native_rev: u64, _transactional: bool, _resizing: bool) {}
     #[cfg(target_os = "linux")]
-    fn update_native_input(&mut self, _projection: &octara_pipeline::GpuProjection, _world: &[octara_render::abi::WorldSpatial]) {}
+    fn update_native_input(&mut self, _size: octara_core::model::geometry::Size, _hits: &octara_pipeline::NativeHitRegions) {}
     fn reset_surface_pacing(&mut self) {}
     fn end_frame_tick(&mut self) {}
     fn try_acquire_drawable(

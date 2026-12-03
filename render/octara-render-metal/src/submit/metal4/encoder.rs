@@ -119,6 +119,10 @@ impl<'window> FrameEncoder for Metal4Frame<'window> {
         Ok(())
     }
 
+    fn keep_resource(&self, allocation: &ProtocolObject<dyn MTLAllocation>) {
+        self.retain_allocation(allocation);
+    }
+
     fn use_residency(&self, residency: &ResidentSet) {
         self.slot.command.useResidencySet(residency);
     }
@@ -230,6 +234,14 @@ impl Metal4Render<'_, '_> {
 }
 
 impl RenderEncoder for Metal4Render<'_, '_> {
+    fn wait_for_queue_texture_reads(&self) {
+        self.encoder.barrierAfterQueueStages_beforeStages_visibilityOptions(
+            MTLStages::Fragment,
+            MTLStages::Fragment,
+            MTL4VisibilityOptions::Device,
+        );
+    }
+
     fn set_pipeline(&self, pipeline: &RenderPipeline) {
         self.encoder.setRenderPipelineState(pipeline);
     }
@@ -242,6 +254,20 @@ impl RenderEncoder for Metal4Render<'_, '_> {
         let table = &self.frame.slot.vertex;
         table.buffer(index, buffer, offset);
         self.associate(table, MTLRenderStages::Vertex);
+    }
+
+    fn set_viewport(&self, viewport: MTLViewport) {
+        self.encoder.setViewport(viewport);
+    }
+
+    fn set_scissor(&self, scissor: MTLScissorRect) {
+        self.encoder.setScissorRect(scissor);
+    }
+
+    fn set_fragment_bytes(&self, index: usize, bytes: &[u8]) {
+        let table = &self.frame.slot.fragment;
+        self.frame.bind_constant(table, index, bytes);
+        self.associate(table, MTLRenderStages::Fragment);
     }
 
     fn set_fragment_buffer(&self, index: usize, buffer: &Buffer, offset: usize) {
@@ -289,6 +315,21 @@ impl RenderEncoder for Metal4Render<'_, '_> {
         if self.frame.valid() {
             // Octara's procedural triangle vertices do not use a vertex stream.
             unsafe { self.encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, vertices) };
+        }
+    }
+
+    fn draw_instances(&self, vertices: usize, first: usize, count: usize) {
+        if self.frame.valid() {
+            // The frame shader builds its vertices and instances from the draw stream.
+            unsafe {
+                self.encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                    MTLPrimitiveType::Triangle,
+                    0,
+                    vertices,
+                    count,
+                    first,
+                )
+            };
         }
     }
 

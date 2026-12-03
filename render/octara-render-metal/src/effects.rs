@@ -186,7 +186,7 @@ impl Effects {
                 }
                 let words = segment.payloads()[first_payload + slot].words;
                 if kind == PrimKind::CustomMaterialOrMesh {
-                    context.extensions.validate_instance(words[4], words[5])?;
+                    context.legacy().extensions.validate_instance(words[4], words[5])?;
                     let slot = u64::from(words[6]) | (u64::from(words[7]) << 32);
                     self.highest_extension_parameter = self.highest_extension_parameter.max(slot);
                 }
@@ -286,8 +286,15 @@ impl Effects {
         let scratch = uses_heap.then(|| self.blur.target().clone());
         let target = scratch.as_deref().unwrap_or(frame.target);
         let format = target.pixelFormat();
-        let pipelines =
-            &frame.context.pipelines.iter().find(|(key, _)| *key == format).ok_or("Unsupported Metal backdrop target format")?.1.effects;
+        let pipelines = &frame
+            .context
+            .legacy()
+            .pipelines
+            .iter()
+            .find(|(key, _)| *key == format)
+            .ok_or("Unsupported Metal backdrop target format")?
+            .1
+            .effects;
         let push = SceneRootPush { scene_root_ptr: frame.root.gpuAddress() };
         let mut pass = begin(&frame, target, MTLLoadAction::Clear, push, tile)?;
         let mut sampled = None::<target::Texture>;
@@ -301,7 +308,7 @@ impl Effects {
                 Operation::Backdrop(radius) => {
                     finish_glyphs(&frame, &pass);
                     self.blur.end_prefix(pass, sampled.take(), tile);
-                    let filtered = self.blur.filter(frame.command, &frame.context.kawase, radius * scale)?;
+                    let filtered = self.blur.filter(frame.command, &frame.context.legacy().kawase, radius * scale)?;
                     pass = begin(&frame, target, MTLLoadAction::Load, push, tile)?;
                     pass.wait_fence(self.blur.fence(), MTLRenderStages::Fragment | MTLRenderStages::Tile);
                     pass.set_pipeline(&pipelines.large);
@@ -379,11 +386,11 @@ fn begin<'a, F: FrameEncoder>(
     }
     let pass = frame.command.render(&descriptor, frame.extensions.profiler.as_ref(), RenderProfile::Color)?;
     frame.cull.wait_for_commands(&pass, tile);
-    pass.set_depth(&frame.context.alpha_depth);
+    pass.set_depth(&frame.context.legacy().alpha_depth);
     pass.set_vertex_bytes(0, bytes_of(&push));
     pass.set_fragment_buffer(1, frame.texture_table, 0);
     if let Some(glyphs) = frame.glyphs {
-        frame.context.glyphs.bind(&pass, glyphs);
+        frame.context.legacy().glyphs.bind(&pass, glyphs);
     }
     Ok(pass)
 }
@@ -398,6 +405,6 @@ fn dispatch_tile(pass: &impl RenderEncoder, pipelines: &EffectPipelines, push: &
 
 fn finish_glyphs(frame: &EffectFrame<'_, impl FrameEncoder>, pass: &impl RenderEncoder) {
     if frame.glyphs.is_some() {
-        frame.context.glyphs.finish(pass);
+        frame.context.legacy().glyphs.finish(pass);
     }
 }

@@ -1,7 +1,11 @@
 use octara::prelude::*;
 
 fn main() -> Result<(), octara_host_native::ShellError> {
-    let definition = AppDefinition::new().window(WindowDefinition::new(WindowOptions::default(), |cx| {
+    let solid = std::env::args_os().skip(1).any(|arg| arg == "--solid");
+    let definition = AppDefinition::new().window(WindowDefinition::new(WindowOptions::default(), move |cx| {
+        if solid {
+            return el().w(px(120.0)).h(px(80.0)).bg(rgb(0x20_80_e0));
+        }
         let field = cx.signal(String::from("Octara v2"));
         col()
             .p(24)

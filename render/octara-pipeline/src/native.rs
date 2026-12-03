@@ -3,7 +3,7 @@
 mod engine;
 mod sample;
 
-pub use sample::{EmitError, HitWorld, PlacementPlan, SampleError, SampleStamp, SampledFrame};
+pub use sample::{EmitError, FramePublication, HitWorld, NativeHitRegions, PlacementPlan, SampleError, SampleStamp, SampledFrame};
 
 #[cfg(feature = "a11y")]
 use crate::a11y::{AccessKitProjector, AccessPublication, AccessibilityCommit, AccessibilityContext, AccessibilityWork};
@@ -48,11 +48,13 @@ pub struct NativeEngineConfig {
 
 /// A published native frame. Accessibility, native placements and paint use the same geometry.
 pub struct NativeFrame {
+    pub tree: octara_core::model::identity::TreeId,
     pub number: u64,
     pub epoch: FencingEpoch,
     pub sampled_at: std::time::Duration,
     pub viewport: WindowViewport,
     pub scene_revision: u64,
+    pub has_native_cutout: bool,
     /// Cumulative text work through this publication, including its projection rounds.
     pub text_work: TextWork,
     #[cfg(feature = "a11y")]
@@ -76,6 +78,8 @@ pub struct NativeEngine {
     pub(super) text: TextEngine,
     emitter: GpuEmitter,
     direct: Option<Box<sample::SampleCache>>,
+    direct_rendering: bool,
+    submitted: Option<Box<(octara_core::model::identity::FrameStamp, FramePublication)>>,
     scrollbar_focus: sample::ScrollbarFocus,
     frame_interval: Option<Duration>,
     #[cfg(feature = "a11y")]
@@ -106,6 +110,18 @@ impl NativeEngine {
         Self::with_scene(config, octara_render::GpuScene::default())
     }
 
+    /// Use direct frame streams as the only paint output for this window.
+    pub fn direct(config: NativeEngineConfig) -> Self {
+        let mut engine = Self::new(config);
+        engine.direct_rendering = true;
+        engine.direct = Some(Box::default());
+        engine
+    }
+
+    pub fn uses_direct_rendering(&self) -> bool {
+        self.direct_rendering
+    }
+
     pub fn with_scene(config: NativeEngineConfig, scene: octara_render::GpuScene) -> Self {
         #[cfg(feature = "a11y")]
         let access = AccessPublication::for_window_host();
@@ -118,6 +134,8 @@ impl NativeEngine {
             text: TextEngine::new(config.system_fonts),
             emitter: GpuEmitter::default(),
             direct: None,
+            direct_rendering: false,
+            submitted: None,
             scrollbar_focus: sample::ScrollbarFocus::default(),
             frame_interval: None,
             #[cfg(feature = "a11y")]
@@ -158,7 +176,7 @@ impl NativeEngine {
 
     /// Install logical edits after the last command using the authored pages has retired.
     pub fn flush_scene_updates(&mut self, tree: &Tree) -> Result<bool, ProjectError> {
-        if !self.scene_writes_pending {
+        if self.direct_rendering || !self.scene_writes_pending {
             return Ok(true);
         }
         if !self.projection.scene.pages_writable() {
@@ -225,7 +243,7 @@ impl NativeEngine {
 
     pub fn with_gpu_scene<R>(&self, read: impl FnOnce(&GpuProjection, u64) -> R) -> Option<R> {
         self.latest.as_ref()?;
-        Some(read(&self.projection, self.projection.revision()))
+        (!self.direct_rendering).then(|| read(&self.projection, self.projection.revision()))
     }
 
     pub fn take_native_changes(&mut self, destination: &mut Vec<NativeChange>) {
@@ -488,6 +506,9 @@ impl NativeViews {
 impl NativeEngine {
     /// Build a complete snapshot of the active AccessKit tree.
     pub fn snapshot_full(&self) -> Option<accesskit::TreeUpdate> {
+        if self.direct_rendering {
+            return Some(self.submitted()?.1.accessibility_commit()?.update.as_ref().clone());
+        }
         self.access.snapshot_full()
     }
 
@@ -507,7 +528,9 @@ impl NativeEngine {
 
     /// Keep platform updates scoped to the scene which actually submitted.
     pub fn coalesce_accessibility_for_submission(&self, stamp: octara_core::model::identity::FrameStamp) {
-        if self.latest.as_ref().is_some_and(|frame| frame.number == stamp.native_rev && frame.epoch == stamp.epoch) {
+        if !self.direct_rendering
+            && self.latest.as_ref().is_some_and(|frame| frame.number == stamp.native_rev && frame.epoch == stamp.epoch)
+        {
             self.access.coalesce_for_submission(stamp.tree, stamp.native_rev);
         }
     }
@@ -519,6 +542,9 @@ impl NativeEngine {
 
     /// Scope and scale of the tree returned by `snapshot_full`.
     pub fn accessibility_context(&self) -> Option<AccessibilityContext> {
+        if self.direct_rendering {
+            return Some(self.submitted()?.1.accessibility_commit()?.context);
+        }
         self.access.context()
     }
 

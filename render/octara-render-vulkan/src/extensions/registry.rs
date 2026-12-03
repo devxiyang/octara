@@ -98,7 +98,7 @@ impl Registry {
             let specialization = vk::SpecializationInfo::default().map_entries(&entries).data(&mode);
             let vertex = vk::PipelineShaderStageCreateInfo::default()
                 .stage(vk::ShaderStageFlags::VERTEX)
-                .module(context.pipelines.material_vertex())
+                .module(context.paged().pipelines.material_vertex())
                 .name(c"main")
                 .specialization_info(&specialization);
             render_pipeline(context, format, false, fragment.blend, &[vertex, fragment.fragment.stage(vk::ShaderStageFlags::FRAGMENT)])?
@@ -296,7 +296,7 @@ fn render_pipeline(
         .depth_stencil_state(&depth)
         .color_blend_state(&blend)
         .dynamic_state(&dynamic)
-        .layout(context.pipelines.layout)
+        .layout(context.paged().pipelines.layout)
         .push_next(&mut rendering);
     if !mesh {
         info = info.vertex_input_state(&vertex).input_assembly_state(&assembly);

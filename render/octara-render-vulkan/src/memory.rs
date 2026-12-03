@@ -17,6 +17,7 @@ pub(crate) struct Buffer {
 enum Placement {
     Device,
     Host,
+    FrameStaging,
     SharedWhenAvailable,
     Preprocess,
 }
@@ -31,6 +32,10 @@ impl Buffer {
     pub(crate) fn scene_segment(device: &Arc<Device>, size: u64) -> Result<Self, VulkanError> {
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
         Self::allocate(device, &buffer_info(size, usage), Placement::SharedWhenAvailable, u32::MAX)
+    }
+
+    pub(crate) fn frame_staging(device: &Arc<Device>, size: u64, usage: vk::BufferUsageFlags) -> Result<Self, VulkanError> {
+        Self::allocate(device, &buffer_info(size, usage), Placement::FrameStaging, u32::MAX)
     }
 
     pub(crate) fn preprocess(device: &Arc<Device>, size: u64, memory_types: u32) -> Result<Self, VulkanError> {
@@ -67,6 +72,9 @@ impl Buffer {
         let (memory_type, mapped) = match placement {
             Placement::Device => (device.memory_type(compatible, device_local)?, false),
             Placement::Host => (device.memory_type(compatible, visible | coherent)?, true),
+            Placement::FrameStaging => {
+                (device.find_memory_type(compatible, visible | coherent).map_or_else(|| device.memory_type(compatible, visible), Ok)?, true)
+            }
             Placement::Preprocess => (
                 device
                     .find_memory_type(compatible, device_local)
@@ -107,14 +115,34 @@ impl Buffer {
 
     pub(crate) fn write_segment<T: Pod>(&mut self, offset: usize, values: &[T]) -> Result<(), VulkanError> {
         self.write_at(offset, values);
-        if !self.coherent && !values.is_empty() {
+        self.flush(offset, size_of_val(values))
+    }
+
+    fn mapped_range(&self, offset: usize, size: usize) -> Option<vk::MappedMemoryRange<'static>> {
+        assert!(offset <= self.size as usize && size <= self.size as usize - offset);
+        if !self.coherent && size != 0 {
             let atom = self.device.limits.non_coherent_atom_size;
             let offset = offset as u64;
             let start = offset / atom * atom;
-            let end = (offset + size_of_val(values) as u64).next_multiple_of(atom).min(self.allocation_size);
-            let range = vk::MappedMemoryRange::default().memory(self.memory).offset(start).size(end - start);
+            let end = (offset + size as u64).next_multiple_of(atom).min(self.allocation_size);
+            return Some(vk::MappedMemoryRange::default().memory(self.memory).offset(start).size(end - start));
+        }
+        None
+    }
+
+    pub(crate) fn flush(&self, offset: usize, size: usize) -> Result<(), VulkanError> {
+        if let Some(range) = self.mapped_range(offset, size) {
             // SAFETY: The complete allocation is mapped, and both endpoints satisfy the atom-size requirements.
             unsafe { self.device.raw.flush_mapped_memory_ranges(&[range]) }?;
+        }
+        Ok(())
+    }
+
+    /// GPU writes to the range must have completed before making them visible on the CPU.
+    pub(crate) fn invalidate(&self, offset: usize, size: usize) -> Result<(), VulkanError> {
+        if let Some(range) = self.mapped_range(offset, size) {
+            // SAFETY: The complete allocation is mapped and the range is atom-aligned.
+            unsafe { self.device.raw.invalidate_mapped_memory_ranges(&[range]) }?;
         }
         Ok(())
     }

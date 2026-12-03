@@ -2,14 +2,13 @@
 
 use crate::window::DisplayPulse;
 use octara_core::model::capture::FrameReceipt;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-use octara_core::model::identity::FrameStamp;
-use octara_core::model::identity::WindowId;
+use octara_core::model::identity::{FrameStamp, WindowId};
 use octara_core::model::input::{InteractionEvent, TimedPacket};
 use octara_core::model::telemetry::FrameInputWork;
+use octara_render::presentation::FrameProfile;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use octara_render_metal::MetalFrameTimestamps;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(crate) fn display_tick(window: WindowId, pulse: DisplayPulse, started: Instant) {
     let record = serde_json::json!({
@@ -55,6 +54,22 @@ pub(crate) fn presented(window: WindowId, receipt: FrameReceipt) {
         "device_generation": receipt.stamp.device_generation,
         "sampled_ns": receipt.stamp.sample.sampled_at.as_nanos(),
         "gpu_complete": receipt.gpu_complete,
+    });
+    eprintln!("{record}");
+}
+
+pub(crate) fn frame_wire(window: WindowId, stamp: FrameStamp, prepare: Duration, profile: FrameProfile) {
+    let record = serde_json::json!({
+        "event": "frame_wire",
+        "window": window,
+        "frame": stamp.frame,
+        "surface_generation": stamp.surface_generation,
+        "device_generation": stamp.device_generation,
+        "prepare_ns": prepare.as_nanos(),
+        "encode_ns": profile.encode.as_nanos(),
+        "upload_bytes": profile.upload_bytes,
+        "render_passes": profile.render_passes,
+        "draw_calls": profile.draw_calls,
     });
     eprintln!("{record}");
 }

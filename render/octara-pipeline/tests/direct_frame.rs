@@ -235,6 +235,8 @@ fn scrollbar_axes_share_geometry_and_idle_always_bars_request_no_tick() {
         [[29.0, 6.5, 34.0, 12.5], [9.5, 21.0, 19.5, 26.0],]
     );
     assert!(engine.update_scrollbars(None, None));
+    let capture = engine.sample_capture(&tree, viewport(), Duration::from_millis(4500)).unwrap();
+    assert_eq!(capture.next_deadline(), Some(Duration::from_millis(5200)));
     let sample = engine.sample(&tree, viewport(), Duration::from_secs(5)).unwrap();
     assert_eq!(sample.next_deadline(), Some(Duration::from_millis(5700)));
     assert_eq!(emit(&sample).view().streams.draws.len(), 2);
@@ -352,6 +354,10 @@ fn native_placement_and_cutout_share_the_sampled_transform() {
     let transform = view.streams.transforms[cutout.transform_id as usize];
     assert_eq!(cutout.bounds, [0.0, 0.0, 40.0, 50.0]);
     assert_eq!(transform.m[4..6], [25.0, 37.0]);
+    let publication = sample.into_publication();
+    let regions = publication.native_hit_regions();
+    assert_eq!(regions.native_at(Point::new(30.0, 45.0)), Some(NativeId::from(child)));
+    assert_eq!(regions.rectangular_layers(), Some(vec![(Rect::new(25.0, 37.0, 40.0, 50.0), true)]));
 }
 
 #[test]
@@ -456,4 +462,187 @@ fn sampled_editor_accessibility_and_selection_follow_the_same_world() {
     let origin = semantic.transform().unwrap().as_coeffs();
     assert_eq!(&origin[4..6], &[29.0, 41.0]);
     assert_eq!(sample.hit_test(Point::new(32.0, 45.0)).unwrap().hit.node(), Some(node));
+}
+
+#[test]
+fn direct_queries_keep_the_last_submitted_geometry_until_the_new_stamp_is_accepted() {
+    use octara_core::model::capture::PaintSample;
+    use octara_core::model::identity::FrameStamp;
+
+    let mut tree = Tree::new(TreeId::new([17, 25], 9), Default::default());
+    let mut tx = tree.transaction();
+    let child = tx.create(NodeSpec::new(NodeContent::Box));
+    let child_style = |x| style(rectangle(x, 5, 30, 30).into_iter().chain([fill(Color::WHITE)]));
+    tx.change(child, child_style(5));
+    tx.place(tree.node_ref(tree.root()), 0, child);
+    let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
+    let child = receipt.node(child).unwrap();
+    delta.merge(tree.initial_delta());
+    let mut engine = NativeEngine::direct(NativeEngineConfig { transparent_window: true, ..Default::default() });
+    project(&mut engine, &mut tree, &delta, Duration::ZERO);
+    let stamp_for = |frame, sample: octara_pipeline::SampleStamp| FrameStamp {
+        tree: sample.tree,
+        frame,
+        surface_generation: 1,
+        device_generation: 1,
+        native_rev: sample.native_revision,
+        epoch: sample.epoch,
+        sample: PaintSample { revision: sample.native_revision, sampled_at: sample.sampled_at },
+    };
+    let point = Point::new(7.0, 7.0);
+    assert!(engine.with_gpu_scene(|_, _| ()).is_none());
+    assert!(engine.hit_test(&tree, point).is_none());
+    let sample = engine.sample(&tree, viewport(), Duration::ZERO).unwrap().into_publication();
+    let stamp = stamp_for(1, sample.stamp);
+    assert!(engine.install_submitted(stamp, sample));
+    assert_eq!(engine.hit_test(&tree, point).unwrap().hit.node(), Some(child));
+
+    let mut tx = tree.transaction();
+    tx.change(tree.node_ref(child), child_style(100));
+    let (_, delta) = tree.apply(tx.finish()).unwrap();
+    let now = Duration::from_millis(10);
+    project(&mut engine, &mut tree, &delta, now);
+    let prepared = engine.sample(&tree, viewport(), now).unwrap().into_publication();
+    let mismatched = FrameStamp { epoch: stamp.epoch, ..stamp_for(2, prepared.stamp) };
+    assert!(!engine.install_submitted(mismatched, prepared));
+    assert_eq!(engine.hit_test(&tree, point).unwrap().hit.node(), Some(child));
+
+    let ready = engine.sample(&tree, viewport(), now).unwrap().into_publication();
+    let stamp = stamp_for(2, ready.stamp);
+    assert!(engine.install_submitted(stamp, ready));
+    assert_ne!(engine.hit_test(&tree, point).unwrap().hit.node(), Some(child));
+    let moved = Point::new(101.0, 7.0);
+    assert_eq!(engine.hit_test(&tree, moved).unwrap().hit.node(), Some(child));
+
+    let older = engine.sample(&tree, viewport(), now).unwrap().into_publication();
+    let older_stamp = stamp_for(3, older.stamp);
+    let mut replacement = Tree::new(tree.id().next_generation().unwrap(), Default::default());
+    let delta = replacement.initial_delta();
+    project(&mut engine, &mut replacement, &delta, now);
+    assert!(engine.sample(&tree, viewport(), now).is_err());
+    assert!(!engine.install_submitted(older_stamp, older));
+    let publication = engine.sample(&replacement, viewport(), now).unwrap().into_publication();
+    let replacement_stamp = stamp_for(4, publication.stamp);
+    assert!(engine.install_submitted(replacement_stamp, publication));
+    assert_eq!(engine.submitted().unwrap().0.tree, replacement.id());
+}
+
+#[test]
+fn explicit_custom_pass_preserves_order_and_requests_volatile_ticks() {
+    use octara_core::model::custom::{CustomPass, CustomPassMode};
+
+    let mut tree = Tree::new(TreeId::new([17, 25], 10), Default::default());
+    let mut tx = tree.transaction();
+    for index in 0..3 {
+        let node = tx.create(NodeSpec::new(NodeContent::Box));
+        tx.change(node, style(rectangle(index as i32 * 10, 0, 50, 40).into_iter().chain([fill(Color::WHITE)])));
+        if index == 1 {
+            tx.change(node, backdrop(CustomPass::new(CustomPassMode::Volatile)));
+        }
+        tx.place(tree.node_ref(tree.root()), index, node);
+    }
+    let (_, mut delta) = tree.apply(tx.finish()).unwrap();
+    delta.merge(tree.initial_delta());
+    let mut engine = engine();
+    project(&mut engine, &mut tree, &delta, Duration::ZERO);
+    let sample = engine.sample(&tree, viewport(), Duration::ZERO).unwrap();
+    assert!(!sample.has_unsupported_paint());
+    assert!(sample.next_deadline().is_some());
+    let mut writer = RamFrameWriter::new(sample.viewport_px(), sample.viewport.scale);
+    let mut resolver = CpuAssetResolver::default();
+    sample.emit(&mut writer, &mut resolver).unwrap();
+    let frame = writer.finish().unwrap();
+    let assets = resolver.finish();
+    assert_eq!(frame.view().streams.pass_ops, [PassOp::DrawSpan(0..1), PassOp::CustomPass { pass_id: 0 }, PassOp::DrawSpan(1..2)]);
+    let binding = assets.custom_pass(0).unwrap();
+    assert_eq!(binding.rect, [0.0, 0.0, 50.0, 40.0]);
+    assert_eq!(frame.view().streams.transforms[binding.transform_id as usize].m[4..6], [10.0, 0.0]);
+    assert_eq!(binding.program.downcast_ref::<CustomPass>().unwrap().mode(), CustomPassMode::Volatile);
+}
+
+#[test]
+fn retiring_paint_freezes_submitted_geometry_until_the_authored_track_finishes() {
+    use octara_core::model::{capture::PaintSample, identity::FrameStamp, input::HostReply, motion::Curve};
+    use octara_core::tree::Retirement;
+
+    let mut tree = Tree::new(TreeId::new([17, 25], 11), Default::default());
+    let mut tx = tree.transaction();
+    let child = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.change(child, style(rectangle(5, 7, 15, 20).into_iter().chain([fill(Color::WHITE), StyleProp::OpacityMotion(Curve::Fade(0.5))])));
+    tx.place(tree.node_ref(tree.root()), 0, child);
+    let following = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.change(following, style(rectangle(10, 8, 12, 18).into_iter().chain([fill(rgb(0x0000ff))])));
+    tx.place(tree.node_ref(tree.root()), 1, following);
+    let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
+    let child = receipt.node(child).unwrap();
+    delta.merge(tree.initial_delta());
+    let mut engine = NativeEngine::direct(NativeEngineConfig { transparent_window: true, ..Default::default() });
+    project(&mut engine, &mut tree, &delta, Duration::ZERO);
+    let publication = engine.sample(&tree, viewport(), Duration::ZERO).unwrap().into_publication();
+    let sample = publication.stamp;
+    let stamp = FrameStamp {
+        tree: sample.tree,
+        frame: 1,
+        surface_generation: 1,
+        device_generation: 1,
+        native_rev: sample.native_revision,
+        epoch: sample.epoch,
+        sample: PaintSample { revision: sample.native_revision, sampled_at: sample.sampled_at },
+    };
+    assert!(engine.install_submitted(stamp, publication));
+
+    let mut tx = tree.transaction();
+    tx.retire(tree.node_ref(child), Retirement::VisibleExit);
+    let (_, delta) = tree.apply(tx.finish()).unwrap();
+    let start = Duration::from_millis(100);
+    let staged = engine.project(&tree, &delta, viewport(), start.as_secs_f64()).unwrap();
+    assert!(staged.replies.is_empty());
+    engine.rollback();
+    let staged = engine.project(&tree, &delta, viewport(), start.as_secs_f64()).unwrap();
+    assert!(staged.replies.is_empty());
+    assert_eq!(staged.next_deadline, Some(Duration::from_millis(600)));
+    engine.commit(&mut tree, viewport(), start);
+    let half = Duration::from_millis(350);
+    let sample = engine.sample(&tree, viewport(), half).unwrap();
+    assert_ne!(sample.hit_test(Point::new(6.0, 8.0)).and_then(|hit| hit.hit.node()), Some(child));
+    let frame = emit(&sample);
+    let view = frame.view();
+    assert_eq!(view.streams.draws.len(), 2);
+    assert_eq!([view.streams.draws[0].color, view.streams.draws[1].color], [rgba(Color::WHITE), rgba(rgb(0x0000ff))]);
+    let transform = view.streams.transforms[view.streams.draws[0].transform_id as usize];
+    assert_eq!(transform.m[4..6], [5.0, 7.0]);
+    assert!((transform.opacity - 0.5).abs() < 1.0e-5);
+
+    let ticket = tree.pending_exit(child).unwrap();
+    let end = engine.project(&tree, &TreeDelta::default(), viewport(), 0.61).unwrap();
+    assert!(matches!(end.replies.as_slice(), [HostReply::ExitFinished(ticket_done)] if *ticket_done == ticket));
+}
+
+#[test]
+fn projective_paint_reports_affine_fallback_and_remains_hittable() {
+    use octara_core::model::diagnostics::codes::PROJECTIVE_NATIVE_TRANSFORM;
+
+    let mut tree = Tree::new(TreeId::new([17, 25], 12), Default::default());
+    let mut tx = tree.transaction();
+    let child = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.change(
+        child,
+        style(
+            rectangle(20, 35, 50, 50)
+                .into_iter()
+                .chain([fill(Color::WHITE), StyleProp::transform_3d(Some(Transform3D::default().perspective(80.0).rotate_y(50.0)))]),
+        ),
+    );
+    tx.place(tree.node_ref(tree.root()), 0, child);
+    let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
+    let child = receipt.node(child).unwrap();
+    delta.merge(tree.initial_delta());
+    let mut engine = engine();
+    project(&mut engine, &mut tree, &delta, Duration::ZERO);
+    let sample = engine.sample(&tree, viewport(), Duration::ZERO).unwrap();
+    assert_eq!(sample.diagnostics().map(|diagnostic| diagnostic.code.id).collect::<Vec<_>>(), [PROJECTIVE_NATIVE_TRANSFORM.id]);
+    let frame = emit(&sample);
+    let view = frame.view();
+    assert_eq!(view.streams.transforms[view.streams.draws[0].transform_id as usize].m, [1.0, 0.0, 0.0, 1.0, 20.0, 35.0]);
+    assert_eq!(sample.hit_test(Point::new(25.0, 40.0)).unwrap().hit.node(), Some(child));
 }

@@ -10,6 +10,7 @@ use objc2_quartz_core::{CACurrentMediaTime, CAMetalDrawable};
 use octara_render::OutputColor;
 use octara_render::{
     device::{DeviceGeneration, DeviceNotice},
+    frame::assets::{DeviceAssets, FrameReservation},
     presentation::{DrawablePresent, FrameProgress},
 };
 use std::cell::RefCell;
@@ -57,6 +58,7 @@ pub struct MetalDrawableTarget {
     transactional: bool,
     encoded: Option<Encoded>,
     stages: Option<StageRequest>,
+    reservation: Option<(FrameReservation, DeviceAssets)>,
 }
 
 struct Encoded {
@@ -66,7 +68,12 @@ struct Encoded {
 
 impl MetalDrawableTarget {
     pub(super) fn new(drawable: Retained<Drawable>, color: OutputColor, transactional: bool, window: Rc<RefCell<Option<Window>>>) -> Self {
-        Self { drawable, color, window, transactional, encoded: None, stages: None }
+        Self { drawable, color, window, transactional, encoded: None, stages: None, reservation: None }
+    }
+
+    /// Attaches the reservations consumed only when the GPU takes ownership of this frame.
+    pub fn set_frame_reservation(&mut self, reservation: FrameReservation, assets: DeviceAssets) {
+        self.reservation = Some((reservation, assets));
     }
 
     pub(super) fn recorded(&mut self, progress: FrameProgress, generation: Arc<DeviceGeneration>) {
@@ -131,7 +138,7 @@ impl MetalDrawableTarget {
             }
         };
         let drawable: &ProtocolObject<dyn MTLDrawable> = ProtocolObject::from_ref(&*self.drawable);
-        if let Err(error) = window.state.submit_drawable(drawable, self.transactional, complete) {
+        if let Err(error) = window.state.submit_drawable(drawable, self.transactional, self.reservation.take(), complete) {
             window.state.discard_unsubmitted();
             progress.record_scanout(None);
             return Err(error.to_string());

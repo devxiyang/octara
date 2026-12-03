@@ -178,7 +178,7 @@ impl WindowGlyphs {
             _tables: None,
             _atlas: None,
         };
-        let layouts = [context.pipelines.glyph_atlas];
+        let layouts = [context.paged().pipelines.glyph_atlas];
         let allocate = vk::DescriptorSetAllocateInfo::default().descriptor_pool(pool).set_layouts(&layouts);
         // SAFETY: Both descriptor objects belong to the live device.
         value.set = unsafe { device.raw.allocate_descriptor_sets(&allocate) }?[0];

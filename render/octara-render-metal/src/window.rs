@@ -101,7 +101,7 @@ impl WindowGpuState {
         };
         let readback = [spatial_slot()?, spatial_slot()?];
         residency.commit();
-        let glyph_window = context.glyphs.window();
+        let glyph_window = context.legacy().glyphs.window();
         let modern = (context.submit_backend() == SubmitBackend::Metal4).then(|| Metal4Window::new(device)).transpose()?;
         Ok(Self {
             context,

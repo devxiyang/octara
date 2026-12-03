@@ -506,7 +506,7 @@ impl TextEngine {
         self.link_window_rects(node, layout).any(|rect| rect.contains(pos))
     }
 
-    fn link_window_rects(&self, node: NodeId, layout: &LayoutKernel) -> impl Iterator<Item = Rect> + '_ {
+    pub(crate) fn link_window_rects(&self, node: NodeId, layout: &LayoutKernel) -> impl Iterator<Item = Rect> + '_ {
         let origin = layout
             .bounds(node)
             .zip(layout.placed_geometry(node))

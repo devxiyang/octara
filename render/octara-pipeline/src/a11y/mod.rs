@@ -277,7 +277,7 @@ impl AccessKitProjector {
         published.work.geometry_updates += staging.geometry.len() as u64;
     }
 
-    pub(crate) fn commit(&mut self, version: u64) -> Option<Arc<ak::TreeUpdate>> {
+    pub(crate) fn commit(&mut self, version: u64, publish_platform: bool) -> Option<Arc<ak::TreeUpdate>> {
         self.staging.root?;
         let mut published = self.publication.0.lock().expect("accessibility publication");
         let update = if published.active() && self.staging.baseline == published.tree_id {
@@ -285,7 +285,7 @@ impl AccessKitProjector {
         } else {
             None
         };
-        if let Some(update) = &update {
+        if publish_platform && let Some(update) = &update {
             published.record_platform_update(version, update);
         }
         drop(published);

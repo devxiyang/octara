@@ -185,7 +185,8 @@ mod macos {
                 Phase::Opaque if native.isOpaque() => {
                     assert!(visual_effect(&native).is_none());
                     let runtime = app.runtime().window(custom).unwrap();
-                    assert_eq!(background_pixel(app, custom), runtime.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array());
+                    let background = runtime.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array();
+                    assert_eq!(background_pixel(app, custom), background);
                     app.update_window(custom, |write| write.set_window_title(CUSTOM)).unwrap();
                     self.phase = Phase::Retitle;
                 }
@@ -247,20 +248,24 @@ mod macos {
         NSApplication::sharedApplication(mtm).windows().iter().find(|window| window.title().to_string() == title)
     }
 
-    fn background_pixel(app: &App, window: WindowId) -> [u8; 4] {
-        let engine =
-            app.runtime().window(window).expect("native window").host_engine::<octara_pipeline::NativeEngine>().expect("native engine");
-        let time = engine.latest().expect("published frame").sampled_at.as_secs_f64();
-        engine
-            .with_gpu_scene(|projection, _| {
-                let viewport = projection.viewport;
-                let width = viewport.size.width.ceil().max(1.0) as u32;
-                let height = viewport.size.height.ceil().max(1.0) as u32;
-                let pixels =
-                    octara_render_metal::capture_picture(&projection.scene, width, height, 1.0, time).expect("Metal frame readback");
-                pixels.pixel(width - 1, height - 1).expect("viewport background pixel")
+    fn background_pixel(app: &mut App, window: WindowId) -> [u8; 4] {
+        use octara_render::frame::{RamFrameWriter, assets::CpuAssetResolver};
+        let (frame, assets) = app
+            .runtime_mut()
+            .with_host_engine_mut::<octara_pipeline::NativeEngine, _>(window, |tree, engine| {
+                let latest = engine.latest().expect("published frame");
+                let viewport = latest.viewport;
+                let sample = engine.sample_capture(tree, viewport, latest.sampled_at).expect("sampled frame");
+                let mut writer = RamFrameWriter::new(sample.viewport_px(), viewport.scale);
+                let mut assets = CpuAssetResolver::default();
+                sample.emit(&mut writer, &mut assets).expect("frame streams");
+                (writer.finish().unwrap(), assets.finish())
             })
-            .expect("GPU scene")
+            .expect("native engine");
+        let context = octara_render_metal::GpuContext::system_default_frame().expect("Metal device");
+        let mut capture = octara_render_metal::MetalFrameSession::new(context).expect("Metal capture session");
+        let picture = capture.capture(frame.view(), &assets).expect("Metal frame readback");
+        picture.pixel(picture.width() - 1, picture.height() - 1).expect("viewport background pixel")
     }
 
     fn verify_chrome(window: &NSWindow, chrome: WindowChrome) {

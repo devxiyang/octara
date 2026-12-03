@@ -17,9 +17,7 @@ fn main() {
     let headers = PathBuf::from(env::var_os("DEP_OCTARA_SCENE_ABI_ABI_DIR").expect("octara-render generates shader headers"));
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
     let minimum = env::var(deployment_var).ok().filter(|version| parts(version) >= parts(required)).unwrap_or_else(|| required.into());
-    let library = out_dir.join("OctaraCore.metallib");
-    let sources = ["render", "stage1_motion_spatial", "stage15_expand", "stage2_cull_icb", "glyph_atlas", "media", "effects"];
-    let objects = sources.map(|source| {
+    let compile = |source: &str| {
         let object = out_dir.join(format!("{source}.air"));
         run(Command::new("xcrun")
             .args(["--sdk", sdk, "metal", "-std=metal3.2", "-O2"])
@@ -31,8 +29,14 @@ fn main() {
             .arg("-o")
             .arg(&object));
         object
-    });
-    run(Command::new("xcrun").args(["--sdk", sdk, "metallib"]).args(objects).arg("-o").arg(&library));
+    };
+    let legacy = ["render", "stage1_motion_spatial", "stage15_expand", "stage2_cull_icb", "glyph_atlas", "media", "effects"];
+    for (library, sources) in
+        [("OctaraCore.metallib", legacy.as_slice()), ("OctaraFrame.metallib", ["frame", "frame_effects", "media"].as_slice())]
+    {
+        let objects = sources.iter().map(|source| compile(source)).collect::<Vec<_>>();
+        run(Command::new("xcrun").args(["--sdk", sdk, "metallib"]).args(objects).arg("-o").arg(out_dir.join(library)));
+    }
 }
 
 fn parts(value: &str) -> (u32, u32) {

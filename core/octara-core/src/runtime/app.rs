@@ -461,15 +461,6 @@ impl AppRuntime {
             .collect()
     }
 
-    pub fn report_native_view_mount_error(&mut self, error: &crate::model::module::ModuleError) {
-        self.diagnostics.push(Diagnostic::new(&crate::model::diagnostics::codes::NATIVE_VIEW_MOUNT_FAILED, error.to_string()));
-    }
-
-    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
-        self.diagnostics.append(&mut self.world.take_diagnostics());
-        std::mem::take(&mut self.diagnostics)
-    }
-
     pub fn shutdown(&mut self) {
         let ids: Vec<_> = self.windows.keys().copied().collect();
         for id in ids {

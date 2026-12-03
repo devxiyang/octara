@@ -3,11 +3,11 @@ use super::geometry::{offset, union};
 use crate::layout::LayoutKernel;
 use crate::text::{TextBand, TextEngine, TextSink};
 use octara_core::model::backdrop::BackdropFilter;
-use octara_core::model::custom::BackdropEffect;
+use octara_core::model::custom::{BackdropEffect, CustomPass, CustomPassMode};
 use octara_core::model::geometry::{Point, Rect, Size, Vec2};
 use octara_core::model::image::{ExternalTextureHandle, MediaAsset, ObjectFit};
 use octara_core::model::native::NativeSlot;
-use octara_core::model::paint::{CanvasOp, GlyphRun, Path, PathStyle, Transform};
+use octara_core::model::paint::{CanvasOp, GlyphRun, PaintInput, PaintMount, PaintProgram, Path, PathStyle, Transform};
 use octara_core::model::text::InlineContent;
 use octara_core::model::theme::{Color, ColorToken, Fill, Gradient};
 use octara_core::tree::{NodeId, Tree};
@@ -33,12 +33,14 @@ pub(super) enum PaintOp {
     Glyphs { font: FontInstanceKey, run: GlyphRun },
     Image { rect: Rect, asset: ImageBindingSource },
     Cutout { rect: Rect, radii: [f32; 4] },
+    Custom { rect: Rect, program: PaintProgram, input: PaintInput, mount: PaintMount },
     Backdrop { rect: Rect, radii: [f32; 4], filter: BackdropFilter },
 }
 
 pub(super) struct Leaf {
     pub(super) ops: Vec<PaintOp>,
     pub(super) content_start: usize,
+    pub(super) scrolling_text: Option<Range<usize>>,
     pub(super) bounds: Rect,
     pub(super) band: Option<TextBand>,
     pub(super) unsupported_custom: bool,
@@ -65,6 +67,7 @@ pub(super) fn compile(
     let mut builder = Builder { ops: Vec::new(), offset: Vec2::default(), clip_depth: 0, clip_floor: 0, in_canvas: false };
     let mut unsupported_custom = false;
     let mut content_start = 0;
+    let mut scrolling_text = None;
     if let Some(bounds) = layout.geometry(node) {
         let rect = Rect::new(0.0, 0.0, bounds.rect.w, bounds.rect.h);
         let border = [bounds.border.top, bounds.border.right, bounds.border.bottom, bounds.border.left];
@@ -94,9 +97,17 @@ pub(super) fn compile(
             BackdropEffect::Builtin(filter) => Some(*filter),
             BackdropEffect::Shader(_) => None,
         });
-        unsupported_custom = custom.is_some() && backdrop.is_none();
+        let explicit = custom.filter(|custom| custom.program.downcast_ref::<CustomPass>().is_some());
+        unsupported_custom = custom.is_some() && backdrop.is_none() && explicit.is_none();
         let material = visual.material.and_then(|material| material.resolve(theme, tree.reduced_transparency(), false).backdrop);
-        if let Some(filter) = backdrop.or(material) {
+        if let Some(custom) = explicit {
+            builder.ops.push(PaintOp::Custom {
+                rect,
+                program: custom.program.clone(),
+                input: custom.input.clone(),
+                mount: custom.mount.clone(),
+            });
+        } else if let Some(filter) = backdrop.or(material) {
             builder.ops.push(PaintOp::Backdrop { rect, radii, filter });
         } else if let Some(gradient) = visual.gradient {
             builder.ops.push(PaintOp::Gradient { rect, radii, gradient });
@@ -143,21 +154,34 @@ pub(super) fn compile(
         if let Some(ops) = tree.canvas(node) {
             builder.canvas(ops, content, tree, node, text, visual.text);
         }
+        let text_start = builder.ops.len();
         text.emit_text(tree, node, active, band.as_ref(), &mut builder);
         builder.attachments(tree, node, text, band.as_ref(), visual.text);
+        scrolling_text = text.scroll_clip(node).is_some().then_some(text_start..builder.ops.len());
     }
     let bounds = builder.ops.iter().fold(Rect::default(), |bounds, op| union(bounds, op.bounds()));
-    Leaf { ops: builder.ops, content_start, bounds, band, unsupported_custom }
+    Leaf { ops: builder.ops, content_start, scrolling_text, bounds, band, unsupported_custom }
 }
 
 impl PaintOp {
-    fn bounds(&self) -> Rect {
+    pub(super) fn requests_tick(&self) -> bool {
+        match self {
+            Self::Image { asset: ImageBindingSource::External(texture), .. } => texture.frame_revision().is_none(),
+            Self::Custom { program, .. } => {
+                program.downcast_ref::<CustomPass>().is_some_and(|pass| pass.mode() == CustomPassMode::Volatile)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn bounds(&self) -> Rect {
         match self {
             Self::Quad { rect, .. }
             | Self::Gradient { rect, .. }
             | Self::Image { rect, .. }
             | Self::Cutout { rect, .. }
-            | Self::Backdrop { rect, .. } => *rect,
+            | Self::Backdrop { rect, .. }
+            | Self::Custom { rect, .. } => *rect,
             Self::Shadow { rect, shift, sigma, spread, .. } => shadow_bounds(*rect, *shift, *sigma, *spread),
             Self::Outline { chunk, .. } => {
                 let [x, y, right, bottom] = chunk.range.bounds;

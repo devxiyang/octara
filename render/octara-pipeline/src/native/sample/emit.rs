@@ -2,13 +2,14 @@
 use super::SampledFrame;
 use super::geometry::{NodeGeometry, edges, rect_bounds, union};
 use super::paint::{LocalClip, PaintOp, conservative_glyph_bounds, pack, shadow_bounds};
+use super::retire::ExitPaint;
 use crate::text::TextBand;
 use octara_core::model::geometry::{Point, Rect};
 use octara_core::model::identity::EntityMap;
-use octara_core::model::theme::{ColorToken, Gradient};
+use octara_core::model::theme::{Color, ColorToken, Gradient};
 use octara_render::frame::abi::*;
 use octara_render::frame::assets::{AssetError, AssetResolver, CurveBinding, GlyphBinding};
-use octara_render::frame::ops::PassOp;
+use octara_render::frame::ops::{CustomPassBinding, PassOp};
 use octara_render::frame::writer::{FrameError, FrameWriter, MAX_GROUP_DEPTH};
 use smallvec::SmallVec;
 use std::ops::Range;
@@ -75,10 +76,21 @@ pub(super) fn frame(sample: &SampledFrame<'_>, writer: &mut dyn FrameWriter, res
     }
 
     let group_bounds = group_bounds(sample);
+    let mut exits: Vec<_> = sample.retirement.active().collect();
+    exits.sort_unstable_by_key(|exit| exit.order);
+    let mut ordered_exits = EntityMap::<SmallVec<[&ExitPaint; 2]>>::new();
+    let mut trailing_exits = SmallVec::<[&ExitPaint; 4]>::new();
+    for exit in exits {
+        if let Some(before) = exit.before.filter(|&node| sample.geometry.nodes.contains_key(node)) {
+            ordered_exits.entry(before).expect("valid painter at retirement").or_default().push(exit);
+        } else {
+            trailing_exits.push(exit);
+        }
+    }
     let mut groups = SmallVec::<[GroupState; 8]>::new();
     for &(node, leaving) in &sample.geometry.order {
         let geometry = &sample.geometry.nodes[node];
-        let inherited = groups.last().copied().unwrap_or(GroupState { depth: 0, alpha: 1.0, isolated: false });
+        let inherited = groups.last().copied().unwrap_or(GroupState { depth: 0, alpha: 1.0, outer_alpha: 1.0, isolated: false });
         if leaving {
             let state = groups.pop().expect("sampled painter-order exit has an entry");
             if geometry.total_opacity > 0.0 {
@@ -101,6 +113,11 @@ pub(super) fn frame(sample: &SampledFrame<'_>, writer: &mut dyn FrameWriter, res
             }
             continue;
         }
+        if let Some(exits) = ordered_exits.remove(node) {
+            for exit in exits {
+                emitter.exit(exit, sample.stamp.sampled_at, inherited.outer_alpha, inherited.depth)?;
+            }
+        }
         let leaf = &sample.leaves[node];
         let clip = resolve_clip(geometry.clip, &clip_ids);
         let child_clip = resolve_clip(geometry.child_clip, &clip_ids);
@@ -114,7 +131,12 @@ pub(super) fn frame(sample: &SampledFrame<'_>, writer: &mut dyn FrameWriter, res
         }
         let isolated = group_bounds.is_some();
         let own_alpha = if isolated { 1.0 } else { opacity };
-        groups.push(GroupState { depth: inherited.depth + u32::from(isolated), alpha: own_alpha, isolated });
+        groups.push(GroupState {
+            depth: inherited.depth + u32::from(isolated),
+            alpha: own_alpha,
+            outer_alpha: inherited.outer_alpha * if isolated { opacity } else { 1.0 },
+            isolated,
+        });
         if geometry.total_opacity <= 0.0 || geometry.clip_bounds.is_empty() || leaf.ops.is_empty() {
             continue;
         }
@@ -125,7 +147,10 @@ pub(super) fn frame(sample: &SampledFrame<'_>, writer: &mut dyn FrameWriter, res
         } else {
             emitter.writer.push_transform(Transform2D { opacity: own_alpha, ..geometry.transform })?
         };
-        emitter.paint(geometry, leaf, clip, child_clip, transform)?;
+        emitter.paint(geometry, leaf, clip, child_clip, (transform, own_alpha))?;
+    }
+    for exit in trailing_exits {
+        emitter.exit(exit, sample.stamp.sampled_at, 1.0, 0)?;
     }
     emitter.flush()?;
     Ok(())
@@ -135,6 +160,7 @@ pub(super) fn frame(sample: &SampledFrame<'_>, writer: &mut dyn FrameWriter, res
 struct GroupState {
     depth: u32,
     alpha: f32,
+    outer_alpha: f32,
     isolated: bool,
 }
 
@@ -216,20 +242,65 @@ impl Emitter<'_> {
         self.writer.push_clip_node(ClipNode { parent_id, shape_id, transform_id, flags })
     }
 
+    fn exit(&mut self, exit: &ExitPaint, now: std::time::Duration, outer_alpha: f32, depth: u32) -> Result<(), EmitError> {
+        let opacity = exit.opacity(now);
+        if opacity <= 0.0 || outer_alpha <= 0.0 {
+            return Ok(());
+        }
+        let group = exit.layers.len() > 1 && depth < MAX_GROUP_DEPTH;
+        if group {
+            self.pass(PassOp::BeginGroup { rect: edges(exit.bounds), opacity, clip_chain_id: CLIP_ROOT, target_format: 0, flags: 0 })?;
+        }
+        for layer in &exit.layers {
+            let relative_alpha = (layer.geometry.total_opacity / outer_alpha).clamp(0.0, 1.0);
+            let alpha = if group { relative_alpha } else { opacity * relative_alpha };
+            let transform = self.writer.push_transform(Transform2D { opacity: alpha, ..layer.geometry.transform })?;
+            let clip = self.frozen_clip(&layer.clip)?;
+            let child_clip = self.frozen_clip(&layer.child_clip)?;
+            self.paint(&layer.geometry, &layer.leaf, clip, child_clip, (transform, alpha))?;
+        }
+        if group {
+            self.pass(PassOp::EndGroup)?;
+        }
+        Ok(())
+    }
+
+    fn frozen_clip(&mut self, clips: &[super::retire::FrozenClip]) -> Result<u32, FrameError> {
+        let mut parent_id = CLIP_ROOT;
+        for clip in clips {
+            let transform_id = self.writer.push_transform(clip.transform)?;
+            let shape_id = self.writer.push_clip_shape(clip.shape)?;
+            parent_id = self.writer.push_clip_node(ClipNode { parent_id, shape_id, transform_id, flags: clip.flags })?;
+        }
+        Ok(parent_id)
+    }
+
     fn paint(
         &mut self,
         geometry: &NodeGeometry,
         leaf: &super::paint::Leaf,
         parent_clip: u32,
         child_clip: u32,
-        transform: u32,
+        draw_transform: (u32, f32),
     ) -> Result<(), EmitError> {
+        let (transform, opacity) = draw_transform;
+        let text_transform = if leaf.scrolling_text.is_some() && geometry.scroll_offset != octara_core::model::geometry::Vec2::default() {
+            let shifted = Transform2D { opacity, ..geometry.text_transform() };
+            Some((self.writer.push_transform(shifted)?, shifted.m))
+        } else {
+            None
+        };
         let mut clips = SmallVec::<[u32; 4]>::new();
         for (index, op) in leaf.ops.iter().enumerate() {
+            let (transform, matrix) = if leaf.scrolling_text.as_ref().is_some_and(|range| range.contains(&index)) {
+                text_transform.unwrap_or((transform, geometry.transform.m))
+            } else {
+                (transform, geometry.transform.m)
+            };
             let (root, viewport) =
                 if index >= leaf.content_start { (child_clip, geometry.child_clip_bounds) } else { (parent_clip, geometry.clip_bounds) };
             let clip = clips.last().copied().unwrap_or(root);
-            let visible = |rect: Rect| !rect_bounds(geometry.transform.m, rect).intersect(&viewport).is_empty();
+            let visible = |rect: Rect| !rect_bounds(matrix, rect).intersect(&viewport).is_empty();
             match op {
                 PaintOp::PushClip(clip_shape) => clips.push(self.clip(*clip_shape, transform, clip)?),
                 PaintOp::PopClip => {
@@ -305,7 +376,7 @@ impl Emitter<'_> {
                     }
                 }
                 PaintOp::Glyphs { font, run } => {
-                    let [xx, yx, xy, yy, _, _] = geometry.transform.m;
+                    let [xx, yx, xy, yy, _, _] = matrix;
                     let size = run.size * self.scale * xx.hypot(yx).max(xy.hypot(yy));
                     for (glyph, color) in run.placed_colored() {
                         let point = Point::new(glyph.x, glyph.y);
@@ -319,6 +390,24 @@ impl Emitter<'_> {
                         let binding = self.resolver.resolve_glyph(font, glyph.id, size)?;
                         match binding {
                             GlyphBinding::Missing => {}
+                            GlyphBinding::Image { texture_slot, bounds } => {
+                                let rect = glyph_bounds(point, run.size, bounds);
+                                if visible(rect) {
+                                    let alpha = f32::from((color >> 24) as u8) / 255.0;
+                                    self.draw(
+                                        rect,
+                                        clip,
+                                        transform,
+                                        pack(Color::WHITE.multiply_alpha(alpha)),
+                                        DrawPayload::Image(ImageDraw {
+                                            texture_slot,
+                                            uv_min: [0.0; 2],
+                                            uv_max: [1.0; 2],
+                                            ..ImageDraw::default()
+                                        }),
+                                    )?;
+                                }
+                            }
                             GlyphBinding::Outline(binding) => {
                                 let rect = glyph_bounds(point, run.size, binding.bounds);
                                 if visible(rect) {
@@ -363,9 +452,22 @@ impl Emitter<'_> {
                 PaintOp::Cutout { rect, radii } if visible(*rect) => {
                     self.draw(*rect, clip, transform, 0, DrawPayload::Cutout(CutoutDraw { radii: *radii, depth: 0.0, flags: 0 }))?;
                 }
+                PaintOp::Custom { rect, program, input, mount } if visible(*rect) => {
+                    let binding = CustomPassBinding {
+                        program: program.clone(),
+                        input: input.clone(),
+                        mount: mount.clone(),
+                        rect: edges(*rect),
+                        transform_id: transform,
+                        clip_chain_id: clip,
+                    };
+                    if let Some(pass_id) = self.resolver.resolve_custom_pass(binding)? {
+                        self.pass(PassOp::CustomPass { pass_id })?;
+                    }
+                }
                 PaintOp::Backdrop { rect, radii, filter } if visible(*rect) => {
                     let local_clip = self.clip(LocalClip { rect: *rect, radii: *radii, axes: [true; 2] }, transform, clip)?;
-                    let rect = rect_bounds(geometry.transform.m, *rect).intersect(&viewport);
+                    let rect = rect_bounds(matrix, *rect).intersect(&viewport);
                     self.pass(PassOp::BackdropBlur {
                         rect: edges(rect),
                         sigma_px: filter.device_radius(self.scale) / 3.0,

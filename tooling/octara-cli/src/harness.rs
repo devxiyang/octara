@@ -162,9 +162,9 @@ impl Host<'_> {
             return include_str!("harness/web.rs");
         }
         match self {
-            Self::Headless => include_str!("harness/driver.rs"),
+            Self::Headless => concat!(include_str!("harness/driver.rs"), "\n", include_str!("harness/capture.rs")),
             Self::Bundle(_) => include_str!("harness/release.rs"),
-            Self::Native | Self::Dev(_) => include_str!("harness/native.rs"),
+            Self::Native | Self::Dev(_) => concat!(include_str!("harness/native.rs"), "\n", include_str!("harness/capture.rs")),
         }
     }
 

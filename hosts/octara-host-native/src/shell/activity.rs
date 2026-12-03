@@ -67,7 +67,10 @@ impl Shell {
             self.drain_commands(os)?;
         }
         for host in self.windows.values_mut() {
-            if host.take_retry(now) || host.can_request_cadence(now) && self.app.runtime().needs_display_frame(host.id) {
+            if host.wake_motion(now)
+                || host.take_retry(now)
+                || host.can_request_cadence(now) && self.app.runtime().needs_display_frame(host.id)
+            {
                 host.request_frame();
             }
         }
@@ -181,11 +184,17 @@ impl Shell {
         };
         let result = self.dispatch_runtime_system(window, event).map(|receipt| receipt.handled).map_err(|error| error.to_string());
         if let Some(pressure) = pressure {
-            for host in self.windows.values() {
-                host.set_gpu_memory_pressure(pressure);
+            if pressure == octara_core::model::memory::MemoryPressure::Critical {
+                for host in self.windows.values_mut() {
+                    host.retain_prepared(None);
+                }
             }
             if let Some(device) = &self.device {
+                device.frame_assets(self.generation);
                 device.set_memory_pressure(pressure);
+            }
+            for host in self.windows.values_mut() {
+                host.set_gpu_memory_pressure(pressure);
             }
         }
         result
@@ -275,17 +284,16 @@ impl Shell {
             PlatformEvent::Interaction { window, event, .. } if frame_input::continuous(event) => Some(window),
             _ => None,
         };
-        let out_of_band = match event {
-            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-            PlatformEvent::GlyphOutlinesReady { .. } => true,
-            PlatformEvent::FrameClockTick { .. }
-            | PlatformEvent::Frame { .. }
-            | PlatformEvent::UserWake
-            | PlatformEvent::WindowRedrawRequested(_)
-            | PlatformEvent::WindowScanout { .. }
-            | PlatformEvent::Device { .. } => true,
-            _ => false,
-        };
+        let out_of_band = matches!(
+            event,
+            PlatformEvent::GlyphOutlinesReady { .. }
+                | PlatformEvent::FrameClockTick { .. }
+                | PlatformEvent::Frame { .. }
+                | PlatformEvent::UserWake
+                | PlatformEvent::WindowRedrawRequested(_)
+                | PlatformEvent::WindowScanout { .. }
+                | PlatformEvent::Device { .. }
+        );
         if self.frame_input.window.is_some_and(|window| Some(window) != buffered) && !out_of_band {
             self.flush_frame_input(None)?;
         }
@@ -447,7 +455,6 @@ impl Shell {
             PlatformEvent::Device { generation, notice: DeviceNotice::Failed(error) } if generation == self.generation => {
                 return Err(error);
             }
-            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             PlatformEvent::GlyphOutlinesReady { window, device_generation, surface_generation, request_seq } => {
                 if device_generation == self.generation
                     && let Some(host) = self.windows.get_mut(&window)

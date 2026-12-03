@@ -116,7 +116,7 @@ fn draw(context: &GpuContext, residency: &Residency, blur: &mut LargeBlur) -> [u
     let descriptor = target::pass_descriptor(blur.target(), None, MTLLoadAction::Clear, [0.25, 0.5, 0.75, 1.0]);
     let pass = frame.render(&descriptor, None, RenderProfile::Color).unwrap();
     blur.end_prefix(pass, None, false);
-    let output = blur.filter(&frame, &context.kawase, 24.0).unwrap();
+    let output = blur.filter(&frame, &context.legacy().kawase, 24.0).unwrap();
     finish(frame);
 
     // Wait for the optical frame to retire before copying its untracked heap texture.

@@ -14,13 +14,13 @@ const MIN_THUMB: f32 = 18.0;
 const FADE_DELAY: Duration = Duration::from_millis(700);
 const FADE_DURATION: Duration = Duration::from_millis(230);
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::native) struct Focus {
     pub(in crate::native) hovered: Option<ScrollbarKey>,
     pub(in crate::native) dragged: Option<ScrollbarKey>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct BarActivity {
     last_scroll: Option<Duration>,
     released: [Option<Duration>; 2],

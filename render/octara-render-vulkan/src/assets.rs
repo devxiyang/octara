@@ -158,7 +158,9 @@ impl DescriptorImages {
     pub(crate) fn new(context: &GpuContext) -> Result<Self, VulkanError> {
         let raw = &context.device.raw;
         let sizes = [
-            vk::DescriptorPoolSize::default().ty(vk::DescriptorType::SAMPLED_IMAGE).descriptor_count(context.pipelines.texture_limit),
+            vk::DescriptorPoolSize::default()
+                .ty(vk::DescriptorType::SAMPLED_IMAGE)
+                .descriptor_count(context.paged().pipelines.texture_limit),
             vk::DescriptorPoolSize::default().ty(vk::DescriptorType::SAMPLER).descriptor_count(1),
         ];
         let create =
@@ -172,7 +174,7 @@ impl DescriptorImages {
             device: context.device.clone(),
             textures: Vec::new(),
         };
-        let layouts = [context.pipelines.textures];
+        let layouts = [context.paged().pipelines.textures];
         let allocate = vk::DescriptorSetAllocateInfo::default().descriptor_pool(pool).set_layouts(&layouts);
         // SAFETY: Pool and layout belong to this device.
         result.set = unsafe { raw.allocate_descriptor_sets(&allocate) }?[0];
@@ -206,7 +208,7 @@ impl DescriptorImages {
         let input_images = scene.textures.len().saturating_add(extra_images.len());
         let mut assets = context.assets.lock().unwrap();
         assets.images.retain(|_, image| image.strong_count() != 0);
-        let limit = context.pipelines.texture_limit as usize;
+        let limit = context.paged().pipelines.texture_limit as usize;
         if input_images > limit {
             return Err(VulkanError::Invalid("the scene exceeds the physical device's bindless image capacity"));
         }

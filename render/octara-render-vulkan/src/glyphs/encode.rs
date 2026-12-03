@@ -21,7 +21,7 @@ pub(crate) unsafe fn record_atlas(context: &GpuContext, glyphs: &WindowGlyphs, c
     let sampling = (vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
     // SAFETY: The caller owns the recording and retains the glyph generations until submission retires.
     unsafe {
-        raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::COMPUTE, context.pipelines.atlas_prepare);
+        raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::COMPUTE, context.paged().pipelines.atlas_prepare);
         raw.cmd_dispatch(command, 1, 1, 1);
         raw.cmd_pipeline_barrier2(command, &vk::DependencyInfo::default().memory_barriers(&memory));
         for (index, image) in glyphs.layers.iter().enumerate() {
@@ -41,7 +41,7 @@ pub(crate) unsafe fn record_atlas(context: &GpuContext, glyphs: &WindowGlyphs, c
             raw.cmd_begin_rendering(command, &rendering);
             raw.cmd_set_viewport(command, 0, &[viewport]);
             raw.cmd_set_scissor(command, 0, &[area]);
-            raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, context.pipelines.atlas_draws[index]);
+            raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, context.paged().pipelines.atlas_draws[index]);
             let offset = index as u64 * 20;
             raw.cmd_draw_indirect_count(command, glyphs.draws.raw, offset, glyphs.draws.raw, offset + 16, 1, 16);
             raw.cmd_end_rendering(command);

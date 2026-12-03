@@ -87,21 +87,16 @@ impl Shell {
         let NativeAppOptions { config, media_transport, hook, first_frame, .. } = options;
         let config = config.unwrap_or_else(ShellConfig::from_env);
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let device = Some(NativeGpuContext::system_default().map_err(|error| error.to_string())?);
+        let device = Some(NativeGpuContext::system_default_frame().map_err(|error| error.to_string())?);
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let device = None;
         let generation = u64::from(device.is_some());
         let device_generation = device.as_ref().map(|_| Self::track_device(generation, &sender));
         let supports_vibrancy = host.supports_window_vibrancy();
         let workers = if config.manual_clock { WorkerPool::inline() } else { WorkerPool::native() };
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let page_allocator = device.as_ref().expect("Apple GPU context").page_allocator();
         let mut app = App::new(move |_, _| {
             let config = NativeEngineConfig { system_fonts: true, supports_window_vibrancy: supports_vibrancy, ..Default::default() };
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            let engine = NativeEngine::with_scene(config, octara_render::GpuScene::with_segment_allocator(page_allocator.clone()));
-            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-            let engine = NativeEngine::new(config);
+            let engine = NativeEngine::direct(config);
             let engine = engine.with_telemetry_backend(native_frame_backend());
             Box::new(if workers.is_native() { engine.with_parallel_layout() } else { engine })
         });

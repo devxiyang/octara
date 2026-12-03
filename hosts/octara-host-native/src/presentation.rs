@@ -97,10 +97,9 @@ impl Presentation {
 /// Coalesce placements and keep removed views alive while a frame can still show them.
 /// Each window can have at most one frame in flight.
 pub(crate) struct PendingNativeViews<View> {
-    prepared_rev: Option<(u64, FencingEpoch)>,
+    prepared_stamp: Option<FrameStamp>,
     prepared: BTreeMap<NativeId, NativePlacement>,
     next: BTreeMap<NativeId, NativePlacement>,
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
     displayed: BTreeMap<NativeId, NativePlacement>,
     prepared_removals: Vec<View>,
     retiring: Vec<View>,
@@ -115,10 +114,9 @@ struct RetiringView<View> {
 impl<View> Default for PendingNativeViews<View> {
     fn default() -> Self {
         Self {
-            prepared_rev: None,
+            prepared_stamp: None,
             prepared: BTreeMap::new(),
             next: BTreeMap::new(),
-            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
             displayed: BTreeMap::new(),
             prepared_removals: Vec::new(),
             retiring: Vec::new(),
@@ -132,30 +130,18 @@ impl<View> PendingNativeViews<View> {
         self.next.insert(placement.id, placement);
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
-    pub fn place_for_cutouts(&mut self, cutouts: impl Iterator<Item = octara_pipeline::NativeCutoutGeometry>) {
-        for cutout in cutouts {
-            let Some(current) = self.next.get(&cutout.id).or_else(|| self.displayed.get(&cutout.id)) else { continue };
-            let placement = NativePlacement {
-                rect: cutout.rect,
-                radius: cutout.radius,
-                clip: cutout.clip,
-                clip_radius: cutout.clip_radii.into_iter().fold(0.0, f32::max),
-                opacity: cutout.opacity,
-                visible: !cutout.clip.intersect(&cutout.rect).is_empty() && cutout.opacity > 0.0,
-                ..*current
-            };
-            if self.displayed.get(&cutout.id) == Some(&placement) {
-                self.next.remove(&cutout.id);
+    pub fn sample_placements(&mut self, placements: impl IntoIterator<Item = NativePlacement>) {
+        for placement in placements {
+            if self.displayed.get(&placement.id) == Some(&placement) {
+                self.next.remove(&placement.id);
             } else {
-                self.next.insert(cutout.id, placement);
+                self.insert(placement);
             }
         }
     }
 
     pub fn retire(&mut self, id: NativeId, view: View, placed: bool) {
         self.next.remove(&id);
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
         self.displayed.remove(&id);
         // The admitted frame may change this exact instance,
         // even if another view with the same id has since been created.
@@ -170,9 +156,8 @@ impl<View> PendingNativeViews<View> {
 
     /// Freeze placements through the synchronized revision. If a draw was
     /// abandoned, carry its unchanged placements and displayed removals forward.
-    pub fn prepare(&mut self, revision: u64, epoch: FencingEpoch) -> bool {
-        debug_assert!(self.prepared_rev.is_none_or(|previous| previous <= (revision, epoch)));
-        self.prepared_rev = Some((revision, epoch));
+    pub fn prepare(&mut self, stamp: FrameStamp) -> bool {
+        self.prepared_stamp = Some(stamp);
         self.discard_retired_changes();
         self.merge_next();
         self.prepared_removals.append(&mut self.retiring);
@@ -180,7 +165,7 @@ impl<View> PendingNativeViews<View> {
     }
 
     pub fn abandon(&mut self) {
-        if self.prepared_rev.take().is_none() {
+        if self.prepared_stamp.take().is_none() {
             return;
         }
         self.discard_retired_changes();
@@ -201,18 +186,17 @@ impl<View> PendingNativeViews<View> {
         }
     }
 
-    pub fn commit(&mut self, revision: u64, epoch: FencingEpoch, mut apply: impl FnMut(NativeId, NativePlacement, Option<&mut View>)) {
-        if self.prepared_rev != Some((revision, epoch)) {
+    pub fn commit(&mut self, stamp: FrameStamp, mut apply: impl FnMut(NativeId, NativePlacement, Option<&mut View>)) {
+        if self.prepared_stamp != Some(stamp) {
             return;
         }
-        self.prepared_rev = None;
+        self.prepared_stamp = None;
         self.prepared_removals.clear();
         for (id, change) in std::mem::take(&mut self.prepared) {
             if let Some(mut retired) = self.retiring_changes.remove(&id) {
                 apply(id, change, Some(&mut retired.view));
                 self.retiring.push(retired.view);
             } else {
-                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
                 self.displayed.insert(id, change.clone());
                 apply(id, change, None);
             }
@@ -245,9 +229,9 @@ mod tests {
         let id = NativeId(1);
         let mut views = PendingNativeViews::<()>::default();
         views.insert(placement(1, 4.0));
-        assert!(views.prepare(7, current));
-        views.commit(7, old, |_, _, _| panic!("expired native placement"));
-        views.commit(7, current, |accepted, change, _| {
+        assert!(views.prepare(stamp));
+        views.commit(FrameStamp { epoch: old, ..stamp }, |_, _, _| panic!("expired native placement"));
+        views.commit(stamp, |accepted, change, _| {
             assert_eq!(accepted, id);
             assert_eq!(change, placement(1, 4.0));
         });
@@ -294,6 +278,18 @@ mod tests {
         assert!(present.accepts(resampled, tree, 2));
     }
 
+    fn test_stamp(frame: u64, epoch: u64) -> FrameStamp {
+        FrameStamp {
+            tree: TreeId::new([1, 2], 1),
+            frame,
+            surface_generation: 1,
+            device_generation: 1,
+            native_rev: frame,
+            epoch: FencingEpoch(epoch),
+            sample: PaintSample { revision: frame, sampled_at: Duration::from_millis(frame) },
+        }
+    }
+
     fn placement(id: u64, x: f32) -> NativePlacement {
         let rect = Rect::new(x, 0.0, 50.0, 50.0);
         NativePlacement {
@@ -309,26 +305,45 @@ mod tests {
     }
 
     #[test]
+    fn animated_samples_with_the_same_revision_commit_only_the_exact_frame() {
+        let mut pending = PendingNativeViews::<()>::default();
+        let first = test_stamp(10, 2);
+        let newer = FrameStamp { frame: 11, sample: PaintSample { sampled_at: Duration::from_millis(11), ..first.sample }, ..first };
+        pending.sample_placements([placement(1, 10.0)]);
+        assert!(pending.prepare(first));
+        pending.abandon();
+        pending.sample_placements([placement(1, 20.0)]);
+        assert!(pending.prepare(newer));
+
+        pending.commit(first, |_, _, _| panic!("the earlier animation sample was overwritten"));
+        let mut shown = Vec::new();
+        pending.commit(newer, |_, placement, _| shown.push(placement));
+        assert_eq!(shown, [placement(1, 20.0)]);
+        pending.sample_placements([placement(1, 20.0)]);
+        assert!(!pending.prepare(newer));
+    }
+
+    #[test]
     fn applies_placements_only_for_the_presented_revision() {
         let mut pending = PendingNativeViews::<()>::default();
         let mut committed = Vec::new();
         pending.insert(placement(1, 4.0));
         pending.insert(placement(2, 2.0));
-        assert!(pending.prepare(10, FencingEpoch(10)));
+        assert!(pending.prepare(test_stamp(10, 10)));
 
         // Two publications settle during draw 10. Their deltas must survive
         // presenting 10 and coalesce for the next admitted revision.
         pending.insert(placement(1, 8.0));
         pending.insert(placement(3, 0.0));
         pending.insert(placement(1, 12.0));
-        pending.commit(12, FencingEpoch(12), |_, change, _| committed.push(change));
+        pending.commit(test_stamp(12, 12), |_, change, _| committed.push(change));
         assert!(committed.is_empty());
-        pending.commit(10, FencingEpoch(10), |_, change, _| committed.push(change));
+        pending.commit(test_stamp(10, 10), |_, change, _| committed.push(change));
         assert_eq!(std::mem::take(&mut committed), [placement(1, 4.0), placement(2, 2.0)]);
-        assert!(pending.prepare(12, FencingEpoch(12)));
-        pending.commit(12, FencingEpoch(12), |_, change, _| committed.push(change));
+        assert!(pending.prepare(test_stamp(12, 12)));
+        pending.commit(test_stamp(12, 12), |_, change, _| committed.push(change));
         assert_eq!(committed, [placement(1, 12.0), placement(3, 0.0)]);
-        assert!(!pending.prepare(13, FencingEpoch(13)));
+        assert!(!pending.prepare(test_stamp(13, 13)));
     }
 
     #[test]
@@ -341,20 +356,20 @@ mod tests {
         let mut committed = Vec::new();
         pending.insert(placement(1, 4.0));
         pending.insert(placement(2, 52.0));
-        assert!(pending.prepare(10, FencingEpoch(10)));
+        assert!(pending.prepare(test_stamp(10, 10)));
         pending.retire(NativeId(1), view, false);
 
-        pending.commit(10, FencingEpoch(10), |id, change, retired| {
+        pending.commit(test_stamp(10, 10), |id, change, retired| {
             assert_eq!(retired.map(|view| **view), (id == NativeId(1)).then_some(id));
             committed.push(change);
         });
         assert_eq!(committed, [placement(1, 4.0), placement(2, 52.0)]);
         assert!(lifetime.upgrade().is_some());
-        assert!(pending.prepare(11, FencingEpoch(11)));
+        assert!(pending.prepare(test_stamp(11, 11)));
         assert!(lifetime.upgrade().is_some());
-        pending.commit(11, FencingEpoch(11), |_, _, _| panic!("expected only a removal"));
+        pending.commit(test_stamp(11, 11), |_, _, _| panic!("expected only a removal"));
         assert!(lifetime.upgrade().is_none());
-        assert!(!pending.prepare(12, FencingEpoch(12)));
+        assert!(!pending.prepare(test_stamp(12, 12)));
     }
 
     #[test]
@@ -369,17 +384,17 @@ mod tests {
         pending.insert(placement(1, 4.0));
         pending.insert(placement(2, 2.0));
         pending.insert(placement(4, 8.0));
-        assert!(pending.prepare(10, FencingEpoch(10)));
+        assert!(pending.prepare(test_stamp(10, 10)));
         pending.retire(NativeId(1), displayed, true);
         pending.retire(NativeId(2), unplaced, false);
         pending.insert(placement(3, 6.0));
         pending.abandon();
-        pending.commit(10, FencingEpoch(10), |_, _, _| panic!("abandoned frame cannot apply placements"));
+        pending.commit(test_stamp(10, 10), |_, _, _| panic!("abandoned frame cannot apply placements"));
         assert!(unplaced_lifetime.upgrade().is_none());
-        assert!(pending.prepare(11, FencingEpoch(11)));
+        assert!(pending.prepare(test_stamp(11, 11)));
         assert!(displayed_lifetime.upgrade().is_some());
         let mut committed = Vec::new();
-        pending.commit(11, FencingEpoch(11), |_, change, _| committed.push(change));
+        pending.commit(test_stamp(11, 11), |_, change, _| committed.push(change));
         assert_eq!(committed, [placement(3, 6.0), placement(4, 8.0)]);
         assert!(displayed_lifetime.upgrade().is_none());
     }

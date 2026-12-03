@@ -36,6 +36,7 @@ pub(crate) trait FrameEncoder {
     ) -> Result<Self::Render<'_>, MetalError>;
     fn copy_texture(&self, texture: &Texture, pixels: &Buffer, size: MTLSize, row: usize, bytes: usize) -> Result<(), MetalError>;
     fn generate_mipmaps(&self, texture: &Texture, after: Option<&Fence>) -> Result<(), MetalError>;
+    fn keep_resource(&self, _allocation: &ProtocolObject<dyn MTLAllocation>) {}
     fn use_residency(&self, residency: &ProtocolObject<dyn MTLResidencySet>);
     fn wait_event(&self, event: &ProtocolObject<dyn MTLSharedEvent>, value: u64);
     fn signal_event(&self, event: &ProtocolObject<dyn MTLSharedEvent>, value: u64);
@@ -56,9 +57,15 @@ pub(crate) trait ComputeEncoder {
 }
 
 pub(crate) trait RenderEncoder {
+    fn wait_for_queue_texture_reads(&self) {}
+    fn sample_texture(&self, _texture: &Texture) {}
+
     fn set_pipeline(&self, pipeline: &RenderPipeline);
     fn set_depth(&self, state: &ProtocolObject<dyn MTLDepthStencilState>);
     fn set_vertex_buffer(&self, index: usize, buffer: &Buffer, offset: usize);
+    fn set_viewport(&self, viewport: MTLViewport);
+    fn set_scissor(&self, scissor: MTLScissorRect);
+    fn set_fragment_bytes(&self, index: usize, bytes: &[u8]);
     fn set_fragment_buffer(&self, index: usize, buffer: &Buffer, offset: usize);
     fn set_fragment_texture(&self, index: usize, texture: &Texture);
     fn set_vertex_bytes(&self, index: usize, bytes: &[u8]);
@@ -67,6 +74,7 @@ pub(crate) trait RenderEncoder {
     fn set_mesh_bytes(&self, index: usize, bytes: &[u8]);
     fn set_tile_memory(&self, index: usize, offset: usize, size: usize);
     fn draw_triangles(&self, vertices: usize);
+    fn draw_instances(&self, vertices: usize, first: usize, count: usize);
     fn draw_indirect(&self, buffer: &Buffer, offset: usize);
     fn draw_mesh(&self, groups: MTLSize, objects: MTLSize, meshes: MTLSize);
     fn dispatch_tile(&self, size: MTLSize);

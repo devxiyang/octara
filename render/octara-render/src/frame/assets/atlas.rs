@@ -1,4 +1,4 @@
-use super::{AssetError, FontInstanceKey};
+use super::{AssetError, FontInstanceKey, FrameAssets};
 use octara_core::model::{image::ExternalTextureHandle, memory::MemoryPressure};
 use std::{
     collections::{HashMap, HashSet},
@@ -6,6 +6,7 @@ use std::{
 };
 
 const PAGE_SIZE: u32 = 2048;
+const MAX_ACTIVE_BATCHES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ResolutionTier {
@@ -62,6 +63,10 @@ pub struct GpuCompletionToken {
 pub struct ExternalConsumerToken(ExternalTextureHandle);
 
 impl ExternalConsumerToken {
+    pub(super) fn new(texture: &ExternalTextureHandle) -> Self {
+        Self(texture.clone())
+    }
+
     pub fn texture(&self) -> &ExternalTextureHandle {
         &self.0
     }
@@ -81,6 +86,7 @@ struct Atlas {
     pages: Vec<Option<Page>>,
     batches: HashMap<u64, Batch>,
     submitted: HashMap<GpuCompletionToken, Submission>,
+    early_completions: HashMap<GpuCompletionToken, bool>,
 }
 
 struct Page {
@@ -112,6 +118,7 @@ struct Batch {
 struct Submission {
     batch: u64,
     _external: Vec<ExternalConsumerToken>,
+    _assets: Option<FrameAssets>,
 }
 
 impl GlyphAtlasPolicy {
@@ -127,15 +134,30 @@ impl GlyphAtlasPolicy {
             pages: Vec::new(),
             batches: HashMap::new(),
             submitted: HashMap::new(),
+            early_completions: HashMap::new(),
         })))
     }
 
     pub fn begin(&self) -> Result<FrameReservation, AssetError> {
         let mut atlas = self.0.lock().unwrap();
+        if atlas.batches.len() >= MAX_ACTIVE_BATCHES {
+            return Err(AssetError::Capacity);
+        }
         let batch = atlas.next_batch.checked_add(1).ok_or(AssetError::Capacity)?;
         atlas.next_batch = batch;
         atlas.batches.insert(batch, Batch::default());
-        Ok(FrameReservation { policy: self.clone(), device_gen: atlas.device_gen, batch, external: Vec::new(), committed: false })
+        Ok(FrameReservation {
+            policy: self.clone(),
+            device_gen: atlas.device_gen,
+            batch,
+            external: Vec::new(),
+            assets: None,
+            committed: false,
+        })
+    }
+
+    pub(super) fn owns(&self, reservation: &FrameReservation) -> bool {
+        Arc::ptr_eq(&self.0, &reservation.policy.0)
     }
 
     /// A page owns 2048 by 2048 R8 texels. Backends allocate storage only for pages in use.
@@ -159,6 +181,22 @@ impl GlyphAtlasPolicy {
         drop(finished);
     }
 
+    /// Retires one submission, invalidating any slots written by a failed command.
+    pub fn complete_result(&self, token: GpuCompletionToken, success: bool) {
+        let mut atlas = self.0.lock().unwrap();
+        if token.device_gen != atlas.device_gen {
+            return;
+        }
+        if let Some(submission) = atlas.submitted.remove(&token) {
+            atlas.finish_batch(submission.batch, success);
+            drop(atlas);
+            drop(submission);
+        } else if atlas.batches.len() > atlas.submitted.len() && atlas.early_completions.len() < MAX_ACTIVE_BATCHES {
+            // Completion callbacks may beat the caller's commit of an already submitted frame.
+            atlas.early_completions.entry(token).or_insert(success);
+        }
+    }
+
     pub fn set_memory_pressure(&self, pressure: MemoryPressure) {
         let mut atlas = self.0.lock().unwrap();
         atlas.pressure = pressure;
@@ -176,6 +214,7 @@ impl GlyphAtlasPolicy {
         atlas.entries.clear();
         atlas.pages.clear();
         atlas.batches.clear();
+        atlas.early_completions.clear();
         let submitted = std::mem::take(&mut atlas.submitted);
         drop(atlas);
         drop(submitted);
@@ -193,10 +232,24 @@ pub struct FrameReservation {
     device_gen: u64,
     batch: u64,
     external: Vec<ExternalConsumerToken>,
+    assets: Option<FrameAssets>,
     committed: bool,
 }
 
 impl FrameReservation {
+    pub fn device_generation(&self) -> u64 {
+        self.device_gen
+    }
+
+    /// The asset table must be the one sealed with this specific prepared batch.
+    pub fn owns_assets(&self, assets: &FrameAssets) -> bool {
+        self.assets.as_ref().is_some_and(|retained| Arc::ptr_eq(&retained.0, &assets.0))
+    }
+
+    pub(super) fn retain_assets(&mut self, assets: FrameAssets) {
+        self.assets = Some(assets);
+    }
+
     pub fn reserve_glyph(&mut self, key: GlyphKey) -> Result<GlyphReservation, AssetError> {
         let mut atlas = self.policy.0.lock().unwrap();
         if self.device_gen != atlas.device_gen {
@@ -209,7 +262,7 @@ impl FrameReservation {
         if let Some(token) = self.external.iter().find(|token| token.texture() == texture) {
             return token.clone();
         }
-        let token = ExternalConsumerToken(texture.clone());
+        let token = ExternalConsumerToken::new(texture);
         self.external.push(token.clone());
         token
     }
@@ -220,15 +273,19 @@ impl FrameReservation {
         if self.device_gen != atlas.device_gen || self.device_gen != token.device_gen {
             return Err(AssetError::StaleDevice);
         }
-        if atlas.completed.is_some_and(|completed| completed >= token.submission) {
-            atlas.finish_batch(self.batch, true);
+        let already_completed = atlas
+            .early_completions
+            .remove(&token)
+            .or_else(|| atlas.completed.filter(|&completed| completed >= token.submission).map(|_| true));
+        if let Some(success) = already_completed {
+            atlas.finish_batch(self.batch, success);
             self.committed = true;
             return Ok(());
         }
         let std::collections::hash_map::Entry::Vacant(submission) = atlas.submitted.entry(token) else {
             return Err(AssetError::DuplicateCompletion);
         };
-        submission.insert(Submission { batch: self.batch, _external: std::mem::take(&mut self.external) });
+        submission.insert(Submission { batch: self.batch, _external: std::mem::take(&mut self.external), _assets: self.assets.take() });
         self.committed = true;
         Ok(())
     }
@@ -251,15 +308,15 @@ impl Drop for FrameReservation {
 
 impl Atlas {
     fn reserve_glyph(&mut self, batch: u64, key: GlyphKey) -> Result<GlyphReservation, AssetError> {
+        if self.pressure == MemoryPressure::Critical {
+            return Ok(GlyphReservation::Outline);
+        }
         if let Some(entry) = self.entries.get(&key).copied() {
             if matches!(entry.state, Residency::Scheduled(producer) if producer != batch) {
                 return Ok(GlyphReservation::Outline);
             }
             self.pin(batch, entry.slot.page);
             return Ok(GlyphReservation::Sample(entry.slot));
-        }
-        if self.pressure == MemoryPressure::Critical {
-            return Ok(GlyphReservation::Outline);
         }
         let slot_gen = self.next_slot.checked_add(1).ok_or(AssetError::Capacity)?;
         let Some(page) = self.allocate_page(key.tier) else {
@@ -326,6 +383,9 @@ impl Atlas {
         }
         for page in batch.pages {
             self.pages[page as usize].as_mut().expect("pinned atlas page").pins -= 1;
+        }
+        if self.batches.len() == self.submitted.len() {
+            self.early_completions.clear();
         }
         self.reclaim_under_pressure();
     }

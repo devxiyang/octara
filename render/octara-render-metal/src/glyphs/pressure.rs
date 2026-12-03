@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(before.feedback.glyph_miss_count, 1);
         assert!(before.rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 150));
         first_window.set_glyph_window_active(false);
-        let atlas = &context.glyphs.atlas;
+        let atlas = &context.legacy().glyphs.atlas;
         {
             let state = atlas.state.lock().unwrap();
             assert!(!state.volatile);

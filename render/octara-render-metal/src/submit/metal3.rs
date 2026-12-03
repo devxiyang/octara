@@ -228,6 +228,10 @@ impl ComputeEncoder for Metal3Compute {
 pub(crate) struct Metal3Render(Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>);
 
 impl RenderEncoder for Metal3Render {
+    fn sample_texture(&self, texture: &Texture) {
+        self.0.useResource_usage_stages(ProtocolObject::from_ref(texture), MTLResourceUsage::Read, MTLRenderStages::Fragment);
+    }
+
     fn set_pipeline(&self, pipeline: &RenderPipeline) {
         self.0.setRenderPipelineState(pipeline);
     }
@@ -238,6 +242,19 @@ impl RenderEncoder for Metal3Render {
 
     fn set_vertex_buffer(&self, index: usize, buffer: &Buffer, offset: usize) {
         unsafe { self.0.setVertexBuffer_offset_atIndex(Some(buffer), offset, index) };
+    }
+
+    fn set_viewport(&self, viewport: MTLViewport) {
+        self.0.setViewport(viewport);
+    }
+
+    fn set_scissor(&self, scissor: MTLScissorRect) {
+        self.0.setScissorRect(scissor);
+    }
+
+    fn set_fragment_bytes(&self, index: usize, bytes: &[u8]) {
+        // Metal copies the supplied bytes before returning.
+        unsafe { self.0.setFragmentBytes_length_atIndex(NonNull::from(bytes).cast(), bytes.len(), index) };
     }
 
     fn set_fragment_buffer(&self, index: usize, buffer: &Buffer, offset: usize) {
@@ -270,6 +287,13 @@ impl RenderEncoder for Metal3Render {
 
     fn draw_triangles(&self, vertices: usize) {
         unsafe { self.0.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, vertices) };
+    }
+
+    fn draw_instances(&self, vertices: usize, first: usize, count: usize) {
+        // The frame shader builds its vertices and instances from the draw stream.
+        unsafe {
+            self.0.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(MTLPrimitiveType::Triangle, 0, vertices, count, first)
+        };
     }
 
     fn draw_indirect(&self, buffer: &Buffer, offset: usize) {

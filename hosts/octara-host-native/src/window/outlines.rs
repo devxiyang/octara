@@ -1,40 +1,28 @@
-//! Prepares missing font outlines on the host's utility lane before admission.
+//! Missing glyph outlines are prepared on the utility lane before GPU submission.
 
-use super::WakeRegistration;
-use crate::os::{NativeGpuContext, NativeSurfaceSession, PlatformEvent, PlatformSender};
-use octara::runtime::{
-    WindowId,
-    task::{WorkerJob, WorkerPool, WorkerQos},
+use super::{FrameOutcome, HostWindow, WakeRegistration};
+use crate::os::{PlatformEvent, PlatformSender};
+use octara::runtime::task::{WorkerJob, WorkerPool, WorkerQos};
+use octara_render::frame::assets::{DeviceAssets, OutlineBatch, OutlineRequest};
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
 };
-use octara_render::{
-    GpuScene,
-    curves::{GlyphBatch, GlyphBatchRequest},
-    pages::SceneFontInstance,
-};
-use octara_render::{device::DeviceGeneration, presentation::GpuError};
-use std::sync::{Arc, mpsc};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct RequestKey {
-    device: u64,
-    scene: u64,
-    pages: u64,
-    order: u64,
-}
 
 struct PendingBatch {
-    key: RequestKey,
+    request: OutlineRequest,
     registration: WakeRegistration,
-    receiver: mpsc::Receiver<GlyphBatch>,
+    receiver: mpsc::Receiver<OutlineBatch>,
     queued: Option<WorkerJob>,
 }
 
 impl PendingBatch {
-    fn start(key: RequestKey, registration: WakeRegistration, request: GlyphBatchRequest, platform: PlatformSender) -> Self {
+    fn start(registration: WakeRegistration, request: OutlineRequest, events: PlatformSender) -> Self {
         let (sender, receiver) = mpsc::sync_channel(1);
+        let job_request = request.clone();
         let job: WorkerJob = Box::new(move || {
-            if sender.send(request.prepare()).is_ok() {
-                platform.send_event(PlatformEvent::GlyphOutlinesReady {
+            if sender.send(job_request.prepare()).is_ok() {
+                events.send_event(PlatformEvent::GlyphOutlinesReady {
                     window: registration.window,
                     device_generation: registration.device_generation,
                     surface_generation: registration.surface_generation,
@@ -42,7 +30,7 @@ impl PendingBatch {
                 });
             }
         });
-        Self { key, registration, receiver, queued: Some(job) }
+        Self { request, registration, receiver, queued: Some(job) }
     }
 
     fn submit(&mut self, submit: impl FnOnce(WorkerJob) -> Result<(), WorkerJob>) {
@@ -54,17 +42,14 @@ impl PendingBatch {
 
 #[derive(Default)]
 pub(crate) struct OutlinePreparation {
-    ready: Option<(RequestKey, Vec<SceneFontInstance>)>,
     pending: Option<PendingBatch>,
 }
 
-pub(super) enum OutlineStatus {
-    Ready,
-    Waiting(WakeRegistration),
-    Retry(WakeRegistration),
-}
-
 impl OutlinePreparation {
+    pub(super) fn clear(&mut self) {
+        self.pending = None;
+    }
+
     pub(super) fn worker_pending(&self) -> bool {
         self.pending.as_ref().is_some_and(|pending| pending.queued.is_none())
     }
@@ -73,86 +58,86 @@ impl OutlinePreparation {
         self.pending.as_ref().is_some_and(|pending| pending.registration == registration)
     }
 
-    pub(super) fn prepare(
-        &mut self,
-        device: &Arc<NativeGpuContext>,
-        generation: &DeviceGeneration,
-        surface: &NativeSurfaceSession,
-        scene: &GpuScene,
-        (window, surface_generation, request_seq): (WindowId, u64, &mut u64),
-        sender: &PlatformSender,
-    ) -> Result<OutlineStatus, GpuError> {
-        let key = RequestKey {
-            device: generation.number(),
-            scene: scene.id(),
-            pages: scene.page_geometry_revision(),
-            order: scene.order_revision(),
-        };
-        if self.pending.as_ref().is_some_and(|pending| {
-            pending.registration.device_generation != key.device || pending.registration.surface_generation != surface_generation
-        }) {
+    fn poll(&mut self, assets: &DeviceAssets) -> Result<Option<(WakeRegistration, bool)>, String> {
+        let Some(pending) = &mut self.pending else { return Ok(None) };
+        if assets.outlines_ready(&pending.request) {
             self.pending = None;
+            return Ok(None);
         }
-        loop {
-            if let Some(pending) = self.pending.as_mut() {
-                pending.submit(|job| WorkerPool::native().try_submit(WorkerQos::Utility, job));
-                // Read after installing the registration so completion before registration and completion
-                // after returning to the event loop both make progress.
-                match pending.receiver.try_recv() {
-                    Ok(batch) => {
-                        let current = pending.key == key && batch.fonts == scene.fonts;
-                        self.pending = None;
-                        device.install_glyph_batch(batch).map_err(|error| GpuError::Encode(error.to_string()))?;
-                        if current {
-                            self.ready = Some((key, scene.fonts.clone()));
-                        }
-                    }
-                    Err(mpsc::TryRecvError::Empty) => {
-                        let registration = pending.registration;
-                        return Ok(if pending.queued.is_some() {
-                            OutlineStatus::Retry(registration)
-                        } else {
-                            OutlineStatus::Waiting(registration)
-                        });
-                    }
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        self.pending = None;
-                        return Err(GpuError::Encode("the glyph outline worker stopped".into()));
-                    }
-                }
+        pending.submit(|job| WorkerPool::native().try_submit(WorkerQos::Utility, job));
+        match pending.receiver.try_recv() {
+            Ok(batch) => {
+                self.pending = None;
+                assets.install_outlines(batch).map_err(|error| error.to_string())?;
+                Ok(None)
             }
-            if self.ready.as_ref().is_some_and(|(ready, fonts)| *ready == key && *fonts == scene.fonts) {
-                return Ok(OutlineStatus::Ready);
+            Err(mpsc::TryRecvError::Empty) => Ok(Some((pending.registration, pending.queued.is_some()))),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.pending = None;
+                Err("the glyph outline worker stopped".into())
             }
-            let Some(request) = surface.missing_glyphs(device, generation, scene)? else {
-                self.ready = Some((key, scene.fonts.clone()));
-                return Ok(OutlineStatus::Ready);
-            };
-            *request_seq = request_seq.checked_add(1).expect("wake request sequence exhausted");
-            let registration = WakeRegistration { window, device_generation: key.device, surface_generation, request_seq: *request_seq };
-            self.pending = Some(PendingBatch::start(key, registration, request, sender.clone()));
         }
+    }
+}
+
+impl HostWindow {
+    pub fn poll_outlines(&mut self, assets: &DeviceAssets, now: Instant, interval: Duration) -> Result<Option<FrameOutcome>, String> {
+        Ok(self.outlines.poll(assets)?.map(|(registration, retry)| {
+            if retry {
+                self.redraw_at = now.checked_add(interval);
+            }
+            FrameOutcome::Waiting(registration)
+        }))
+    }
+
+    pub fn wait_for_outlines(
+        &mut self,
+        request: OutlineRequest,
+        assets: &DeviceAssets,
+        events: &PlatformSender,
+        now: Instant,
+        interval: Duration,
+    ) -> Result<Option<FrameOutcome>, String> {
+        self.prepared = None;
+        self.next_wake_seq = self.next_wake_seq.checked_add(1).expect("wake request sequence exhausted");
+        let registration = WakeRegistration {
+            window: self.id,
+            device_generation: assets.device_generation(),
+            surface_generation: self.presentation.surface_generation(),
+            request_seq: self.next_wake_seq,
+        };
+        self.outlines.pending = Some(PendingBatch::start(registration, request, events.clone()));
+        // A peer window or fast worker can finish before the registration is observed.
+        self.poll_outlines(assets, now, interval)
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use octara::WindowId;
     use octara_core::model::paint::{FontFace, FontId};
+    use octara_render::frame::assets::{AssetResolver, FontInstanceKey, GlyphBinding};
 
-    pub(crate) fn cold_batch() -> (OutlinePreparation, WakeRegistration, mpsc::Receiver<PlatformEvent>) {
-        let window = WindowId::default();
-        let registration = WakeRegistration { window, device_generation: 2, surface_generation: 3, request_seq: 4 };
-        let key = RequestKey { device: 2, scene: 1, pages: 1, order: 1 };
-        let font = octara_render::fonts::cjk::REGULAR;
-        let request = GlyphBatchRequest {
-            fonts: vec![SceneFontInstance::from(FontFace { id: FontId(1), data: font.into(), index: 0 })],
-            keys: vec![(0, 351)],
-        };
+    fn font() -> FontInstanceKey {
+        FontInstanceKey {
+            face: FontFace { id: FontId(1), data: octara_render::fonts::cjk::REGULAR.into(), index: 0 },
+            coords: Vec::new(),
+            embolden: false,
+            skew: 0.0,
+        }
+    }
+
+    pub(crate) fn cold_batch() -> (OutlinePreparation, DeviceAssets, WakeRegistration, mpsc::Receiver<PlatformEvent>) {
+        let assets = DeviceAssets::new(2, 1);
+        let mut resolver = assets.begin().unwrap();
+        assert_eq!(resolver.resolve_glyph(&font(), 351, 32.0).unwrap(), GlyphBinding::Missing);
+        let request = resolver.finish().missing.unwrap();
+        let registration = WakeRegistration { window: WindowId::default(), device_generation: 2, surface_generation: 3, request_seq: 4 };
         let (wake, events) = mpsc::channel();
         let platform = PlatformSender::new(move |event| wake.send(event).unwrap());
-        let pending = PendingBatch::start(key, registration, request, platform);
-        (OutlinePreparation { pending: Some(pending), ..Default::default() }, registration, events)
+        let pending = PendingBatch::start(registration, request, platform);
+        (OutlinePreparation { pending: Some(pending) }, assets, registration, events)
     }
 
     pub(crate) fn start_worker(preparation: &mut OutlinePreparation) -> WorkerJob {
@@ -166,13 +151,14 @@ pub(crate) mod tests {
         utility.unwrap()
     }
 
-    pub(crate) fn prepared_batch(preparation: &mut OutlinePreparation) -> GlyphBatch {
-        preparation.pending.take().unwrap().receiver.try_recv().unwrap()
+    pub(crate) fn glyph_after_wake(preparation: &mut OutlinePreparation, assets: &DeviceAssets) -> GlyphBinding {
+        assert!(preparation.poll(assets).unwrap().is_none());
+        assets.begin().unwrap().resolve_glyph(&font(), 351, 32.0).unwrap()
     }
 
     #[test]
     fn a_full_utility_queue_keeps_ownership_of_the_outline_job() {
-        let (mut preparation, registration, events) = cold_batch();
+        let (mut preparation, assets, registration, events) = cold_batch();
         let pending = preparation.pending.as_mut().unwrap();
         pending.submit(Err);
         assert!(pending.queued.is_some());
@@ -181,8 +167,6 @@ pub(crate) mod tests {
         start_worker(&mut preparation)();
         assert!(matches!(events.try_recv(), Ok(PlatformEvent::GlyphOutlinesReady { .. })));
         assert!(preparation.accepts_wake(registration));
-        let batch = prepared_batch(&mut preparation);
-        assert!(batch.entries[0].2.is_some());
-        assert!(!batch.curves.curves.is_empty());
+        assert_ne!(glyph_after_wake(&mut preparation, &assets), GlyphBinding::Missing);
     }
 }

@@ -136,7 +136,7 @@ impl BackdropFrame {
             split: vk::DescriptorSet::null(),
             draws: Vec::new(),
         };
-        frame.descriptors(&context.backdrop, stride)?;
+        frame.descriptors(&context.paged().backdrop, stride)?;
         Ok(frame)
     }
 
@@ -201,7 +201,7 @@ impl BackdropFrame {
         clear: [f32; 4],
     ) {
         let raw = &context.device.raw;
-        let pipelines = &context.backdrop;
+        let pipelines = &context.paged().backdrop;
         let scene_stages = crate::pipelines::pipeline_stages(&context.device);
         let region = vk::Rect2D { offset: vk::Offset2D::default(), extent: self.extent };
         let viewport = vk::Viewport::default().width(self.extent.width as f32).height(self.extent.height as f32).max_depth(1.0);
@@ -280,11 +280,11 @@ impl BackdropFrame {
                     raw.cmd_set_scissor(command, 0, &[region]);
                     open = true;
                 }
-                raw.cmd_bind_descriptor_sets(command, vk::PipelineBindPoint::GRAPHICS, context.pipelines.layout, 0, sets, &[]);
+                raw.cmd_bind_descriptor_sets(command, vk::PipelineBindPoint::GRAPHICS, context.paged().pipelines.layout, 0, sets, &[]);
                 for (mode, pipeline) in draw_pipelines.into_iter().enumerate() {
                     let index = (segment * 3 + mode) as u64;
                     let pointer = SceneRootPush { scene_root_ptr: self.roots.address + index * size_of::<SceneRoot>() as u64 };
-                    raw.cmd_push_constants(command, context.pipelines.layout, scene_stages, 0, bytes_of(&pointer));
+                    raw.cmd_push_constants(command, context.paged().pipelines.layout, scene_stages, 0, bytes_of(&pointer));
                     raw.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, pipeline);
                     raw.cmd_draw_indirect_count(command, self.arguments.raw, index * 20, self.arguments.raw, index * 20 + 16, 1, 16);
                 }
@@ -292,7 +292,7 @@ impl BackdropFrame {
                     Some(Operation::Extension) => {
                         raw.cmd_push_constants(
                             command,
-                            context.pipelines.layout,
+                            context.paged().pipelines.layout,
                             scene_stages,
                             0,
                             bytes_of(&SceneRootPush { scene_root_ptr: scene_root }),

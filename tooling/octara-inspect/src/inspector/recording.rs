@@ -83,8 +83,8 @@ impl Inspector {
     }
 
     /// Evaluate armed conditions against the latest accepted frame history and runtime diagnostics.
-    pub fn check_repro_triggers(&mut self, app: &App, host: &mut impl InspectHost) {
-        self.state.recording.check_trigger(app, host, app.runtime().pending_diagnostics());
+    pub fn check_repro_triggers(&mut self, app: &mut App, host: &mut impl InspectHost) {
+        self.state.recording.check_trigger(app, host, None);
     }
 }
 
@@ -229,8 +229,9 @@ impl Recording {
         self.automatic.as_ref().and_then(|auto| auto.captured.clone()).unwrap_or_else(|| Ok(self.status()))
     }
 
-    pub(super) fn check_trigger(&mut self, app: &App, host: &mut impl InspectHost, diagnostics: &[Diagnostic]) {
+    pub(super) fn check_trigger(&mut self, app: &mut App, host: &mut impl InspectHost, diagnostics: Option<&[Diagnostic]>) {
         let Some(auto) = self.automatic.as_ref().filter(|auto| auto.captured.is_none()) else { return };
+        let diagnostics = diagnostics.unwrap_or_else(|| app.runtime().pending_diagnostics());
         let diagnostic = auto.diagnostic.as_ref().filter(|name| diagnostics.iter().any(|d| d.code.id == *name));
         let trigger = diagnostic.map(|code| format!("diagnostic {code}")).or_else(|| auto.over_budget(app));
         if let Some(trigger) = trigger {
@@ -239,7 +240,7 @@ impl Recording {
         }
     }
 
-    fn capture(&self, app: &App, host: &mut impl InspectHost, trigger: Option<String>) -> Result<ReproRecording, String> {
+    fn capture(&self, app: &mut App, host: &mut impl InspectHost, trigger: Option<String>) -> Result<ReproRecording, String> {
         let active = self.active.as_ref().ok_or("start recording before capturing a reproduction")?;
         let events = active.trace.borrow().entries().len();
         if events >= MAX_EVENTS {

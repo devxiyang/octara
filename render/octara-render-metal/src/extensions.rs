@@ -152,7 +152,7 @@ impl WindowExtensions {
     pub(crate) fn complete_profile(&mut self, frame: u64, residency: &Residency, context: &GpuContext) {
         if let Some(profiler) = &mut self.profiler {
             let stats = {
-                let assets = context.assets.lock().expect("Metal assets");
+                let assets = context.legacy().assets.lock().expect("Metal assets");
                 ResidencyStats {
                     window_bytes: residency.allocated_bytes(),
                     context_bytes: assets.allocated_bytes(),
@@ -173,11 +173,11 @@ impl WindowExtensions {
     ) -> Result<(), MetalError> {
         let push = SceneRootPush { scene_root_ptr: root.gpuAddress() };
         if flags & EXTENSION_MESH != 0 {
-            let programs = context.extensions.meshes.lock().expect("Metal mesh registry");
+            let programs = context.legacy().extensions.meshes.lock().expect("Metal mesh registry");
             let mesh = programs.get(&MeshPipelineId(pipeline_id)).ok_or("The GPU scene references an unregistered Metal mesh")?;
             let state = registry::for_format(&mesh.render, format).ok_or("The Metal mesh does not support this window format")?;
             pass.set_pipeline(state);
-            pass.set_depth(&context.alpha_depth);
+            pass.set_depth(&context.legacy().alpha_depth);
             pass.set_mesh_bytes(0, bytes_of(&push));
             pass.set_mesh_bytes(1, bytes_of(&primitive));
             if mesh.has_object {
@@ -186,7 +186,7 @@ impl WindowExtensions {
             }
             pass.draw_mesh(size(mesh.dispatch.threadgroups), size(mesh.dispatch.object_threads), size(mesh.dispatch.mesh_threads));
         } else if flags & EXTENSION_TILE != 0 {
-            let programs = context.extensions.materials.lock().expect("Metal material registry");
+            let programs = context.legacy().extensions.materials.lock().expect("Metal material registry");
             let material = programs.get(&MaterialId(pipeline_id)).ok_or("The GPU scene references an unregistered Metal material")?;
             let state = registry::for_format(&material.tile, format).ok_or("The Metal material did not register a tile function")?;
             pass.set_pipeline(state);
@@ -216,7 +216,7 @@ impl<E: ComputeEncoder> ComputeContext for DispatchContext<'_, E> {
 
 impl<E: ComputeEncoder> DispatchContext<'_, E> {
     fn try_dispatch(&self, dispatch: ComputeDispatch<'_>) -> Result<(), MetalError> {
-        let programs = self.context.extensions.compute.lock().expect("Metal compute extension registry");
+        let programs = self.context.legacy().extensions.compute.lock().expect("Metal compute extension registry");
         let state = programs.get(&dispatch.pipeline).ok_or("The Metal compute hook referenced an unregistered pipeline")?;
         if dispatch.workgroups.contains(&0) || dispatch.threads_per_workgroup.contains(&0) {
             return Err("Metal extension dispatch dimensions must be positive".into());

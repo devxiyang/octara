@@ -1,14 +1,14 @@
-//! Native pointer routing against the most recently completed GPU geometry.
+//! Native pointer routing against the last submitted frame's geometry.
 
 use crate::os::OsWindow;
-use octara_pipeline::{GpuProjection, NativeHitRegion};
-use octara_render::abi::WorldSpatial;
+use octara_core::model::identity::FrameStamp;
+use octara_pipeline::{FramePublication, NativeHitRegions};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Default)]
 pub(super) struct HitRegions {
-    frame: Option<u64>,
-    regions: Rc<RefCell<Vec<NativeHitRegion>>>,
+    frame: Option<FrameStamp>,
+    regions: Rc<RefCell<Option<NativeHitRegions>>>,
 }
 
 impl HitRegions {
@@ -18,12 +18,9 @@ impl HitRegions {
         {
             let regions = Rc::downgrade(&hits.regions);
             os.set_native_hit_test(Box::new(move |point| {
-                let Some(regions) = regions.upgrade() else { return false };
-                regions
-                    .try_borrow()
-                    .ok()
-                    .and_then(|regions| regions.iter().find(|region| region.contains(point)).and_then(|region| region.native))
-                    .is_some()
+                regions.upgrade().is_some_and(|regions| {
+                    regions.try_borrow().is_ok_and(|regions| regions.as_ref().is_some_and(|regions| regions.native_at(point).is_some()))
+                })
             }));
         }
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -31,13 +28,10 @@ impl HitRegions {
         hits
     }
 
-    pub(super) fn update(&mut self, frame: u64, projection: &GpuProjection, world: &[WorldSpatial]) {
-        if self.frame == Some(frame) {
-            return;
+    pub(super) fn update(&mut self, stamp: FrameStamp, publication: &FramePublication) {
+        if self.frame != Some(stamp) {
+            self.frame = Some(stamp);
+            self.regions.replace(Some(publication.native_hit_regions().clone()));
         }
-        self.frame = Some(frame);
-        let mut regions = self.regions.borrow_mut();
-        regions.clear();
-        regions.extend(projection.native_hit_regions(world));
     }
 }

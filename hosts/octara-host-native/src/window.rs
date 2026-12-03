@@ -2,21 +2,17 @@
 
 mod gpu_pressure;
 mod hit_routing;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-mod media_overlay;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod outlines;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use outlines::tests as outline_test_fixture;
 mod pacing;
+mod receipts;
 mod render;
-pub(crate) use render::{FrameOutcome, WakeRegistration};
+pub(crate) use render::{FrameOutcome, PreparedWindowFrame, SampleRequest, WakeRegistration};
 #[path = "os/surface_session.rs"]
 mod surface;
 
-use crate::os::{
-    ActiveEditorView, DrawableAcquisition, FrameClockActivity, NativeDrawnFrame, NativeGpuContext, NativeSurfaceSession, OsWindow,
-};
+use crate::os::{ActiveEditorView, DrawableAcquisition, FrameClockActivity, NativeGpuContext, NativeSurfaceSession, OsWindow};
 use crate::presentation::{PendingNativeViews, Presentation};
 use octara::module::{ModuleDispatcher, NativeViewInstance, NativeViewMounts};
 use octara::runtime::engine::AccessibilityConsumer;
@@ -27,7 +23,6 @@ use octara_core::model::geometry::{Point, Size, WindowViewport};
 use octara_core::model::identity::TargetGuard;
 use octara_core::model::input::{CursorStyle, DroppedFile, Modifiers};
 use octara_core::model::native::NativeChange;
-use octara_core::model::telemetry::FrameTelemetryTicket;
 use octara_core::model::theme::{ColorToken, Theme};
 use octara_core::model::window::WindowChrome;
 use octara_pipeline::{NativeEngine, NativeFrame};
@@ -35,16 +30,6 @@ use octara_render::OutputColor;
 use octara_render::{device::DeviceGeneration, presentation::FrameProgress};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-struct PendingDraw {
-    frame: NativeDrawnFrame,
-    pointer_px: [f32; 2],
-    telemetry: Option<FrameTelemetryTicket>,
-    budget: Duration,
-    deadline: Option<Instant>,
-    admitted_at: Instant,
-    resizing: bool,
-}
 
 #[derive(Clone, Copy)]
 struct SurfaceInfo {
@@ -99,7 +84,6 @@ pub(crate) struct HostWindow {
     accessibility_active: bool,
     native_changes: Vec<NativeChange>,
     hit_regions: hit_routing::HitRegions,
-    scene_has_tracks: bool,
     pub synchronized: Option<u64>,
     pub presented: Option<FrameProgress>,
     recent_presented: [Option<FrameProgress>; 4],
@@ -120,10 +104,11 @@ pub(crate) struct HostWindow {
     transparent: bool,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     color_space: octara_core::model::window::WindowColorSpace,
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     outlines: outlines::OutlinePreparation,
+    prepared: Option<PreparedWindowFrame>,
+    motion_at: Option<Instant>,
+    motion_due: bool,
     pointer_px: [f32; 2],
-    presented_gpu_frame: Option<u64>,
     pacing: pacing::Pacing,
     next_wake_seq: u64,
     gpu_wake: Option<WakeRegistration>,
@@ -150,27 +135,17 @@ impl HostWindow {
         self.surface.clone()
     }
 
-    pub fn ready_for_scene_write(&self) -> bool {
-        self.surface.ready_for_scene_write()
-    }
-
     pub fn can_configure(&self, now: Instant) -> bool {
         self.configure_needed() && self.redraw_at.is_none_or(|deadline| deadline <= now)
-    }
-
-    pub fn install_world_reader(&self, runtime: &mut AppRuntime) {
-        runtime.with_host_engine_mut::<NativeEngine, _>(self.id, |_, engine| {
-            engine.set_world_reader(self.surface.spatial_reader());
-        });
     }
 
     pub fn needs_unpaced_frame(&mut self, now: Instant) -> bool {
         !self.externally_paced()
             && self.pacing.can_submit()
             && self.redraw_at.is_none_or(|deadline| deadline <= now)
-            && self.synchronized.is_some_and(|revision| {
-                !self.presentation.presented_revision(revision) || self.gpu_tracks_active() || self.pointer_needs_frame()
-            })
+            && self
+                .synchronized
+                .is_some_and(|revision| !self.presentation.presented_revision(revision) || self.motion_due || self.pointer_needs_frame())
     }
 
     pub fn externally_paced(&mut self) -> bool {
@@ -201,40 +176,25 @@ impl HostWindow {
         !self.externally_paced()
     }
 
-    pub fn gpu_tracks_active(&self) -> bool {
-        let current = self.presented_gpu_frame;
-        let feedback = self.surface.with_completed_spatial(|index, _, feedback| (index, feedback.any_track_active));
-        if let Some((index, active)) = feedback
-            && current == Some(index)
-        {
-            return active != 0;
-        }
-        self.scene_has_tracks
-    }
-
     pub fn poll_gpu_completion(&self) {
         self.surface.poll_completion();
     }
 
-    pub fn synchronize_completed_accessibility(&mut self, runtime: &WindowRuntime) {
-        let Some(engine) = runtime.host_engine::<NativeEngine>() else { return };
-        let Some(progress) = &self.presented else { return };
-        let stamp = progress.stamp();
-        if engine.latest().is_none_or(|frame| frame.number != stamp.native_rev) {
-            return;
+    pub fn did_install_frame(&mut self, runtime: &WindowRuntime) {
+        if let Some(engine) = runtime.host_engine::<NativeEngine>()
+            && let Some((stamp, publication)) = engine.submitted()
+        {
+            self.hit_regions.update(stamp, publication);
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            self.native_mounts.set_display_overlay(
+                (runtime.window_geometry().fullscreen && publication.next_deadline().is_none())
+                    .then(|| publication.promotable_media())
+                    .flatten(),
+            );
         }
-        let Some(completed) = self.surface.with_completed_spatial(|index, world, _| {
-            if self.presented_gpu_frame != Some(index) {
-                return false;
-            }
-            self.hit_regions.update(index, engine.projection(), world);
-            self.accessibility_active && engine.update_accessibility_world(stamp.native_rev, stamp.frame, world)
-        }) else {
-            return;
-        };
-        if completed {
-            self.synchronize_accessibility(runtime);
-        }
+        self.synchronize_accessibility(runtime);
+        self.synchronize_editor(runtime);
+        self.synchronize_cursor(runtime);
     }
 
     pub fn end_input_tick(&mut self, dispatched_input: bool) {
@@ -257,7 +217,7 @@ impl HostWindow {
             && !self.pending_resize
             && !self.live_resize
             && !self.configure_needed()
-            && !self.gpu_tracks_active()
+            && !self.motion_due
             && !self.pointer_needs_frame()
             && !self.native_mounts.wants_display_tick()
             && self.synchronized.is_none_or(|revision| self.presentation.presented_revision(revision))
@@ -266,7 +226,6 @@ impl HostWindow {
         }
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     pub fn outlines_ready(&mut self, registration: WakeRegistration) {
         if self.presentation.surface_generation() == registration.surface_generation && self.outlines.accepts_wake(registration) {
             self.request_frame();
@@ -358,6 +317,10 @@ impl HostWindow {
     pub fn invalidate_surface(&mut self, rebuild: bool) {
         self.presentation.invalidate(rebuild);
         self.gpu_wake = None;
+        self.prepared = None;
+        self.outlines.clear();
+        self.motion_at = None;
+        self.motion_due = false;
         self.surface_info = None;
         if !self.live_resize {
             self.requested_extent = self.requested_size;
@@ -390,12 +353,7 @@ impl HostWindow {
         }
     }
 
-    pub fn configure(
-        &mut self,
-        device: &Arc<NativeGpuContext>,
-        generation: &Arc<DeviceGeneration>,
-        runtime: &mut AppRuntime,
-    ) -> Result<bool, String> {
+    pub fn configure(&mut self, device: &Arc<NativeGpuContext>, generation: &Arc<DeviceGeneration>) -> Result<bool, String> {
         if !self.can_configure(Instant::now()) {
             return Ok(true);
         }
@@ -407,7 +365,6 @@ impl HostWindow {
             }
             if self.presentation.rebuild() {
                 self.replace_surface()?;
-                self.install_world_reader(runtime);
             }
             let Some(color) = self.surface.configure(device, generation, extent, self.transparent)? else {
                 self.redraw_at = Some(Instant::now() + Duration::from_millis(8));
@@ -436,13 +393,7 @@ impl HostWindow {
         let surface = self.os.host_surface();
         for change in changes {
             match change {
-                NativeChange::Place { placements } => {
-                    for placement in placements {
-                        if self.native_mounts.contains(placement.id) {
-                            self.pending_module_views.insert(placement);
-                        }
-                    }
-                }
+                NativeChange::Place { .. } => {}
                 NativeChange::Destroy { id } => {
                     if let Some((view, placed)) = self.native_mounts.retire(id) {
                         self.pending_module_views.retire(id, view, placed);
@@ -459,11 +410,7 @@ impl HostWindow {
 
     pub fn synchronize(&mut self, runtime: &WindowRuntime, frame: &NativeFrame) {
         self.synchronized = Some(frame.number);
-        let Some(engine) = runtime.host_engine::<NativeEngine>() else { return };
-        let scene = &engine.projection().scene;
-        self.scene_has_tracks = !scene.tracks.is_empty();
-        let has_cutout = scene.flags & octara_render::abi::SCENE_HAS_NATIVE_CUTOUT != 0;
-        let transparent = transparent_background(&runtime.presentation().theme) || has_cutout || self.os.window_is_vibrant();
+        let transparent = transparent_background(&runtime.presentation().theme) || frame.has_native_cutout || self.os.window_is_vibrant();
         if transparent != self.transparent {
             self.transparent = transparent;
             self.os.set_transparent(transparent);
@@ -503,7 +450,7 @@ impl HostWindow {
     }
 
     pub fn synchronize_editor(&mut self, runtime: &WindowRuntime) {
-        let frame = runtime.host_engine::<NativeEngine>().and_then(NativeEngine::latest);
+        let frame = runtime.host_engine::<NativeEngine>().and_then(NativeEngine::submitted).map(|(_, publication)| publication);
         let editor = EditorSession::active(runtime.tree());
         let active = editor.as_ref().map(|session| {
             let editor = session.editor();
@@ -553,7 +500,7 @@ impl HostWindow {
     }
 
     pub fn deadline(&self) -> Option<Instant> {
-        self.redraw_at
+        self.redraw_at.into_iter().chain(self.motion_at).min()
     }
 }
 

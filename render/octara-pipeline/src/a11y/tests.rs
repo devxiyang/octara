@@ -83,7 +83,7 @@ fn a_z_only_update_changes_the_accessible_modal() {
     publication.set_active(AccessibilityConsumer::Platform, false);
     assert!(publication.snapshot_full().is_some());
     publication.set_active(AccessibilityConsumer::Inspector, false);
-    assert!(projector.access.commit(0).is_none());
+    assert!(projector.access.commit(0, true).is_none());
     assert!(publication.snapshot_full().is_none());
 }
 
@@ -115,7 +115,7 @@ impl Projection {
     fn commit(&mut self) -> ak::TreeUpdate {
         self.layout.commit_stage();
         self.text.commit_stage();
-        self.access.commit(0).map_or_else(
+        self.access.commit(0, true).map_or_else(
             || ak::TreeUpdate {
                 nodes: Vec::new(),
                 tree: None,

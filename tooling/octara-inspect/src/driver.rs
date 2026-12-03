@@ -1,6 +1,9 @@
 //! Headless execution using the same cycles, geometry, and hit testing as the native host.
 
+mod capture;
 mod native;
+
+pub use capture::CaptureProvider;
 
 use crate::{
     InspectHost, Inspector,
@@ -61,7 +64,16 @@ impl HeadlessDriver {
     }
 
     /// Install an offscreen GPU readback provider for painted captures.
-    pub fn with_capture(mut self, capture: PaintedCapture) -> Self {
+    pub fn with_capture(self, capture: PaintedCapture) -> Self {
+        self.with_capture_bridge(HeadlessCapture::Legacy(capture))
+    }
+
+    /// Use a persistent offscreen provider for painted capture of direct frames.
+    pub fn with_capture_provider(self, provider: CaptureProvider) -> Self {
+        self.with_capture_bridge(HeadlessCapture::Direct(provider))
+    }
+
+    pub(crate) fn with_capture_bridge(mut self, capture: HeadlessCapture) -> Self {
         self.host.capture = Some(capture);
         self
     }
@@ -143,7 +155,7 @@ impl HeadlessDriver {
     #[cfg(debug_assertions)]
     fn finish_repro_cycle(&mut self, receipt: CycleReceipt) {
         self.inspector.record_repro_cycle(&self.app, receipt);
-        self.inspector.check_repro_triggers(&self.app, &mut self.host);
+        self.inspector.check_repro_triggers(&mut self.app, &mut self.host);
     }
 
     /// Synchronize registered native views after using the application directly through `app_mut`.
@@ -176,7 +188,8 @@ impl HeadlessDriver {
     }
 
     pub fn repro_reference(&mut self) -> Result<crate::repro::Reference, crate::repro::ReproError> {
-        crate::repro::Reference::capture(&self.app, &mut self.host)
+        self.host.synchronize(&mut self.app)?;
+        crate::repro::Reference::capture(&mut self.app, &mut self.host)
     }
 
     pub fn take_host_commands(&mut self) -> Vec<HostCommand> {
@@ -198,7 +211,12 @@ impl HeadlessDriver {
 #[derive(Default)]
 struct HeadlessHost {
     native: NativeHost,
-    capture: Option<PaintedCapture>,
+    capture: Option<HeadlessCapture>,
+}
+
+pub(crate) enum HeadlessCapture {
+    Legacy(PaintedCapture),
+    Direct(CaptureProvider),
 }
 
 impl InspectHost for HeadlessHost {
@@ -211,12 +229,17 @@ impl InspectHost for HeadlessHost {
     }
 
     fn supports_capture(&self, source: CaptureSource) -> bool {
-        self.capture.as_ref().is_some_and(|capture| capture.supports_capture(source))
+        self.capture.is_some() && source == CaptureSource::Painted
     }
 
-    fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {
-        let capture = self.capture.as_mut().ok_or("the headless driver has no GPU readback provider")?;
-        capture.capture(window, source, now)
+    fn capture_at(&mut self, app: &mut App, window: WindowId, source: CaptureSource, sampled_at: Duration) -> Result<Capture, String> {
+        match self.capture.as_mut().ok_or("the headless driver has no GPU readback provider")? {
+            HeadlessCapture::Legacy(capture) => {
+                let window = app.runtime().window(window).ok_or("the capture window is closed")?;
+                capture.capture(window, source, sampled_at)
+            }
+            HeadlessCapture::Direct(provider) => provider.capture_at(app, window, source, sampled_at),
+        }
     }
 }
 

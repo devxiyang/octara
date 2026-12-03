@@ -158,7 +158,7 @@ impl CullCompute {
             encoder.setRenderPipelineState_atIndex(Some(&pipelines.effects.backdrop), 7);
             encoder.setRenderPipelineState_atIndex(Some(&pipelines.effects.ordered_cutout), 72);
             let mut mask = 0u64;
-            for (slot, material) in context.extensions.material_slots(format) {
+            for (slot, material) in context.legacy().extensions.material_slots(format) {
                 encoder.setRenderPipelineState_atIndex(Some(&material), 8 + slot);
                 mask |= 1u64 << slot;
             }
@@ -201,7 +201,7 @@ impl CullState {
             dispatch,
             pages: 1,
             prim_capacity: 1,
-            material_generation: context.extensions.material_generation(),
+            material_generation: context.legacy().extensions.material_generation(),
         })
     }
 
@@ -214,7 +214,7 @@ impl CullState {
         checkpoints: usize,
     ) -> Result<(), MetalError> {
         let device = context.device();
-        let material_generation = context.extensions.material_generation();
+        let material_generation = context.legacy().extensions.material_generation();
         let page_growth = if pages > self.pages {
             let pages = pages.next_power_of_two();
             let page_counts = target::gpu_buffer(device, pages * PAGE_COUNTS_BYTES)?;
@@ -294,13 +294,13 @@ impl CullState {
     }
 
     pub(crate) fn execute_opaque(&self, pass: &impl RenderEncoder, context: &GpuContext) {
-        pass.set_depth(&context.opaque_depth);
+        pass.set_depth(&context.legacy().opaque_depth);
         // Each range is a GPU-produced pair (first command, command count).
         pass.execute_icb(&self.commands, &self.ranges, 0);
     }
 
     pub(crate) fn execute_alpha(&self, pass: &impl RenderEncoder, context: &GpuContext, slice: Option<usize>) {
-        pass.set_depth(&context.alpha_depth);
+        pass.set_depth(&context.legacy().alpha_depth);
         let offset = slice.map_or(1, |index| index + 2) * RANGE_BYTES;
         pass.execute_icb(&self.commands, &self.ranges, offset);
     }
@@ -329,9 +329,10 @@ fn command_storage(context: &GpuContext, prim_capacity: usize) -> Result<(Icb, B
 
 fn command_arguments(context: &GpuContext, commands: &Icb) -> Result<BoundArguments, MetalError> {
     context
+        .legacy()
         .pipelines
         .iter()
-        .map(|(format, pipelines)| Ok((*format, context.cull_compute.arguments(context, *format, commands, pipelines)?)))
+        .map(|(format, pipelines)| Ok((*format, context.legacy().cull_compute.arguments(context, *format, commands, pipelines)?)))
         .collect()
 }
 

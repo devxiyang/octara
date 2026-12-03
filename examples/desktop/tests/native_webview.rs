@@ -18,9 +18,9 @@ mod macos {
     use objc2_app_kit::{NSApplication, NSView, NSVisualEffectView};
     use objc2_foundation::NSPoint;
     use objc2_web_kit::WKWebView;
-    use octara::module::ModuleError;
     use octara::prelude::*;
     use octara::runtime::WindowId;
+    use octara::{CaptureSource, Picture, module::ModuleError};
     use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
     use octara_modules::webview::{RpcMethod, SchemeResponse, WebViewCommand, WebViewEvent, WebViewProps};
     use serde_json::json;
@@ -139,6 +139,7 @@ window.octara.call("greet", "WebKit")
                 cover,
                 overlay_loaded,
                 overlay_clip: None,
+                capture: octara_examples::capture::provider(),
                 step: Step::Load,
             },
         )
@@ -183,6 +184,7 @@ window.octara.call("greet", "WebKit")
         cover: Rc<Cell<Option<Signal<bool>>>>,
         overlay_loaded: Rc<Cell<bool>>,
         overlay_clip: Option<Retained<NSView>>,
+        capture: octara_inspect::driver::CaptureProvider,
         step: Step,
     }
 
@@ -317,11 +319,11 @@ window.octara.call("greet", "WebKit")
                 }
                 Step::Covered(previous) if frame.is_some_and(|frame| frame.gpu_complete && frame.stamp.native_rev > previous) => {
                     assert_live_cutout(self.overlay_clip.as_ref().unwrap());
-                    let runtime = app.runtime();
-                    let picture = octara_examples::capture::window(runtime.window(window).expect("WebKit window"), 1.0, runtime.now())
-                        .map_err(|error| ShellError(error.to_string()))?;
-                    assert_eq!(picture.pixel(40, 275), Some([0, 0, 0, 0]));
-                    let [red, green, blue, alpha] = picture.pixel(120, 270).unwrap();
+                    let scale = app.runtime().window(window).expect("WebKit window").options().viewport.scale;
+                    let sampled_at = frame.unwrap().stamp.sample.sampled_at;
+                    let picture = self.capture.capture_at(app, window, CaptureSource::Painted, sampled_at).map_err(ShellError)?.picture;
+                    assert_eq!(logical_pixel(&picture, 40, 275, scale), Some([0, 0, 0, 0]));
+                    let [red, green, blue, alpha] = logical_pixel(&picture, 120, 270, scale).unwrap();
                     assert!(blue > green && green > red && alpha == 255);
                     let cover = self.cover.get().expect("mounted cover");
                     app.update(|w| w.set(cover, false)).map_err(|error| ShellError(error.to_string()))?;
@@ -329,10 +331,10 @@ window.octara.call("greet", "WebKit")
                 }
                 Step::Uncovered(previous) if frame.is_some_and(|frame| frame.gpu_complete && frame.stamp.native_rev > previous) => {
                     assert_live_cutout(self.overlay_clip.as_ref().unwrap());
-                    let runtime = app.runtime();
-                    let picture = octara_examples::capture::window(runtime.window(window).expect("WebKit window"), 1.0, runtime.now())
-                        .map_err(|error| ShellError(error.to_string()))?;
-                    assert_eq!(picture.pixel(120, 270), Some([0, 0, 0, 0]));
+                    let scale = app.runtime().window(window).expect("WebKit window").options().viewport.scale;
+                    let sampled_at = frame.unwrap().stamp.sample.sampled_at;
+                    let picture = self.capture.capture_at(app, window, CaptureSource::Painted, sampled_at).map_err(ShellError)?.picture;
+                    assert_eq!(logical_pixel(&picture, 120, 270, scale), Some([0, 0, 0, 0]));
                     app.close_window(window).map_err(|error| ShellError(error.to_string()))?;
                     return Ok(None);
                 }
@@ -340,6 +342,11 @@ window.octara.call("greet", "WebKit")
             }
             Ok(Some(Duration::from_millis(40)))
         }
+    }
+
+    fn logical_pixel(picture: &Picture, x: u32, y: u32, scale: f32) -> Option<[u8; 4]> {
+        let physical = |coordinate: u32| ((coordinate as f32 + 0.5) * scale).floor() as u32;
+        picture.pixel(physical(x), physical(y))
     }
 
     fn assert_live_cutout(expected: &NSView) {

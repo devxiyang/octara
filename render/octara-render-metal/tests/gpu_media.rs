@@ -87,6 +87,48 @@ fn iosurface_nv12_and_p010_preserve_a_stream_slot_through_frame_replacement() {
 }
 
 #[test]
+fn direct_frame_samples_nv12_and_p010_from_their_iosurfaces() {
+    use octara_render::frame::{
+        assets::{AssetResolver, ImageBindingSource},
+        *,
+    };
+    use octara_render_metal::MetalFrameSession;
+
+    objc2::rc::autoreleasepool(|_| {
+        let context = match GpuContext::system_default_frame() {
+            Ok(context) => context,
+            Err(error) if error.diagnostic().is_some() && std::env::var_os("OCTARA_REQUIRE_GPU").is_none() => return,
+            Err(error) => panic!("{error}"),
+        };
+        let device_assets = context.frame_assets(1);
+        let mut session = MetalFrameSession::new(context).unwrap();
+        for (ten_bit, yuv, channel) in [(false, [63, 102, 240], 0), (true, [32, 240, 118], 2)] {
+            let mut resolver = device_assets.begin_sync().unwrap();
+            let texture_slot = resolver.resolve_image(&ImageBindingSource::External(pixels(ten_bit, yuv))).unwrap().unwrap();
+            let prepared = resolver.finish();
+            let mut writer = RamFrameWriter::new([8.0; 2], 1.0);
+            writer.push_transform(Transform2D::IDENTITY).unwrap();
+            writer
+                .push_draw(DrawItem::new(
+                    [0.0, 0.0, 8.0, 8.0],
+                    CLIP_ROOT,
+                    0,
+                    u32::MAX,
+                    DrawPayload::Image(ImageDraw { texture_slot, uv_max: [1.0; 2], ..ImageDraw::default() }),
+                ))
+                .unwrap();
+            writer.push_draw(DrawItem::new([4.0, 0.0, 8.0, 8.0], CLIP_ROOT, 0, 0, DrawPayload::Cutout(CutoutDraw::default()))).unwrap();
+            writer.push_pass_op(PassOp::DrawSpan(0..2)).unwrap();
+            let frame = writer.finish().unwrap();
+            let picture = session.capture_prepared(frame.view(), prepared).unwrap();
+            let rgba = picture.pixel(2, 2).unwrap();
+            assert!(rgba[channel] > 235 && rgba[(channel + 1) % 3] < 35 && rgba[(channel + 2) % 3] < 35 && rgba[3] == 255, "{rgba:?}");
+            assert_eq!(picture.pixel(6, 2), Some([0; 4]));
+        }
+    });
+}
+
+#[test]
 fn float_target_receives_linear_display_p3() {
     let Some(context) = context() else { return };
     let mut scene = GpuScene::new();

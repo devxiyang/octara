@@ -1,22 +1,17 @@
 // Compiled in the generated runner against the app's native host and inspection protocol.
 
 use octara::{
-    CaptureSource, WindowRuntime,
+    CaptureSource,
     prelude::{App, AppDefinition, WindowId},
 };
 use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
 use octara_inspect::{
     AgentRequest, InspectHost, Inspector,
-    driver::PaintedCapture,
+    driver::CaptureProvider,
     protocol::{BuildIdentity, Capture},
     transport::unix::UnixTransport,
 };
 use std::{process::ExitCode, time::Duration};
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-use octara_render_metal::capture_picture;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-use octara_render_vulkan::capture_picture;
 
 pub fn run(startup: fn() -> AppDefinition, _entry: &str) -> ExitCode {
     let result = (|| {
@@ -28,9 +23,7 @@ pub fn run(startup: fn() -> AppDefinition, _entry: &str) -> ExitCode {
         let bridge = Bridge {
             transport: UnixTransport::bind(&socket)?,
             inspector,
-            painted: PaintedCapture::new(|scene, width, height, scale, time_s| {
-                capture_picture(scene, width, height, scale, time_s).map_err(|error| error.to_string())
-            }),
+            painted: capture_provider(),
             build: BuildIdentity { digest, pid: std::process::id() },
             #[cfg(feature = "dev-restart")]
             shutdown: false,
@@ -50,7 +43,7 @@ pub fn run(startup: fn() -> AppDefinition, _entry: &str) -> ExitCode {
 struct Bridge {
     transport: UnixTransport,
     inspector: Inspector,
-    painted: PaintedCapture,
+    painted: CaptureProvider,
     build: BuildIdentity,
     #[cfg(feature = "dev-restart")]
     shutdown: bool,
@@ -113,7 +106,7 @@ impl ShellHook for Bridge {
 
 struct NativeObservation<'a> {
     frames: &'a ShellFrames<'a>,
-    painted: &'a mut PaintedCapture,
+    painted: &'a mut CaptureProvider,
     #[cfg(feature = "dev-restart")]
     shutdown: &'a mut bool,
 }
@@ -140,10 +133,10 @@ impl InspectHost for NativeObservation<'_> {
     }
 
     fn supports_capture(&self, source: CaptureSource) -> bool {
-        self.painted.supports_capture(source)
+        source == CaptureSource::Painted
     }
 
-    fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {
-        self.painted.capture(window, source, now)
+    fn capture_at(&mut self, app: &mut App, window: WindowId, source: CaptureSource, sampled_at: Duration) -> Result<Capture, String> {
+        self.painted.capture_at(app, window, source, sampled_at)
     }
 }

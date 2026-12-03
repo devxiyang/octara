@@ -38,7 +38,6 @@ impl Shell {
         {
             host.set_accessibility_active(runtime, active);
         }
-        host.install_world_reader(self.app.runtime_mut());
         host.initial_fullscreen = initial_fullscreen;
         if host.externally_paced() {
             host.os.show();

@@ -25,6 +25,12 @@ fn main() {
         "backdrop.frag",
         "backdrop_local.frag",
         "media.comp",
+        "frame_main.vert",
+        "frame_main.frag",
+        "frame_atlas.vert",
+        "frame_atlas.frag",
+        "frame_effect.vert",
+        "frame_effect.frag",
     ] {
         let mut compile = Command::new(&compiler);
         compile.args(["--target-env", "vulkan1.3", "-V", "-Os"]);

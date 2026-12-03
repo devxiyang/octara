@@ -36,6 +36,18 @@ pub trait InspectHost {
         false
     }
 
+    /// Capture at the application's current clock tick. Offscreen hosts may sample a fresh frame.
+    fn capture_window(&mut self, app: &mut App, id: WindowId, source: CaptureSource) -> Result<Capture, String> {
+        let sampled_at = app.runtime().now();
+        self.capture_at(app, id, source, sampled_at)
+    }
+
+    /// Capture a specified sample time of the current committed revision.
+    fn capture_at(&mut self, app: &mut App, id: WindowId, source: CaptureSource, sampled_at: Duration) -> Result<Capture, String> {
+        let window = app.runtime().window(id).ok_or("the capture window is closed")?;
+        self.capture(window, source, sampled_at)
+    }
+
     fn capture(&mut self, _window: &WindowRuntime, _source: CaptureSource, _now: Duration) -> Result<Capture, String> {
         Err("the host does not offer this capture source".into())
     }

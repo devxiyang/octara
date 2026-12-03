@@ -1,6 +1,9 @@
 //! CPU-side painter-order control and atlas raster jobs.
 
-use octara_core::model::backdrop::{BackdropBlendMode, BackdropFilter};
+use octara_core::model::{
+    backdrop::{BackdropBlendMode, BackdropFilter},
+    paint::{PaintInput, PaintMount, PaintProgram},
+};
 use std::ops::Range;
 
 use super::abi::CurveDraw;
@@ -49,6 +52,18 @@ impl BackdropStyle {
     pub(super) fn values(self) -> [f32; 6] {
         [self.saturation, self.contrast, self.vibrancy, self.grain, self.highlight, self.chromatic]
     }
+}
+
+/// Immutable author input and local target geometry for one explicit custom pass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomPassBinding {
+    pub program: PaintProgram,
+    pub input: PaintInput,
+    pub mount: PaintMount,
+    /// Local bounds. Transform and clip IDs index the accompanying frame streams.
+    pub rect: [f32; 4],
+    pub transform_id: u32,
+    pub clip_chain_id: u32,
 }
 
 /// Paint operations are evaluated in stream order. Rects are [x0, y0, x1, y1]

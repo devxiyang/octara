@@ -2,28 +2,36 @@
 
 mod emit;
 mod geometry;
+mod native_hits;
 mod paint;
+mod publication;
+mod retire;
 mod scrollbar;
 
 pub use emit::EmitError;
+pub use native_hits::NativeHitRegions;
+pub use publication::{FramePublication, HitWorld};
 pub(super) use scrollbar::Focus as ScrollbarFocus;
 
-#[cfg(feature = "a11y")]
-use self::geometry::rect_bounds;
 use self::geometry::{Geometry, GeometryInputs, Motion};
+#[cfg(feature = "a11y")]
+use self::publication::sample_accessibility;
 use super::{NativeEngine, WindowViewport};
 use crate::{layout::LayoutKernel, text::TextEngine};
-use octara_core::model::geometry::{LayoutBox, Point, Rect};
-use octara_core::model::identity::{EntityMap, FencingEpoch, NativeId, TreeId};
+use octara_core::model::identity::{EntityMap, FencingEpoch, FrameStamp, NativeId, TreeId};
 use octara_core::model::input::ContactTarget;
 use octara_core::model::native::NativePlacement;
 use octara_core::model::text::TextGeometry;
 use octara_core::model::theme::{Color, ColorToken};
+use octara_core::model::{
+    diagnostics::{Diagnostic, codes},
+    geometry::{LayoutBox, Point, Rect},
+};
 use octara_core::tree::arbiter::ScrollbarHit;
-use octara_core::tree::{DirtyBitmap, NodeId, NodeKind, Tree, TreeDelta};
+use octara_core::tree::{DirtyBitmap, NodeId, Tree, TreeDelta};
 use octara_render::frame::assets::AssetResolver;
 use octara_render::frame::writer::FrameWriter;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// Logical identity captured before a backend acquires a presentation target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +72,8 @@ impl std::error::Error for SampleError {}
 
 #[derive(Default)]
 pub(super) struct SampleCache {
-    leaves: EntityMap<paint::Leaf>,
+    leaves: EntityMap<Arc<paint::Leaf>>,
+    retirement: retire::Retirement,
     dirty: DirtyBitmap,
     retired: Vec<NodeId>,
     window_active: Option<bool>,
@@ -82,6 +91,17 @@ impl SampleCache {
         self.retired.extend(delta.retired.iter().map(|retired| retired.node()));
     }
 
+    pub(super) fn stage_retirement(
+        &mut self,
+        tree: &Tree,
+        delta: &TreeDelta,
+        submitted: Option<&FramePublication>,
+        now: Duration,
+        reduced_motion: bool,
+    ) -> crate::gpu_emit::EmitFeedback {
+        self.retirement.stage(tree, &delta.retired, submitted, now, reduced_motion)
+    }
+
     pub(super) fn commit(&mut self) {
         for node in self.retired.drain(..) {
             self.leaves.remove(node);
@@ -91,11 +111,13 @@ impl SampleCache {
             self.leaves.remove(node);
         }
         self.dirty.clear();
+        self.retirement.commit();
     }
 
     pub(super) fn rollback(&mut self) {
         self.dirty.clear();
         self.retired.clear();
+        self.retirement.rollback();
     }
 
     fn refresh_leaves(&mut self, tree: &Tree, layout: &LayoutKernel, text: &mut TextEngine, geometry: &Geometry, active: bool) {
@@ -115,7 +137,7 @@ impl SampleCache {
             }
             let band = text.gpu_band(tree, layout, node);
             if self.leaves.get(node).is_none_or(|leaf| leaf.band != band) {
-                self.leaves.insert(node, paint::compile(tree, layout, text, node, band, active));
+                self.leaves.insert(node, Arc::new(paint::compile(tree, layout, text, node, band, active)));
             }
         }
     }
@@ -133,7 +155,8 @@ pub struct SampledFrame<'a> {
     layout: &'a LayoutKernel,
     text: &'a TextEngine,
     geometry: Geometry,
-    leaves: &'a EntityMap<paint::Leaf>,
+    leaves: &'a EntityMap<Arc<paint::Leaf>>,
+    retirement: &'a retire::Retirement,
     background: Option<Color>,
     active: bool,
     #[cfg(feature = "a11y")]
@@ -141,6 +164,39 @@ pub struct SampledFrame<'a> {
 }
 
 impl NativeEngine {
+    /// Install the publication belonging to a successfully submitted frame.
+    pub fn install_submitted(&mut self, stamp: FrameStamp, publication: FramePublication) -> bool {
+        let sample = publication.stamp;
+        if !self.direct_rendering
+            || sample.tree != stamp.tree
+            || sample.native_revision != stamp.native_rev
+            || sample.epoch != stamp.epoch
+            || sample.sampled_at != stamp.sample.sampled_at
+            || sample.native_revision != stamp.sample.revision
+            || sample.epoch != self.epoch()
+            || self.latest.as_ref().is_none_or(|latest| latest.tree != sample.tree || latest.number != sample.native_revision)
+            || self.submitted.as_ref().is_some_and(|submitted| {
+                let previous = submitted.0;
+                previous.frame >= stamp.frame
+                    || previous.device_generation > stamp.device_generation
+                    || previous.surface_generation > stamp.surface_generation
+            })
+        {
+            return false;
+        }
+        #[cfg(feature = "a11y")]
+        if let Some(commit) = publication.accessibility_commit() {
+            let previous = self.submitted().and_then(|(_, frame)| frame.accessibility_commit());
+            self.access.publish_sampled(commit, previous);
+        }
+        self.submitted = Some(Box::new((stamp, publication)));
+        true
+    }
+
+    pub fn submitted(&self) -> Option<(FrameStamp, &FramePublication)> {
+        self.submitted.as_deref().map(|(stamp, publication)| (*stamp, publication))
+    }
+
     /// Sample the last successful projection without mutating the legacy GPU scene.
     ///
     /// The viewport is the layout viewport published by the same commit.
@@ -150,8 +206,28 @@ impl NativeEngine {
         viewport: WindowViewport,
         monotonic_time: Duration,
     ) -> Result<SampledFrame<'a>, SampleError> {
+        self.sample_impl(tree, viewport, monotonic_time, true)
+    }
+
+    /// Capture the committed revision without changing live animation history.
+    pub fn sample_capture<'a>(
+        &'a mut self,
+        tree: &'a Tree,
+        viewport: WindowViewport,
+        monotonic_time: Duration,
+    ) -> Result<SampledFrame<'a>, SampleError> {
+        self.sample_impl(tree, viewport, monotonic_time, false)
+    }
+
+    fn sample_impl<'a>(
+        &'a mut self,
+        tree: &'a Tree,
+        viewport: WindowViewport,
+        monotonic_time: Duration,
+        live: bool,
+    ) -> Result<SampledFrame<'a>, SampleError> {
         let Some(latest) = self.latest.as_ref() else { return Err(SampleError::Uncommitted) };
-        if self.layout.geometry_is_staged() || latest.epoch != self.epoch() {
+        if self.layout.geometry_is_staged() || latest.epoch != self.epoch() || latest.tree != tree.id() {
             return Err(SampleError::StaleProjection);
         }
         let size = viewport.size;
@@ -174,31 +250,45 @@ impl NativeEngine {
             sampled_at: monotonic_time.max(latest.sampled_at),
         };
         let cache = self.direct.get_or_insert_with(Default::default);
-        let geometry = Geometry::sample(
-            GeometryInputs {
-                tree,
-                layout: &self.layout,
-                text: &self.text,
-                interaction: &self.interaction,
-                viewport,
-                now: stamp.sampled_at,
-                committed_at: latest.sampled_at,
-                interval: self.frame_interval.unwrap_or(Duration::from_nanos(16_666_667)),
-                reduced_motion: self.config.reduced_motion,
-                scrollbar_focus: self.scrollbar_focus,
-            },
-            &mut cache.motion,
-        );
+        let interval = self.frame_interval.unwrap_or(Duration::from_nanos(16_666_667));
+        let input = GeometryInputs {
+            tree,
+            layout: &self.layout,
+            text: &self.text,
+            interaction: &self.interaction,
+            viewport,
+            now: stamp.sampled_at,
+            committed_at: latest.sampled_at,
+            interval,
+            reduced_motion: self.config.reduced_motion,
+            scrollbar_focus: self.scrollbar_focus,
+        };
+        let mut geometry =
+            if live { Geometry::sample(input, &mut cache.motion) } else { Geometry::sample(input, &mut cache.motion.clone()) };
+        if self.direct_rendering && !self.config.reduced_motion {
+            cache.retirement.schedule(&mut geometry, stamp.sampled_at, interval);
+        }
         cache.refresh_leaves(tree, &self.layout, &mut self.text, &geometry, self.window_active);
+        let needs_animation = geometry.nodes.iter().any(|(node, spatial)| {
+            spatial.total_opacity > 0.0
+                && !spatial.clip_bounds.is_empty()
+                && cache.leaves[node].ops.iter().any(|op| {
+                    op.requests_tick()
+                        && !geometry::rect_bounds(spatial.transform.m, op.bounds()).intersect(&spatial.clip_bounds).is_empty()
+                })
+        });
+        if needs_animation {
+            geometry.schedule(stamp.sampled_at.saturating_add(interval));
+        }
         let mut placements = Vec::new();
         for (node, view) in self.native.committed.iter() {
             let mut placement = view.placement.clone();
             if let Some(sampled) = geometry.nodes.get(node) {
                 placement.rect = sampled.bounds;
-                placement.clip = sampled.clip_bounds;
+                placement.clip = sampled.child_clip_bounds;
                 placement.radius = sampled.local.corner_radii(tree.visual(node).radius);
                 placement.opacity = sampled.total_opacity;
-                placement.visible = sampled.total_opacity > 0.0 && !sampled.bounds.intersect(&sampled.clip_bounds).is_empty();
+                placement.visible = sampled.total_opacity > 0.0 && !sampled.bounds.intersect(&sampled.child_clip_bounds).is_empty();
             } else {
                 placement.visible = false;
             }
@@ -222,6 +312,7 @@ impl NativeEngine {
             text: &self.text,
             geometry,
             leaves: &cache.leaves,
+            retirement: &cache.retirement,
             active: self.window_active,
             background: (!self.config.transparent_window && !self.vibrant_window).then(|| tree.theme().get(ColorToken::Background)),
             #[cfg(feature = "a11y")]
@@ -256,12 +347,31 @@ impl SampledFrame<'_> {
 
     /// Reports authored features with no direct-frame representation in this sample.
     pub fn has_unsupported_paint(&self) -> bool {
-        self.geometry.unsupported_projection
-            || self.geometry.order.iter().any(|&(node, leaving)| !leaving && self.leaves[node].unsupported_custom)
+        self.diagnostics().next().is_some()
+    }
+
+    pub fn diagnostics(&self) -> impl Iterator<Item = Diagnostic> + '_ {
+        self.geometry
+            .unsupported_projection
+            .iter()
+            .map(|node| {
+                Diagnostic::new(
+                    &codes::PROJECTIVE_NATIVE_TRANSFORM,
+                    format!("Node {}: perspective varies across its local plane", node.bits()),
+                )
+            })
+            .chain(self.geometry.order.iter().filter(|&&(node, leaving)| !leaving && self.leaves[node].unsupported_custom).map(
+                |&(node, _)| {
+                    Diagnostic::new(
+                        &codes::LEGACY_CUSTOM_PAINT,
+                        format!("Node {}: register a scoped CustomPass for the active backend", node.bits()),
+                    )
+                },
+            ))
     }
 
     pub fn hit_world(&self) -> HitWorld<'_> {
-        HitWorld { geometry: &self.geometry, tree: self.tree, layout: self.layout, text: self.text }
+        HitWorld { geometry: &self.geometry }
     }
 
     pub fn hit_test(&self, position: Point) -> Option<ContactTarget> {
@@ -269,26 +379,16 @@ impl SampledFrame<'_> {
     }
 
     pub fn scrollbar_hit(&self, position: Point) -> Option<ScrollbarHit> {
-        let hit = self.geometry.hit(self.tree, self.layout, self.text, position)?;
-        std::iter::successors(Some(hit), |&node| self.tree.physical_parent(node))
-            .filter_map(|node| {
-                let sampled = self.geometry.nodes.get(node)?;
-                if !self.geometry.clip_contains(sampled.child_clip, position) || !self.tree.is_interactive(node) {
-                    return None;
-                }
-                let local = self.geometry.local_point(node, position)?;
-                sampled.bars.into_iter().flatten().find_map(|bar| bar.hit(local))
-            })
-            .last()
+        self.geometry.scrollbar_hit(position)
     }
 
     pub fn editor_caret(&self) -> Option<Rect> {
         let node = self.tree.focus().filter(|_| self.active)?;
-        self.geometry.project_rect(node, self.layout, self.text.caret(node, self.layout)?)
+        self.geometry.editor_caret(node, self.layout, self.text)
     }
 
     pub fn selection(&self, node: NodeId) -> Option<Rect> {
-        self.geometry.project_rect(node, self.layout, self.text.selection_rect(self.tree, self.layout, node)?)
+        self.geometry.selection(node, self.tree, self.layout, self.text)
     }
 
     pub fn text_geometry(&self, node: NodeId) -> Option<TextGeometry> {
@@ -309,70 +409,14 @@ impl SampledFrame<'_> {
         self.accessibility.as_ref()
     }
 
+    /// Freeze the sampled state so it can outlive the staged engine and tree.
+    pub fn into_publication(self) -> FramePublication {
+        FramePublication::freeze(self)
+    }
+
     /// Replay immutable geometry into a new frame. The caller seals the writer and
     /// commits the asset reservation only after successful backend submission.
     pub fn emit(&self, writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) -> Result<(), EmitError> {
         emit::frame(self, writer, resolver)
     }
-}
-
-/// Input queries over the same transforms and clip links emitted to the writer.
-pub struct HitWorld<'a> {
-    geometry: &'a Geometry,
-    tree: &'a Tree,
-    layout: &'a LayoutKernel,
-    text: &'a TextEngine,
-}
-
-impl HitWorld<'_> {
-    pub fn hit_test(&self, position: Point) -> Option<ContactTarget> {
-        let hit = self.geometry.hit(self.tree, self.layout, self.text, position)?;
-        let action = std::iter::successors(Some(hit), |&node| self.tree.logical_parent(node)).find(|&node| {
-            let kind = self.tree.node(node).map(|core| core.kind);
-            matches!(kind, Some(NodeKind::TextInput | NodeKind::Link))
-                || self.tree.has_activation_handler(node)
-                || self.tree.is_focusable(node)
-        });
-        Some(ContactTarget { hit: self.tree.guard(hit), action: action.map(|node| self.tree.guard(node)) })
-    }
-
-    pub fn source_point(&self, node: NodeId, position: Point) -> Option<Point> {
-        let sampled = self.geometry.nodes.get(node)?;
-        (sampled.total_opacity > 0.0 && self.geometry.viewport.contains(position) && self.geometry.clip_contains(sampled.clip, position))
-            .then(|| self.geometry.local_point(node, position))
-            .flatten()
-    }
-}
-
-#[cfg(feature = "a11y")]
-fn sample_accessibility(mut update: accesskit::TreeUpdate, geometry: &Geometry, scale: f32) -> accesskit::TreeUpdate {
-    use accesskit::{Affine, Rect as AccessRect};
-    use rustc_hash::FxHashMap;
-    let parents: FxHashMap<_, _> =
-        update.nodes.iter().flat_map(|(id, node)| node.children().iter().map(move |child| (*child, *id))).collect();
-    let sampled = |id: accesskit::NodeId| geometry.nodes.get(NodeId::from_bits(u32::try_from(id.0).ok()?));
-    let affine = |sample: &geometry::NodeGeometry| Affine::new(sample.transform.m.map(f64::from));
-    for (id, node) in &mut update.nodes {
-        if u32::try_from(id.0).is_err() {
-            // Shaped text runs are relative to their owning semantic entry.
-            continue;
-        }
-        let Some(sample) = sampled(*id) else {
-            node.set_bounds(AccessRect::default());
-            continue;
-        };
-        let transform = affine(sample);
-        let relative = parents
-            .get(id)
-            .and_then(|&parent| sampled(parent))
-            .map_or_else(|| Affine::scale(f64::from(scale)) * transform, |parent| affine(parent).inverse() * transform);
-        node.set_transform(relative);
-        let bounds = sample.local.intersect(&rect_bounds(sample.inverse, sample.clip_bounds));
-        node.set_bounds(AccessRect::new(f64::from(bounds.x), f64::from(bounds.y), f64::from(bounds.right()), f64::from(bounds.bottom())));
-        if node.scroll_x().is_some() {
-            node.set_scroll_x(f64::from(sample.scroll_offset.x));
-            node.set_scroll_y(f64::from(sample.scroll_offset.y));
-        }
-    }
-    update
 }

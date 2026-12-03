@@ -125,7 +125,7 @@ impl InspectionState {
             if let Some(cycle) = receipt.cycle {
                 self.recording.cycle(app, cycle);
             }
-            self.recording.check_trigger(app, host, &receipt.diagnostics);
+            self.recording.check_trigger(app, host, Some(&receipt.diagnostics));
         }
         receipt
     }
@@ -249,8 +249,8 @@ impl InspectionState {
                         && let Err(error) = host.advance_clock(app, Duration::from_millis(settle_ms))
                     {
                         receipt.fail(app_error_code(&error), error.to_string(), false);
-                    } else if let Some(window) = app.runtime().window(id).filter(|window| window.settled().is_some()) {
-                        match host.capture(window, source, app.runtime().now()) {
+                    } else if app.runtime().window(id).is_some_and(|window| window.settled().is_some()) {
+                        match host.capture_window(app, id, source) {
                             Ok(capture) => receipt.capture = Some(capture),
                             Err(error) => receipt.fail(&codes::CAPTURE_UNAVAILABLE, error, false),
                         }

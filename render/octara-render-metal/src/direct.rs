@@ -1,0 +1,512 @@
+//! Persistent Metal sessions for the direct frame streams.
+
+mod clips;
+mod custom;
+mod effects;
+mod pipeline;
+mod resources;
+#[cfg(test)]
+mod tests;
+pub use custom::{MetalCustomCapabilities, MetalCustomCompute, MetalCustomGraphics, MetalCustomPass, MetalCustomPassContext};
+pub(crate) use pipeline::Pipelines;
+
+use crate::{
+    GpuContext, MetalError, SubmitBackend, SubmitTiming, external,
+    residency::Residency,
+    submit::{FrameEncoder, Prepared, Queue, ReadbackCopy, SubmitResult, SubmitStatus, metal3::Metal3Frame, metal4::Metal4Window},
+    target::{self, Buffer, Device, Texture},
+};
+use bytemuck::{Pod, Zeroable, bytes_of};
+use effects::Scratch;
+use objc2::runtime::ProtocolObject;
+use objc2_metal::*;
+use octara_core::model::capture::Picture;
+use octara_render::{
+    frame::{
+        FrameStream, FrameView,
+        assets::{DeviceAssets, FrameAssets, FrameReservation, GpuCompletionToken, PreparedFrameAssets},
+    },
+    presentation::GpuError,
+};
+use std::{
+    ptr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// Persistent command slots and offscreen readback for the direct frame renderer.
+pub struct MetalFrameSession {
+    context: Arc<GpuContext>,
+    pipelines: Arc<Pipelines>,
+    modern: Option<Metal4Window>,
+    slots: [FrameSlot; 2],
+    next_frame: u64,
+    pending: Option<PendingFrame>,
+    offscreen: Option<Offscreen>,
+    pressure: bool,
+    last_recorded: Option<MetalDirectFrameStats>,
+    #[cfg(test)]
+    fail_next_gpu_retirement: std::cell::Cell<bool>,
+}
+
+/// Hardware passes and CPU staging performed for one direct frame.
+#[derive(Clone, Copy, Debug)]
+pub struct MetalDirectFrameStats {
+    pub frame_index: u64,
+    pub encode: Duration,
+    pub draw_calls: u32,
+    pub render_passes: u32,
+    pub glyph_raster_passes: u32,
+    pub clip_mask_passes: u32,
+    /// Bytes copied from the typed frame streams. Excludes external and cached asset uploads.
+    pub upload_bytes: u64,
+}
+
+struct PendingFrame {
+    prepared: Prepared,
+    _target: Texture,
+    _external: external::Frame,
+}
+
+struct FrameSlot {
+    streams: Buffer,
+    bindings: Buffer,
+    residency: Residency,
+    scratch: Scratch,
+    clips: clips::ClipMasks,
+    resources: resources::ResourceSlot,
+    fence: objc2::rc::Retained<ProtocolObject<dyn MTLFence>>,
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct Streams {
+    addresses: [u64; FrameStream::COUNT],
+    _pad: u64,
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct TargetUniforms {
+    origin_px: [f32; 2],
+    extent_px: [f32; 2],
+    scale: f32,
+    clip_stop: u32,
+    _pad: [u32; 2],
+}
+
+impl MetalFrameSession {
+    pub fn new(context: Arc<GpuContext>) -> Result<Self, MetalError> {
+        let device = context.device();
+        let pipelines = context.frame_pipelines()?;
+        let slots = [FrameSlot::new(device)?, FrameSlot::new(device)?];
+        let modern = (context.submit_backend() == SubmitBackend::Metal4).then(|| Metal4Window::new(device)).transpose()?;
+        Ok(Self {
+            context,
+            pipelines,
+            modern,
+            slots,
+            next_frame: 1,
+            pending: None,
+            offscreen: None,
+            pressure: false,
+            last_recorded: None,
+            #[cfg(test)]
+            fail_next_gpu_retirement: std::cell::Cell::default(),
+        })
+    }
+
+    pub fn last_recorded_stats(&self) -> Option<MetalDirectFrameStats> {
+        self.last_recorded
+    }
+
+    pub fn capture(&mut self, view: FrameView<'_>, assets: &FrameAssets) -> Result<Picture, GpuError> {
+        if assets.device_generation().is_some() {
+            return Err(GpuError::Readback("device frame assets require a Metal capture reservation".into()));
+        }
+        self.capture_with_reservation(view, assets, None)
+    }
+
+    /// Captures a frame using the same atlas reservation lifecycle as a display frame.
+    pub fn capture_prepared(&mut self, view: FrameView<'_>, prepared: PreparedFrameAssets) -> Result<Picture, GpuError> {
+        let generation = prepared.reservation.device_generation();
+        let assets =
+            self.context.frame_asset_policy().ok_or_else(|| GpuError::Readback("the Metal session has no device asset policy".into()))?;
+        if assets.device_generation() != generation
+            || !assets.owns(&prepared.reservation)
+            || !prepared.reservation.owns_assets(&prepared.assets)
+        {
+            return Err(GpuError::Readback("the Metal capture reservation belongs to a stale generation".into()));
+        }
+        self.capture_with_reservation(view, &prepared.assets, Some((prepared.reservation, assets)))
+    }
+
+    fn capture_with_reservation(
+        &mut self,
+        view: FrameView<'_>,
+        assets: &FrameAssets,
+        reservation: Option<(FrameReservation, DeviceAssets)>,
+    ) -> Result<Picture, GpuError> {
+        let fail = |error: MetalError| GpuError::Readback(error.to_string());
+        let [width, height] = view.header.viewport_px;
+        let extent = octara_render::pixels::dimensions((width, height), 1.0).map_err(GpuError::Readback)?;
+        if self.offscreen.as_ref().is_none_or(|capture| capture.extent != [extent.0, extent.1]) {
+            self.offscreen = Some(Offscreen::new(self.context.device(), extent.0, extent.1).map_err(fail)?);
+        }
+
+        let offscreen = self.offscreen.take().expect("Metal frame capture target");
+        let capture = (|| {
+            self.record(&offscreen.target, view, assets, [0.0; 4], Some(offscreen.residency.set()), Some(offscreen.copy()))?;
+            let (completed, retirement) = std::sync::mpsc::sync_channel(1);
+            if let Err(error) = self.submit(None, false, reservation, move |result| {
+                let _ = completed.send(result.map_err(|failure| failure.error));
+            }) {
+                self.discard_unsubmitted();
+                return Err(error);
+            }
+            self.wait_for_frame()?;
+            retirement
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .map_err(|_| MetalError::from("Metal capture did not retire its GPU asset reservation"))?
+                .map_err(MetalError::from)?;
+            offscreen.picture()
+        })();
+        self.offscreen = Some(offscreen);
+        capture.map_err(fail)
+    }
+
+    pub(crate) fn set_pressure(&mut self, pressure: bool) {
+        self.pressure = pressure;
+        self.ready_for_frame();
+    }
+
+    pub(crate) fn ready_for_frame(&mut self) -> bool {
+        if let Some(frame) = &self.pending {
+            if matches!(frame.prepared.status(), SubmitStatus::Recorded | SubmitStatus::Submitted) {
+                return false;
+            }
+            self.pending = None;
+            let slot = &mut self.slots[((self.next_frame - 1) & 1) as usize];
+            slot.resources.retire(&mut slot.residency, true);
+            slot.residency.commit();
+        }
+        if self.pressure || self.pipelines.pressure() {
+            for slot in &mut self.slots {
+                slot.scratch.release(&mut slot.residency);
+                slot.clips.release(&mut slot.residency);
+                slot.resources.clear(&mut slot.residency);
+                slot.residency.commit();
+            }
+            self.pipelines.trim_under_pressure(self.context.frame_asset_policy().as_ref());
+        }
+        true
+    }
+
+    pub(crate) fn discard_unsubmitted(&mut self) {
+        if self.pending.as_ref().is_some_and(|frame| frame.prepared.status() == SubmitStatus::Recorded) {
+            self.pending = None;
+            let slot = &mut self.slots[((self.next_frame - 1) & 1) as usize];
+            slot.resources.clear(&mut slot.residency);
+            slot.residency.commit();
+        }
+    }
+
+    pub(crate) fn submit_drawable(
+        &mut self,
+        drawable: &ProtocolObject<dyn MTLDrawable>,
+        transactional: bool,
+        reservation: Option<(FrameReservation, DeviceAssets)>,
+        completion: impl FnOnce(SubmitResult) + Send + 'static,
+    ) -> Result<(), MetalError> {
+        self.submit(Some(drawable), transactional, reservation, completion)
+    }
+
+    fn submit(
+        &mut self,
+        drawable: Option<&ProtocolObject<dyn MTLDrawable>>,
+        transactional: bool,
+        reservation: Option<(FrameReservation, DeviceAssets)>,
+        completion: impl FnOnce(SubmitResult) + Send + 'static,
+    ) -> Result<(), MetalError> {
+        let prepared = self.pending()?;
+        if prepared.status() != SubmitStatus::Recorded {
+            return Err("the Metal frame was already submitted".into());
+        }
+        let Some((reservation, assets)) = reservation else {
+            return prepared.submit(drawable, transactional, Some(completion));
+        };
+        let device_gen = reservation.device_generation();
+        let policy = self.context.frame_asset_policy().ok_or("the Metal session has no device asset policy")?;
+        let recorded =
+            self.slots[((self.next_frame - 1) & 1) as usize].resources.assets().ok_or("Metal frame asset bindings were retired")?;
+        if assets.device_generation() != device_gen
+            || !policy.owns(&reservation)
+            || !assets.owns(&reservation)
+            || !reservation.owns_assets(recorded)
+        {
+            return Err("the Metal frame reservation does not own the recorded device assets".into());
+        }
+        let mut sequence = self.context.frame_submissions.lock().expect("Metal frame submission order");
+        let submission = sequence.checked_add(1).ok_or("the Metal submission sequence was exhausted")?;
+        let token = GpuCompletionToken { device_gen, submission };
+        let pipelines = self.pipelines.clone();
+        #[cfg(test)]
+        let force_failure = self.fail_next_gpu_retirement.replace(false);
+        let result = prepared.submit(
+            drawable,
+            transactional,
+            Some(move |result: SubmitResult| {
+                #[cfg(test)]
+                let result = if force_failure {
+                    Err(crate::submit::SubmitFailure { error: "injected Metal retirement failure".into(), device_removed: false })
+                } else {
+                    result
+                };
+                assets.complete(token, result.is_ok());
+                pipelines.trim_under_pressure(Some(&assets));
+                completion(result);
+            }),
+        );
+        // Transactional drawable presentation can fail after Metal accepted its command.
+        if prepared.status() != SubmitStatus::Recorded {
+            *sequence = submission;
+            reservation.commit(token).map_err(|error| MetalError::from(error.to_string()))?;
+        }
+        result
+    }
+
+    fn pending(&self) -> Result<&Prepared, MetalError> {
+        self.pending.as_ref().map(|frame| &frame.prepared).ok_or_else(|| "the Metal frame session has no recording".into())
+    }
+
+    fn wait_for_frame(&mut self) -> Result<SubmitTiming, MetalError> {
+        let completion = self.pending()?.wait();
+        self.ready_for_frame();
+        completion
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        target: &ProtocolObject<dyn MTLTexture>,
+        view: FrameView<'_>,
+        assets: &FrameAssets,
+        clear: [f64; 4],
+        target_residency: Option<&ProtocolObject<dyn MTLResidencySet>>,
+        readback: Option<ReadbackCopy<'_>>,
+    ) -> Result<MetalDirectFrameStats, MetalError> {
+        if !self.ready_for_frame() {
+            return Err("a Metal frame is still pending".into());
+        }
+        let start = Instant::now();
+        view.validate().map_err(|error| MetalError::from(error.to_string()))?;
+        if !ptr::eq(&*target.device(), self.context.device()) {
+            return Err("the Metal target belongs to another device".into());
+        }
+        if !drawable_fits(target, &view) {
+            return Err("the Metal target is smaller than the frame viewport".into());
+        }
+        resources::validate(&view, assets)?;
+
+        let index = self.next_frame;
+        let next_frame = index.checked_add(1).ok_or("the Metal frame counter was exhausted")?;
+        let slot = &mut self.slots[(index & 1) as usize];
+        slot.upload(self.context.device(), &view)?;
+        slot.scratch.prepare(self.context.device(), &mut slot.residency, target, &view, assets)?;
+        slot.clips.prepare(self.context.device(), &mut slot.residency, &view, assets, viewport_extent(&view))?;
+        let policy = self.context.frame_asset_policy();
+        if assets.device_generation().is_some() && !policy.as_ref().is_some_and(|policy| policy.owns_frame(assets)) {
+            return Err("the Metal frame assets belong to a different or stale device generation".into());
+        }
+        slot.resources.prepare(self.context.device(), &mut slot.residency, &self.pipelines.assets, assets, policy.as_ref())?;
+        // SAFETY: The borrowed target is held by the caller through this retain.
+        let pinned_target = unsafe { objc2::rc::Retained::retain(ptr::from_ref(target).cast_mut()) }.expect("live Metal target");
+        let draw = Drawing { view, assets, slot, target: &pinned_target, target_residency, clear, pipelines: &self.pipelines };
+        let recorded = (|| {
+            let result = match &self.context.queue {
+                Queue::Metal3(queue) => {
+                    let frame = Metal3Frame::new(queue)?;
+                    let work = draw.encode(&frame, readback)?;
+                    (Prepared::Metal3(frame.finish()?), work)
+                }
+                Queue::Metal4(queue) => {
+                    let frame = self.modern.as_ref().expect("Metal 4 frame session").begin(queue)?;
+                    if target_residency.is_none() {
+                        frame.retain_allocation(ProtocolObject::from_ref(target));
+                    }
+                    let work = draw.encode(&frame, readback)?;
+                    (Prepared::Metal4(frame.finish()?), work)
+                }
+            };
+            Ok::<_, MetalError>(result)
+        })();
+        let (prepared, (work, external)) = match recorded {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                slot.resources.clear(&mut slot.residency);
+                slot.residency.commit();
+                return Err(error);
+            }
+        };
+        self.pending = Some(PendingFrame { prepared, _target: pinned_target, _external: external });
+        self.next_frame = next_frame;
+        let stats = MetalDirectFrameStats {
+            frame_index: index,
+            encode: start.elapsed(),
+            draw_calls: work.draws,
+            render_passes: work.passes,
+            glyph_raster_passes: work.glyph_passes,
+            clip_mask_passes: work.clip_passes,
+            upload_bytes: FrameStream::ALL.into_iter().map(|stream| view.stream_bytes(stream).len() as u64).sum(),
+        };
+        self.last_recorded = Some(stats);
+        Ok(stats)
+    }
+}
+
+fn viewport_extent(view: &FrameView<'_>) -> [usize; 2] {
+    view.header.viewport_px.map(|pixels| pixels.ceil().max(1.0) as usize)
+}
+
+pub(crate) fn drawable_fits(target: &ProtocolObject<dyn MTLTexture>, view: &FrameView<'_>) -> bool {
+    let [width, height] = viewport_extent(view);
+    target.width() >= width && target.height() >= height
+}
+
+impl Drop for MetalFrameSession {
+    fn drop(&mut self) {
+        if let Some(frame) = &self.pending
+            && frame.prepared.status() == SubmitStatus::Submitted
+        {
+            let _ = frame.prepared.wait();
+        }
+    }
+}
+
+impl FrameSlot {
+    fn new(device: &Device) -> Result<Self, MetalError> {
+        let streams = target::shared_buffer(device, 0)?;
+        let bindings = target::shared_buffer(device, size_of::<Streams>())?;
+        let mut residency = Residency::new(device, "Octara direct frame slot")?;
+        residency.add(ProtocolObject::from_ref(&*streams));
+        residency.add(ProtocolObject::from_ref(&*bindings));
+        let resources = resources::ResourceSlot::new(device, &mut residency)?;
+        let clips = clips::ClipMasks::new(device, &mut residency)?;
+        residency.commit();
+        Ok(Self { streams, bindings, residency, resources, clips, scratch: Scratch::default(), fence: effects::new_fence(device)? })
+    }
+
+    fn upload(&mut self, device: &Device, view: &FrameView<'_>) -> Result<(), MetalError> {
+        let header = view.header;
+        let last = FrameStream::CurveIndex as usize;
+        // FrameView validation checked all stream ranges before the upload.
+        let length = header.offsets[last] as usize + view.stream_bytes(FrameStream::CurveIndex).len();
+        if self.streams.length() < length {
+            let replacement = target::shared_buffer(device, length.checked_next_power_of_two().ok_or("Metal frame upload is too large")?)?;
+            self.residency.remove(ProtocolObject::from_ref(&*self.streams));
+            self.residency.add(ProtocolObject::from_ref(&*replacement));
+            self.residency.commit();
+            self.streams = replacement;
+        }
+        for stream in FrameStream::ALL {
+            let offset = header.offsets[stream as usize] as usize;
+            write(&self.streams, offset, view.stream_bytes(stream));
+        }
+        let streams = Streams { addresses: header.offsets.map(|offset| self.streams.gpuAddress() + u64::from(offset)), _pad: 0 };
+        write(&self.bindings, 0, bytes_of(&streams));
+        Ok(())
+    }
+}
+
+fn write(buffer: &Buffer, offset: usize, bytes: &[u8]) {
+    if !bytes.is_empty() {
+        debug_assert!(offset + bytes.len() <= buffer.length());
+        // SAFETY: The caller holds a retired slot and validated the destination range.
+        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.contents().cast::<u8>().as_ptr().add(offset), bytes.len()) };
+    }
+}
+
+struct Drawing<'a> {
+    view: FrameView<'a>,
+    assets: &'a FrameAssets,
+    slot: &'a FrameSlot,
+    target: &'a Texture,
+    target_residency: Option<&'a ProtocolObject<dyn MTLResidencySet>>,
+    clear: [f64; 4],
+    pipelines: &'a Pipelines,
+}
+
+struct DirectWork {
+    passes: u32,
+    draws: u32,
+    glyph_passes: u32,
+    clip_passes: u32,
+}
+
+impl Drawing<'_> {
+    fn encode(self, frame: &impl FrameEncoder, readback: Option<ReadbackCopy<'_>>) -> Result<(DirectWork, external::Frame), MetalError> {
+        frame.use_residency(self.slot.residency.set());
+        if let Some(residency) = self.target_residency {
+            frame.use_residency(residency);
+        }
+
+        let external = self.slot.acquire_externals(&self, frame)?;
+        let glyph_passes = self.rasterize_glyphs(frame)?;
+        let (prefix_passes, clip_draws) = self.rasterize_clip_masks(frame, glyph_passes)?;
+        let clip_passes = prefix_passes - glyph_passes;
+        let (passes, draws) = self.effects(frame, prefix_passes, self.view.streams.raster_jobs.len() as u32 + clip_draws)?;
+        if let Some(copy) = readback {
+            frame.copy_texture(self.target, copy.pixels, copy.size, copy.row, copy.bytes)?;
+        }
+        external.finish(frame);
+        Ok((DirectWork { passes, draws, glyph_passes, clip_passes }, external))
+    }
+}
+
+struct Offscreen {
+    extent: [u32; 2],
+    target: Texture,
+    pixels: Buffer,
+    stride: usize,
+    length: usize,
+    residency: Residency,
+}
+
+impl Offscreen {
+    fn new(device: &Device, width: u32, height: u32) -> Result<Self, MetalError> {
+        let stride =
+            (width as usize).checked_mul(4).and_then(|row| row.checked_next_multiple_of(256)).ok_or("Metal readback row overflow")?;
+        let length = stride.checked_mul(height as usize).ok_or("Metal readback size overflow")?;
+        let target = target::texture(
+            device,
+            MTLPixelFormat::RGBA8Unorm_sRGB,
+            width as usize,
+            height as usize,
+            MTLStorageMode::Private,
+            MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead,
+        )?;
+        let pixels = target::shared_buffer(device, length)?;
+        let mut residency = Residency::new(device, "Octara persistent frame readback")?;
+        residency.add(ProtocolObject::from_ref(&*target));
+        residency.add(ProtocolObject::from_ref(&*pixels));
+        residency.commit();
+        Ok(Self { extent: [width, height], target, pixels, stride, length, residency })
+    }
+
+    fn copy(&self) -> ReadbackCopy<'_> {
+        let [width, height] = self.extent.map(|px| px as usize);
+        ReadbackCopy { pixels: &self.pixels, size: MTLSize { width, height, depth: 1 }, row: self.stride, bytes: self.length }
+    }
+
+    fn picture(&self) -> Result<Picture, MetalError> {
+        let [width, height] = self.extent;
+        let row = width as usize * 4;
+        let mut rgba = Vec::with_capacity(row * height as usize);
+        // SAFETY: The readback command completed and the mapped buffer spans the checked rows.
+        let bytes = unsafe { std::slice::from_raw_parts(self.pixels.contents().cast::<u8>().as_ptr(), self.length) };
+        for scanline in bytes.chunks_exact(self.stride) {
+            rgba.extend_from_slice(&scanline[..row]);
+        }
+        octara_render::pixels::premultiplied_srgb_to_picture(width, height, rgba)
+            .ok_or_else(|| "Metal returned an invalid frame readback".into())
+    }
+}

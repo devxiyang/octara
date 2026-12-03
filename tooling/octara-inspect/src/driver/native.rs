@@ -174,12 +174,20 @@ impl WindowViews {
 }
 
 pub(super) fn with_sampled_frame<R>(app: &mut App, id: WindowId, read: impl FnOnce(&SampledFrame<'_>) -> R) -> Result<R, AppError> {
-    let runtime = app.runtime_mut();
-    let now = runtime.now();
-    runtime
+    let now = app.runtime().now();
+    with_sampled_frame_at(app, id, now, read)
+}
+
+pub(super) fn with_sampled_frame_at<R>(
+    app: &mut App,
+    id: WindowId,
+    sampled_at: Duration,
+    read: impl FnOnce(&SampledFrame<'_>) -> R,
+) -> Result<R, AppError> {
+    app.runtime_mut()
         .with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| {
             let viewport = engine.latest().ok_or(SampleError::Uncommitted)?.viewport;
-            engine.sample(tree, viewport, now).map(|sample| read(&sample))
+            engine.sample_capture(tree, viewport, sampled_at).map(|sample| read(&sample))
         })
         .ok_or(AppError::UnknownWindow(id))?
         .map_err(|error| project_error(id, error))

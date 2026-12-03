@@ -99,7 +99,7 @@ impl GpuContext {
     /// Registers a precompiled compute function for use by the window's compute hooks.
     pub fn register_compute_pipeline(&self, id: ComputePipelineId, shader: ShaderEntry<'_>) -> Result<(), MetalError> {
         let function = function(self.device(), shader)?;
-        let mut programs = self.extensions.compute.lock().expect("Metal compute extension registry");
+        let mut programs = self.legacy().extensions.compute.lock().expect("Metal compute extension registry");
         if programs.contains_key(&id) {
             return Err("The Metal compute pipeline ID is already registered".into());
         }
@@ -112,7 +112,7 @@ impl GpuContext {
     pub fn register_material(&self, extension: &dyn GpuMaterialExtension) -> Result<(), MetalError> {
         let fragment = function(self.device(), extension.fragment())?;
         let tile_function = extension.tile().map(|entry| function(self.device(), entry)).transpose()?;
-        let mut materials = self.extensions.materials.lock().expect("Metal material registry");
+        let mut materials = self.legacy().extensions.materials.lock().expect("Metal material registry");
         if materials.contains_key(&extension.id()) {
             return Err("The Metal material ID is already registered".into());
         }
@@ -121,9 +121,9 @@ impl GpuContext {
             return Err("The Metal material registry is full".into());
         }
         let mut material = Material { slot, render: Vec::new(), tile: Vec::new() };
-        for &(format, _) in &self.pipelines {
+        for &(format, _) in &self.legacy().pipelines {
             let desc = MTLRenderPipelineDescriptor::new();
-            desc.setVertexFunction(Some(&self.extensions.material_vertex));
+            desc.setVertexFunction(Some(&self.legacy().extensions.material_vertex));
             desc.setFragmentFunction(Some(&fragment));
             desc.setSupportIndirectCommandBuffers(true);
             desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth16Unorm);
@@ -144,13 +144,13 @@ impl GpuContext {
                 material.tile.push((format, tile));
             }
         }
-        let mut assets = self.assets.lock().expect("Metal assets");
+        let mut assets = self.legacy().assets.lock().expect("Metal assets");
         for (_, pipeline) in material.render.iter().chain(&material.tile) {
             assets.resident(ProtocolObject::from_ref(&**pipeline));
         }
         assets.commit()?;
         materials.insert(extension.id(), material);
-        self.extensions.material_generation.fetch_add(1, Ordering::Release);
+        self.legacy().extensions.material_generation.fetch_add(1, Ordering::Release);
         Ok(())
     }
 
@@ -166,12 +166,12 @@ impl GpuContext {
         {
             return Err("The Metal mesh dispatch dimensions must be positive".into());
         }
-        let mut meshes = self.extensions.meshes.lock().expect("Metal mesh registry");
+        let mut meshes = self.legacy().extensions.meshes.lock().expect("Metal mesh registry");
         if meshes.contains_key(&extension.id()) {
             return Err("The Metal mesh pipeline ID is already registered".into());
         }
         let mut render = Vec::new();
-        for &(format, _) in &self.pipelines {
+        for &(format, _) in &self.legacy().pipelines {
             let desc = MTLMeshRenderPipelineDescriptor::new();
             // The offline compiler validates the object payload and linked mesh/fragment types.
             unsafe {

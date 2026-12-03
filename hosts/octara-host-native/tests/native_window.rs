@@ -51,9 +51,12 @@ fn main() -> Result<(), ShellError> {
             },
             |_| probe_view("Transparent"),
         ));
-    run_app_with_hook(windows, TestWindows { started: Instant::now(), observed_first: [false; 2], commands_sent: false, expected_scale })?;
+    run_app_with_hook(
+        windows,
+        TestWindows { started: Instant::now(), observed_first: [false; 2], idle_probe: None, commands_sent: false, expected_scale },
+    )?;
     probe.borrow().verify();
-    println!("Native cutouts in opaque and transparent themes reached their first GPU-complete frames");
+    println!("Native cutouts presented and both Always scrollbars stayed idle after the first settled frames");
     if let Some(scale) = expected_scale {
         println!("Both native windows presented at scale {scale}");
     }
@@ -61,15 +64,23 @@ fn main() -> Result<(), ShellError> {
 }
 
 fn probe_view(label: &'static str) -> El {
-    el().child(text(label)).child(
-        typed_native_view(PROBE, TypedNativeProps::new(label, None)).test_id(PROBE).w(px(16.0)).h(px(16.0)).on_typed_native(
+    col()
+        .child(text(label))
+        .child(
+            el().w(px(96.0))
+                .h(px(64.0))
+                .scroll_x()
+                .scroll_y()
+                .scrollbar(ScrollbarVisibility::Always)
+                .child(el().w(px(192.0)).h(px(128.0)).shrink(0.0).bg(rgb(0x24_68_ac))),
+        )
+        .child(typed_native_view(PROBE, TypedNativeProps::new(label, None)).test_id(PROBE).w(px(16.0)).h(px(16.0)).on_typed_native(
             move |write, event, reply: &&str| {
                 assert_eq!(event, PROBE_FINISHED);
                 assert_eq!(*reply, label);
                 write.close_window(write.window_id().expect("native view event has a window"));
             },
-        ),
-    )
+        ))
 }
 
 #[derive(Default)]
@@ -183,6 +194,7 @@ impl Drop for ProbeView {
 struct TestWindows {
     started: Instant,
     observed_first: [bool; 2],
+    idle_probe: Option<([u64; 2], Instant)>,
     commands_sent: bool,
     expected_scale: Option<f32>,
 }
@@ -194,6 +206,7 @@ impl ShellHook for TestWindows {
         }
         let mut finished = Vec::new();
         let mut ready = 0;
+        let mut submitted_frames = [0; 2];
         for (&id, window) in app.runtime().windows() {
             let title = window.presentation().title.as_ref();
             let index = usize::from(title == TRANSPARENT);
@@ -205,6 +218,7 @@ impl ShellHook for TestWindows {
                 assert!(!opaque, "{title} displays a native cutout");
             }
             if let Some(receipt) = receipt {
+                submitted_frames[index] = receipt.stamp.frame;
                 if !self.observed_first[index] {
                     assert_eq!(receipt.stamp.frame, 1, "{title}");
                     self.observed_first[index] = true;
@@ -216,6 +230,17 @@ impl ShellHook for TestWindows {
             finished.push(id);
         }
         if ready == 2 {
+            let now = Instant::now();
+            if self.idle_probe.is_none_or(|(frames, _)| frames != submitted_frames) {
+                self.idle_probe = Some((submitted_frames, now));
+            }
+            let (_, idle_since) = self.idle_probe.unwrap();
+            if now.duration_since(idle_since) < Duration::from_millis(200) {
+                if self.started.elapsed() > Duration::from_secs(15) {
+                    return Err(ShellError("idle windows kept submitting frames with Always scrollbars".into()));
+                }
+                return Ok(Some(Duration::from_millis(8)));
+            }
             for id in finished {
                 app.update_window(id, |write| assert!(write.send_typed_native_command(PROBE, (), None)))
                     .map_err(|error| ShellError(error.to_string()))?;
@@ -224,6 +249,7 @@ impl ShellHook for TestWindows {
             // The callbacks wake the host while this hook waits. Its next tick is a timeout.
             return Ok(Some(Duration::from_secs(15)));
         }
+        self.idle_probe = None;
         if self.started.elapsed() > Duration::from_secs(15) {
             return Err(ShellError(format!("only {ready} of two windows presented a first frame")));
         }

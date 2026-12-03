@@ -9,16 +9,7 @@ constant uint opaque_core_flag = 1u << 31;
 constant uint premultiplied = 1u << 30;
 constant uint embedded_color_glyph = 1u << 31u;
 
-struct MediaSampling {
-    uint chroma;
-    uint flags;
-};
-
-struct TextureTable {
-    array<texture2d<half>, 16384> textures;
-    array<MediaSampling, 16384> media;
-};
-static_assert(__builtin_offsetof(TextureTable, media) == 16384 * 8, "bindless metadata offset");
+#include "texture_table.h"
 
 struct Primitive {
     PrimHeader header;

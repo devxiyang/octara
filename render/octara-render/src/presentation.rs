@@ -69,6 +69,10 @@ pub struct FrameProfile {
     pub encode: Duration,
     pub scene_updated: bool,
     pub draw_calls: u32,
+    /// Graphics passes actually recorded, including atlas and effect work.
+    pub render_passes: u32,
+    /// Frame stream bytes copied into submission storage.
+    pub upload_bytes: u64,
 }
 
 pub struct DrawnFrame<T> {

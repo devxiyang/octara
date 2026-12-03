@@ -26,11 +26,11 @@ pub fn run_named_app(app: AppDefinition, _entry: Option<&str>) -> Result<(), She
 #[cfg(unix)]
 mod unix {
     use super::*;
-    use octara::{CaptureSource, WindowRuntime};
+    use octara::CaptureSource;
     use octara_host_native::{ShellFrames, ShellHook, run_app_with_hook};
     use octara_inspect::{
         AgentRequest, InspectHost, Inspector,
-        driver::PaintedCapture,
+        driver::CaptureProvider,
         protocol::{BuildIdentity, Capture},
         transport::unix::UnixTransport,
     };
@@ -44,9 +44,7 @@ mod unix {
         let inspector = Inspector::default();
         #[cfg(debug_assertions)]
         let inspector = if let Some(entry) = _entry { inspector.with_repro_app(entry) } else { inspector };
-        let paint = PaintedCapture::new(|scene, width, height, scale, time_s| {
-            octara_examples::capture::scene(scene, width, height, scale, time_s).map_err(|error| error.to_string())
-        });
+        let paint = octara_examples::capture::provider();
         run_app_with_hook(app, Bridge { transport, build, inspector, paint })
     }
 
@@ -54,7 +52,7 @@ mod unix {
         transport: UnixTransport,
         build: Option<BuildIdentity>,
         inspector: Inspector,
-        paint: PaintedCapture,
+        paint: CaptureProvider,
     }
 
     impl ShellHook for Bridge {
@@ -107,7 +105,7 @@ mod unix {
 
     struct Observation<'a> {
         frames: &'a ShellFrames<'a>,
-        paint: &'a mut PaintedCapture,
+        paint: &'a mut CaptureProvider,
     }
 
     impl InspectHost for Observation<'_> {
@@ -120,11 +118,11 @@ mod unix {
         }
 
         fn supports_capture(&self, source: CaptureSource) -> bool {
-            self.paint.supports_capture(source)
+            source == CaptureSource::Painted
         }
 
-        fn capture(&mut self, window: &WindowRuntime, source: CaptureSource, now: Duration) -> Result<Capture, String> {
-            self.paint.capture(window, source, now)
+        fn capture_at(&mut self, app: &mut App, window: WindowId, source: CaptureSource, sampled_at: Duration) -> Result<Capture, String> {
+            self.paint.capture_at(app, window, source, sampled_at)
         }
     }
 }

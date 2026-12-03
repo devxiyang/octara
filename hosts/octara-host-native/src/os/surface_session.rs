@@ -25,7 +25,6 @@ impl HostWindow {
             accessibility_active: false,
             hit_regions,
             native_changes: Vec::new(),
-            scene_has_tracks: false,
             synchronized: None,
             presented: None,
             recent_presented: std::array::from_fn(|_| None),
@@ -47,10 +46,11 @@ impl HostWindow {
             transparent,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             color_space: _color_space,
-            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             outlines: Default::default(),
+            prepared: None,
+            motion_at: None,
+            motion_due: false,
             pointer_px: [-1.0, -1.0],
-            presented_gpu_frame: None,
             pacing: Default::default(),
             next_wake_seq: 0,
             gpu_wake: None,
@@ -72,7 +72,6 @@ impl HostWindow {
         self.hit_regions = super::hit_routing::HitRegions::install(&mut *self.os);
         self.surface = surface;
         self.update_surface_activity();
-        self.presented_gpu_frame = None;
         Ok(())
     }
 }

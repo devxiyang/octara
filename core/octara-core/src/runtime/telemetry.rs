@@ -1,3 +1,4 @@
+use crate::model::diagnostics::Diagnostic;
 use crate::model::identity::WindowId;
 use crate::model::telemetry::{CpuTimer, FrameTelemetry};
 use crate::runtime::{AppRuntime, WindowRuntime};
@@ -16,6 +17,20 @@ pub(crate) struct WindowFrameTimings {
 }
 
 impl AppRuntime {
+    pub fn report_native_view_mount_error(&mut self, error: &crate::model::module::ModuleError) {
+        self.report_diagnostic(Diagnostic::new(&crate::model::diagnostics::codes::NATIVE_VIEW_MOUNT_FAILED, error.to_string()));
+    }
+
+    /// Attach a diagnostic produced while the host was preparing or presenting a frame.
+    pub fn report_diagnostic(&mut self, diagnostic: Diagnostic) {
+        self.diagnostics.push(diagnostic);
+    }
+
+    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        self.diagnostics.append(&mut self.world.take_diagnostics());
+        std::mem::take(&mut self.diagnostics)
+    }
+
     /// Collect telemetry for subsequent frames in current and newly opened windows.
     pub fn enable_frame_telemetry(&mut self) {
         if self.frame_telemetry_enabled {

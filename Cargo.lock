@@ -2741,7 +2741,12 @@ dependencies = [
 name = "octara-examples"
 version = "0.3.0"
 dependencies = [
+ "ash",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
  "octara",
+ "octara-core",
  "octara-inspect",
  "octara-kit",
  "octara-markdown",
@@ -2752,6 +2757,7 @@ dependencies = [
  "octara-render-vulkan",
  "png",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

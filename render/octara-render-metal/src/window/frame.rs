@@ -191,16 +191,22 @@ impl Recording<'_> {
         copy: Option<ReadbackCopy<'_>>,
     ) -> Result<(u32, Option<GlyphRead>, external::Frame), MetalError> {
         frame.use_residency(self.residency);
-        frame.use_residency(self.context.asset_residency.set());
-        if let Some(readiness) = &self.context.image_readiness {
+        frame.use_residency(self.context.legacy().asset_residency.set());
+        if let Some(readiness) = &self.context.legacy().image_readiness {
             readiness.encode_wait(frame);
         }
         if let Some(residency) = self.target_residency {
             frame.use_residency(residency);
         }
         let external = external::Frame::begin(self.context.device(), frame, &self.scene.external)?;
-        self.context.spatial_compute.encode(frame, self.root, &self.cull.read_spatial, self.work, Some((self.context, self.extensions)))?;
-        self.context.cull_compute.encode(
+        self.context.legacy().spatial_compute.encode(
+            frame,
+            self.root,
+            &self.cull.read_spatial,
+            self.work,
+            Some((self.context, self.extensions)),
+        )?;
+        self.context.legacy().cull_compute.encode(
             frame,
             self.root,
             self.cull,
@@ -212,7 +218,14 @@ impl Recording<'_> {
             .glyphs
             .zip(self.scene.glyphs.as_ref())
             .map(|(work, outlines)| {
-                self.context.glyphs.encode(frame, self.root, work, &self.cull.read_commands, self.extensions.profiler.as_ref(), outlines)
+                self.context.legacy().glyphs.encode(
+                    frame,
+                    self.root,
+                    work,
+                    &self.cull.read_commands,
+                    self.extensions.profiler.as_ref(),
+                    outlines,
+                )
             })
             .transpose()?;
         if self.extensions.has_compute(ComputePhase::PreRender) {

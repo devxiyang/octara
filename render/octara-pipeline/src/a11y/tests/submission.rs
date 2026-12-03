@@ -12,7 +12,7 @@ fn a_submitted_tree_never_announces_focus_from_an_overwritten_frame() {
         projector.project(tree, delta, true);
         projector.layout.commit_stage();
         projector.text.commit_stage();
-        projector.access.commit(version).unwrap()
+        projector.access.commit(version, true).unwrap()
     };
     project(&tree, &tree.initial_delta(), 1);
     assert_eq!(publication.take_platform_commits().len(), 1);

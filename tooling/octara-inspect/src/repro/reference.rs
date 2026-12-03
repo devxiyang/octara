@@ -30,35 +30,34 @@ pub struct WindowReference {
 }
 
 impl Reference {
-    pub fn capture(app: &App, host: &mut impl InspectHost) -> Result<Self, ReproError> {
+    pub fn capture(app: &mut App, host: &mut impl InspectHost) -> Result<Self, ReproError> {
         Self::capture_where(app, host, |_| true)
     }
 
-    pub fn capture_where(app: &App, host: &mut impl InspectHost, mut include: impl FnMut(WindowId) -> bool) -> Result<Self, ReproError> {
+    pub fn capture_where(
+        app: &mut App,
+        host: &mut impl InspectHost,
+        mut include: impl FnMut(WindowId) -> bool,
+    ) -> Result<Self, ReproError> {
         let at = app.runtime().now();
-        let windows = app
-            .runtime()
-            .windows()
-            .filter(|&(&id, _)| include(id))
-            .map(|(&id, window)| {
-                let sampled_at = window.committed_at().unwrap_or(at);
-                let pixels = if host.supports_capture(CaptureSource::Painted) {
-                    let capture = host
-                        .capture(window, CaptureSource::Painted, sampled_at)
-                        .map_err(|reason| ReproError::Capture { window: id, reason })?;
-                    Some(pixel_digest(&capture.picture))
-                } else {
-                    None
-                };
-                Ok(WindowReference {
-                    id,
-                    layout: layout_digest(window),
-                    observation: observed_digest(window)?,
-                    pixels,
-                    telemetry: window.frame_telemetry().map(|history| history.snapshot()),
-                })
-            })
-            .collect::<Result<_, ReproError>>()?;
+        let ids: Vec<_> = app.runtime().windows().map(|(&id, _)| id).filter(|&id| include(id)).collect();
+        let mut windows = Vec::with_capacity(ids.len());
+        for id in ids {
+            let window = app.runtime().window(id).ok_or(ReproError::Invalid("a reference window disappeared during capture"))?;
+            let sampled_at = window.committed_at().unwrap_or(at);
+            let layout = layout_digest(window);
+            let observation = observed_digest(window)?;
+            let telemetry = window.frame_telemetry().map(|history| history.snapshot());
+            let pixels = if host.supports_capture(CaptureSource::Painted) {
+                let capture = host
+                    .capture_at(app, id, CaptureSource::Painted, sampled_at)
+                    .map_err(|reason| ReproError::Capture { window: id, reason })?;
+                Some(pixel_digest(&capture.picture))
+            } else {
+                None
+            };
+            windows.push(WindowReference { id, layout, observation, pixels, telemetry });
+        }
         Ok(Self { at, windows })
     }
 }

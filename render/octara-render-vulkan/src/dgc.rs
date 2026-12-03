@@ -8,7 +8,6 @@ use std::{
     mem, ptr,
 };
 
-pub(crate) const API_VERSION_1_4: u32 = vk::make_api_version(0, 1, 4, 0);
 pub(crate) const EXTENSION_NAME: &CStr = c"VK_EXT_device_generated_commands";
 pub(crate) const PREPROCESS_BUFFER_USAGE: vk::BufferUsageFlags2KHR = vk::BufferUsageFlags2KHR::from_raw(1u64 << 31);
 pub(crate) const COMMAND_PREPROCESS_STAGE: vk::PipelineStageFlags2 = vk::PipelineStageFlags2::from_raw(1u64 << 17);

@@ -1,22 +1,29 @@
 //! Logical frame assets and transactional device atlas residency.
 
 mod atlas;
+mod device;
+mod outlines;
+mod textures;
 
 pub use atlas::{
     AtlasSlot, ExternalConsumerToken, FrameReservation, GlyphAtlasPolicy, GlyphKey, GlyphReservation, GpuCompletionToken, ResolutionTier,
 };
+pub use device::{DeviceAssetResolver, DeviceAssets, PreparedFrameAssets};
+pub use outlines::{OutlineBatch, OutlineRequest};
+pub use textures::TextureStore;
 
 use super::{
     abi::{CurveDraw, CurveSpaceId},
-    ops::GlyphRasterJob,
+    ops::{CustomPassBinding, GlyphRasterJob},
+    writer::{FrameError, FrameWriter, NullFrameWriter},
 };
-use crate::curves::{CurveBuf, CurveRange, OutlineFont};
+use crate::curves::{CurveBuf, CurveRange};
 use octara_core::model::{
     image::{ExternalTextureHandle, Sample},
     paint::FontFace,
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     hash::{Hash, Hasher},
     sync::{Arc, Weak},
 };
@@ -57,6 +64,16 @@ pub enum ImageBindingSource {
     External(ExternalTextureHandle),
 }
 
+impl ImageBindingSource {
+    /// Reads the straight RGBA snapshot supplied by an external producer without a native import.
+    pub fn pixel_fallback(&self) -> Option<&Sample> {
+        let Self::External(handle) = self else { return None };
+        let sample = handle.downcast_ref::<Sample>()?;
+        let frame = sample.frame();
+        (handle.size() == (frame.width, frame.height)).then_some(sample)
+    }
+}
+
 #[derive(Debug)]
 pub struct CurveChunk {
     pub curves: CurveBuf,
@@ -90,11 +107,22 @@ impl From<CurveBinding> for CurveDraw {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GlyphBinding {
     Missing,
     Outline(CurveBinding),
-    Atlas { page: u32, uv: [f32; 4], bounds: [f32; 4], outline_ref: u32, raster_job: Option<GlyphRasterJob> },
+    Atlas {
+        page: u32,
+        uv: [f32; 4],
+        bounds: [f32; 4],
+        outline_ref: u32,
+        raster_job: Option<GlyphRasterJob>,
+    },
+    /// An embedded straight RGBA bitmap with baseline-relative bounds in ems.
+    Image {
+        texture_slot: u32,
+        bounds: [f32; 4],
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +130,7 @@ pub enum AssetError {
     Capacity,
     StaleDevice,
     DuplicateCompletion,
+    InvalidCurve(FrameError),
 }
 
 impl std::fmt::Display for AssetError {
@@ -110,6 +139,7 @@ impl std::fmt::Display for AssetError {
             Self::Capacity => "the frame asset capacity was exceeded",
             Self::StaleDevice => "the frame reservation belongs to a stale device generation",
             Self::DuplicateCompletion => "a completion token has already been registered",
+            Self::InvalidCurve(error) => return std::fmt::Display::fmt(error, f),
         })
     }
 }
@@ -121,22 +151,71 @@ pub trait AssetResolver {
     fn resolve_glyph(&mut self, font: &FontInstanceKey, glyph_id: u32, physical_size: f32) -> Result<GlyphBinding, AssetError>;
     fn resolve_image(&mut self, image: &ImageBindingSource) -> Result<Option<u32>, AssetError>;
     fn resolve_curve(&mut self, chunk: Arc<CurveChunk>) -> Result<CurveBinding, AssetError>;
+
+    fn resolve_custom_pass(&mut self, _binding: CustomPassBinding) -> Result<Option<u32>, AssetError> {
+        Ok(None)
+    }
 }
 
 /// Associations for interpreting an immutable frame's asset references.
+#[derive(Clone, Default)]
+pub struct FrameAssets(Arc<FrameAssetBindings>);
+
 #[derive(Default)]
-pub struct FrameAssets {
+struct FrameAssetBindings {
     curves: HashMap<CurveSpaceId, Arc<CurveChunk>>,
     images: Vec<ImageBindingSource>,
+    atlas_pages: BTreeSet<u32>,
+    device_generation: Option<u64>,
+    device_owner: Option<device::DeviceOwner>,
+    custom_passes: Vec<CustomPassBinding>,
+}
+
+impl FrameAssetBindings {
+    fn bind_custom_pass(&mut self, binding: CustomPassBinding) -> Result<Option<u32>, AssetError> {
+        let id = u32::try_from(self.custom_passes.len()).map_err(|_| AssetError::Capacity)?;
+        self.custom_passes.push(binding);
+        Ok(Some(id))
+    }
 }
 
 impl FrameAssets {
     pub fn curve(&self, id: CurveSpaceId) -> Option<&Arc<CurveChunk>> {
-        self.curves.get(&id)
+        self.0.curves.get(&id)
     }
 
     pub fn image(&self, id: u32) -> Option<&ImageBindingSource> {
-        self.images.get(id as usize)
+        self.0.images.get(id as usize)
+    }
+
+    pub fn curves(&self) -> impl Iterator<Item = (CurveSpaceId, &Arc<CurveChunk>)> {
+        self.0.curves.iter().map(|(&id, chunk)| (id, chunk))
+    }
+
+    pub fn images(&self) -> impl ExactSizeIterator<Item = (u32, &ImageBindingSource)> {
+        self.0.images.iter().enumerate().map(|(id, image)| (id as u32, image))
+    }
+
+    pub fn atlas_pages(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
+        self.0.atlas_pages.iter().copied()
+    }
+
+    pub fn device_generation(&self) -> Option<u64> {
+        self.0.device_generation
+    }
+
+    /// Obtain a release voucher for a consumer independent of GPU submission.
+    pub fn external_consumer(&self, slot: u32) -> Option<ExternalConsumerToken> {
+        let ImageBindingSource::External(texture) = self.image(slot)? else { return None };
+        Some(ExternalConsumerToken::new(texture))
+    }
+
+    pub fn custom_pass(&self, id: u32) -> Option<&CustomPassBinding> {
+        self.0.custom_passes.get(id as usize)
+    }
+
+    pub fn custom_passes(&self) -> impl ExactSizeIterator<Item = (u32, &CustomPassBinding)> {
+        self.0.custom_passes.iter().enumerate().map(|(id, binding)| (id as u32, binding))
     }
 }
 
@@ -159,6 +238,15 @@ impl CurveStore {
         {
             return Ok(CurveBinding::new(*id, chunk.range));
         }
+        let curves = &chunk.curves;
+        let range = chunk.range;
+        NullFrameWriter::new([1.0; 2], 1.0)
+            .push_transient_curves(&curves.curves, &curves.bands, &curves.indices)
+            .map_err(AssetError::InvalidCurve)?;
+        let end = range.band_count.checked_mul(2).and_then(|count| range.first_band.checked_add(count));
+        if end.is_none_or(|end| end as usize > curves.bands.len()) || !range.bounds.into_iter().all(f32::is_finite) {
+            return Err(AssetError::InvalidCurve(FrameError::Invalid("persistent curve bounds or band range are invalid")));
+        }
         if self.by_chunk.len() >= self.capacity {
             self.reclaim();
             if self.by_chunk.len() >= self.capacity {
@@ -175,53 +263,66 @@ impl CurveStore {
     pub fn reclaim(&mut self) {
         self.by_chunk.retain(|_, (_, chunk)| chunk.strong_count() != 0);
     }
+
+    fn resident_ids(&self) -> Vec<CurveSpaceId> {
+        self.by_chunk.values().filter_map(|(id, chunk)| (chunk.strong_count() != 0).then_some(*id)).collect()
+    }
 }
 
 /// Resolves frames independently of a GPU device using immutable outline and image assets.
 pub struct CpuAssetResolver {
-    assets: FrameAssets,
+    assets: FrameAssetBindings,
     curves: CurveStore,
-    glyphs: HashMap<FontInstanceKey, HashMap<u32, Option<CurveBinding>>>,
+    glyphs: HashMap<FontInstanceKey, HashMap<u32, GlyphBinding>>,
+    textures: TextureStore,
 }
 
 impl Default for CpuAssetResolver {
     fn default() -> Self {
-        Self { assets: FrameAssets::default(), curves: CurveStore::new(65_536), glyphs: HashMap::new() }
+        Self {
+            assets: FrameAssetBindings::default(),
+            curves: CurveStore::new(65_536),
+            glyphs: HashMap::new(),
+            textures: TextureStore::default(),
+        }
     }
 }
 
 impl CpuAssetResolver {
-    pub fn finish(self) -> FrameAssets {
-        self.assets
+    pub fn finish(mut self) -> FrameAssets {
+        self.assets.images = self.textures.into_images();
+        FrameAssets(Arc::new(self.assets))
     }
 }
 
 impl AssetResolver for CpuAssetResolver {
     fn resolve_glyph(&mut self, font: &FontInstanceKey, glyph_id: u32, _physical_size: f32) -> Result<GlyphBinding, AssetError> {
         if let Some(&binding) = self.glyphs.get(font).and_then(|glyphs| glyphs.get(&glyph_id)) {
-            return Ok(binding.map_or(GlyphBinding::Missing, GlyphBinding::Outline));
+            return Ok(binding);
         }
-        let mut curves = CurveBuf::default();
-        let binding = OutlineFont::from_face(&font.face, &font.coords, font.embolden, font.skew)
-            .and_then(|outline| curves.add_glyph(&outline, glyph_id))
-            .map(|range| self.resolve_curve(Arc::new(CurveChunk { curves, range })))
-            .transpose()?;
+        let binding = match outlines::Face::new(font).glyph(glyph_id) {
+            outlines::PreparedGlyph::Missing => GlyphBinding::Missing,
+            outlines::PreparedGlyph::Outline(chunk) => GlyphBinding::Outline(self.resolve_curve(chunk)?),
+            outlines::PreparedGlyph::Image { image, bounds } => {
+                let texture_slot = self.textures.bind(&ImageBindingSource::Pixels(image))?;
+                GlyphBinding::Image { texture_slot, bounds }
+            }
+        };
         self.glyphs.entry(font.clone()).or_default().insert(glyph_id, binding);
-        Ok(binding.map_or(GlyphBinding::Missing, GlyphBinding::Outline))
+        Ok(binding)
     }
 
     fn resolve_image(&mut self, image: &ImageBindingSource) -> Result<Option<u32>, AssetError> {
-        if let Some(index) = self.assets.images.iter().position(|source| source == image) {
-            return Ok(Some(index as u32));
-        }
-        let slot = u32::try_from(self.assets.images.len()).map_err(|_| AssetError::Capacity)?;
-        self.assets.images.push(image.clone());
-        Ok(Some(slot))
+        self.textures.bind(image).map(Some)
     }
 
     fn resolve_curve(&mut self, chunk: Arc<CurveChunk>) -> Result<CurveBinding, AssetError> {
         let binding = self.curves.bind(&chunk)?;
         self.assets.curves.entry(binding.space_id).or_insert(chunk);
         Ok(binding)
+    }
+
+    fn resolve_custom_pass(&mut self, binding: CustomPassBinding) -> Result<Option<u32>, AssetError> {
+        self.assets.bind_custom_pass(binding)
     }
 }

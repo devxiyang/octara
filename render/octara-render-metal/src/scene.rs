@@ -61,7 +61,7 @@ impl TextureLeases {
 impl SceneUpload {
     pub(crate) fn new(context: &GpuContext, residency: &mut Residency) -> Result<Self, MetalError> {
         let buffers = SceneBuffers::new(context.device(), residency)?;
-        let texture_table = context.assets.lock().expect("Metal assets").table().clone();
+        let texture_table = context.legacy().assets.lock().expect("Metal assets").table().clone();
         static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Ok(Self {
             revision: 0,
@@ -119,7 +119,7 @@ impl SceneUpload {
         let mut leases = None;
         if new_textures || !same_scene {
             let mut next = TextureLeases::default();
-            let mut assets = context.assets.lock().expect("Metal assets");
+            let mut assets = context.legacy().assets.lock().expect("Metal assets");
             assets.reap();
             assets.load(|assets| {
                 for (position, texture) in scene.textures.iter().enumerate() {
@@ -160,11 +160,11 @@ impl SceneUpload {
                 self.glyph_bindings.clear();
             }
             self.glyph_bindings.resize(scene.page_descs().len() * PRIMS_PER_PAGE, GlyphBinding::MISSING);
-            let mut cache = context.glyphs.outlines.lock().expect("Metal glyph outlines");
+            let mut cache = context.legacy().glyphs.outlines.lock().expect("Metal glyph outlines");
             let font_ids = cache.resolve_fonts(&scene.fonts);
             let requests = glyph_requests(scene, &changed_pages, &font_ids)?;
             if !requests.is_empty() {
-                outlines = cache.prepare(device, &context.assets, requests)?;
+                outlines = cache.prepare(device, &context.legacy().assets, requests)?;
             }
             for &id in &changed_pages {
                 let first = id.index() as usize * PRIMS_PER_PAGE;
