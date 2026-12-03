@@ -19,24 +19,6 @@ use syn::{Ident, LitStr, Token, bracketed, parse_macro_input};
 /// input structure for the selected kind. Both callables return straight linear-light RGBA.
 /// The frame clock is available when the shader is marked animated. Otherwise `time` is zero.
 ///
-/// ```
-/// use octara::ShaderArtifact;
-/// use octara_macros::octara_shader;
-///
-/// const TINT: ShaderArtifact = octara_shader!(material, r#"
-///     fn material(input: MaterialInput) -> vec4f {
-///         return vec4f(input.uv, input.params.x, 1.0);
-///     }
-/// "#);
-///
-/// const GLASS: ShaderArtifact = octara_shader!(backdrop, r#"
-///     fn backdrop(input: BackdropInput, bg: texture_2d<f32>) -> vec4f {
-///         let color = textureLoad(bg, vec2i(input.pixel), 0);
-///         return vec4f(color.rgb / max(color.a, 0.00001), color.a);
-///     }
-/// "#);
-/// ```
-///
 /// ```compile_fail
 /// use octara_macros::octara_shader;
 /// let shader = octara_shader!(material, "fn material(input: vec4f) -> vec4f { return input; }");

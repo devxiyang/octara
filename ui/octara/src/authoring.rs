@@ -1,4 +1,25 @@
 //! Values and capabilities used to author views.
+//!
+//! Compile custom materials and backdrop effects with the shader macro.
+//!
+//! ```
+//! use octara::ShaderArtifact;
+//! use octara_macros::octara_shader;
+//!
+//! const TINT: ShaderArtifact = octara_shader!(material, r#"
+//!     fn material(input: MaterialInput) -> vec4f {
+//!         return vec4f(input.uv, input.params.x, 1.0);
+//!     }
+//! "#);
+//!
+//! const GLASS: ShaderArtifact = octara_shader!(backdrop, r#"
+//!     fn backdrop(input: BackdropInput, bg: texture_2d<f32>) -> vec4f {
+//!         let color = textureLoad(bg, vec2i(input.pixel), 0);
+//!         return vec4f(color.rgb / max(color.a, 0.00001), color.a);
+//!     }
+//! "#);
+//! ```
+//!
 
 pub use octara_core::model::ask::{
     Answer, Ask, ClipboardItem, ClipboardKinds, Menu, MenuItem, PrintDocument, PrintOutcome, PromptLevel, ServiceError, ServiceOutcome,

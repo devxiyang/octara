@@ -1,4 +1,4 @@
-//! Placeholder for the Win32 host planned for Octara 0.2.0.
+//! Placeholder for the native Win32 host.
 //!
 //! Host startup and window creation return an availability error before acquiring native resources.
 
@@ -13,7 +13,7 @@ pub(super) fn create() -> Box<dyn OsHost> {
 }
 
 const UNAVAILABLE: &str = if cfg!(target_os = "windows") {
-    "The direct Win32 host is scheduled for Octara 0.2.0"
+    "The native Win32 host is unavailable"
 } else {
     "Octara has no native window host for this platform"
 };
