@@ -81,7 +81,7 @@ fn warm_frame_paint_and_hit_testing_do_not_allocate() {
     let (_, mounted) = tree.apply(tx.finish()).unwrap();
     let mut initial = tree.initial_delta();
     initial.merge(mounted);
-    let mut engine = NativeEngine::direct(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
+    let mut engine = NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
     let viewport = WindowViewport { size: Size::new(1536.0, 1536.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
     engine.project(&tree, &initial, viewport, 0.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
@@ -173,7 +173,7 @@ fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
     let mut initial = tree.initial_delta();
     initial.merge(mounted);
     let viewport = WindowViewport { size: Size::new(480.0, 480.0), scale: 2.0, safe_area: None, keyboard_inset: 0.0 };
-    let mut engine = NativeEngine::direct(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
+    let mut engine = NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
     engine.project(&tree, &initial, viewport, 0.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
     assert!(engine.scroll_range(scroll).unwrap().max.y > 400.0);

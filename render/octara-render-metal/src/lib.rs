@@ -1,24 +1,16 @@
-//! Apple7 scene rendering through the Metal 4 and Metal 3.2 submission APIs.
+//! Apple7 frame rendering through the Metal 4 and Metal 3.2 submission APIs.
 
 #![cfg(any(target_os = "macos", target_os = "ios"))]
 
 mod assets;
-mod compute;
 mod context;
-mod cull;
 mod direct;
-mod effects;
-mod extensions;
 mod external;
-mod glyphs;
 mod media;
-mod readback;
 mod residency;
-mod scene;
 mod submit;
 mod surface;
 mod target;
-mod window;
 
 pub use context::GpuContext;
 pub use direct::{
@@ -29,10 +21,8 @@ pub use external::{
     MetalTextureCache, MetalTextureFence, external_texture_from_iosurface, external_texture_from_iosurface_with_fence,
     external_texture_from_metal, external_texture_from_metal_with_fence, publish_metal_texture_frame,
 };
-pub use readback::{Readback, capture};
 pub use submit::{SubmitBackend, SubmitTiming};
-pub use surface::{MetalDrawableTarget, MetalFrameReport, MetalFrameTimestamps, MetalSurface, capture_picture};
-pub use window::{FrameParameters, FrameStats, WindowGpuState};
+pub use surface::{MetalDrawableTarget, MetalFrameReport, MetalFrameTimestamps, MetalSurface};
 
 use octara_core::model::diagnostics::{Diagnostic, codes};
 use std::fmt;

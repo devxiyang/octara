@@ -2,11 +2,10 @@
 
 use super::{
     SubmitFailure, SubmitResult, SubmitStatus, SubmitTiming,
-    encoding::{Buffer, ComputeEncoder, ComputePipeline, Fence, FrameEncoder, RenderEncoder, RenderPipeline, RenderProfile, Texture},
+    encoding::{Buffer, ComputeEncoder, ComputePipeline, Fence, FrameEncoder, RenderEncoder, RenderPipeline, Texture},
 };
 use crate::{
     MetalError,
-    extensions::{ProfileStage, Profiler},
     target::{Command, Queue},
 };
 use block2::RcBlock;
@@ -36,29 +35,11 @@ impl FrameEncoder for Metal3Frame {
     type Compute<'a> = Metal3Compute;
     type Render<'a> = Metal3Render;
 
-    fn compute(&self, profile: Option<&Profiler>, stage: ProfileStage) -> Result<Self::Compute<'_>, MetalError> {
-        let compute = if let Some(profile) = profile {
-            let pass = MTLComputePassDescriptor::computePassDescriptor();
-            profile.compute(&pass, stage);
-            self.command.computeCommandEncoderWithDescriptor(&pass)
-        } else {
-            self.command.computeCommandEncoder()
-        };
-        compute.map(Metal3Compute).ok_or_else(|| "Could not begin a Metal 3 compute pass".into())
+    fn compute(&self) -> Result<Self::Compute<'_>, MetalError> {
+        self.command.computeCommandEncoder().map(Metal3Compute).ok_or_else(|| "Could not begin a Metal 3 compute pass".into())
     }
 
-    fn render(
-        &self,
-        pass: &MTLRenderPassDescriptor,
-        profile: Option<&Profiler>,
-        stage: RenderProfile,
-    ) -> Result<Self::Render<'_>, MetalError> {
-        if let Some(profile) = profile {
-            match stage {
-                RenderProfile::Color => profile.render(pass),
-                RenderProfile::Glyphs => profile.prepare_raster(pass),
-            }
-        }
+    fn render(&self, pass: &MTLRenderPassDescriptor) -> Result<Self::Render<'_>, MetalError> {
         self.command
             .renderCommandEncoderWithDescriptor(pass)
             .map(Metal3Render)
@@ -200,14 +181,6 @@ impl ComputeEncoder for Metal3Compute {
         self.0.dispatchThreads_threadsPerThreadgroup(grid, group);
     }
 
-    fn dispatch_groups(&self, grid: MTLSize, group: MTLSize) {
-        self.0.dispatchThreadgroups_threadsPerThreadgroup(grid, group);
-    }
-
-    fn dispatch_indirect(&self, buffer: &Buffer, offset: usize, group: MTLSize) {
-        unsafe { self.0.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(buffer, offset, group) };
-    }
-
     fn barrier(&self, scope: MTLBarrierScope) {
         self.0.memoryBarrierWithScope(scope);
     }
@@ -269,22 +242,6 @@ impl RenderEncoder for Metal3Render {
         unsafe { self.0.setVertexBytes_length_atIndex(NonNull::from(bytes).cast(), bytes.len(), index) };
     }
 
-    fn set_tile_bytes(&self, index: usize, bytes: &[u8]) {
-        unsafe { self.0.setTileBytes_length_atIndex(NonNull::from(bytes).cast(), bytes.len(), index) };
-    }
-
-    fn set_object_bytes(&self, index: usize, bytes: &[u8]) {
-        unsafe { self.0.setObjectBytes_length_atIndex(NonNull::from(bytes).cast(), bytes.len(), index) };
-    }
-
-    fn set_mesh_bytes(&self, index: usize, bytes: &[u8]) {
-        unsafe { self.0.setMeshBytes_length_atIndex(NonNull::from(bytes).cast(), bytes.len(), index) };
-    }
-
-    fn set_tile_memory(&self, index: usize, offset: usize, size: usize) {
-        unsafe { self.0.setThreadgroupMemoryLength_offset_atIndex(size, offset, index) };
-    }
-
     fn draw_triangles(&self, vertices: usize) {
         unsafe { self.0.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, vertices) };
     }
@@ -294,23 +251,6 @@ impl RenderEncoder for Metal3Render {
         unsafe {
             self.0.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(MTLPrimitiveType::Triangle, 0, vertices, count, first)
         };
-    }
-
-    fn draw_indirect(&self, buffer: &Buffer, offset: usize) {
-        unsafe { self.0.drawPrimitives_indirectBuffer_indirectBufferOffset(MTLPrimitiveType::Triangle, buffer, offset) };
-    }
-
-    fn draw_mesh(&self, groups: MTLSize, objects: MTLSize, meshes: MTLSize) {
-        self.0.drawMeshThreadgroups_threadsPerObjectThreadgroup_threadsPerMeshThreadgroup(groups, objects, meshes);
-    }
-
-    fn dispatch_tile(&self, size: MTLSize) {
-        self.0.dispatchThreadsPerTile(size);
-    }
-
-    fn execute_icb(&self, commands: &ProtocolObject<dyn MTLIndirectCommandBuffer>, range: &Buffer, offset: usize) {
-        // The cull pass writes each draw range to the bound indirect argument buffer.
-        unsafe { self.0.executeCommandsInBuffer_indirectBuffer_indirectBufferOffset(commands, range, offset) };
     }
 
     fn wait_fence(&self, fence: &Fence, stages: MTLRenderStages) {

@@ -1,7 +1,7 @@
 use super::{custom::render_custom, visual::check_pixel};
 use ash::vk;
 use octara_core::model::custom::{CustomComputePass, CustomPass, CustomPassMode};
-use octara_inspect::driver::CaptureProvider;
+use octara_inspect::driver::PaintedCapture;
 use octara_render_vulkan::VulkanCustomPass;
 use std::{fs, process::Command, sync::Mutex};
 
@@ -125,7 +125,7 @@ impl Drop for Compute {
     }
 }
 
-pub(super) fn compute_and_graphics(provider: &mut CaptureProvider) {
+pub(super) fn compute_and_graphics(provider: &mut PaintedCapture) {
     let executable = compile_shader();
     let compute = Mutex::new(None);
     // Each callback records the operation for its matching scope and leaves the layout unchanged.

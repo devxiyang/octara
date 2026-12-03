@@ -34,7 +34,7 @@ fn fill(color: Color) -> StyleProp {
 }
 
 fn engine() -> NativeEngine {
-    NativeEngine::direct(NativeEngineConfig { transparent_window: true, ..Default::default() })
+    NativeEngine::new(NativeEngineConfig { transparent_window: true, ..Default::default() })
 }
 
 fn project(engine: &mut NativeEngine, tree: &mut Tree, delta: &TreeDelta, now: Duration) {
@@ -466,7 +466,8 @@ fn direct_queries_keep_the_last_submitted_geometry_until_the_new_stamp_is_accept
     let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
     let child = receipt.node(child).unwrap();
     delta.merge(tree.initial_delta());
-    let mut engine = NativeEngine::direct(NativeEngineConfig { transparent_window: true, ..Default::default() });
+    let mut engine = NativeEngine::new(NativeEngineConfig { transparent_window: true, ..Default::default() })
+        .with_telemetry_backend(octara_core::model::telemetry::FrameBackend::NativeMetal);
     project(&mut engine, &mut tree, &delta, Duration::ZERO);
     let stamp_for = |frame, sample: octara_pipeline::SampleStamp| FrameStamp {
         tree: sample.tree,
@@ -563,7 +564,7 @@ fn retiring_paint_freezes_submitted_geometry_until_the_authored_track_finishes()
     let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
     let child = receipt.node(child).unwrap();
     delta.merge(tree.initial_delta());
-    let mut engine = NativeEngine::direct(NativeEngineConfig { transparent_window: true, ..Default::default() });
+    let mut engine = NativeEngine::new(NativeEngineConfig { transparent_window: true, ..Default::default() });
     project(&mut engine, &mut tree, &delta, Duration::ZERO);
     let publication = engine.sample(&tree, viewport(), Duration::ZERO).unwrap().into_publication();
     let sample = publication.stamp;

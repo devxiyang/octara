@@ -7,7 +7,7 @@ use scratch::{Rect, blur_region, format_slot, group_format, pointwise};
 use super::{Drawing, TargetUniforms, custom, pipeline::Pass};
 use crate::{
     MetalError,
-    submit::{FrameEncoder, RenderEncoder, RenderProfile},
+    submit::{FrameEncoder, RenderEncoder},
     target::{self, Device, Texture},
 };
 use bytemuck::{Pod, Zeroable, bytes_of};
@@ -435,7 +435,7 @@ fn begin_pass<'a, F: FrameEncoder>(
     let [width, height] = scope.area.size();
     descriptor.setRenderTargetWidth(width);
     descriptor.setRenderTargetHeight(height);
-    let encoder = frame.render(&descriptor, None, RenderProfile::Color)?;
+    let encoder = frame.render(&descriptor)?;
     if wait {
         encoder.wait_fence(fence, MTLRenderStages::Vertex | MTLRenderStages::Fragment);
     }

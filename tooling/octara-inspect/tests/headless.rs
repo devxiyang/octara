@@ -128,7 +128,7 @@ fn painted_capture_reports_when_no_gpu_provider_is_installed() {
 #[test]
 fn authored_external_texture_updates_the_retained_image_without_loading_pixels() {
     use octara_render::frame::{DrawPayload, assets::ImageBindingSource};
-    let mut driver = HeadlessDriver::direct(Default::default());
+    let mut driver = HeadlessDriver::default();
     let first = ExternalTextureHandle::new(ExternalTextureKind::Metal, (40, 20), ());
     let texture = driver.app_mut().build(|b| b.signal(first.clone())).unwrap();
     let window = driver

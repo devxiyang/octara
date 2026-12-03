@@ -30,7 +30,7 @@ mod unix {
     use octara_host_native::{ShellFrames, ShellHook, run_app_with_hook};
     use octara_inspect::{
         AgentRequest, InspectHost, Inspector,
-        driver::CaptureProvider,
+        driver::PaintedCapture,
         protocol::{BuildIdentity, Capture},
         transport::unix::UnixTransport,
     };
@@ -52,7 +52,7 @@ mod unix {
         transport: UnixTransport,
         build: Option<BuildIdentity>,
         inspector: Inspector,
-        paint: CaptureProvider,
+        paint: PaintedCapture,
     }
 
     impl ShellHook for Bridge {
@@ -105,7 +105,7 @@ mod unix {
 
     struct Observation<'a> {
         frames: &'a ShellFrames<'a>,
-        paint: &'a mut CaptureProvider,
+        paint: &'a mut PaintedCapture,
     }
 
     impl InspectHost for Observation<'_> {

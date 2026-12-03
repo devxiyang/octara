@@ -19,10 +19,6 @@ impl Session {
         Self::open_using(app, options, connect, harness::build_logic)
     }
 
-    pub(crate) fn open_software(app: &AppArgs, options: &WindowArgs) -> Result<Self, String> {
-        Self::open_using(app, options, None, harness::build_software)
-    }
-
     fn open_using(
         app: &AppArgs,
         options: &WindowArgs,

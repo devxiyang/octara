@@ -12,7 +12,7 @@ use crate::{
     external,
     media::ImageReadiness,
     residency::{Residency, SharedResidency},
-    submit::{FrameEncoder, Queue, RenderEncoder, RenderProfile},
+    submit::{FrameEncoder, Queue, RenderEncoder},
     target::{self, Buffer, Device, Library, Texture},
 };
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
@@ -368,7 +368,7 @@ impl Drawing<'_> {
         for group in jobs.chunk_by(|left, right| left.atlas_page == right.atlas_page) {
             let page = self.slot.resources.page(group[0].atlas_page).ok_or("Metal glyph job references an unbound atlas page")?;
             let descriptor = target::pass_descriptor(page, None, MTLLoadAction::Load, [0.0; 4]);
-            let encoder = frame.render(&descriptor, None, RenderProfile::Glyphs)?;
+            let encoder = frame.render(&descriptor)?;
             encoder.wait_for_queue_texture_reads();
             if passes != 0 {
                 encoder.wait_fence(&self.slot.fence, MTLRenderStages::Fragment);

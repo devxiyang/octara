@@ -66,11 +66,6 @@ impl Tree {
         Some(&self.nodes.geometry.boxes[index])
     }
 
-    /// The node's index in the GPU spatial columns.
-    pub fn node_spatial_id(&self, node: NodeId) -> Option<u32> {
-        self.nodes.live_index(node).map(|index| index as u32)
-    }
-
     /// The accepted box translated by its current ancestor scroll offsets.
     pub fn node_bounds(&self, node: NodeId) -> Option<Rect> {
         let index = self.geometry_index(node)?;

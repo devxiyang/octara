@@ -1,9 +1,5 @@
 use super::{Archive, Initial, InitialWindow, ReproError};
-use crate::{
-    HeadlessDriver,
-    driver::{CaptureProvider, HeadlessCapture, PaintedCapture},
-    replay::Event,
-};
+use crate::{HeadlessDriver, driver::PaintedCapture, replay::Event};
 use octara::{
     App, AppDefinition,
     module::{ModuleCall, ModuleError, ModuleObservation, ModuleObservationKind},
@@ -32,19 +28,9 @@ impl Archive {
         self.verify_with(app, definition, |_, _, _| Ok(()))
     }
 
-    /// Replay with an offscreen GPU readback provider to verify recorded pixels.
-    pub fn verify_with_capture(&self, app: &str, definition: AppDefinition, capture: PaintedCapture) -> Result<Verification, ReproError> {
-        self.verify_configured(app, definition, Some(HeadlessCapture::Legacy(capture)), |_, _, _| Ok(()))
-    }
-
     /// Replay with a persistent provider for direct-frame pixels.
-    pub fn verify_with_capture_provider(
-        &self,
-        app: &str,
-        definition: AppDefinition,
-        provider: CaptureProvider,
-    ) -> Result<Verification, ReproError> {
-        self.verify_configured(app, definition, Some(HeadlessCapture::Direct(provider)), |_, _, _| Ok(()))
+    pub fn verify_with_capture(&self, app: &str, definition: AppDefinition, capture: PaintedCapture) -> Result<Verification, ReproError> {
+        self.verify_configured(app, definition, Some(capture), |_, _, _| Ok(()))
     }
 
     /// Reconstruct the application using the recorded initial state and run the trace.
@@ -62,7 +48,7 @@ impl Archive {
         &self,
         app: &str,
         definition: AppDefinition,
-        capture: Option<HeadlessCapture>,
+        capture: Option<PaintedCapture>,
         configure: impl FnOnce(&mut App, &Initial, &RecordedMocks<'_>) -> Result<(), ReproError>,
     ) -> Result<Verification, ReproError> {
         self.validate()?;
@@ -88,7 +74,7 @@ impl Archive {
             .collect::<Vec<_>>();
         let mut driver = self.initial.driver()?;
         if let Some(capture) = capture {
-            driver = driver.with_capture_bridge(capture);
+            driver = driver.with_capture(capture);
         } else if self.reference.windows.iter().any(|window| window.pixels.is_some()) {
             return Err(ReproError::Invalid("pixel verification requires an offscreen GPU readback provider"));
         }

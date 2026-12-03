@@ -2,7 +2,6 @@
 
 use crate::{
     MetalError,
-    extensions::ProfileStage,
     submit::{
         ComputeEncoder, Fence, FrameEncoder, Prepared, Queue, SubmitResult, SubmitStatus,
         metal3::Metal3Frame,
@@ -249,7 +248,7 @@ fn encode_uploads(
     uploads: &[ImageUpload],
     fence: Option<&Fence>,
 ) -> Result<(), MetalError> {
-    let encoder = frame.compute(None, ProfileStage::Prepare)?;
+    let encoder = frame.compute()?;
     encoder.set_pipeline(pipeline);
     for upload in uploads {
         encoder.set_texture(0, &upload.source);

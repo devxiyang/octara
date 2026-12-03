@@ -1,4 +1,4 @@
-//! Bounded GPU emission for text with a large shaped presentation.
+//! Bounded visible paint for text with a large shaped presentation.
 
 #[cfg(feature = "paint")]
 use super::TextEngine;
@@ -32,7 +32,7 @@ impl TextBand {
 
 #[cfg(feature = "paint")]
 impl TextEngine {
-    pub(crate) fn gpu_band(&self, tree: &Tree, layout: &LayoutKernel, node: NodeId) -> Option<TextBand> {
+    pub(crate) fn visible_band(&self, tree: &Tree, layout: &LayoutKernel, node: NodeId) -> Option<TextBand> {
         const GLYPH_THRESHOLD: usize = 8192;
         const LINE_THRESHOLD: usize = 256;
         let paint = &self.projected.get(node)?.paint;

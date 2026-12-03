@@ -1,3 +1,4 @@
+#![cfg(target_family = "wasm")]
 #![forbid(unsafe_code)]
 
 use octara::ShaderArtifact;
@@ -13,23 +14,9 @@ const BACKDROP: ShaderArtifact = octara_shader!(
     }",
 );
 
-#[cfg(target_vendor = "apple")]
-const _: () = assert!(matches!((MATERIAL, BACKDROP), (ShaderArtifact::Metal(_), ShaderArtifact::Metal(_))));
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-const _: () = {
-    use octara::SpirVEntry;
-    let (ShaderArtifact::SpirV(material), ShaderArtifact::SpirV(backdrop)) = (MATERIAL, BACKDROP) else {
-        panic!("expected SPIR-V");
-    };
-    assert!(matches!(material.entry(), SpirVEntry::Material));
-    assert!(matches!(backdrop.entry(), SpirVEntry::Backdrop));
-    assert!(material.words()[0] == 0x0723_0203);
-    assert!(backdrop.words()[0] == 0x0723_0203);
-};
-
-#[cfg(target_os = "windows")]
-const _: () = assert!(matches!((MATERIAL, BACKDROP), (ShaderArtifact::Hlsl(_), ShaderArtifact::Hlsl(_))));
-
-#[cfg(target_family = "wasm")]
-const _: () = assert!(matches!((MATERIAL, BACKDROP), (ShaderArtifact::Wgsl(_), ShaderArtifact::Wgsl(_))));
+#[test]
+fn shader_callables_are_available_to_the_web_renderer() {
+    let (ShaderArtifact::Wgsl(material), ShaderArtifact::Wgsl(backdrop)) = (MATERIAL, BACKDROP);
+    assert!(material.contains("fn octara_material("));
+    assert!(backdrop.contains("fn octara_backdrop("));
+}

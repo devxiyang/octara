@@ -25,6 +25,7 @@ pub struct FramePublication {
     promotable_media: Option<NativeId>,
     selections: EntityMap<Rect>,
     text_hits: EntityMap<TextGeometry>,
+    attachments: EntityMap<Vec<Option<Rect>>>,
     pub(super) retained_leaves: EntityMap<Arc<paint::Leaf>>,
     diagnostics: Vec<Diagnostic>,
     #[cfg(feature = "a11y")]
@@ -80,6 +81,28 @@ impl FramePublication {
                 Some((node, text))
             })
             .collect();
+        let attachments = sample
+            .geometry
+            .nodes
+            .keys()
+            .filter_map(|node| {
+                let count = sample
+                    .tree
+                    .text(node)
+                    .map(|text| text.attachments.len())
+                    .or_else(|| sample.tree.editor(node).map(|editor| editor.attachments().len()))?;
+                if count == 0 {
+                    return None;
+                }
+                let bounds = (0..count)
+                    .map(|index| {
+                        let bounds = sample.text.attachment_bounds(node, index, sample.layout)?;
+                        sample.geometry.text_rect(node, sample.layout, bounds)
+                    })
+                    .collect();
+                Some((node, bounds))
+            })
+            .collect();
         let diagnostics = sample.diagnostics().collect();
         Self {
             stamp: sample.stamp,
@@ -91,6 +114,7 @@ impl FramePublication {
             promotable_media,
             selections,
             text_hits,
+            attachments,
             retained_leaves,
             diagnostics,
             #[cfg(feature = "a11y")]
@@ -121,6 +145,10 @@ impl FramePublication {
     pub(in crate::native) fn text_hit(&self, node: NodeId, position: Point) -> Option<(usize, usize)> {
         let point = self.hit_world().local_point(node, position)?;
         crate::text::geometry::hit_text(self.text_hits.get(node)?, point)
+    }
+
+    pub fn attachment_bounds(&self, node: NodeId, index: usize) -> Option<Rect> {
+        self.attachments.get(node)?.get(index).copied().flatten()
     }
 
     pub fn selection(&self, node: NodeId) -> Option<Rect> {

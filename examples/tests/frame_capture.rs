@@ -16,7 +16,7 @@ mod atlas;
 mod custom;
 
 use octara_core::model::capture::Picture;
-use octara_inspect::driver::CaptureProvider;
+use octara_inspect::driver::PaintedCapture;
 use octara_render::frame::{
     FrameView,
     assets::{FrameAssets, PreparedFrameAssets},
@@ -53,17 +53,17 @@ fn for_each_device(test: impl Fn(Arc<GpuContext>)) {
     };
 }
 
-fn run_captures(test: impl Fn(&mut CaptureProvider)) {
+fn run_captures(test: impl Fn(&mut PaintedCapture)) {
     for_each_provider(|mut provider| test(&mut provider));
 }
 
-fn for_each_provider(test: impl Fn(CaptureProvider)) {
+fn for_each_provider(test: impl Fn(PaintedCapture)) {
     for_each_device(|context| test(provider(context)));
 }
 
-fn provider(context: Arc<GpuContext>) -> CaptureProvider {
+fn provider(context: Arc<GpuContext>) -> PaintedCapture {
     let mut session = Session::new(context).unwrap();
-    CaptureProvider::new(move |view, assets| capture(&mut session, view, assets))
+    PaintedCapture::new(move |view, assets| capture(&mut session, view, assets))
 }
 
 fn capture(session: &mut Session, view: FrameView<'_>, assets: &FrameAssets) -> Result<Picture, String> {
@@ -155,7 +155,7 @@ fn inspect_captures_multiple_commits_and_a_resized_surface() {
         let viewport = WindowViewport { size: Size::new(30.0, 20.0), scale: 1.0, ..Default::default() };
         let options = WindowOptions { viewport, ..Default::default() };
         let config = NativeEngineConfig { transparent_window: true, ..Default::default() };
-        let mut driver = HeadlessDriver::new(config).with_capture_provider(provider);
+        let mut driver = HeadlessDriver::new(config).with_capture(provider);
         let blue = driver.app_mut().build(|build| build.signal(false)).unwrap();
         let window = driver
             .app_mut()

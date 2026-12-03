@@ -19,6 +19,11 @@ pub trait InspectHost {
         false
     }
 
+    /// Report whether this Web host can install live WGSL material edits.
+    fn supports_wgsl_patching(&self) -> bool {
+        false
+    }
+
     fn request_shutdown(&mut self) -> bool {
         false
     }

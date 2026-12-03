@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[cfg(any(feature = "paint", test))]
 use octara_core::model::paint::{Path, PathStyle, Transform};
 
 #[cfg(feature = "paint")]
@@ -11,19 +12,17 @@ pub(crate) struct AttachmentPlacement {
     pub positions: Vec<(usize, Rect)>,
 }
 
+#[cfg(any(feature = "paint", test))]
 pub(crate) trait TextSink {
     fn push_clip(&mut self, rect: Rect, axes: [bool; 2]);
     fn pop_clip(&mut self);
     fn box_fill(&mut self, rect: Rect, radii: [f32; 4], fill: Option<Color>, border: Option<Color>);
     fn path(&mut self, path: &Path, style: &PathStyle, transform: Transform, color: Color);
     fn glyphs(&mut self, glyphs: GlyphRun);
-    fn selection(&mut self, range: Option<Range<usize>>, color: Color, line_count: usize);
-    fn paints_selection_rects(&self) -> bool {
-        false
-    }
 }
 
 impl TextEngine {
+    #[cfg(any(feature = "paint", test))]
     pub(crate) fn emit_text(&self, tree: &Tree, node: NodeId, window_active: bool, band: Option<&TextBand>, sink: &mut impl TextSink) {
         let Some(text) = self.projected.get(node).map(|projected| &projected.paint) else { return };
         let theme = tree.theme_at(node);
@@ -111,14 +110,10 @@ impl TextEngine {
         } else {
             selected = doc_selection(tree, node);
         }
-        if sink.paints_selection_rects() {
-            if let Some(range) = selected {
-                for rect in range_rects(range).filter(|&rect| includes(rect)) {
-                    sink.box_fill(rect, [0.0; 4], Some(selection_color()), None);
-                }
+        if let Some(range) = selected {
+            for rect in range_rects(range).filter(|&rect| includes(rect)) {
+                sink.box_fill(rect, [0.0; 4], Some(selection_color()), None);
             }
-        } else {
-            sink.selection(selected, selection_color(), lines.len());
         }
         let color = |index| brush(rich, index).and_then(|span| span.color).map_or(foreground, |color| color.resolve(theme).0);
         let runs = match band {
@@ -131,7 +126,7 @@ impl TextEngine {
             _ => &presentation.glyphs,
         };
         for run in runs {
-            sink.glyphs(run.glyph_run(node, color(run.brush), origin));
+            sink.glyphs(run.glyph_run(node, color(run.paint.brush), origin));
         }
         for (paint, pill, rect, style) in pills() {
             let range_start = attachments[paint.index].range.start;
@@ -187,6 +182,7 @@ impl TextEngine {
         Some(geometry::translate(rect, origin))
     }
 
+    #[cfg(feature = "paint")]
     pub(crate) fn emit_canvas_text(
         &mut self,
         source: NodeId,
@@ -224,6 +220,7 @@ impl TextEngine {
     }
 }
 
+#[cfg(any(feature = "paint", test))]
 fn brush(rich: &[(Range<usize>, RichSpan)], brush: u16) -> Option<RichSpan> {
     brush.checked_sub(1).and_then(|index| rich.get(usize::from(index))).map(|(_, span)| *span)
 }

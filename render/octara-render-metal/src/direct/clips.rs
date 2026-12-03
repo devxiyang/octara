@@ -4,7 +4,7 @@ use super::{Drawing, frame_data::FrameData, pipeline::Pass, write};
 use crate::{
     MetalError,
     residency::Residency,
-    submit::{FrameEncoder, RenderEncoder, RenderProfile},
+    submit::{FrameEncoder, RenderEncoder},
     target::{self, Buffer, Device, Texture},
 };
 use bytemuck::{Pod, Zeroable, bytes_of};
@@ -173,7 +173,7 @@ impl Drawing<'_> {
         let pipeline = self.pipelines.get(MTLPixelFormat::R16Float, Pass::ClipMask, false)?;
         for (&(clip, stop), texture) in self.slot.clips.ids.iter().zip(&self.slot.clips.images) {
             let desc = target::pass_descriptor(texture, None, MTLLoadAction::Clear, [1.0; 4]);
-            let encoder = frame.render(&desc, None, RenderProfile::Color)?;
+            let encoder = frame.render(&desc)?;
             if passes != 0 {
                 encoder.wait_fence(&self.slot.fence, MTLRenderStages::Fragment);
             }

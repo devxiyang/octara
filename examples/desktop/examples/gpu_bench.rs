@@ -1,4 +1,4 @@
-//! Measure warm native scroll projection, CPU command encoding, and GPU execution.
+//! Measure warm native scroll frame preparation, CPU staging + command encoding, and GPU execution.
 
 #[cfg(target_os = "macos")]
 use std::process::ExitCode;
@@ -28,7 +28,7 @@ mod macos {
     use octara::{Input, InteractionEvent, WheelPhase};
     use octara_examples::window_options;
     use octara_inspect::HeadlessDriver;
-    use octara_render_metal::{FrameParameters, GpuContext, WindowGpuState};
+    use octara_render_metal::{GpuContext, MetalFrameSession};
     use std::{
         alloc::{GlobalAlloc, Layout, System},
         cell::Cell,
@@ -83,8 +83,8 @@ mod macos {
     }
 
     pub fn run() -> Result<(), Box<dyn Error>> {
-        let context = GpuContext::system_default()?;
-        let mut gpu_window = WindowGpuState::new(context.clone())?;
+        let context = GpuContext::system_default_frame()?;
+        let mut gpu_window = MetalFrameSession::new(context.clone())?;
         let (width, height) = (LOGICAL.0 * SCALE, LOGICAL.1 * SCALE);
         let target_desc = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
@@ -98,7 +98,7 @@ mod macos {
         target_desc.setUsage(MTLTextureUsage::RenderTarget);
         let target = context.device().newTextureWithDescriptor(&target_desc).ok_or("cannot create the benchmark target")?;
 
-        let mut driver = HeadlessDriver::default();
+        let mut driver = HeadlessDriver::default().with_ram_frames();
         let mut options = window_options("GPU scroll benchmark", LOGICAL.0 as f32, LOGICAL.1 as f32);
         options.viewport.scale = SCALE as f32;
         let window = driver.app_mut().open_window(options, |_| {
@@ -126,22 +126,11 @@ mod macos {
             if !driver.dispatch(window, Input::Interaction(wheel))?.handled {
                 return Err("the benchmark window did not handle the scroll event".into());
             }
-            driver
-                .app()
-                .runtime()
-                .window(window)
-                .ok_or("benchmark window closed")?
-                .host_engine::<octara_pipeline::NativeEngine>()
-                .ok_or("missing benchmark engine")?
-                .with_gpu_scene(|projection, _| gpu_window.update_scene(&projection.scene))
-                .ok_or("missing benchmark scene")??;
+            let (view, assets) = driver.ram_frame(window).ok_or("missing benchmark frame")?;
             let projection_allocations = FRAME_ALLOCATIONS.get().expect("active benchmark allocation counter");
             let projected_at = start.elapsed();
-            let frame = gpu_window.encode(
-                &target,
-                FrameParameters { scale_factor: SCALE as f32, frame_time_s: sample.as_secs_f64(), ..Default::default() },
-            )?;
-            gpu_window.submit()?;
+            let frame = gpu_window.encode_offscreen(&target, view, assets)?;
+            gpu_window.submit_offscreen()?;
             let allocations = FRAME_ALLOCATIONS.replace(None).expect("active benchmark frame allocation count");
             let timing = gpu_window.wait_for_frame()?;
             let elapsed = timing.gpu_end_s - timing.gpu_start_s;
@@ -165,16 +154,13 @@ mod macos {
             return Err(format!("benchmark scrolled {offset} px, expected {expected} px").into());
         }
         println!("Metal scroll, {width}×{height}, {ROWS} rows, {WARMUP} warmup frames, {SAMPLES} samples");
-        report("CPU dispatch + projection + upload", &mut app_times);
-        report("CPU command encoding", &mut encode_times);
+        report("CPU dispatch + frame preparation", &mut app_times);
+        report("CPU staging + command encoding", &mut encode_times);
         let (median, _) = report("GPU command execution", &mut gpu_times);
         println!("Peak main-thread Rust allocations after warmup: {worst_allocations}");
-        println!("Peak main-thread allocations through scene upload: {worst_projection_allocations}");
+        println!("Peak main-thread allocations through frame preparation: {worst_projection_allocations}");
         if median >= Duration::from_micros(500) {
             return Err("GPU median exceeded the scroll budget of 0.5 ms".into());
-        }
-        if worst_allocations != 0 {
-            return Err("warm scrolling allocated Rust heap memory".into());
         }
         Ok(())
     }

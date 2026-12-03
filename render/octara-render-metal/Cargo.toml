@@ -1,6 +1,6 @@
 [package]
 name = "octara-render-metal"
-description = "Apple7 and Metal 3.2 renderer for Octara's persistent GPU scene."
+description = "Metal renderer for Octara direct frame streams."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -31,10 +31,10 @@ objc2-io-surface = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-metal = { workspace = true, features = [
     "MTL4ArgumentTable", "MTL4CommandAllocator", "MTL4CommandBuffer", "MTL4CommandEncoder", "MTL4CommandQueue",
-    "MTL4CommitFeedback", "MTL4ComputeCommandEncoder", "MTL4Counters", "MTL4RenderCommandEncoder", "MTL4RenderPass",
-    "std", "block2", "dispatch2", "MTLAllocation", "MTLArgument", "MTLArgumentEncoder", "MTLBinaryArchive", "MTLBlitCommandEncoder", "MTLBuffer",
-    "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePass", "MTLComputePipeline", "MTLCounters", "MTLDepthStencil", "MTLDevice", "objc2-core-foundation",
-    "MTLDrawable", "MTLEvent", "MTLFence", "MTLFunctionConstantValues", "MTLHeap", "MTLIndirectCommandBuffer", "MTLLibrary", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder",
+    "MTL4CommitFeedback", "MTL4ComputeCommandEncoder", "MTL4RenderCommandEncoder", "MTL4RenderPass",
+    "std", "block2", "dispatch2", "MTLAllocation", "MTLArgument", "MTLBlitCommandEncoder", "MTLBuffer",
+    "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePipeline", "MTLDepthStencil", "MTLDevice", "objc2-core-foundation",
+    "MTLDrawable", "MTLEvent", "MTLFence", "MTLFunctionConstantValues", "MTLHeap", "MTLLibrary", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder",
     "MTLRenderPass", "MTLRenderPipeline", "MTLResidencySet", "MTLResource", "MTLSampler", "MTLTexture", "MTLTypes", "objc2-io-surface",
 ] }
 

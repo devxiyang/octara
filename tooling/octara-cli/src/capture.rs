@@ -1,13 +1,9 @@
-use crate::{AppArgs, WindowArgs, session::Session};
-use octara_core::model::capture::Picture;
-use octara_inspect::{
-    AgentCommand,
-    protocol::{SoftwareCaptureOutcome, WindowRef},
-};
+use crate::{AppArgs, WindowArgs};
+use octara_cli::harness;
 use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
-    process::ExitCode,
+    process::{Command, ExitCode},
 };
 
 #[derive(clap::Args)]
@@ -33,21 +29,28 @@ pub(crate) struct CaptureArgs {
 impl CaptureArgs {
     pub(crate) fn run(self, out: &mut String) -> Result<ExitCode, String> {
         debug_assert!(self.software, "Clap requires the software flag");
-        let mut session = Session::open_software(&self.app, &self.window)?;
-        let receipt = session.command(self.window_id.map(WindowRef), AgentCommand::CaptureSoftware { settle_ms: self.settle_ms })?;
-        if !receipt.ok {
-            return Err(format!(
-                "{} {}",
-                receipt.code.as_deref().unwrap_or("software capture failed"),
-                receipt.message.as_deref().unwrap_or("the host returned no details")
-            ));
+        let mut options = self.window.options()?;
+        options["window_id"] = serde_json::json!(self.window_id);
+        options["settle_ms"] = serde_json::json!(self.settle_ms);
+        let executable = harness::build_software(&self.app.target()?)?;
+
+        let parent = self.output.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        let temporary = tempfile::NamedTempFile::new_in(parent).map_err(|error| format!("{}: {error}", parent.display()))?.into_temp_path();
+        let reply = Command::new(&executable)
+            .arg("capture")
+            .arg(options.to_string())
+            .arg(temporary.as_os_str())
+            .output()
+            .map_err(|error| format!("{}: {error}", executable.display()))?;
+        if !matches!(reply.status.code(), Some(0 | 1)) {
+            return Err(format!("software capture failed: {}", String::from_utf8_lossy(&reply.stderr).trim_end()));
         }
-        let capture = receipt.software_capture.ok_or("the host did not return a software capture")?;
-        let (picture, unsupported) = match capture.outcome {
-            SoftwareCaptureOutcome::Complete { picture } => (picture, Vec::new()),
-            SoftwareCaptureOutcome::Partial { picture, unsupported } => (picture, unsupported),
-        };
-        write_png(&self.output, &picture)?;
+        let unsupported: Vec<String> =
+            serde_json::from_slice(&reply.stdout).map_err(|error| format!("unreadable software capture result: {error}"))?;
+        if reply.status.success() != unsupported.is_empty() {
+            return Err("software capture status disagrees with its unsupported features".into());
+        }
+        temporary.persist_noclobber(&self.output).map_err(|error| format!("saving {}: {error}", self.output.display()))?;
         writeln!(out, "Wrote {}", self.output.display()).expect("writing to a String");
         if unsupported.is_empty() {
             Ok(ExitCode::SUCCESS)
@@ -56,21 +59,4 @@ impl CaptureArgs {
             Ok(ExitCode::FAILURE)
         }
     }
-}
-
-fn write_png(path: &Path, picture: &Picture) -> Result<(), String> {
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
-    {
-        let mut encoder = png::Encoder::new(&mut temporary, picture.width(), picture.height());
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-        let failure = |error: png::EncodingError| format!("writing PNG {}: {error}", path.display());
-        let mut writer = encoder.write_header().map_err(failure)?;
-        writer.write_image_data(picture.rgba()).map_err(failure)?;
-        writer.finish().map_err(failure)?;
-    }
-    temporary.persist_noclobber(path).map_err(|error| format!("saving {}: {error}", path.display()))?;
-    Ok(())
 }

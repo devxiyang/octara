@@ -58,7 +58,7 @@ impl<T> DenseProjected<T> {
         self.entries.len()
     }
 
-    #[cfg(any(feature = "paint", all(test, feature = "text")))]
+    #[cfg(any(feature = "a11y", all(test, feature = "text")))]
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

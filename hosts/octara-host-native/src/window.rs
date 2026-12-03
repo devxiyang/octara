@@ -1,6 +1,5 @@
 //! Per-window negotiation of surfaces, frame admission and native publication.
 
-mod gpu_pressure;
 mod hit_routing;
 mod outlines;
 #[cfg(all(test, target_os = "linux"))]
@@ -117,9 +116,6 @@ pub(crate) struct HostWindow {
     cursor: CursorStyle,
     redraw_at: Option<Instant>,
     suspended: bool,
-    application_active: bool,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    native_visible: bool,
 }
 
 impl HostWindow {
@@ -174,6 +170,10 @@ impl HostWindow {
 
     pub fn unpaced_input_ready(&mut self) -> bool {
         !self.externally_paced()
+    }
+
+    pub fn set_gpu_memory_pressure(&self, pressure: octara_core::model::memory::MemoryPressure) {
+        self.surface.set_surface_memory_pressure(pressure);
     }
 
     pub fn poll_gpu_completion(&self) {
@@ -341,7 +341,6 @@ impl HostWindow {
 
     pub fn set_suspended(&mut self, suspended: bool) {
         self.suspended = suspended;
-        self.update_surface_activity();
         if suspended {
             self.invalidate_surface(true);
             self.set_frame_clock_activity(FrameClockActivity::Paused);
@@ -444,7 +443,6 @@ impl HostWindow {
             && engine.latest().is_some_and(|frame| frame.number == stamp.native_rev && frame.epoch == stamp.epoch)
             && let Some(accessibility) = self.os.accessibility()
         {
-            engine.coalesce_accessibility_for_submission(stamp);
             accessibility.synchronize(engine);
         }
     }

@@ -29,6 +29,8 @@ PROFILES = [
     ("octara-modules", WASM, "", 45, f"{AUTHORING_FORBIDDEN}|web-sys"),
     ("octara-inspect", "aarch64-apple-darwin", None, 110, GPU_BACKENDS),
     ("octara-inspect", "aarch64-unknown-linux-gnu", None, 110, GPU_BACKENDS),
+    ("octara-inspect", "aarch64-apple-darwin", "software", 110, GPU_BACKENDS),
+    ("octara-inspect", "aarch64-unknown-linux-gnu", "software", 110, GPU_BACKENDS),
     ("octara-host-native", "aarch64-apple-darwin", None, 140, r"wgpu|naga"),
     ("octara-host-native", "aarch64-apple-ios", None, 140, r"wgpu|naga"),
     ("octara-host-native", "aarch64-apple-ios-sim", None, 140, r"wgpu|naga"),

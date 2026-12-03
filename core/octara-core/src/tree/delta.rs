@@ -82,29 +82,6 @@ impl TreeDelta {
         mask
     }
 
-    /// Retain changes that still have to reach the physically available scene pages.
-    pub fn accumulate_scene_inputs(&mut self, next: &Self) {
-        self.created.extend(next.created.iter().copied());
-        self.retired.extend(next.retired.iter().copied());
-        self.topology_dirty.union_with(&next.topology_dirty);
-        self.merge_paint(next);
-        self.scroll_dirty.union_with(&next.scroll_dirty);
-        self.editor_dirty.union_with(&next.editor_dirty);
-        self.overlay_dirty.union_with(&next.overlay_dirty);
-    }
-
-    pub fn clear_scene_inputs(&mut self) {
-        self.created.clear();
-        self.retired.clear();
-        self.topology_dirty.clear();
-        self.paint_dirty.clear();
-        self.paint_color.clear();
-        self.spatial_only.clear();
-        self.scroll_dirty.clear();
-        self.editor_dirty.clear();
-        self.overlay_dirty.clear();
-    }
-
     fn merge_paint(&mut self, next: &Self) {
         for node in next.paint_dirty.iter() {
             if !self.paint_dirty.contains(&node) || self.paint_color.contains(&node) {
@@ -143,7 +120,15 @@ impl TreeDelta {
     }
 
     pub fn clear(&mut self) {
-        self.clear_scene_inputs();
+        self.created.clear();
+        self.retired.clear();
+        self.topology_dirty.clear();
+        self.paint_dirty.clear();
+        self.paint_color.clear();
+        self.spatial_only.clear();
+        self.scroll_dirty.clear();
+        self.editor_dirty.clear();
+        self.overlay_dirty.clear();
         self.layout_dirty.clear();
         self.semantics_dirty.clear();
         self.virtual_extents.clear();

@@ -43,7 +43,7 @@ fn editing_one_row_recompiles_only_its_retained_paint_and_rollback_is_atomic() {
     delta.merge(tree.initial_delta());
     let rows = rows.map(|node| receipt.node(node).unwrap());
 
-    let mut native = NativeEngine::direct(Default::default());
+    let mut native = NativeEngine::new(Default::default());
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
     native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     let original = observe(&mut native, &tree);
@@ -85,7 +85,7 @@ fn measure_retained_color_patch() {
     delta.merge(tree.initial_delta());
     let node = receipt.node(node).unwrap();
 
-    let mut native = NativeEngine::direct(Default::default());
+    let mut native = NativeEngine::new(Default::default());
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
     native.commit(&mut tree, viewport(), Duration::ZERO);
     let _ = observe(&mut native, &tree);
@@ -140,7 +140,7 @@ fn scroll_samples_tracks_and_keeps_local_text_warm() {
     delta.merge(tree.initial_delta());
     let (port, row) = (receipt.node(port).unwrap(), receipt.node(row).unwrap());
 
-    let mut native = NativeEngine::direct(Default::default());
+    let mut native = NativeEngine::new(Default::default());
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
     native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     let first = observe(&mut native, &tree);
@@ -203,7 +203,7 @@ fn anchor_and_selection_follow_the_same_sampled_geometry() {
     delta.merge(tree.initial_delta());
     let (region, label, floating) = (receipt.node(region).unwrap(), receipt.node(label).unwrap(), receipt.node(floating).unwrap());
 
-    let mut native = NativeEngine::direct(Default::default());
+    let mut native = NativeEngine::new(Default::default());
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
     native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     let frame = observe(&mut native, &tree);
@@ -252,7 +252,7 @@ fn oversized_paragraph_keeps_only_overscanned_lines_and_moves_at_band_edges() {
     };
     delta.merge(scroll(&mut tree, 20.0));
 
-    let mut engine = NativeEngine::direct(Default::default());
+    let mut engine = NativeEngine::new(Default::default());
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
     engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     let observe_band = |engine: &mut NativeEngine, tree: &Tree, at: Duration| {
@@ -301,7 +301,7 @@ fn taffy_measured_paragraphs_keep_cpu_layout_as_single_source_of_truth() {
     delta.merge(tree.initial_delta());
     let label = receipt.node(label).unwrap();
 
-    let mut engine = NativeEngine::direct(Default::default());
+    let mut engine = NativeEngine::new(Default::default());
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
     engine.commit(&mut tree, viewport(), std::time::Duration::ZERO);
     let sample = engine.sample(&tree, viewport(), Duration::ZERO).unwrap();

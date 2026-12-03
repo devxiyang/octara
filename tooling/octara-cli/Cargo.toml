@@ -23,7 +23,6 @@ octara.workspace = true
 octara-inspect.workspace = true
 octara-core.workspace = true
 plist = { version = "1.10", default-features = false }
-png.workspace = true
 prettyplease.workspace = true
 proc-macro2.workspace = true
 quote.workspace = true
@@ -35,6 +34,7 @@ tempfile.workspace = true
 toml = { version = "1.1", default-features = false, features = ["parse", "serde", "std"] }
 
 [dev-dependencies]
+png.workspace = true
 octara-kit.workspace = true
 octara-markdown.workspace = true
 

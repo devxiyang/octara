@@ -1,8 +1,9 @@
 //! Values and capabilities used to author views.
 //!
-//! Compile custom materials and backdrop effects with the shader macro.
+//! The shader macro compiles WebGPU materials and backdrop effects. Native
+//! applications provide a scoped `CustomPass` encoder.
 //!
-//! ```
+//! ```ignore
 //! use octara::ShaderArtifact;
 //! use octara_macros::octara_shader;
 //!
@@ -27,8 +28,7 @@ pub use octara_core::model::ask::{
 };
 pub use octara_core::model::backdrop::{BackdropBlendMode, BackdropFilter};
 pub use octara_core::model::custom::{
-    BackdropEffect, CustomComputePass, CustomPass, CustomPassMode, IndirectDrawKind, IndirectDrawSpec, ShaderArtifact, ShaderMaterial,
-    SpirVEntry, SpirVModule, TransitionEffect,
+    BackdropEffect, CustomComputePass, CustomPass, CustomPassMode, ShaderArtifact, ShaderMaterial, TransitionEffect,
 };
 pub use octara_core::model::geometry::{
     Align, Edges, LayoutBox, Placement, Point, Rect, Side, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport, point,

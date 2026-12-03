@@ -94,7 +94,6 @@ pub struct LayoutKernel {
     local_changed: DirtyBitmap,
     scroll_changed: DirtyBitmap,
     pub(super) anchors: AnchorIndex,
-    pub(crate) gpu_anchor_motion: bool,
     pub(super) placement: DenseProjected<AnchorPlacement>,
     pub(super) fits: EntityMap<Fit>,
     pub(super) natural_sizes: EntityMap<NaturalSize>,

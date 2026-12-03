@@ -372,10 +372,4 @@ impl TextSink for Builder {
         let font = FontInstanceKey { face: run.font.clone(), coords: run.coords.clone(), embolden: run.embolden, skew: run.skew };
         self.ops.push(PaintOp::Glyphs { font, run });
     }
-
-    fn selection(&mut self, _: Option<Range<usize>>, _: Color, _: usize) {}
-
-    fn paints_selection_rects(&self) -> bool {
-        true
-    }
 }

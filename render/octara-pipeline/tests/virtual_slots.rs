@@ -15,7 +15,7 @@ use octara_pipeline::{DrawRole, NativeEngine, NativeEngineConfig};
 use std::time::Duration;
 
 fn engine() -> NativeEngine {
-    NativeEngine::direct(NativeEngineConfig { check_layout_cache: true, ..Default::default() })
+    NativeEngine::new(NativeEngineConfig { check_layout_cache: true, ..Default::default() })
         .with_telemetry_backend(FrameBackend::DstHeadless)
 }
 

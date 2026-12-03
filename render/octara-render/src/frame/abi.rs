@@ -2,9 +2,6 @@
 
 use bytemuck::{Pod, Zeroable};
 
-pub use crate::abi::{CurveBand, QuadraticBezier};
-use crate::abi::{pack_half4, unpack_half4};
-
 pub const CLIP_ROOT: u32 = u32::MAX;
 pub const CLIP_X_ONLY: u32 = 1;
 pub const CLIP_Y_ONLY: u32 = 2;
@@ -215,6 +212,38 @@ pub struct CurveSpaceId(pub u32);
 
 impl CurveSpaceId {
     pub const TRANSIENT: Self = Self(0);
+}
+
+/// A quadratic in path-local coordinates.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct QuadraticBezier {
+    pub start: [f32; 2],
+    pub control: [f32; 2],
+    pub end: [f32; 2],
+    pub _pad: [u32; 2],
+}
+
+/// Curve references for one constant-width interval on the selected axis.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct CurveBand {
+    pub first_index: u32,
+    pub index_count: u32,
+    pub axis: u32,
+    pub _pad: u32,
+    pub interval: [f32; 2],
+    pub _tail: [u32; 2],
+}
+
+/// Packs four binary16 scalars in low-to-high order within two words.
+pub fn pack_half4(values: [f32; 4]) -> [u32; 2] {
+    let [a, b, c, d] = values.map(|value| u32::from(half::f16::from_f32(value).to_bits()));
+    [a | (b << 16), c | (d << 16)]
+}
+
+pub fn unpack_half4([first, second]: [u32; 2]) -> [f32; 4] {
+    [first as u16, (first >> 16) as u16, second as u16, (second >> 16) as u16].map(|bits| half::f16::from_bits(bits).to_f32())
 }
 
 include!(concat!(env!("OUT_DIR"), "/frame_abi_layout.rs"));

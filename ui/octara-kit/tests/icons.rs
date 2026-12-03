@@ -42,7 +42,7 @@ fn the_set_is_found_by_name_and_tag() {
 
 #[test]
 fn icons_draw_in_the_text_color() {
-    let mut app = App::new(|_, _| Box::new(NativeEngine::direct(NativeEngineConfig::default())));
+    let mut app = App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig::default())));
     let mut options = WindowOptions::default();
     options.viewport.scale = 2.0;
     let window = app

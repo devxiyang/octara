@@ -1,10 +1,9 @@
 //! Concrete Metal 4 adapters for the shared frame encoder.
 
-use super::{Compute, Event, Metal4Frame, ResidentSet, bindings::Table, counters::Counters};
+use super::{Compute, Event, Metal4Frame, ResidentSet, bindings::Table};
 use crate::{
     MetalError,
-    extensions::{ProfileStage, Profiler},
-    submit::{Buffer, ComputeEncoder, ComputePipeline, Fence, FrameEncoder, RenderEncoder, RenderPipeline, RenderProfile, Texture},
+    submit::{Buffer, ComputeEncoder, ComputePipeline, Fence, FrameEncoder, RenderEncoder, RenderPipeline, Texture},
 };
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::*;
@@ -14,7 +13,7 @@ use std::{
 };
 
 const COMPUTE_STAGES: MTLStages = MTLStages::Dispatch.union(MTLStages::Blit);
-const COLOR_STAGES: MTLStages = MTLStages::Vertex.union(MTLStages::Fragment).union(MTLStages::Tile);
+const COLOR_STAGES: MTLStages = MTLStages::Vertex.union(MTLStages::Fragment);
 type NativeRender = ProtocolObject<dyn MTL4RenderCommandEncoder>;
 
 impl Metal4Frame<'_> {
@@ -39,35 +38,20 @@ impl<'window> FrameEncoder for Metal4Frame<'window> {
     where
         Self: 'a;
 
-    fn compute(&self, profile: Option<&Profiler>, stage: ProfileStage) -> Result<Self::Compute<'_>, MetalError> {
-        let encoder = self.compute_encoder()?;
-        let counter = profile.and_then(|profiler| profiler.modern_compute(stage)).map(|(samples, first)| (samples.clone(), first));
-        if let Some((samples, first)) = &counter {
-            samples.compute(&encoder, *first);
-        }
-        Ok(Metal4Compute { frame: self, encoder, counter })
+    fn compute(&self) -> Result<Self::Compute<'_>, MetalError> {
+        Ok(Metal4Compute { frame: self, encoder: self.compute_encoder()? })
     }
 
-    fn render(
-        &self,
-        pass: &MTLRenderPassDescriptor,
-        profile: Option<&Profiler>,
-        stage: RenderProfile,
-    ) -> Result<Self::Render<'_>, MetalError> {
+    fn render(&self, pass: &MTLRenderPassDescriptor) -> Result<Self::Render<'_>, MetalError> {
         self.end_compute();
         let descriptor = &self.slot.pass;
         let depth = pass.depthAttachment();
         descriptor.setDepthAttachment(Some(&depth));
-        descriptor.setStencilAttachment(Some(&pass.stencilAttachment()));
         descriptor.setRenderTargetWidth(pass.renderTargetWidth());
         descriptor.setRenderTargetHeight(pass.renderTargetHeight());
         descriptor.setRenderTargetArrayLength(pass.renderTargetArrayLength());
         // Keep the validated sample count used by the shared pass descriptor.
         unsafe { descriptor.setDefaultRasterSampleCount(pass.defaultRasterSampleCount()) };
-        descriptor.setTileWidth(pass.tileWidth());
-        descriptor.setTileHeight(pass.tileHeight());
-        descriptor.setImageblockSampleLength(pass.imageblockSampleLength());
-        descriptor.setThreadgroupMemoryLength(pass.threadgroupMemoryLength());
         // The shared compositor uses color slot zero in every render pass.
         let (source, target) =
             unsafe { (pass.colorAttachments().objectAtIndexedSubscript(0), descriptor.colorAttachments().objectAtIndexedSubscript(0)) };
@@ -79,15 +63,10 @@ impl<'window> FrameEncoder for Metal4Frame<'window> {
         target.setStoreAction(source.storeAction());
         target.setClearColor(source.clearColor());
         let encoder = self.slot.command.renderCommandEncoderWithDescriptor(descriptor).ok_or("Could not begin a Metal 4 render encoder")?;
-        for table in [&self.slot.vertex, &self.slot.fragment, &self.slot.object, &self.slot.mesh, &self.slot.tile] {
+        for table in [&self.slot.vertex, &self.slot.fragment] {
             table.clear();
         }
-        let counter = profile.and_then(|profiler| profiler.modern_render(stage)).map(|(samples, first)| (samples.clone(), first));
-        if let Some((samples, first)) = &counter {
-            samples.render(&encoder, MTLRenderStages::Vertex, *first);
-            samples.render(&encoder, MTLRenderStages::Fragment, *first + 2);
-        }
-        Ok(Metal4Render { frame: self, encoder, counter, bound: Cell::new(MTLRenderStages::empty()) })
+        Ok(Metal4Render { frame: self, encoder, bound: Cell::new(MTLRenderStages::empty()) })
     }
 
     fn copy_texture(&self, texture: &Texture, pixels: &Buffer, size: MTLSize, row: usize, bytes: usize) -> Result<(), MetalError> {
@@ -139,7 +118,6 @@ impl<'window> FrameEncoder for Metal4Frame<'window> {
 pub(crate) struct Metal4Compute<'a, 'window> {
     frame: &'a Metal4Frame<'window>,
     encoder: Ref<'a, Compute>,
-    counter: Option<(Counters, usize)>,
 }
 
 impl ComputeEncoder for Metal4Compute<'_, '_> {
@@ -162,21 +140,6 @@ impl ComputeEncoder for Metal4Compute<'_, '_> {
     fn dispatch_threads(&self, grid: MTLSize, group: MTLSize) {
         if self.frame.valid() {
             self.encoder.dispatchThreads_threadsPerThreadgroup(grid, group);
-        }
-    }
-
-    fn dispatch_groups(&self, grid: MTLSize, group: MTLSize) {
-        if self.frame.valid() {
-            self.encoder.dispatchThreadgroups_threadsPerThreadgroup(grid, group);
-        }
-    }
-
-    fn dispatch_indirect(&self, buffer: &Buffer, offset: usize, group: MTLSize) {
-        if self.frame.valid() {
-            // The stage owns a resident indirect-dispatch record at the supplied offset.
-            unsafe {
-                self.encoder.dispatchThreadgroupsWithIndirectBuffer_threadsPerThreadgroup(buffer.gpuAddress() + offset as u64, group)
-            };
         }
     }
 
@@ -208,18 +171,9 @@ impl ComputeEncoder for Metal4Compute<'_, '_> {
     fn finish(self) {}
 }
 
-impl Drop for Metal4Compute<'_, '_> {
-    fn drop(&mut self) {
-        if let Some((samples, first)) = &self.counter {
-            samples.compute(&self.encoder, *first + 1);
-        }
-    }
-}
-
 pub(crate) struct Metal4Render<'a, 'window> {
     frame: &'a Metal4Frame<'window>,
     encoder: Retained<NativeRender>,
-    counter: Option<(Counters, usize)>,
     bound: Cell<MTLRenderStages>,
 }
 
@@ -288,29 +242,6 @@ impl RenderEncoder for Metal4Render<'_, '_> {
         self.associate(table, MTLRenderStages::Vertex);
     }
 
-    fn set_tile_bytes(&self, index: usize, bytes: &[u8]) {
-        let table = &self.frame.slot.tile;
-        self.frame.bind_constant(table, index, bytes);
-        self.associate(table, MTLRenderStages::Tile);
-    }
-
-    fn set_object_bytes(&self, index: usize, bytes: &[u8]) {
-        let table = &self.frame.slot.object;
-        self.frame.bind_constant(table, index, bytes);
-        self.associate(table, MTLRenderStages::Object);
-    }
-
-    fn set_mesh_bytes(&self, index: usize, bytes: &[u8]) {
-        let table = &self.frame.slot.mesh;
-        self.frame.bind_constant(table, index, bytes);
-        self.associate(table, MTLRenderStages::Mesh);
-    }
-
-    fn set_tile_memory(&self, index: usize, offset: usize, size: usize) {
-        // The pass descriptor reserves this threadgroup range.
-        unsafe { self.encoder.setThreadgroupMemoryLength_offset_atIndex(size, offset, index) };
-    }
-
     fn draw_triangles(&self, vertices: usize) {
         if self.frame.valid() {
             // Octara's procedural triangle vertices do not use a vertex stream.
@@ -333,31 +264,6 @@ impl RenderEncoder for Metal4Render<'_, '_> {
         }
     }
 
-    fn draw_indirect(&self, buffer: &Buffer, offset: usize) {
-        if self.frame.valid() {
-            self.encoder.drawPrimitives_indirectBuffer(MTLPrimitiveType::Triangle, buffer.gpuAddress() + offset as u64);
-        }
-    }
-
-    fn draw_mesh(&self, groups: MTLSize, objects: MTLSize, meshes: MTLSize) {
-        if self.frame.valid() {
-            self.encoder.drawMeshThreadgroups_threadsPerObjectThreadgroup_threadsPerMeshThreadgroup(groups, objects, meshes);
-        }
-    }
-
-    fn dispatch_tile(&self, size: MTLSize) {
-        if self.frame.valid() {
-            self.encoder.dispatchThreadsPerTile(size);
-        }
-    }
-
-    fn execute_icb(&self, commands: &ProtocolObject<dyn MTLIndirectCommandBuffer>, range: &Buffer, offset: usize) {
-        if self.frame.valid() {
-            // The ICB argument states and execution-range buffer belong to active residency sets.
-            unsafe { self.encoder.executeCommandsInBuffer_indirectBuffer(commands, range.gpuAddress() + offset as u64) };
-        }
-    }
-
     fn wait_fence(&self, fence: &Fence, stages: MTLRenderStages) {
         self.encoder.waitForFence_beforeEncoderStages(fence, stage_mask(stages));
     }
@@ -371,19 +277,11 @@ impl RenderEncoder for Metal4Render<'_, '_> {
 
 impl Drop for Metal4Render<'_, '_> {
     fn drop(&mut self) {
-        if let Some((samples, first)) = &self.counter {
-            samples.render(&self.encoder, MTLRenderStages::Vertex, *first + 1);
-            samples.render(&self.encoder, MTLRenderStages::Fragment, *first + 3);
-        }
         self.encoder.endEncoding();
-        // The window, glyph lease, or readback caller owns the submitted attachments.
-        let color = unsafe { self.frame.slot.pass.colorAttachments().objectAtIndexedSubscript(0) };
-        color.setTexture(None);
-        color.setResolveTexture(None);
     }
 }
 
 fn stage_mask(stages: MTLRenderStages) -> MTLStages {
-    // Metal shares the vertex, fragment, tile, object and mesh stage bits.
+    // Both submission APIs use the same vertex and fragment stage bits.
     MTLStages::from_bits_retain(stages.bits())
 }

@@ -93,7 +93,7 @@ pub unsafe fn import_dma_buf(context: &Arc<GpuContext>, frame: DmaBufFrame) -> R
     let info = if device.drm_modifiers { info.push_next(&mut modifier) } else { info };
     // SAFETY: The caller owns the producer metadata and the prior query permits this image.
     let raw = unsafe { device.raw.create_image(&info, None) }?;
-    let mut image = Image::unbound(device, raw, 1);
+    let mut image = Image::unbound(device, raw);
     let fds = khr::external_memory_fd::Device::new(device.probe.instance(), &device.raw);
     let requirements = unsafe { device.raw.get_image_memory_requirements(raw) };
     let aspect = vk::ImageAspectFlags::COLOR;
@@ -254,7 +254,7 @@ pub unsafe fn import_video_dma_buf(context: &Arc<GpuContext>, frame: DmaBufVideo
     let create = if device.drm_modifiers { create.push_next(&mut modifier) } else { create };
     // SAFETY: The producer layout was validated, and the physical-device query permits this format.
     let raw = unsafe { device.raw.create_image(&create, None) }?;
-    let image = Image::unbound(device, raw, 1);
+    let image = Image::unbound(device, raw);
     let mut imported = PlanarImage { image, views: [vk::ImageView::null(); 2], color: frame.color, ten_bit };
     let aspects = [vk::ImageAspectFlags::PLANE_0, vk::ImageAspectFlags::PLANE_1];
     if !device.drm_modifiers {

@@ -1,6 +1,5 @@
-//! Embedded color glyph images. Contour rendering stays on the GPU.
+//! Embedded color glyph image decoding.
 
-use crate::pages::SceneFontInstance;
 use octara_core::model::paint::Image;
 use png::{ColorType, Decoder, Transformations};
 use skrifa::{
@@ -14,14 +13,9 @@ use std::io::Cursor;
 const MAX_STRIKE_EDGE: u32 = 2048;
 
 /// A font's embedded color image and its baseline-relative bounds in ems.
-pub struct EmbeddedColorGlyph {
+pub(crate) struct EmbeddedColorGlyph {
     pub image: Image,
     pub bounds: [f32; 4],
-}
-
-pub fn read_color_glyph(instance: &SceneFontInstance, glyph: u32) -> Option<EmbeddedColorGlyph> {
-    let font = FontRef::from_index(instance.face.data.as_ref(), instance.face.index).ok()?;
-    ColorStrikes::new(&font)?.read(glyph)
 }
 
 pub(crate) struct ColorStrikes<'a> {

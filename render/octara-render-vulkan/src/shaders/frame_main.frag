@@ -13,7 +13,15 @@ layout(location=0) in vec2 local_position;
 layout(location=1) in vec2 root_position;
 layout(location=2) flat in uint draw_index;
 layout(location=3) flat in float opacity;
+layout(location=4) flat in vec2 local_pixel_span;
 layout(location=0) out vec4 color;
+
+float rectangle_coverage(vec4 bounds) {
+    vec2 half_pixel = local_pixel_span * 0.5;
+    vec2 overlap = min(bounds.zw, local_position + half_pixel) - max(bounds.xy, local_position - half_pixel);
+    vec2 coverage = clamp(overlap / local_pixel_span, 0.0, 1.0);
+    return coverage.x * coverage.y;
+}
 
 vec4 gradient_ink(DrawItem draw) {
     GradientParam gradient = DirectGradients(stream_address(FRAME_STREAM_Gradient)).values[octara_draw_quad_param_offset(draw)];
@@ -108,15 +116,25 @@ void main() {
         coverage *= 0.5 * (1.0 - approximate_erf(distance / max(1.41421356 * shadow.sigma, 1.e-5)));
         ink = decode_ink(shadow.color);
     } else {
-        float distance = rounded_distance(local_position, bounds, radii);
         if ((flags & QUAD_GRADIENT) != 0u) {
             ink = gradient_ink(draw);
         }
         float border = octara_draw_quad_border_width(draw);
-        if (border > 0.0) {
-            ink = mix(decode_ink(octara_draw_quad_border_color(draw)), ink, edge_coverage(distance + border));
+        if (all(equal(radii, vec4(0.0))) && all(greaterThan(local_pixel_span, vec2(0.0)))) {
+            float outer = rectangle_coverage(bounds);
+            if (border > 0.0) {
+                float inner = min(rectangle_coverage(bounds + vec4(vec2(border), vec2(-border))), outer);
+                ink = ink * inner + decode_ink(octara_draw_quad_border_color(draw)) * (outer - inner);
+            } else {
+                ink *= outer;
+            }
+        } else {
+            float distance = rounded_distance(local_position, bounds, radii);
+            if (border > 0.0) {
+                ink = mix(decode_ink(octara_draw_quad_border_color(draw)), ink, edge_coverage(distance + border));
+            }
+            coverage *= edge_coverage(distance);
         }
-        coverage *= edge_coverage(distance);
     }
     color = ink * (coverage * opacity);
 }

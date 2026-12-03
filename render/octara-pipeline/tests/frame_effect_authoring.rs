@@ -73,7 +73,7 @@ fn backdrop_carries_optical_parameters_and_paints_before_the_border() {
     let node = initial.node(node).unwrap();
     delta.merge(tree.initial_delta());
 
-    let mut native = NativeEngine::direct(Default::default());
+    let mut native = NativeEngine::new(Default::default());
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
     native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
 
@@ -123,7 +123,7 @@ fn authored_custom_passes_retain_per_node_uniforms() {
     let nodes = nodes.map(|node| initial.node(node).unwrap());
     delta.merge(tree.initial_delta());
 
-    let mut native = NativeEngine::direct(Default::default());
+    let mut native = NativeEngine::new(Default::default());
     native.project(&tree, &delta, viewport(), 0.0).unwrap();
     native.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     let read = |frame: &ObservedFrame| {

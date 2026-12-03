@@ -4,7 +4,7 @@ mod drawable;
 pub use drawable::{MetalDrawableTarget, MetalFrameReport, MetalFrameTimestamps};
 
 use crate::{
-    GpuContext, MappedMetalFrame, MappedMetalFrameWriter, MetalFrameSession, SubmitBackend, WindowGpuState,
+    GpuContext, MappedMetalFrame, MappedMetalFrameWriter, MetalFrameSession, SubmitBackend,
     direct::{FrameInput, MappedPool},
 };
 use objc2::rc::Retained;
@@ -14,16 +14,12 @@ use objc2_core_foundation::CGSize;
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceExtendedLinearDisplayP3, kCGColorSpaceSRGB};
 use objc2_metal::{MTLPixelFormat, MTLResidencySet, MTLTexture};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
-use octara_core::model::{capture::Picture, memory::MemoryPressure, window::WindowColorSpace};
+use octara_core::model::{memory::MemoryPressure, window::WindowColorSpace};
 use octara_render::{
-    GpuScene, OutputColor,
-    abi::{GpuFrameFeedback, WorldSpatial},
+    OutputColor,
     device::DeviceGeneration,
-    frame::{
-        FrameView,
-        assets::{DeviceAssets, FrameAssets, FrameReservation},
-    },
-    presentation::{DrawableAcquisition, DrawnFrame, FrameParameters, FrameProfile, GpuError, ProgressPool, SpatialReader},
+    frame::{FrameView, assets::FrameAssets},
+    presentation::{DrawableAcquisition, DrawnFrame, FrameParameters, FrameProfile, GpuError, ProgressPool},
 };
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::cell::{Cell, RefCell};
@@ -36,7 +32,7 @@ pub struct MetalSurface {
     color_space: WindowColorSpace,
     window: Rc<RefCell<Option<Window>>>,
     mapped: Rc<RefCell<Option<MappedPool>>>,
-    policy: Rc<Cell<(bool, bool)>>,
+    pressure: Rc<Cell<bool>>,
 }
 
 impl MetalSurface {
@@ -60,13 +56,7 @@ impl MetalSurface {
     }
 
     pub fn new(layer: Retained<CAMetalLayer>) -> Self {
-        Self {
-            layer,
-            color_space: WindowColorSpace::default(),
-            window: Rc::default(),
-            mapped: Rc::default(),
-            policy: Rc::new(Cell::new((true, false))),
-        }
+        Self { layer, color_space: WindowColorSpace::default(), window: Rc::default(), mapped: Rc::default(), pressure: Rc::default() }
     }
 
     pub fn with_color_space(mut self, color_space: WindowColorSpace) -> Self {
@@ -144,112 +134,17 @@ impl MetalSurface {
         }))
     }
 
-    pub fn set_window_active(&self, active: bool) {
-        let (_, pressure) = self.policy.get();
-        self.policy.set((active, pressure));
-        if let Ok(mut window) = self.window.try_borrow_mut()
-            && let Some(window) = window.as_mut()
-            && let SurfaceRenderer::Legacy(state) = &mut window.state
-        {
-            state.set_glyph_window_active(active);
-            state.set_effect_visible(active);
-        }
-    }
-
-    pub fn set_surface_memory_pressure(&self, pressure: octara_core::model::memory::MemoryPressure) {
-        let (active, _) = self.policy.get();
-        let pressure = pressure != octara_core::model::memory::MemoryPressure::Normal;
-        self.policy.set((active, pressure));
+    pub fn set_surface_memory_pressure(&self, pressure: MemoryPressure) {
+        let pressure = pressure != MemoryPressure::Normal;
+        self.pressure.set(pressure);
         if let Some(pool) = self.mapped.borrow().as_ref() {
             pool.set_pressure(pressure);
         }
         if let Ok(mut window) = self.window.try_borrow_mut()
             && let Some(window) = window.as_mut()
         {
-            match &mut window.state {
-                SurfaceRenderer::Legacy(state) => state.set_effect_memory_pressure(pressure),
-                SurfaceRenderer::Direct(state) => state.set_pressure(pressure),
-            }
+            window.state.set_pressure(pressure);
         }
-    }
-
-    pub fn ready_for_scene_write(&self) -> bool {
-        self.window.try_borrow_mut().ok().is_some_and(|mut window| window.as_mut().is_none_or(|window| window.state.ready_for_frame()))
-    }
-
-    pub fn draw(
-        &self,
-        context: &Arc<GpuContext>,
-        generation: &Arc<DeviceGeneration>,
-        mut target: MetalDrawableTarget,
-        scene: &GpuScene,
-        parameters: FrameParameters,
-    ) -> Result<DrawnFrame<MetalDrawableTarget>, GpuError> {
-        if generation.is_lost() {
-            return Err(GpuError::Unavailable);
-        }
-        if !Rc::ptr_eq(&self.window, &target.window) {
-            return Err(GpuError::Encode("the drawable belongs to another Metal surface".into()));
-        }
-        let stamp = parameters.stamp;
-        let (profile, progress) = {
-            let mut slot = self.window.borrow_mut();
-            if slot
-                .as_ref()
-                .is_none_or(|window| window.generation != generation.number() || !matches!(window.state, SurfaceRenderer::Legacy(_)))
-            {
-                let mut state = WindowGpuState::new(context.clone()).map_err(|error| GpuError::Encode(error.to_string()))?;
-                let (active, pressure) = self.policy.get();
-                state.set_glyph_window_active(active);
-                state.set_effect_visible(active);
-                state.set_effect_memory_pressure(pressure);
-                let drawable_residency = (context.submit_backend() == SubmitBackend::Metal4).then(|| self.layer.residencySet());
-                *slot = Some(Window {
-                    generation: generation.number(),
-                    state: SurfaceRenderer::Legacy(Box::new(state)),
-                    scene_revision: None,
-                    progress: ProgressPool::default(),
-                    drawable_residency,
-                });
-            }
-            let window = slot.as_mut().expect("Metal window state was installed");
-            let SurfaceRenderer::Legacy(state) = &mut window.state else { unreachable!() };
-            if !state.ready_for_frame() {
-                return Err(GpuError::Busy);
-            }
-            let scene_updated = window.scene_revision != Some(parameters.scene_revision);
-            if scene_updated {
-                state.update_scene(scene).map_err(|error| GpuError::Encode(error.to_string()))?;
-                window.scene_revision = Some(parameters.scene_revision);
-            }
-            let color = if target.color == OutputColor::SrgbOpaque { [0.0, 0.0, 0.0, 1.0] } else { [0.0; 4] };
-            let stats = state
-                .record(
-                    &target.drawable.texture(),
-                    crate::FrameParameters {
-                        scale_factor: parameters.scale,
-                        frame_time_s: stamp.sample.sampled_at.as_secs_f64(),
-                        pointer_px: parameters.pointer_px,
-                        clear_color: color,
-                    },
-                    window.drawable_residency.as_deref(),
-                    None,
-                )
-                .map_err(|error| GpuError::Encode(error.to_string()))?;
-            (
-                FrameProfile {
-                    frame_index: stats.frame_index,
-                    encode: stats.encode,
-                    scene_updated,
-                    draw_calls: stats.render_executions,
-                    render_passes: stats.render_executions,
-                    upload_bytes: 0,
-                },
-                window.progress.acquire(stamp),
-            )
-        };
-        target.recorded(progress.clone(), generation.clone());
-        Ok(DrawnFrame { target, stamp, profile, progress })
     }
 
     /// Acquires a write-only Metal UMA stream slot before a drawable is needed.
@@ -268,7 +163,7 @@ impl MetalSurface {
             *state = Some(MappedPool::new(context, generation.number()));
         }
         let pool = state.as_ref().expect("Metal window mapped slot pool");
-        pool.set_pressure(self.policy.get().1);
+        pool.set_pressure(self.pressure.get());
         if !pool.available() {
             return Err(GpuError::Busy);
         }
@@ -325,23 +220,14 @@ impl MetalSurface {
             return Err(GpuError::Busy);
         }
         let mut slot = self.window.borrow_mut();
-        if slot
-            .as_ref()
-            .is_none_or(|window| window.generation != generation.number() || !matches!(window.state, SurfaceRenderer::Direct(_)))
-        {
+        if slot.as_ref().is_none_or(|window| window.generation != generation.number()) {
             let mut state = MetalFrameSession::new(context.clone()).map_err(|error| GpuError::Encode(error.to_string()))?;
-            state.set_pressure(self.policy.get().1);
+            state.set_pressure(self.pressure.get());
             let drawable_residency = (context.submit_backend() == SubmitBackend::Metal4).then(|| self.layer.residencySet());
-            *slot = Some(Window {
-                generation: generation.number(),
-                state: SurfaceRenderer::Direct(Box::new(state)),
-                scene_revision: None,
-                progress: ProgressPool::default(),
-                drawable_residency,
-            });
+            *slot = Some(Window { generation: generation.number(), state, progress: ProgressPool::default(), drawable_residency });
         }
         let window = slot.as_mut().expect("Metal direct frame state");
-        let SurfaceRenderer::Direct(state) = &mut window.state else { unreachable!() };
+        let state = &mut window.state;
         if !state.ready_for_frame() {
             return Err(GpuError::Busy);
         }
@@ -350,12 +236,9 @@ impl MetalSurface {
             .record_frame(&texture, source, assets, clear, window.drawable_residency.as_deref(), None)
             .map_err(|error| GpuError::Encode(error.to_string()))?;
         let stamp = parameters.stamp;
-        let scene_updated = window.scene_revision != Some(parameters.scene_revision);
-        window.scene_revision = Some(parameters.scene_revision);
         let profile = FrameProfile {
             frame_index: stats.frame_index,
             encode: stats.encode,
-            scene_updated,
             draw_calls: stats.draw_calls,
             render_passes: stats.render_passes,
             upload_bytes: stats.upload_bytes,
@@ -371,24 +254,6 @@ impl MetalSurface {
         {
             window.state.ready_for_frame();
         }
-    }
-
-    pub fn spatial_reader(&self) -> SpatialReader {
-        let window = Rc::downgrade(&self.window);
-        Box::new(move |visit| {
-            if let Some(window) = window.upgrade()
-                && let Ok(mut window) = window.try_borrow_mut()
-                && let Some((index, world, _)) = window.as_mut().and_then(|window| window.state.completed_spatial())
-            {
-                visit(index, world);
-            }
-        })
-    }
-
-    pub fn with_completed_spatial<R>(&self, read: impl FnOnce(u64, &[WorldSpatial], GpuFrameFeedback) -> R) -> Option<R> {
-        let mut window = self.window.try_borrow_mut().ok()?;
-        let (frame_index, world, feedback) = window.as_mut()?.state.completed_spatial()?;
-        Some(read(frame_index, world, feedback))
     }
 
     pub fn acquire(&self, color: OutputColor) -> DrawableAcquisition<MetalDrawableTarget> {
@@ -411,59 +276,14 @@ impl MetalSurface {
 
 pub(super) struct Window {
     generation: u64,
-    state: SurfaceRenderer,
-    scene_revision: Option<u64>,
+    state: MetalFrameSession,
     progress: ProgressPool,
     drawable_residency: Option<Retained<ProtocolObject<dyn MTLResidencySet>>>,
-}
-
-enum SurfaceRenderer {
-    Legacy(Box<WindowGpuState>),
-    Direct(Box<MetalFrameSession>),
-}
-
-impl SurfaceRenderer {
-    fn ready_for_frame(&mut self) -> bool {
-        match self {
-            Self::Legacy(state) => state.ready_for_frame(),
-            Self::Direct(state) => state.ready_for_frame(),
-        }
-    }
-
-    fn discard_unsubmitted(&mut self) {
-        match self {
-            Self::Legacy(state) => state.discard_unsubmitted(),
-            Self::Direct(state) => state.discard_unsubmitted(),
-        }
-    }
-
-    fn completed_spatial(&mut self) -> Option<(u64, &[WorldSpatial], GpuFrameFeedback)> {
-        match self {
-            Self::Legacy(state) => state.completed_spatial(),
-            Self::Direct(_) => None,
-        }
-    }
-
-    fn submit_drawable(
-        &mut self,
-        drawable: &ProtocolObject<dyn objc2_metal::MTLDrawable>,
-        transactional: bool,
-        reservation: Option<(FrameReservation, DeviceAssets)>,
-        completion: impl FnOnce(crate::submit::SubmitResult) + Send + 'static,
-    ) -> Result<(), crate::MetalError> {
-        match self {
-            Self::Legacy(state) => state.submit_drawable(drawable, transactional, completion),
-            Self::Direct(state) => state.submit_drawable(drawable, transactional, reservation, completion),
-        }
-    }
 }
 
 impl GpuContext {
     pub fn set_memory_pressure(&self, pressure: MemoryPressure) {
         self.set_glyph_memory_pressure(pressure);
-        if pressure != MemoryPressure::Normal {
-            self.trim_unused_images();
-        }
     }
 
     pub fn drain(&self, generation: &DeviceGeneration) {
@@ -471,23 +291,4 @@ impl GpuContext {
             let _ = self.drain_queue();
         }
     }
-
-    pub fn capture_picture(
-        self: &Arc<Self>,
-        scene: &GpuScene,
-        width: u32,
-        height: u32,
-        scale: f32,
-        time_s: f64,
-    ) -> Result<Picture, GpuError> {
-        let pixels =
-            crate::capture(self.clone(), scene, width, height, scale, time_s).map_err(|error| GpuError::Readback(error.to_string()))?;
-        octara_render::pixels::premultiplied_srgb_to_picture(pixels.width, pixels.height, pixels.rgba)
-            .ok_or_else(|| GpuError::Readback("Metal returned an invalid RGBA buffer".into()))
-    }
-}
-
-pub fn capture_picture(scene: &GpuScene, width: u32, height: u32, scale: f32, time_s: f64) -> Result<Picture, GpuError> {
-    let context = GpuContext::system_default().map_err(|error| GpuError::Readback(error.to_string()))?;
-    context.capture_picture(scene, width, height, scale, time_s)
 }

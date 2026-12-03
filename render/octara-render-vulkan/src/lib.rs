@@ -1,35 +1,24 @@
-//! Vulkan 1.3 submission, persistent scene storage, and offscreen capture.
+//! Vulkan 1.3 rendering for native surfaces and persistent offscreen targets.
 
 #![cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-mod assets;
 mod capabilities;
 mod context;
-mod dgc;
 #[cfg(target_os = "linux")]
 mod dma_buf;
-mod extensions;
 mod frame;
-mod glyphs;
-mod image_heap;
-mod media;
 mod memory;
 mod native_surface;
-mod pipelines;
-mod prefix;
-mod scene;
 mod surface;
-mod window;
 
 pub use capabilities::{Adapter, FrameCapabilities, Probe};
 pub use context::{GpuContext, Submission};
 #[cfg(target_os = "linux")]
 pub use dma_buf::{DmaBufFrame, DmaBufOrder, DmaBufPlane, DmaBufVideoFormat, DmaBufVideoFrame, import_dma_buf, import_video_dma_buf};
 pub use frame::{MappedVulkanFrame, MappedVulkanFrameWriter, VulkanCustomPass, VulkanCustomPassContext, VulkanFrameCapture};
-pub use native_surface::{VulkanDrawableTarget, VulkanSurface, capture_picture};
+pub use native_surface::{VulkanDrawableTarget, VulkanSurface};
 pub use surface::{AcquiredImage, Surface};
-pub use window::{FrameParameters, Readback, SubmittedFrame, WindowGpuState, capture, capture_frame};
 
 use ash::vk;
 use octara_core::model::diagnostics::Diagnostic;

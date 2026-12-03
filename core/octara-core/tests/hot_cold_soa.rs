@@ -93,7 +93,6 @@ fn child_orders_geometry_and_containment_share_dense_slots() {
     assert_eq!(black_box(tree.children(port)), &[row, fixed]);
     assert_eq!(tree.first_child(port), Some(row));
     assert_eq!(tree.next_sibling(row), Some(fixed));
-    assert_eq!(tree.node_spatial_id(row), Some(row.index()));
     assert_eq!(black_box(tree.layout_children(port)), &[fixed]);
     assert!(tree.paint_children(port).eq([fixed, row]));
     assert!(tree.paint_subtree_rev(port).eq([row, fixed, port]));

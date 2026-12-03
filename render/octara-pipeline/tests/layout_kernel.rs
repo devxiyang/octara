@@ -33,7 +33,7 @@ fn viewport(height: f32) -> WindowViewport {
 }
 
 fn engine(tree: &Tree) -> NativeEngine {
-    let engine = NativeEngine::direct(NativeEngineConfig { check_layout_cache: true, check_a11y_cache: true, ..Default::default() })
+    let engine = NativeEngine::new(NativeEngineConfig { check_layout_cache: true, check_a11y_cache: true, ..Default::default() })
         .with_telemetry_backend(octara_core::model::telemetry::FrameBackend::DstHeadless);
     engine.set_accessibility_active(tree, AccessibilityConsumer::Inspector, true);
     engine

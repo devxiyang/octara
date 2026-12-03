@@ -5,7 +5,7 @@ use octara_core::model::{
     capture::{CaptureSource, Picture},
     input::HostReply,
 };
-use octara_inspect::{AgentCommand, AgentRequest, HeadlessDriver, driver::CaptureProvider};
+use octara_inspect::{AgentCommand, AgentRequest, HeadlessDriver, driver::PaintedCapture};
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 fn options(width: f32, height: f32, scale: f32) -> WindowOptions {
@@ -16,7 +16,7 @@ fn options(width: f32, height: f32, scale: f32) -> WindowOptions {
 fn painted_capture_reuses_the_provider_across_windows_failure_and_resize() {
     let calls = Rc::new(Cell::new(0_u8));
     let call_count = calls.clone();
-    let provider = CaptureProvider::new(move |view, _assets| {
+    let provider = PaintedCapture::new(move |view, _assets| {
         assert!(!view.streams.draws.is_empty());
         let call = call_count.get() + 1;
         call_count.set(call);
@@ -27,7 +27,7 @@ fn painted_capture_reuses_the_provider_across_windows_failure_and_resize() {
         let rgba = [call, 0, 0, 255].repeat((width * height) as usize);
         Ok(Picture::new(width, height, rgba).unwrap())
     });
-    let mut driver = HeadlessDriver::default().with_capture_provider(provider);
+    let mut driver = HeadlessDriver::default().with_capture(provider);
     let first = driver.app_mut().open_window(options(20.0, 15.0, 1.0), |_| el().size(8).bg(rgb(0xff0040))).unwrap();
     let second = driver.app_mut().open_window(options(31.0, 11.0, 1.5), |_| el().size(8).bg(rgb(0xff0040))).unwrap();
     let request = |window, source, settle_ms| AgentRequest::new(Some(window), AgentCommand::Capture { source, settle_ms });

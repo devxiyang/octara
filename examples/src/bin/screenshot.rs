@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut capture = capture::provider();
     for (name, view) in cases {
         let mut app = App::new(move |_, _| {
-            let mut engine = NativeEngine::direct(NativeEngineConfig { system_fonts: !bundled, ..Default::default() });
+            let mut engine = NativeEngine::new(NativeEngineConfig { system_fonts: !bundled, ..Default::default() });
             if bundled {
                 for data in [octara_render::fonts::cjk::REGULAR, octara_render::fonts::cjk::SEMIBOLD] {
                     engine.register_font_data(data.into(), &octara_render::fonts::cjk::SCRIPTS);

@@ -1,7 +1,6 @@
-use crate::glyphs::ATLAS_LAYERS;
 use ash::{Entry, Instance, ext, khr, vk};
 use octara_core::model::diagnostics::Diagnostic;
-use octara_render::capabilities::{UnsupportedGpuHardware, VulkanCapabilities};
+use octara_render::capabilities::UnsupportedGpuHardware;
 use std::{
     ffi::CStr,
     sync::{Arc, Mutex, OnceLock, Weak},
@@ -30,35 +29,18 @@ pub struct FrameCapabilities {
     pub max_compute_workgroups: [u32; 3],
 }
 
-/// The requirements of the ordered frame renderer, independent of the paged renderer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Profile {
-    Paged,
-    Frame,
+pub(crate) fn required_vulkan12_features() -> vk::PhysicalDeviceVulkan12Features<'static> {
+    vk::PhysicalDeviceVulkan12Features::default()
+        .descriptor_indexing(true)
+        .runtime_descriptor_array(true)
+        .descriptor_binding_partially_bound(true)
+        .shader_sampled_image_array_non_uniform_indexing(true)
+        .buffer_device_address(true)
+        .timeline_semaphore(true)
 }
 
-impl Profile {
-    pub(crate) fn base_features(self) -> vk::PhysicalDeviceVulkan12Features<'static> {
-        let features = vk::PhysicalDeviceVulkan12Features::default()
-            .descriptor_indexing(true)
-            .runtime_descriptor_array(true)
-            .descriptor_binding_partially_bound(true)
-            .shader_sampled_image_array_non_uniform_indexing(true)
-            .buffer_device_address(true)
-            .timeline_semaphore(true);
-        if self == Self::Frame {
-            return features;
-        }
-        features
-            .descriptor_binding_sampled_image_update_after_bind(true)
-            .shader_float16(true)
-            .draw_indirect_count(true)
-            .scalar_block_layout(true)
-    }
-
-    pub(crate) fn rendering_features(self) -> vk::PhysicalDeviceVulkan13Features<'static> {
-        vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true).maintenance4(self == Self::Paged)
-    }
+pub(crate) fn required_vulkan13_features() -> vk::PhysicalDeviceVulkan13Features<'static> {
+    vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true)
 }
 
 // The direct renderer uses one per-slot ordinary descriptor set, including images and atlas pages.
@@ -161,14 +143,6 @@ impl Probe {
 
     pub(crate) fn select_adapter_matching(
         &self,
-        supports_queue: impl FnMut(vk::PhysicalDevice, u32) -> bool,
-    ) -> Result<Adapter, Diagnostic> {
-        self.select_adapter_for(Profile::Paged, supports_queue)
-    }
-
-    pub(crate) fn select_adapter_for(
-        &self,
-        profile: Profile,
         mut supports_queue: impl FnMut(vk::PhysicalDevice, u32) -> bool,
     ) -> Result<Adapter, Diagnostic> {
         // SAFETY: The physical handles remain valid for the lifetime of this instance.
@@ -176,7 +150,7 @@ impl Probe {
             .map_err(|error| unsupported(format!("could not enumerate Vulkan physical devices: {error}")))?;
         let mut rejected = Vec::new();
         for physical_device in devices {
-            match self.check_adapter(physical_device, profile, &mut supports_queue) {
+            match self.check_adapter(physical_device, &mut supports_queue) {
                 Ok(adapter) => return Ok(adapter),
                 Err(error) => rejected.push(error),
             }
@@ -190,15 +164,10 @@ impl Probe {
     fn check_adapter(
         &self,
         physical_device: vk::PhysicalDevice,
-        profile: Profile,
         supports_queue: &mut impl FnMut(vk::PhysicalDevice, u32) -> bool,
     ) -> Result<Adapter, String> {
-        let mut subgroup = vk::PhysicalDeviceSubgroupProperties::default();
-        let mut descriptors = vk::PhysicalDeviceDescriptorIndexingProperties::default();
-        let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut subgroup).push_next(&mut descriptors);
-        // SAFETY: The instance owns the physical device, and the output chain remains live during this call.
-        unsafe { self.instance.get_physical_device_properties2(physical_device, &mut properties) };
-        let properties = properties.properties;
+        // SAFETY: The instance owns the physical device.
+        let properties = unsafe { self.instance.get_physical_device_properties(physical_device) };
         let name = properties.device_name_as_c_str().map_or_else(|_| "Unknown Vulkan device".into(), |name| name.to_string_lossy());
         let api_version = self.api_version.min(properties.api_version);
         if api_version < vk::API_VERSION_1_3 {
@@ -216,26 +185,22 @@ impl Probe {
             .min(limits.max_descriptor_set_sampled_images)
             .min(limits.max_per_stage_resources.saturating_sub(1))
             .min(MAX_FRAME_SAMPLED_IMAGES);
-        if profile == Profile::Frame {
-            if let Some(missing) = missing_frame_feature(&v12, &v13) {
-                return Err(format!("{name} cannot use the Vulkan 1.3 frame profile. Missing {missing}."));
-            }
-            if sampled_images < MIN_FRAME_SAMPLED_IMAGES {
-                return Err(format!("{name} has fewer than {MIN_FRAME_SAMPLED_IMAGES} fragment sampled-image bindings."));
-            }
-            require_frame_formats(&self.instance, physical_device).map_err(|missing| format!("{name} cannot render {missing}"))?;
-        } else {
-            require_paged_features(&name, &v12, &v13, &subgroup, &descriptors, limits)?;
+        if let Some(missing) = missing_frame_feature(&v12, &v13) {
+            return Err(format!("{name} cannot use the Vulkan 1.3 frame profile. Missing {missing}."));
         }
+        if sampled_images < MIN_FRAME_SAMPLED_IMAGES {
+            return Err(format!("{name} has fewer than {MIN_FRAME_SAMPLED_IMAGES} fragment sampled-image bindings."));
+        }
+        require_frame_formats(&self.instance, physical_device).map_err(|missing| format!("{name} cannot render {missing}"))?;
         // SAFETY: The instance owns the enumerated physical device.
         let queues = unsafe { self.instance.get_physical_device_queue_family_properties(physical_device) };
-        let required_queues =
-            if profile == Profile::Frame { vk::QueueFlags::GRAPHICS } else { vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE };
         let (queue_family, queue_flags) = queues
             .iter()
             .enumerate()
             .filter(|(index, queue)| {
-                queue.queue_count > 0 && queue.queue_flags.contains(required_queues) && supports_queue(physical_device, *index as u32)
+                queue.queue_count > 0
+                    && queue.queue_flags.contains(vk::QueueFlags::GRAPHICS)
+                    && supports_queue(physical_device, *index as u32)
             })
             .max_by_key(|(_, queue)| queue.queue_flags.contains(vk::QueueFlags::COMPUTE))
             .map(|(index, queue)| (index as u32, queue.queue_flags))
@@ -258,52 +223,6 @@ fn require_frame_formats(instance: &Instance, device: vk::PhysicalDevice) -> Res
             return Err(name);
         }
     }
-    Ok(())
-}
-
-fn require_paged_features(
-    name: &str,
-    v12: &vk::PhysicalDeviceVulkan12Features<'_>,
-    v13: &vk::PhysicalDeviceVulkan13Features<'_>,
-    subgroup: &vk::PhysicalDeviceSubgroupProperties<'_>,
-    descriptors: &vk::PhysicalDeviceDescriptorIndexingProperties<'_>,
-    limits: &vk::PhysicalDeviceLimits,
-) -> Result<(), String> {
-    let caps = VulkanCapabilities {
-        vulkan_1_3: true,
-        descriptor_indexing: v12.descriptor_indexing == vk::TRUE,
-        runtime_descriptor_array: v12.runtime_descriptor_array == vk::TRUE,
-        descriptor_binding_partially_bound: v12.descriptor_binding_partially_bound == vk::TRUE,
-        descriptor_binding_sampled_image_update_after_bind: v12.descriptor_binding_sampled_image_update_after_bind == vk::TRUE,
-        shader_sampled_image_array_non_uniform_indexing: v12.shader_sampled_image_array_non_uniform_indexing == vk::TRUE,
-        sampled_image_slots: descriptors
-            .max_per_stage_descriptor_update_after_bind_sampled_images
-            .min(descriptors.max_descriptor_set_update_after_bind_sampled_images)
-            .min(descriptors.max_per_stage_update_after_bind_resources.saturating_sub(1))
-            .min(descriptors.max_update_after_bind_descriptors_in_all_pools.saturating_sub(1))
-            .saturating_sub(ATLAS_LAYERS),
-        buffer_device_address: v12.buffer_device_address == vk::TRUE,
-        subgroup_basic: subgroup.supported_operations.contains(vk::SubgroupFeatureFlags::BASIC),
-        subgroup_arithmetic: subgroup.supported_operations.contains(vk::SubgroupFeatureFlags::ARITHMETIC),
-        subgroup_ballot: subgroup.supported_operations.contains(vk::SubgroupFeatureFlags::BALLOT),
-        subgroup_shuffle: subgroup.supported_operations.contains(vk::SubgroupFeatureFlags::SHUFFLE),
-        subgroup_size: subgroup.subgroup_size,
-        shader_float16: v12.shader_float16 == vk::TRUE,
-        dynamic_rendering: v13.dynamic_rendering == vk::TRUE,
-        synchronization2: v13.synchronization2 == vk::TRUE,
-        scalar_block_layout: v12.scalar_block_layout == vk::TRUE,
-        draw_indirect_count: v12.draw_indirect_count == vk::TRUE,
-        timeline_semaphore: v12.timeline_semaphore == vk::TRUE,
-        max_compute_workgroup_invocations: limits.max_compute_work_group_invocations,
-    };
-    caps.validate().map_err(|error| format!("{name} cannot use the Vulkan Modern Profile. {}", error.0.message))?;
-    if v13.maintenance4 != vk::TRUE {
-        return Err(format!("{name} does not support SPIR-V local workgroup size IDs"));
-    }
-    if !subgroup.supported_stages.contains(vk::ShaderStageFlags::COMPUTE) {
-        return Err(format!("{name} does not support compute subgroups"));
-    }
-
     Ok(())
 }
 

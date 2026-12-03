@@ -1,6 +1,6 @@
 [package]
 name = "octara-render"
-description = "Shared native GPU scene ABI, primitive pages, and renderer extension contracts."
+description = "Direct frame ABI, shared rendering assets, and software capture."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 publish = true
-links = "octara_scene_abi"
+links = "octara_frame_abi"
 
 [features]
 default = []

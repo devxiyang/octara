@@ -22,7 +22,7 @@ cargo run -q -p octara-cli -- audit --manifest-path examples/Cargo.toml --json
 
 ## Rendering and capture
 
-Metal and Vulkan consume the same typed frame streams. Apple UMA systems can write the streams directly into shared Metal buffers. Vulkan stages streams by default and can use coherent device-local mapped memory with `OCTARA_VULKAN_FRAME_STORAGE=mapped` on supported devices.
+Metal and Vulkan consume the same typed frame streams. Apple UMA systems write the streams directly into shared Metal buffers. Set `OCTARA_METAL_FRAME_STORAGE=ram` to compare Metal staging. Vulkan stages streams by default and can use coherent device-local mapped memory with `OCTARA_VULKAN_FRAME_STORAGE=mapped` on supported devices.
 
 Inspect's logic mode runs without a graphics backend. For CPU-rendered PNGs, use the scoped software capture command.
 
@@ -30,9 +30,9 @@ Inspect's logic mode runs without a graphics backend. For CPU-rendered PNGs, use
 cargo run -q -p octara-cli -- capture --software --manifest-path examples/Cargo.toml --output counter.png
 ```
 
-A partial software capture names the unsupported effects, writes the available pixels, and returns a nonzero exit status. Full painted capture uses a persistent offscreen Metal or Vulkan provider.
+A partial software capture names the unsupported effects, writes the available pixels, and returns a nonzero exit status. Full painted capture uses a persistent offscreen Metal or Vulkan provider. Its `PaintedCapture` callback receives a sealed `FrameView` and the corresponding `FrameAssets`.
 
-Native GPU extensions use `CustomPass` and a scoped RGBA16F target. Attach graphics or compute encoders with `CustomPass::with_backend` and query the device's capabilities before selecting a program. [Metal and Vulkan examples](examples/tests/frame_capture/custom.rs)
+Native GPU extensions use `CustomPass` and a scoped RGBA16F target. Attach graphics or compute encoders with `CustomPass::with_backend` and query the device's capabilities before selecting a program. WebGPU material callables use `octara_shader!`. [Metal and Vulkan examples](examples/tests/frame_capture/custom.rs)
 
 ## Verification
 

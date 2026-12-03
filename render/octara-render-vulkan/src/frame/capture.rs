@@ -198,11 +198,11 @@ mod tests {
     #[test]
     fn direct_frame_captures_and_reuses_the_gpu_slot() {
         let context = || -> Result<Arc<GpuContext>, VulkanError> {
-            use crate::{Probe, capabilities::Profile};
+            use crate::Probe;
             let probe = Arc::new(Probe::with_maximum(vk::API_VERSION_1_3)?);
-            let adapter = probe.select_adapter_for(Profile::Frame, |_, _| true)?;
+            let adapter = probe.select_adapter()?;
             assert_eq!(adapter.api_version, vk::API_VERSION_1_3);
-            GpuContext::new(probe, adapter, false, Profile::Frame).map(Arc::new)
+            GpuContext::new(probe, adapter, false).map(Arc::new)
         };
         let context = match context() {
             Ok(context) => context,
@@ -229,6 +229,29 @@ mod tests {
         assert_eq!(first.pixel(6, 19), Some([0, 0, 0, 0]));
         let second = capture.capture(frame.view(), &assets, 32, 24, [0.0; 4]).unwrap();
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn axis_aligned_quad_covers_exact_pixel_area() {
+        let Some(mut capture) = gpu() else { return };
+        let assets = FrameAssets::default();
+        for (bounds, alpha) in [([0.0, 0.0, 1.0, 1.0], 255), ([0.25, 0.25, 0.75, 0.75], 64)] {
+            let mut writer = RamFrameWriter::new([1.0; 2], 1.0);
+            let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
+            writer
+                .push_draw(DrawItem::new(
+                    bounds,
+                    CLIP_ROOT,
+                    transform,
+                    u32::from_le_bytes([255, 0, 0, 255]),
+                    DrawPayload::Quad(QuadDraw::default()),
+                ))
+                .unwrap();
+            writer.push_pass_op(PassOp::DrawSpan(0..1)).unwrap();
+            let frame = writer.finish().unwrap();
+            let picture = capture.capture(frame.view(), &assets, 1, 1, [0.0; 4]).unwrap();
+            assert_eq!(picture.pixel(0, 0).unwrap()[3], alpha);
+        }
     }
 
     #[test]

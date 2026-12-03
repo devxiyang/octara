@@ -1,5 +1,5 @@
 use octara_core::model::capture::Picture;
-use octara_inspect::driver::CaptureProvider;
+use octara_inspect::driver::PaintedCapture;
 use octara_render::frame::{assets::FrameAssets, *};
 
 const TRANSPARENT: [u8; 4] = [0; 4];
@@ -7,7 +7,7 @@ const RED: u32 = u32::from_le_bytes([255, 0, 0, 255]);
 const GREEN: u32 = u32::from_le_bytes([0, 255, 0, 255]);
 const BLUE: u32 = u32::from_le_bytes([0, 0, 255, 255]);
 
-pub(super) fn render(provider: &mut CaptureProvider, writer: RamFrameWriter, assets: &FrameAssets) -> Picture {
+pub(super) fn render(provider: &mut PaintedCapture, writer: RamFrameWriter, assets: &FrameAssets) -> Picture {
     let frame = writer.finish().unwrap();
     provider.render(frame.view(), assets).unwrap()
 }
@@ -28,7 +28,7 @@ pub(super) fn check_pixel(image: &Picture, x: u32, y: u32, expected: [u8; 4], to
     );
 }
 
-pub(super) fn isolated_group(provider: &mut CaptureProvider) {
+pub(super) fn isolated_group(provider: &mut PaintedCapture) {
     let mut writer = RamFrameWriter::new([60.0, 44.0], 1.0);
     let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
     quad(&mut writer, [2.0, 2.0, 8.0, 8.0], transform, CLIP_ROOT, GREEN);
@@ -89,7 +89,7 @@ impl RoundedClip {
     }
 }
 
-pub(super) fn nested_rotated_clips(provider: &mut CaptureProvider, intervening_clips: usize) {
+pub(super) fn nested_rotated_clips(provider: &mut PaintedCapture, intervening_clips: usize) {
     let clips = [
         RoundedClip { center: [32.5, 31.25], angle: 32.0, half_extent: 18.0, radius: 8.0 },
         RoundedClip { center: [39.0, 31.75], angle: -23.0, half_extent: 16.0, radius: 6.0 },
@@ -126,7 +126,7 @@ pub(super) fn nested_rotated_clips(provider: &mut CaptureProvider, intervening_c
     assert!(outer_only > 0 && inner_only > 0, "both rounded clips must reject some pixels the other clip permits");
 }
 
-pub(super) fn interleaved_backdrop_blurs(provider: &mut CaptureProvider) {
+pub(super) fn interleaved_backdrop_blurs(provider: &mut PaintedCapture) {
     let mut writer = RamFrameWriter::new([64.0, 48.0], 1.0);
     let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
     let blur = |rect, sigma_px, tint| PassOp::BackdropBlur {
@@ -157,7 +157,7 @@ pub(super) fn interleaved_backdrop_blurs(provider: &mut CaptureProvider) {
     );
 }
 
-pub(super) fn clip_replacement(provider: &mut CaptureProvider) {
+pub(super) fn clip_replacement(provider: &mut PaintedCapture) {
     for (clip_rect, expected) in [
         (Some([60.0, 60.0, 70.0, 70.0]), [TRANSPARENT; 2]),
         (None, [[255, 0, 0, 255]; 2]),
@@ -180,7 +180,7 @@ pub(super) fn clip_replacement(provider: &mut CaptureProvider) {
     }
 }
 
-pub(super) fn backdrop_uses_current_group_unless_parent_is_requested(provider: &mut CaptureProvider) {
+pub(super) fn backdrop_uses_current_group_unless_parent_is_requested(provider: &mut PaintedCapture) {
     for (flags, center) in [(0, [0, 0, 255, 255]), (BACKDROP_READ_PARENT, [255, 0, 0, 255])] {
         let mut writer = RamFrameWriter::new([56.0, 40.0], 1.0);
         let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
@@ -215,7 +215,7 @@ pub(super) fn backdrop_uses_current_group_unless_parent_is_requested(provider: &
     }
 }
 
-pub(super) fn large_clip_and_transform_indices(provider: &mut CaptureProvider) {
+pub(super) fn large_clip_and_transform_indices(provider: &mut PaintedCapture) {
     let mut writer = RamFrameWriter::new([28.0; 2], 1.0);
     let offscreen = Transform2D { m: [1.0, 0.0, 0.0, 1.0, 1000.0, 0.0], ..Transform2D::IDENTITY };
     let shape_id = writer.push_clip_shape(ClipShape { rect: [4.0, 4.0, 20.0, 20.0], radii: [0.0; 4] }).unwrap();
@@ -234,7 +234,7 @@ pub(super) fn large_clip_and_transform_indices(provider: &mut CaptureProvider) {
     check_pixel(&image, 22, 10, [0; 4], 0);
 }
 
-pub(super) fn tinted_backdrop_without_filter(provider: &mut CaptureProvider) {
+pub(super) fn tinted_backdrop_without_filter(provider: &mut PaintedCapture) {
     let mut writer = RamFrameWriter::new([28.0; 2], 1.0);
     let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
     quad(&mut writer, [0.0, 0.0, 28.0, 28.0], transform, CLIP_ROOT, RED);

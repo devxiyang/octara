@@ -16,7 +16,7 @@ fn gallery_readback_distinguishes_theme_density_and_page() {
     let (width, height) = design_gallery::SIZE;
     let mut capture = capture::provider();
     let mut picture = |options| {
-        let mut driver = HeadlessDriver::direct(Default::default());
+        let mut driver = HeadlessDriver::default();
         let id = driver
             .app_mut()
             .open_window(window_options(design_gallery::TITLE, width, height), move |build| design_gallery::view_with(build, options))

@@ -8,7 +8,7 @@ use octara_core::{
     runtime::HostEngine,
     tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta, arbiter::ScrollbarAxis, tables::AuthoredStyle},
 };
-use octara_inspect::driver::CaptureProvider;
+use octara_inspect::driver::PaintedCapture;
 use octara_pipeline::{NativeEngine, NativeEngineConfig, SampledFrame};
 use octara_render::frame::{RamFrameWriter, assets::CpuAssetResolver};
 use std::time::Duration;
@@ -34,7 +34,7 @@ fn settle(engine: &mut NativeEngine, tree: &mut Tree, delta: &TreeDelta, viewpor
     engine.commit(tree, viewport, now);
 }
 
-fn check_bars(provider: &mut CaptureProvider, sample: &SampledFrame<'_>, expected: &[[f32; 4]]) {
+fn check_bars(provider: &mut PaintedCapture, sample: &SampledFrame<'_>, expected: &[[f32; 4]]) {
     let mut writer = RamFrameWriter::new(sample.viewport_px(), sample.viewport.scale);
     let mut resolver = CpuAssetResolver::default();
     sample.emit(&mut writer, &mut resolver).unwrap();
@@ -56,7 +56,7 @@ fn check_bars(provider: &mut CaptureProvider, sample: &SampledFrame<'_>, expecte
     }
 }
 
-pub(super) fn sampled_two_axis_scrollbars(provider: &mut CaptureProvider) {
+pub(super) fn sampled_two_axis_scrollbars(provider: &mut PaintedCapture) {
     let viewport = WindowViewport { size: Size::new(36.0, 28.0), scale: 2.0, ..Default::default() };
     let mut tree = Tree::new(TreeId::new([12, 21], 1), Default::default());
     let mut tx = tree.transaction();
@@ -69,7 +69,7 @@ pub(super) fn sampled_two_axis_scrollbars(provider: &mut CaptureProvider) {
     delta.merge(tree.initial_delta());
     let scroll = |offset| RuntimeOp::UpdateScroll { node: port, update: ScrollUpdate::Resolve { offset, clamped: false } };
     delta.merge(tree.apply_runtime(scroll(Vec2::new(9.0, 14.0))));
-    let mut engine = NativeEngine::direct(NativeEngineConfig { transparent_window: true, ..Default::default() });
+    let mut engine = NativeEngine::new(NativeEngineConfig { transparent_window: true, ..Default::default() });
     settle(&mut engine, &mut tree, &delta, viewport, 0);
 
     let initial = [[29.0, 5.0, 34.0, 11.0], [4.5, 21.0, 14.5, 26.0]];

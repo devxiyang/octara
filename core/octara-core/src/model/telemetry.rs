@@ -340,6 +340,20 @@ impl FrameTelemetry {
         });
     }
 
+    /// Record CPU paint compiled after a headless projection was committed.
+    pub fn record_headless_paint(&self, revision: u64, duration: Option<Duration>, drawings_compiled: u64) {
+        let mut history = self.0.lock().expect("frame telemetry");
+        let Some((_, frame)) = history.frames.iter_mut().rev().find(|(_, frame)| frame.revision == revision && frame.stamp.is_none())
+        else {
+            return;
+        };
+        if let Some(duration) = duration {
+            frame.stages.paint = Some(frame.stages.paint.unwrap_or_default().saturating_add(duration));
+        }
+        let paint = frame.work.paint.get_or_insert_default();
+        paint.drawings_compiled = paint.drawings_compiled.saturating_add(drawings_compiled);
+    }
+
     /// Associate the first sample with its projection. Subsequent samples of the same
     /// frame scene have GPU-side work of their own.
     pub fn begin_render(&self, stamp: FrameStamp) -> FrameTelemetryTicket {

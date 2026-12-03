@@ -377,7 +377,7 @@ struct PublishedFrame {
 /// The returned waits cover the previous producer writes and every compositor
 /// command that acquired the previous pixels. Submit or discard each of those
 /// compositor commands so the next producer write can proceed. Reads on multiple
-/// queues are tracked independently. See [`crate::WindowGpuState::encode`] for
+/// queues are tracked independently. See [`crate::MetalFrameSession`] for
 /// the lifetime of an unsubmitted recording.
 pub fn publish_metal_texture_frame(
     textures: &[&ExternalTextureHandle],

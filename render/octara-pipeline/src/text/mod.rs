@@ -2,7 +2,9 @@
 
 mod ascii;
 mod balanced;
+#[cfg(any(feature = "paint", test))]
 mod band;
+#[cfg(any(feature = "paint", test))]
 pub(crate) use band::TextBand;
 mod document;
 mod editor_metrics;
@@ -19,16 +21,29 @@ pub(crate) use paint::TextSink;
 mod presentation;
 mod shape_cache;
 
-use self::document::{Document, TextCache, nonnegative};
-use self::font_registry::{FontFaces, FontRegistry};
+#[cfg(any(feature = "paint", test))]
+use self::document::nonnegative;
+use self::document::{Document, TextCache};
+#[cfg(any(feature = "paint", test))]
+use self::font_registry::FontFaces;
+use self::font_registry::FontRegistry;
 use self::shape_cache::{Shape, ShapeInput, ShapeWorker, Shaper, Span};
 use crate::layout::LayoutKernel;
 use crate::projected::DenseProjected;
 use octara_core::model::geometry::{Align, Point, Rect, Size};
-use octara_core::model::paint::{CanvasText, FontData, FontFace, Glyph, GlyphRun};
+#[cfg(feature = "paint")]
+use octara_core::model::paint::CanvasText;
+use octara_core::model::paint::{FontData, Glyph};
+#[cfg(any(feature = "paint", test))]
+use octara_core::model::paint::{FontFace, GlyphRun};
 use octara_core::model::semantics::TextClip;
 use octara_core::model::telemetry::{CpuTimer, TextWork};
-use octara_core::model::text::{ClauseStyle, InlineContent, RichSpan, TextAlign, TextGeometry, TextLine, TextPreShaper, TextStyle, Wrap};
+#[cfg(any(feature = "paint", test))]
+use octara_core::model::text::ClauseStyle;
+#[cfg(any(feature = "paint", test))]
+use octara_core::model::text::{InlineContent, RichSpan, TextAlign, TextStyle, Wrap};
+use octara_core::model::text::{TextGeometry, TextLine, TextPreShaper};
+#[cfg(any(feature = "paint", test))]
 use octara_core::model::theme::{Color, ColorToken};
 use octara_core::tree::{DirtyBitmap, NodeId, RetiredNode, Tree, TreeDelta};
 use std::ops::Range;
@@ -61,10 +76,12 @@ struct SpanEdge {
 struct PillPaint {
     index: usize,
     rect: Rect,
+    #[cfg(any(feature = "paint", test))]
     glyphs: Vec<Run>,
 }
 
 struct Decoration {
+    #[cfg(any(feature = "paint", test))]
     brush: u16,
     rect: Rect,
 }
@@ -81,6 +98,7 @@ impl Presentation {
         rects
     }
 
+    #[cfg(any(feature = "paint", test))]
     fn span_rects(&self, range: &Range<usize>, brush: u16, padding_y: f32) -> impl Iterator<Item = Rect> + '_ {
         self.range_rects(range, Some(brush)).into_iter().filter_map(move |rect| {
             let index = self.lines.binary_search_by(|line| line.rect.y.total_cmp(&rect.y)).ok()?;
@@ -94,25 +112,33 @@ impl Presentation {
 
 #[derive(Clone)]
 struct Run {
+    #[cfg(any(feature = "paint", test))]
+    paint: RunPaint,
+    glyphs: Arc<[Glyph]>,
+    offset: Point,
+}
+
+#[cfg(any(feature = "paint", test))]
+#[derive(Clone)]
+struct RunPaint {
     font: FontFace,
     size: f32,
     coords: Vec<i16>,
     embolden: bool,
     skew: f32,
     brush: u16,
-    glyphs: Arc<[Glyph]>,
-    offset: Point,
 }
 
+#[cfg(any(feature = "paint", test))]
 impl Run {
     fn glyph_run(&self, source: NodeId, color: Color, origin: Point) -> GlyphRun {
         GlyphRun {
             source,
-            font: self.font.clone(),
-            size: self.size,
-            coords: self.coords.clone(),
-            embolden: self.embolden,
-            skew: self.skew,
+            font: self.paint.font.clone(),
+            size: self.paint.size,
+            coords: self.paint.coords.clone(),
+            embolden: self.paint.embolden,
+            skew: self.paint.skew,
             color,
             colors: None,
             origin: Point::new(origin.x + self.offset.x, origin.y + self.offset.y),
@@ -162,6 +188,7 @@ pub struct TextEngine {
     pre_shaper: TextPreShaper,
     work: TextWork,
     layout_time: Option<Duration>,
+    #[cfg(any(feature = "paint", test))]
     faces: FontFaces,
     measures: DenseProjected<TextCache>,
     documents: DenseProjected<TextCache>,
@@ -256,6 +283,7 @@ impl TextEngine {
             pre_shaper,
             work: TextWork { font_generation, ..TextWork::default() },
             layout_time: None,
+            #[cfg(any(feature = "paint", test))]
             faces: FontFaces::default(),
             measures: DenseProjected::default(),
             documents: DenseProjected::default(),
@@ -368,10 +396,12 @@ impl TextEngine {
         true
     }
 
+    #[cfg(feature = "paint")]
     pub(crate) fn can_reuse_projection(&self) -> bool {
         !self.needs_projection && self.candidates.is_empty()
     }
 
+    #[cfg(feature = "paint")]
     pub(crate) fn clear_project_changes(&mut self) {
         self.changed.clear();
         self.changed_links.clear();

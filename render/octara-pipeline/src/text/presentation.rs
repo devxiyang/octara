@@ -1,5 +1,7 @@
 //! Positioned glyphs and text geometry from shaped paragraphs.
 
+#[cfg(any(feature = "paint", test))]
+use super::RunPaint;
 use super::{
     Decoration, Document, PillPaint, Presentation, Run, SpanEdge, TextEngine, inline,
     shape_cache::{LineRequest, line_width},
@@ -164,9 +166,17 @@ impl TextEngine {
                     let rect = Rect { x: rect.x + shift, ..rect };
                     match &item.content {
                         inline::Content::Attachment(index) => out.attachments.push((paragraph.first_attachment + index, rect)),
-                        inline::Content::Pill { index, label } => {
-                            let glyphs = label.as_ref().map_or_else(Vec::new, |label| self.pill_glyphs(label, rect));
-                            out.pills.push(PillPaint { index: paragraph.first_attachment + index, rect, glyphs });
+                        inline::Content::Pill {
+                            index,
+                            #[cfg(any(feature = "paint", test))]
+                            label,
+                        } => {
+                            out.pills.push(PillPaint {
+                                index: paragraph.first_attachment + index,
+                                rect,
+                                #[cfg(any(feature = "paint", test))]
+                                glyphs: label.as_ref().map_or_else(Vec::new, |label| self.pill_glyphs(label, rect)),
+                            });
                         }
                         inline::Content::Edge { .. } => {}
                     }
@@ -223,6 +233,7 @@ impl TextEngine {
         out
     }
 
+    #[cfg(any(feature = "paint", test))]
     fn pill_glyphs(&mut self, label: &inline::PillLabel, rect: Rect) -> Vec<Run> {
         let offset = Point::new(rect.x + label.origin.x, rect.y + label.origin.y);
         label
@@ -240,15 +251,24 @@ impl TextEngine {
     }
 
     pub(super) fn glyph_run(&mut self, run: &parley::GlyphRun<'_, u16>, glyphs: Vec<Glyph>, offset: Point) -> Run {
-        let shaped = run.run();
-        let synthesis = shaped.synthesis();
+        #[cfg(any(feature = "paint", test))]
+        let paint = {
+            let shaped = run.run();
+            let synthesis = shaped.synthesis();
+            RunPaint {
+                font: self.faces.face(shaped.font()),
+                size: shaped.font_size(),
+                coords: shaped.normalized_coords().iter().map(|coord| coord.to_bits()).collect(),
+                embolden: synthesis.embolden(),
+                skew: synthesis.skew().unwrap_or_default(),
+                brush: run.style().brush,
+            }
+        };
+        #[cfg(not(any(feature = "paint", test)))]
+        let _ = run;
         Run {
-            font: self.faces.face(shaped.font()),
-            size: shaped.font_size(),
-            coords: shaped.normalized_coords().iter().map(|coord| coord.to_bits()).collect(),
-            embolden: synthesis.embolden(),
-            skew: synthesis.skew().unwrap_or_default(),
-            brush: run.style().brush,
+            #[cfg(any(feature = "paint", test))]
+            paint,
             glyphs: glyphs.into(),
             offset,
         }
@@ -300,7 +320,11 @@ impl TextEngine {
                         {
                             let y = baseline - decoration.offset.unwrap_or(position);
                             let height = decoration.size.unwrap_or(thickness).max(1.0);
-                            out.decorations.push(Decoration { brush: decoration.brush, rect: Rect::new(x, y, width, height) });
+                            out.decorations.push(Decoration {
+                                #[cfg(any(feature = "paint", test))]
+                                brush: decoration.brush,
+                                rect: Rect::new(x, y, width, height),
+                            });
                         }
                     }
                 }

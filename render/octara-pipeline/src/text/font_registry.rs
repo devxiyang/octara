@@ -1,11 +1,16 @@
 //! Bundled and registered fonts, with independent Parley query state per shaper.
 
+#[cfg(any(feature = "paint", test))]
 use octara_core::model::CacheLine;
-use octara_core::model::paint::{FontData, FontFace, FontId};
+use octara_core::model::paint::FontData;
+#[cfg(any(feature = "paint", test))]
+use octara_core::model::paint::{FontFace, FontId};
 use parley::FontContext;
 use parley::fontique::{Blob, Collection, CollectionOptions, FallbackKey, GenericFamily, Script, SourceCache};
+#[cfg(any(feature = "paint", test))]
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
+#[cfg(any(feature = "paint", test))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const BUNDLED: [&[u8]; 4] = [
@@ -105,11 +110,13 @@ mod tests {
     }
 }
 
+#[cfg(any(feature = "paint", test))]
 #[derive(Default)]
 pub(super) struct FontFaces {
     faces: FxHashMap<(u64, u32), FontFace>,
 }
 
+#[cfg(any(feature = "paint", test))]
 impl FontFaces {
     pub(super) fn face(&mut self, font: &linebender_resource_handle::FontData) -> FontFace {
         static NEXT_FACE: CacheLine<AtomicU64> = CacheLine(AtomicU64::new(1));

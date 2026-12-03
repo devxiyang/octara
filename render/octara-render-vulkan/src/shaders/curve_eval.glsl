@@ -1,7 +1,6 @@
 #ifndef OCTARA_CURVE_EVAL
 #define OCTARA_CURVE_EVAL
 
-layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Curves { CurveTable table; };
 layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Bands { CurveBand item[]; };
 layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Quadratics { QuadraticBezier item[]; };
 

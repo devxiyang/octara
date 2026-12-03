@@ -27,7 +27,7 @@ fn initial_presentation_resolves_custom_tokens_during_mount() {
 
 #[test]
 fn reactive_and_imperative_presentation_share_the_published_frame() {
-    let mut driver = HeadlessDriver::direct(NativeEngineConfig { supports_window_vibrancy: true, ..Default::default() });
+    let mut driver = HeadlessDriver::new(NativeEngineConfig { supports_window_vibrancy: true, ..Default::default() });
     let app = driver.app_mut();
     let (title, dark, vibrant, status_bar, level) = app
         .build(|build| {

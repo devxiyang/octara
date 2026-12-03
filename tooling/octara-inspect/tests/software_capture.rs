@@ -10,7 +10,7 @@ fn window_options() -> WindowOptions {
 #[cfg(not(feature = "software"))]
 #[test]
 fn default_headless_reports_software_capture_unavailable() {
-    let mut driver = HeadlessDriver::direct(Default::default());
+    let mut driver = HeadlessDriver::default();
     let window = driver.app_mut().open_window(window_options(), |_| el().w(8).h(8)).unwrap();
     let receipt = driver.execute(AgentRequest::new(Some(window), AgentCommand::CaptureSoftware { settle_ms: 0 }));
     assert!(!receipt.ok);
@@ -25,7 +25,7 @@ fn software_capture_has_explicit_complete_and_partial_outcomes() {
     use octara_inspect::{AgentReceipt, conformance::verify_receipt, protocol::SoftwareCaptureOutcome};
     use std::time::Duration;
 
-    let mut driver = HeadlessDriver::direct(Default::default());
+    let mut driver = HeadlessDriver::default();
     let ordinary = driver.app_mut().open_window(window_options(), |_| el().w(10).h(8).bg(rgb(0xff0000))).unwrap();
     let partial = driver
         .app_mut()

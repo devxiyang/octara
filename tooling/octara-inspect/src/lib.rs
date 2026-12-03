@@ -14,7 +14,7 @@ pub use transport::codec::{InspectTransport, JsonLines};
 #[cfg(debug_assertions)]
 mod devtools;
 mod inspector;
-#[cfg(all(debug_assertions, feature = "live-shaders", not(target_arch = "wasm32")))]
+#[cfg(all(debug_assertions, feature = "live-shaders"))]
 mod live_shader;
 pub use inspector::{InspectHost, Inspector};
 

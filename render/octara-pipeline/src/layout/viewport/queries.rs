@@ -1,7 +1,6 @@
 //! Projected geometry queries, link placement, and scroll reporting.
 
 use super::*;
-#[cfg(feature = "paint")]
 use smallvec::SmallVec;
 
 impl LayoutKernel {

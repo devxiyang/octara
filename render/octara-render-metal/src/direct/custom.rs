@@ -3,8 +3,7 @@
 use super::frame_data::FrameData;
 use crate::{
     GpuContext, MetalError, SubmitBackend,
-    extensions::ProfileStage,
-    submit::{ComputeEncoder, FrameEncoder, RenderEncoder, RenderProfile},
+    submit::{ComputeEncoder, FrameEncoder, RenderEncoder},
     target::{self, Device},
 };
 use objc2::runtime::ProtocolObject;
@@ -112,7 +111,7 @@ impl<F: FrameEncoder> Commands for Recording<'_, F> {
         let desc = target::pass_descriptor(self.target, None, MTLLoadAction::Load, [0.0; 4]);
         desc.setRenderTargetWidth(self.extent[0] as usize);
         desc.setRenderTargetHeight(self.extent[1] as usize);
-        let pass = self.frame.render(&desc, None, RenderProfile::Color)?;
+        let pass = self.frame.render(&desc)?;
         if self.ordered {
             pass.wait_fence(self.fence, MTLRenderStages::Vertex | MTLRenderStages::Fragment);
         }
@@ -129,7 +128,7 @@ impl<F: FrameEncoder> Commands for Recording<'_, F> {
     }
 
     fn compute(&mut self, encode: &mut dyn FnMut(&dyn MetalCustomCompute) -> Result<(), MetalError>) -> Result<(), MetalError> {
-        let pass = self.frame.compute(None, ProfileStage::Prepare)?;
+        let pass = self.frame.compute()?;
         if self.ordered {
             pass.wait_fence(self.fence);
         }
@@ -239,7 +238,7 @@ pub(super) fn render<F: FrameEncoder>(
         return Ok(extent);
     }
     let desc = target::pass_descriptor(target, None, MTLLoadAction::Clear, [0.0; 4]);
-    let pass = frame.render(&desc, None, RenderProfile::Color)?;
+    let pass = frame.render(&desc)?;
     if *passes != 0 {
         pass.wait_fence(fence, MTLRenderStages::Fragment);
     }

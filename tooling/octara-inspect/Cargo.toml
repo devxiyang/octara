@@ -16,6 +16,7 @@ base64 = "0.22.1"
 flate2.workspace = true
 octara.workspace = true
 octara-core.workspace = true
+octara-shader-compiler = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -24,7 +25,6 @@ slotmap.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 octara-pipeline = { workspace = true, optional = true }
 octara-render = { workspace = true, optional = true }
-octara-shader-compiler = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3.107"
@@ -37,5 +37,5 @@ tempfile.workspace = true
 default = ["native"]
 native = ["dep:octara-pipeline", "octara-pipeline/a11y", "dep:octara-render"]
 software = ["native", "octara-render/software"]
-live-shaders = ["native", "dep:octara-shader-compiler", "octara-core/live-shaders"]
+live-shaders = ["dep:octara-shader-compiler", "octara-core/live-shaders"]
 system-fonts = ["native", "octara-pipeline/system-fonts"]

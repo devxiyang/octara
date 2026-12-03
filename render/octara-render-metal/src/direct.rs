@@ -161,6 +161,25 @@ impl MetalFrameSession {
         self.last_recorded
     }
 
+    /// Records a RAM frame for a caller-owned offscreen color target. No readback
+    /// is encoded. Submit it with `submit_offscreen` and retire it with `wait_for_frame`.
+    pub fn encode_offscreen(
+        &mut self,
+        target: &ProtocolObject<dyn MTLTexture>,
+        view: FrameView<'_>,
+        assets: &FrameAssets,
+    ) -> Result<MetalDirectFrameStats, MetalError> {
+        if assets.device_generation().is_some() {
+            return Err("offscreen Metal encode needs CPU-resolved frame assets".into());
+        }
+        self.record_frame(target, FrameInput::Ram(view), assets, [0.0; 4], None, None)
+    }
+
+    /// Submits the offscreen recording without scheduling presentation.
+    pub fn submit_offscreen(&mut self) -> Result<(), MetalError> {
+        self.submit(None, false, None, |_| {})
+    }
+
     /// Acquires a write-only stream lease for this persistent offscreen session.
     pub fn mapped_writer(&self, viewport_px: [f32; 2], scale: f32) -> Result<MappedMetalFrameWriter, MetalError> {
         self.mapped_pool.set_pressure(self.pressure || self.pipelines.pressure());
@@ -343,7 +362,8 @@ impl MetalFrameSession {
         self.pending.as_ref().map(|frame| &frame.prepared).ok_or_else(|| "the Metal frame session has no recording".into())
     }
 
-    fn wait_for_frame(&mut self) -> Result<SubmitTiming, MetalError> {
+    /// Waits for the previous submission and returns Metal's hardware execution timestamps.
+    pub fn wait_for_frame(&mut self) -> Result<SubmitTiming, MetalError> {
         let completion = self.pending()?.wait();
         self.ready_for_frame();
         completion

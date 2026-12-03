@@ -7,12 +7,10 @@ use crate::{
 use ash::vk;
 use bytemuck::{Pod, Zeroable, cast_slice};
 use octara_core::model::image::{ExternalTextureHandle, Sample};
-use octara_render::{
+use octara_render::frame::{
     abi::pack_half4,
-    frame::{
-        assets::{CurveChunk, DeviceAssets, FrameAssets, ImageBindingSource},
-        ops::GlyphRasterJob,
-    },
+    assets::{CurveChunk, DeviceAssets, FrameAssets, ImageBindingSource},
+    ops::GlyphRasterJob,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -62,8 +60,12 @@ impl PhysicalAssets {
             return Ok(image.clone());
         }
         let extent = vk::Extent2D { width: frame.width, height: frame.height };
-        let image =
-            Arc::new(Image::new(device, extent, IMAGE_FORMAT, vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST, COLOR)?);
+        let levels = mip_levels(device, extent);
+        let mut usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
+        if levels > 1 {
+            usage |= vk::ImageUsageFlags::TRANSFER_SRC;
+        }
+        let image = Arc::new(Image::with_levels(device, extent, IMAGE_FORMAT, usage, COLOR, levels)?);
         let decode = |value: u8| {
             let x = f32::from(value) / 255.0;
             if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
@@ -78,7 +80,7 @@ impl PhysicalAssets {
                 pack_half4([decode(r) * alpha, decode(g) * alpha, decode(b) * alpha, alpha])
             })
             .collect();
-        uploads.push(cast_slice(&pixels), Destination::Image { image: image.raw, extent })?;
+        uploads.push(cast_slice(&pixels), Destination::Image { image: image.raw, extent, levels })?;
         uploads.new_images.push((key, image.clone()));
         Ok(image)
     }
@@ -99,7 +101,7 @@ impl PhysicalAssets {
 
 enum Destination {
     Buffer { raw: vk::Buffer, offset: u64 },
-    Image { image: vk::Image, extent: vk::Extent2D },
+    Image { image: vk::Image, extent: vk::Extent2D, levels: u32 },
 }
 
 struct Transfer {
@@ -140,7 +142,6 @@ impl PendingUploads {
     }
 
     pub(super) fn record(&self, raw: &ash::Device, command: vk::CommandBuffer, staging: &Buffer) {
-        let color = COLOR;
         for transfer in &self.transfers {
             match transfer.destination {
                 Destination::Buffer { raw: destination, offset } => {
@@ -149,22 +150,8 @@ impl PendingUploads {
                     // SAFETY: The slot owns both buffers and this exact data range.
                     unsafe { raw.cmd_copy_buffer(command, staging.raw, destination, &copy) };
                 }
-                Destination::Image { image, extent } => {
-                    let undefined = (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE, vk::AccessFlags2::NONE);
-                    let dst = (vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags2::COPY, vk::AccessFlags2::TRANSFER_WRITE);
-                    let sampled = image_sampled();
-                    let before = [memory::image_barrier(image, color, undefined, dst)];
-                    let after = [memory::image_barrier(image, color, dst, sampled)];
-                    let region = [vk::BufferImageCopy::default()
-                        .buffer_offset(transfer.offset as u64)
-                        .image_subresource(memory::layers(color))
-                        .image_extent(vk::Extent3D { width: extent.width, height: extent.height, depth: 1 })];
-                    // SAFETY: This image was created for this upload. Barriers bracket its only copy.
-                    unsafe {
-                        raw.cmd_pipeline_barrier2(command, &vk::DependencyInfo::default().image_memory_barriers(&before));
-                        raw.cmd_copy_buffer_to_image(command, staging.raw, image, dst.0, &region);
-                        raw.cmd_pipeline_barrier2(command, &vk::DependencyInfo::default().image_memory_barriers(&after));
-                    }
+                Destination::Image { image, extent, levels } => {
+                    upload_image(raw, command, staging, transfer.offset as u64, image, extent, levels);
                 }
             }
         }
@@ -178,6 +165,67 @@ impl PendingUploads {
             slot.curves.get_mut(&key).expect("submitted curve allocation").uploaded = true;
         }
     }
+}
+
+fn mip_levels(device: &Device, extent: vk::Extent2D) -> u32 {
+    let formats = vk::FormatFeatureFlags::BLIT_SRC | vk::FormatFeatureFlags::BLIT_DST | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR;
+    // SAFETY: The instance and physical device own this format query.
+    let properties = unsafe { device.probe.instance().get_physical_device_format_properties(device.adapter.physical_device, IMAGE_FORMAT) };
+    if properties.optimal_tiling_features.contains(formats) {
+        u32::BITS - extent.width.max(extent.height).max(1).leading_zeros()
+    } else {
+        1
+    }
+}
+
+fn upload_image(
+    raw: &ash::Device,
+    command: vk::CommandBuffer,
+    staging: &Buffer,
+    offset: u64,
+    image: vk::Image,
+    extent: vk::Extent2D,
+    levels: u32,
+) {
+    let undefined = (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE, vk::AccessFlags2::NONE);
+    let dst = (vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE);
+    let src = (vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::PipelineStageFlags2::BLIT, vk::AccessFlags2::TRANSFER_READ);
+    let transition = |mip, from, to| {
+        let range = memory::range(COLOR).base_mip_level(mip);
+        let barriers = [memory::image_barrier(image, COLOR, from, to).subresource_range(range)];
+        // SAFETY: This transfer owns the image until the graphics pass samples it.
+        unsafe { raw.cmd_pipeline_barrier2(command, &vk::DependencyInfo::default().image_memory_barriers(&barriers)) };
+    };
+    transition(0, undefined, dst);
+    let region = [vk::BufferImageCopy::default()
+        .buffer_offset(offset)
+        .image_subresource(memory::layers(COLOR))
+        .image_extent(vk::Extent3D { width: extent.width, height: extent.height, depth: 1 })];
+    // SAFETY: The staged range contains exactly one image's linear premultiplied pixels.
+    unsafe { raw.cmd_copy_buffer_to_image(command, staging.raw, image, dst.0, &region) };
+    let mut size = vk::Offset3D { x: extent.width as i32, y: extent.height as i32, z: 1 };
+    for level in 1..levels {
+        let smaller = vk::Offset3D { x: (size.x / 2).max(1), y: (size.y / 2).max(1), z: 1 };
+        transition(level - 1, dst, src);
+        transition(level, undefined, dst);
+        let blits = [vk::ImageBlit2::default()
+            .src_subresource(memory::layers(COLOR).mip_level(level - 1))
+            .src_offsets([vk::Offset3D::default(), size])
+            .dst_subresource(memory::layers(COLOR).mip_level(level))
+            .dst_offsets([vk::Offset3D::default(), smaller])];
+        let blit = vk::BlitImageInfo2::default()
+            .src_image(image)
+            .src_image_layout(src.0)
+            .dst_image(image)
+            .dst_image_layout(dst.0)
+            .regions(&blits)
+            .filter(vk::Filter::LINEAR);
+        // SAFETY: The format supports linear blits and source/destination levels are disjoint.
+        unsafe { raw.cmd_blit_image2(command, &blit) };
+        transition(level - 1, src, image_sampled());
+        size = smaller;
+    }
+    transition(levels - 1, dst, image_sampled());
 }
 
 pub(super) fn image_sampled() -> (vk::ImageLayout, vk::PipelineStageFlags2, vk::AccessFlags2) {
@@ -251,7 +299,7 @@ impl SlotResources {
             if self.curve_storage.as_ref().is_none_or(|storage| storage.size < required) {
                 let capacity = required.next_power_of_two().max(64 * 1024);
                 self.curve_storage =
-                    Some(Buffer::new(device, capacity, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST, false)?);
+                    Some(Buffer::new(device, capacity, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST)?);
             }
         }
         let mut table = Vec::new();
@@ -391,12 +439,8 @@ fn upload_table<T: Pod>(
     }
     let used = size_of_val(data) as u64;
     if table.as_ref().is_none_or(|buffer| buffer.size < used) {
-        *table = Some(Buffer::new(
-            device,
-            used.next_power_of_two(),
-            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
-            false,
-        )?);
+        *table =
+            Some(Buffer::new(device, used.next_power_of_two(), vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST)?);
     }
     let buffer = table.as_ref().expect("Vulkan binding table was allocated");
     uploads.push(cast_slice(data), Destination::Buffer { raw: buffer.raw, offset: 0 })?;

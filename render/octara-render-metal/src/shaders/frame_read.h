@@ -52,6 +52,25 @@ static float coverage(float distance)
     return saturate(0.5f - distance / max(fwidth(distance), 1e-6f));
 }
 
+static float box_coverage(float2 point, float4 rect, float2 pixel)
+{
+    const float2 half_pixel = pixel * 0.5f;
+    const float2 overlap = max(min(rect.zw, point + half_pixel) - max(rect.xy, point - half_pixel), 0.0f);
+    const float2 alpha = saturate(overlap / pixel);
+    return alpha.x * alpha.y;
+}
+
+static float quad_coverage(float2 point, float4 rect, float4 radii)
+{
+    const float2 dx = abs(dfdx(point));
+    const float2 dy = abs(dfdy(point));
+    const bool axis_aligned = (dx.y + dy.x <= 1e-6f) || (dx.x + dy.y <= 1e-6f);
+    if (axis_aligned && all(radii == 0.0f)) {
+        return box_coverage(point, rect, max(dx + dy, 1e-6f));
+    }
+    return coverage(sdf(point, rect, radii));
+}
+
 static float analytic_clip(constant FrameStreams &frame, uint clip, uint stop, float2 point, uint limit)
 {
     device const ClipNode *nodes = stream<ClipNode>(frame, FRAME_STREAM_ClipNode);

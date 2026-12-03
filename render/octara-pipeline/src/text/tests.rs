@@ -28,7 +28,6 @@ impl super::paint::TextSink for TextProbe {
     fn glyphs(&mut self, glyphs: GlyphRun) {
         self.runs.push(glyphs);
     }
-    fn selection(&mut self, _: Option<Range<usize>>, _: Color, _: usize) {}
 }
 
 fn probe(text: &TextEngine, tree: &Tree, node: NodeId) -> TextProbe {
@@ -61,8 +60,8 @@ fn mapped_font_reaches_rasterization_without_copying() {
     assert!(run.glyphs.iter().all(|glyph| glyph.id != 0));
     drop(engine);
     drop(document);
-    assert_eq!(run.font.data.as_ptr(), address);
-    assert_eq!(run.font.data.as_ref(), std::fs::read(path).unwrap().as_slice());
+    assert_eq!(run.paint.font.data.as_ptr(), address);
+    assert_eq!(run.paint.font.data.as_ref(), std::fs::read(path).unwrap().as_slice());
 }
 
 #[test]

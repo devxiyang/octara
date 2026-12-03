@@ -17,7 +17,7 @@ fn inspect(driver: &mut HeadlessDriver, window: WindowId, command: AgentCommand)
 
 #[test]
 fn theme_and_layout_round_trip_over_the_inspection_wire_in_under_50_ms() {
-    let mut driver = HeadlessDriver::direct(Default::default());
+    let mut driver = HeadlessDriver::default();
     let window = driver
         .app_mut()
         .open_window(WindowOptions::default(), |_| el().w(100).h(30).contain(Contain::PAINT).bg(ColorToken::Accent).test_id("preview"))
@@ -126,4 +126,71 @@ fn normal_inspection_cannot_submit_live_patches() {
     assert!(!receipt.ok);
     assert_eq!(receipt.code.as_deref(), Some("INSPECT_DEVTOOLS_UNAVAILABLE"));
     assert_eq!(driver.app().window(window).unwrap().runtime().tree().theme().spacing, 4.0);
+}
+
+#[test]
+fn native_devtools_rejects_live_shader_edits_with_custom_pass_guidance() {
+    let mut driver = HeadlessDriver::default();
+    let window = driver.app_mut().open_window(WindowOptions::default(), |_| el().w(20).h(20).test_id("paint")).unwrap();
+    let before = inspect(&mut driver, window, AgentCommand::InspectDevtools);
+    let target = before.snapshot.unwrap().nodes.into_iter().find(|node| node.test_id.as_deref() == Some("paint")).unwrap().target;
+    let reply = inspect(&mut driver, window, AgentCommand::LivePatch { patch: LivePatch::Shader { target, wgsl: "unused".into() } });
+    assert_eq!(reply.code.as_deref(), Some("INSPECT_SHADER_PATCH"));
+    assert!(reply.message.as_deref().unwrap_or_default().contains("CustomPass"));
+    assert!(reply.cycle.is_none());
+}
+
+#[cfg(feature = "live-shaders")]
+#[test]
+fn wgsl_edits_require_a_webgpu_capability_and_replace_only_valid_materials() {
+    use octara_core::model::{
+        custom::{ShaderArtifact, ShaderMaterial},
+        paint::PaintInput,
+        telemetry::FrameBackend,
+    };
+    use octara_inspect::InspectHost;
+    use octara_pipeline::{NativeEngine, NativeEngineConfig};
+
+    struct WebPaintHost {
+        webgpu: bool,
+    }
+
+    impl InspectHost for WebPaintHost {
+        fn supports_devtools(&self) -> bool {
+            true
+        }
+
+        fn supports_wgsl_patching(&self) -> bool {
+            self.webgpu
+        }
+    }
+
+    const INITIAL: &str = "fn material(input: MaterialInput) -> vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }";
+    const EDIT: &str = "fn material(input: MaterialInput) -> vec4f { return vec4f(0.0, 0.875, 0.0, 1.0); }";
+    let mut app = App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::WebDom)));
+    let window = app
+        .open_window(WindowOptions::default(), |_| {
+            el().w(20).h(20).paint(ShaderMaterial::new(ShaderArtifact::Wgsl(INITIAL)), PaintInput::default()).test_id("shader")
+        })
+        .unwrap();
+    let tree = app.runtime().window(window).unwrap().tree();
+    let target = tree.guard(tree.test_ids("shader")[0]);
+    let mut inspector = Inspector::default();
+    let mut host = WebPaintHost { webgpu: false };
+    let patch =
+        |wgsl: &str| AgentRequest::new(Some(window), AgentCommand::LivePatch { patch: LivePatch::Shader { target, wgsl: wgsl.into() } });
+
+    let unavailable = inspector.execute(&mut app, &mut host, patch(EDIT));
+    assert_eq!(unavailable.code.as_deref(), Some("INSPECT_SHADER_PATCH"));
+    assert!(unavailable.message.as_deref().unwrap_or_default().contains("WebGPU"));
+    host.webgpu = true;
+    let invalid = inspector.execute(&mut app, &mut host, patch("fn broken( }"));
+    assert_eq!(invalid.code.as_deref(), Some("INSPECT_SHADER_PATCH"));
+
+    let updated = inspector.execute(&mut app, &mut host, patch(EDIT));
+    assert!(updated.ok, "{updated:?}");
+    let tree = app.runtime().window(window).unwrap().tree();
+    let paint = tree.paint(target.node().unwrap()).unwrap().custom.as_ref().unwrap();
+    let material = paint.program.downcast_ref::<ShaderMaterial>().unwrap();
+    assert!(material.wgsl_source().unwrap().contains("0.875"));
 }

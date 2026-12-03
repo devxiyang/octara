@@ -136,11 +136,11 @@ fn shapes_italic_tracking_and_tabular_digits_and_extracts_decorations() {
     let normal = present("WWWW", base);
     let styled = present("WWWW", TextStyle { italic: true, underline: true, strike: true, letter_spacing: 2.0, ..base });
     assert!(styled.size.width > normal.size.width + 4.0);
-    assert!(styled.glyphs.iter().any(|run| run.skew != 0.0));
+    assert!(styled.glyphs.iter().any(|run| run.paint.skew != 0.0));
     assert_eq!(styled.decorations.len(), 2);
     assert!(styled.decorations[0].rect.y > styled.decorations[1].rect.y);
     assert!(normal.decorations.is_empty());
-    assert!(normal.glyphs.iter().all(|run| run.skew == 0.0));
+    assert!(normal.glyphs.iter().all(|run| run.paint.skew == 0.0));
 
     let plain = present("1010", base);
     let tabular = present("1010", TextStyle { tabular_nums: true, ..base });

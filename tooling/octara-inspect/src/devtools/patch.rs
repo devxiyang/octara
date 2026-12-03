@@ -4,8 +4,8 @@ use crate::protocol::devtools::{LayoutProbe, LivePatch, ThemeTokens};
 use octara::runtime::devtools::ThemeProbe;
 use octara::{App, AppError, CycleReceipt};
 use octara_core::model::diagnostics::codes;
-use octara_core::model::identity::WindowId;
 use octara_core::model::theme::{Color, ColorToken, Theme};
+use octara_core::model::{identity::WindowId, telemetry::FrameBackend};
 
 pub(crate) fn apply(app: &mut App, host: &mut impl InspectHost, id: WindowId, patch: LivePatch, receipt: &mut AgentReceipt) {
     let window = app.runtime().window(id).expect("validated window");
@@ -27,17 +27,27 @@ pub(crate) fn apply(app: &mut App, host: &mut impl InspectHost, id: WindowId, pa
             let Some(node) = target.node() else {
                 return receipt.fail(&codes::INSPECT_PATCH_INVALID, "shader patches require a node target", false);
             };
-            #[cfg(all(feature = "live-shaders", not(target_arch = "wasm32")))]
+            if window.devtools_backend() != FrameBackend::WebDom {
+                return receipt.fail(
+                    &codes::INSPECT_SHADER_PATCH,
+                    "WGSL edits require a WebGPU host. Use CustomPass for native paint.",
+                    false,
+                );
+            }
+            if !host.supports_wgsl_patching() {
+                return receipt.fail(&codes::INSPECT_SHADER_PATCH, "WGSL editing requires a WebGPU paint host", false);
+            }
+            #[cfg(feature = "live-shaders")]
             {
-                match crate::live_shader::compile(window, node, wgsl, window.devtools_backend()) {
+                match crate::live_shader::compile(window, node, &wgsl) {
                     Ok(program) => app.runtime_mut().devtools_patch_shader(id, node, program),
                     Err(error) => return receipt.fail(&codes::INSPECT_SHADER_PATCH, error, false),
                 }
             }
-            #[cfg(not(all(feature = "live-shaders", not(target_arch = "wasm32"))))]
+            #[cfg(not(feature = "live-shaders"))]
             {
                 let _ = (node, wgsl);
-                return receipt.fail(&codes::INSPECT_SHADER_PATCH, "this development session has no live shader compiler", false);
+                return receipt.fail(&codes::INSPECT_SHADER_PATCH, "this development session has no live WGSL compiler", false);
             }
         }
     };

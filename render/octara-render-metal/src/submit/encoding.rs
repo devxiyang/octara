@@ -1,9 +1,6 @@
 //! Operations shared by both submission shells.
 
-use crate::{
-    MetalError,
-    extensions::{ProfileStage, Profiler},
-};
+use crate::MetalError;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 
@@ -13,12 +10,6 @@ pub(crate) type Fence = ProtocolObject<dyn MTLFence>;
 pub(crate) type ComputePipeline = ProtocolObject<dyn MTLComputePipelineState>;
 pub(crate) type RenderPipeline = ProtocolObject<dyn MTLRenderPipelineState>;
 
-#[derive(Clone, Copy)]
-pub(crate) enum RenderProfile {
-    Color,
-    Glyphs,
-}
-
 pub(crate) trait FrameEncoder {
     type Compute<'a>: ComputeEncoder
     where
@@ -27,13 +18,8 @@ pub(crate) trait FrameEncoder {
     where
         Self: 'a;
 
-    fn compute(&self, profile: Option<&Profiler>, stage: ProfileStage) -> Result<Self::Compute<'_>, MetalError>;
-    fn render(
-        &self,
-        pass: &MTLRenderPassDescriptor,
-        profile: Option<&Profiler>,
-        stage: RenderProfile,
-    ) -> Result<Self::Render<'_>, MetalError>;
+    fn compute(&self) -> Result<Self::Compute<'_>, MetalError>;
+    fn render(&self, pass: &MTLRenderPassDescriptor) -> Result<Self::Render<'_>, MetalError>;
     fn copy_texture(&self, texture: &Texture, pixels: &Buffer, size: MTLSize, row: usize, bytes: usize) -> Result<(), MetalError>;
     fn generate_mipmaps(&self, texture: &Texture, after: Option<&Fence>) -> Result<(), MetalError>;
     fn keep_resource(&self, _allocation: &ProtocolObject<dyn MTLAllocation>) {}
@@ -48,8 +34,6 @@ pub(crate) trait ComputeEncoder {
     fn set_texture(&self, index: usize, texture: &Texture);
     fn set_bytes(&self, index: usize, bytes: &[u8]);
     fn dispatch_threads(&self, grid: MTLSize, group: MTLSize);
-    fn dispatch_groups(&self, grid: MTLSize, group: MTLSize);
-    fn dispatch_indirect(&self, buffer: &Buffer, offset: usize, group: MTLSize);
     fn barrier(&self, scope: MTLBarrierScope);
     fn wait_fence(&self, fence: &Fence);
     fn update_fence(&self, fence: &Fence);
@@ -69,16 +53,8 @@ pub(crate) trait RenderEncoder {
     fn set_fragment_buffer(&self, index: usize, buffer: &Buffer, offset: usize);
     fn set_fragment_texture(&self, index: usize, texture: &Texture);
     fn set_vertex_bytes(&self, index: usize, bytes: &[u8]);
-    fn set_tile_bytes(&self, index: usize, bytes: &[u8]);
-    fn set_object_bytes(&self, index: usize, bytes: &[u8]);
-    fn set_mesh_bytes(&self, index: usize, bytes: &[u8]);
-    fn set_tile_memory(&self, index: usize, offset: usize, size: usize);
     fn draw_triangles(&self, vertices: usize);
     fn draw_instances(&self, vertices: usize, first: usize, count: usize);
-    fn draw_indirect(&self, buffer: &Buffer, offset: usize);
-    fn draw_mesh(&self, groups: MTLSize, objects: MTLSize, meshes: MTLSize);
-    fn dispatch_tile(&self, size: MTLSize);
-    fn execute_icb(&self, commands: &ProtocolObject<dyn MTLIndirectCommandBuffer>, range: &Buffer, offset: usize);
     fn wait_fence(&self, fence: &Fence, stages: MTLRenderStages);
     fn update_fence(&self, fence: &Fence, stages: MTLRenderStages);
     fn finish(self);

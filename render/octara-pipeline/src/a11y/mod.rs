@@ -1,11 +1,9 @@
 //! Project retained semantics and physical text into AccessKit's incremental protocol.
 
-use crate::interaction::InputProjection;
 use crate::layout::LayoutKernel;
 use crate::projected::DenseProjected;
 use crate::text::TextEngine;
 use accesskit as ak;
-use octara_core::model::geometry::Rect;
 use octara_core::model::identity::TreeId;
 use octara_core::model::style::Display;
 use octara_core::tree::semantics::SemanticScope;
@@ -17,7 +15,7 @@ use std::sync::Arc;
 mod entry;
 mod publication;
 
-use entry::{Entry, Geometry, Run, ak_rect, build_entry, text_selection};
+use entry::{Entry, Geometry, build_entry, text_selection};
 pub(crate) use publication::AccessPublication;
 use publication::Published;
 pub use publication::{AccessibilityCommit, AccessibilityContext};
@@ -277,7 +275,7 @@ impl AccessKitProjector {
         published.work.geometry_updates += staging.geometry.len() as u64;
     }
 
-    pub(crate) fn commit(&mut self, version: u64, publish_platform: bool) -> Option<Arc<ak::TreeUpdate>> {
+    pub(crate) fn commit(&mut self) -> Option<Arc<ak::TreeUpdate>> {
         self.staging.root?;
         let mut published = self.publication.0.lock().expect("accessibility publication");
         let update = if published.active() && self.staging.baseline == published.tree_id {
@@ -285,81 +283,14 @@ impl AccessKitProjector {
         } else {
             None
         };
-        if publish_platform && let Some(update) = &update {
-            published.record_platform_update(version, update);
-        }
         drop(published);
         self.reset_staging();
         update
     }
 
-    pub(crate) fn project_visual_bounds(&mut self, layout: &LayoutKernel, projection: &InputProjection<'_>) {
-        if self.staging.root.is_none() {
-            return;
-        }
-        let committed = self.publication.0.lock().expect("accessibility publication");
-        let staged = &mut self.staging;
-        let mut candidates = committed.projected_bounds.clone();
-        candidates.extend(projection.projected_nodes());
-        for node in candidates.iter() {
-            let Some(entry) = staged.entry(&committed, node) else { continue };
-            let mut geometry = staged.geometry.get(node).copied().unwrap_or(entry.geometry);
-            let bounds = layout.bounds(node);
-            geometry.projected = bounds.filter(|_| projection.affects_bounds(node)).map(|bounds| {
-                projection.rect(node, bounds, true).map_or_else(Rect::default, |visual| {
-                    Rect::new(
-                        visual.x - bounds.x + geometry.visual_offset.x,
-                        visual.y - bounds.y + geometry.visual_offset.y,
-                        visual.w,
-                        visual.h,
-                    )
-                })
-            });
-            if entry.runs.is_empty() && !staged.entry_dirty.contains(&node) {
-                if entry.geometry != geometry {
-                    staged.geometry.insert(node, geometry);
-                }
-                continue;
-            }
-            let mut updated = entry.clone();
-            updated.geometry = geometry;
-            geometry.apply(&mut updated.node);
-            for run in &mut updated.runs {
-                let mut rect = run.settled_bounds;
-                if let Some(bounds) = bounds.filter(|_| geometry.projected.is_some()) {
-                    let pivot = run.node.transform().copied().unwrap_or(ak::Affine::IDENTITY) * ak::Point::new(0.0, 0.0);
-                    let x = bounds.x + pivot.x as f32 - geometry.visual_offset.x;
-                    let y = bounds.y + pivot.y as f32 - geometry.visual_offset.y;
-                    let source = Rect::new(x, y, rect.width() as f32, rect.height() as f32);
-                    rect = projection.rect(node, source, true).map_or_else(
-                        || ak_rect(Rect::default()),
-                        |visual| ak_rect(Rect::new(visual.x - x, visual.y - y, visual.w, visual.h)),
-                    );
-                }
-                run.node.set_bounds(rect);
-            }
-            // A full entry carries its geometry along with the text-run updates.
-            let changed = &updated != entry;
-            staged.geometry.remove(node);
-            if changed {
-                staged.entries.insert(node, Some(updated));
-                staged.entry_dirty.insert(node);
-            }
-        }
-    }
-
-    pub(crate) fn activate(
-        &self,
-        tree: &Tree,
-        layout: &LayoutKernel,
-        text: &TextEngine,
-        scale: f32,
-        verify: bool,
-        projection: &InputProjection<'_>,
-    ) {
+    pub(crate) fn activate(&self, tree: &Tree, layout: &LayoutKernel, text: &TextEngine, scale: f32, verify: bool) {
         let mut initial = Self::new(self.publication.clone());
         initial.project(tree, &TreeDelta::default(), layout, text, scale, verify);
-        initial.project_visual_bounds(layout, projection);
         if initial.staging.root.is_some() {
             self.publication.0.lock().expect("accessibility publication").commit(&mut initial.staging, false);
         }
@@ -466,16 +397,6 @@ fn verify_projection(tree: &Tree, layout: &LayoutKernel, text: &TextEngine, scal
             entry
         });
         let current = patched.as_ref().or(current);
-        let settled = current.filter(|entry| entry.geometry.projected.is_some()).map(|entry| {
-            let mut entry = entry.clone();
-            entry.geometry.projected = None;
-            entry.geometry.apply(&mut entry.node);
-            for run in &mut entry.runs {
-                run.node.set_bounds(run.settled_bounds);
-            }
-            entry
-        });
-        let current = settled.as_ref().or(current);
         assert_eq!(current, reference.get(&node), "incremental AccessKit projection diverged for {node:?}");
     }
     assert_eq!(staged.focus, Some(scope.focus()), "incremental AccessKit focus diverged");

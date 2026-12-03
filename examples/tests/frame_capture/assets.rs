@@ -5,7 +5,7 @@ use octara_core::model::{
     image::{ExternalTextureHandle, ExternalTextureKind, Image},
     paint::{FillRule, FontFace, FontId, LineCap, LineJoin, Path, PathCmd::*, PathStyle, Stroke, Transform},
 };
-use octara_inspect::driver::CaptureProvider;
+use octara_inspect::driver::PaintedCapture;
 use octara_render::{
     curves::CurveBuf,
     fonts::cjk,
@@ -15,7 +15,7 @@ use octara_render::{
     },
 };
 
-fn font_frame(provider: &mut CaptureProvider, data: &'static [u8], scale: f32, glyphs: &[(f32, [f32; 2])]) -> Picture {
+fn font_frame(provider: &mut PaintedCapture, data: &'static [u8], scale: f32, glyphs: &[(f32, [f32; 2])]) -> Picture {
     let font =
         FontInstanceKey { face: FontFace { id: FontId(17), data: data.into(), index: 0 }, coords: Vec::new(), embolden: false, skew: 0.0 };
     let mut resolver = CpuAssetResolver::default();
@@ -42,7 +42,7 @@ fn font_frame(provider: &mut CaptureProvider, data: &'static [u8], scale: f32, g
     render(provider, writer, &resolver.finish())
 }
 
-pub(super) fn font_replacement(provider: &mut CaptureProvider) {
+pub(super) fn font_replacement(provider: &mut PaintedCapture) {
     let small = (8.0, [10.25, 27.75]);
     let large = (40.0, [40.25, 62.75]);
     for dpi in [1.0, 2.0] {
@@ -64,7 +64,7 @@ pub(super) fn font_replacement(provider: &mut CaptureProvider) {
     }
 }
 
-fn path_frame(provider: &mut CaptureProvider, path: &Path, style: &PathStyle, transform: Transform, scale: f32, extent: f32) -> Picture {
+fn path_frame(provider: &mut PaintedCapture, path: &Path, style: &PathStyle, transform: Transform, scale: f32, extent: f32) -> Picture {
     let mut curves = CurveBuf::default();
     let range = curves.add_path(path, style, transform).unwrap();
     let mut writer = RamFrameWriter::new([extent * scale; 2], scale);
@@ -89,7 +89,7 @@ fn path_frame(provider: &mut CaptureProvider, path: &Path, style: &PathStyle, tr
     render(provider, writer, &FrameAssets::default())
 }
 
-pub(super) fn icons_and_implicit_closure(provider: &mut CaptureProvider) {
+pub(super) fn icons_and_implicit_closure(provider: &mut PaintedCapture) {
     let plus =
         Path::from_commands([MoveTo(point(12.0, 5.0)), LineTo(point(12.0, 19.0)), MoveTo(point(5.0, 12.0)), LineTo(point(19.0, 12.0))]);
     let plus_icon = octara_kit::icons::PLUS.to_icon();
@@ -142,10 +142,10 @@ pub(super) fn icons_and_implicit_closure(provider: &mut CaptureProvider) {
     }
 }
 
-pub(super) fn image_and_cutout(provider: &mut CaptureProvider) {
+pub(super) fn image_and_cutout(provider: &mut PaintedCapture) {
     let sample = Image::rgba(1, 1, [255, 0, 128, 255]).sample();
     let external = ExternalTextureHandle::new(ExternalTextureKind::Vulkan, (1, 1), sample.clone());
-    let render_source = |provider: &mut CaptureProvider, source| {
+    let render_source = |provider: &mut PaintedCapture, source| {
         let mut resolver = CpuAssetResolver::default();
         let texture = resolver.resolve_image(&source).unwrap().unwrap();
         let mut writer = RamFrameWriter::new([48.0, 36.0], 1.0);

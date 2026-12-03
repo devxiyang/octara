@@ -37,7 +37,7 @@ fn native_media_frames_keep_geometry_and_hold_pixels_until_the_last_reader() {
     delta.merge(tree.apply_runtime(RuntimeOp::SetNativeLive { node, live: true }));
 
     let viewport = WindowViewport { size: Size::new(256.0, 256.0), ..Default::default() };
-    let mut engine = NativeEngine::direct(Default::default());
+    let mut engine = NativeEngine::new(Default::default());
     engine.project(&tree, &delta, viewport, 0.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
     assert!(observe(&mut engine, &tree, viewport, 0.0).draws_for(node).next().is_none());

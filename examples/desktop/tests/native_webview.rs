@@ -184,7 +184,7 @@ window.octara.call("greet", "WebKit")
         cover: Rc<Cell<Option<Signal<bool>>>>,
         overlay_loaded: Rc<Cell<bool>>,
         overlay_clip: Option<Retained<NSView>>,
-        capture: octara_inspect::driver::CaptureProvider,
+        capture: octara_inspect::driver::PaintedCapture,
         step: Step,
     }
 

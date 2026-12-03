@@ -182,6 +182,7 @@ pub(super) struct ShapedParagraph {
 
 impl Shape {
     fn base_bytes(&self) -> usize {
+        #[cfg(any(feature = "paint", test))]
         let label_bytes: usize = self
             .inline
             .iter()
@@ -191,6 +192,8 @@ impl Shape {
                 _ => None,
             })
             .sum();
+        #[cfg(not(any(feature = "paint", test)))]
+        let label_bytes = 0;
         size_of::<Self>()
             + ARC_HEADER
             + self.shaping_bytes

@@ -15,7 +15,7 @@ fn metal_readback_tracks_scroll_positions_at_retina_scales() {
         return;
     }
     for scale in [2.0, 3.0] {
-        let mut driver = HeadlessDriver::direct(Default::default()).with_capture_provider(capture::provider());
+        let mut driver = HeadlessDriver::default().with_capture(capture::provider());
         let mut options = window_options("Scrolling rows", 168.0, 112.0);
         options.viewport.scale = scale;
         let window = driver
@@ -61,7 +61,7 @@ fn auto_scrollbar_readback_holds_on_hover_and_fades_on_the_virtual_clock() {
     }
     use std::time::Duration;
 
-    let mut driver = HeadlessDriver::direct(Default::default());
+    let mut driver = HeadlessDriver::default();
     let window = driver
         .app_mut()
         .open_window(window_options("Automatic scrollbar", 100.0, 80.0), |_| {

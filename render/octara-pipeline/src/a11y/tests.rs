@@ -68,6 +68,9 @@ fn a_z_only_update_changes_the_accessible_modal() {
     assert_eq!(context.tree, tree.id());
     assert_eq!(publication.target(node_identity(first)), Some(tree.guard(first)));
     assert_eq!(publication.target(node_identity(second)), None);
+    assert!(publication.take_platform_commits().is_empty());
+    let submitted = super::AccessibilityCommit { version: 1, context, update: std::sync::Arc::new(publication.snapshot_full().unwrap()) };
+    publication.publish_sampled(&submitted, None);
     let commits = publication.take_platform_commits();
     assert_eq!(commits.len(), 1);
     assert_eq!(commits[0].context, context);
@@ -83,7 +86,7 @@ fn a_z_only_update_changes_the_accessible_modal() {
     publication.set_active(AccessibilityConsumer::Platform, false);
     assert!(publication.snapshot_full().is_some());
     publication.set_active(AccessibilityConsumer::Inspector, false);
-    assert!(projector.access.commit(0, true).is_none());
+    assert!(projector.access.commit().is_none());
     assert!(publication.snapshot_full().is_none());
 }
 
@@ -115,7 +118,7 @@ impl Projection {
     fn commit(&mut self) -> ak::TreeUpdate {
         self.layout.commit_stage();
         self.text.commit_stage();
-        self.access.commit(0, true).map_or_else(
+        self.access.commit().map_or_else(
             || ak::TreeUpdate {
                 nodes: Vec::new(),
                 tree: None,

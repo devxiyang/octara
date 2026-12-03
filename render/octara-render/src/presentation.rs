@@ -1,6 +1,5 @@
 //! GPU completion and scanout receipts, independent of drawable ownership.
 
-use crate::abi::WorldSpatial;
 use octara_core::model::capture::FrameReceipt;
 use octara_core::model::identity::FrameStamp;
 use std::fmt;
@@ -9,9 +8,6 @@ use std::sync::{
     atomic::{AtomicU8, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
-
-/// A scoped borrow of completed GPU geometry on the owning thread.
-pub type SpatialReader = Box<dyn Fn(&mut dyn FnMut(u64, &[WorldSpatial]))>;
 
 const SCANOUT_PRESENTED: u8 = 1;
 const SCANOUT_CANCELLED: u8 = 2;
@@ -58,16 +54,12 @@ impl std::error::Error for GpuError {}
 #[derive(Clone, Copy)]
 pub struct FrameParameters {
     pub stamp: FrameStamp,
-    pub scene_revision: u64,
-    pub scale: f32,
-    pub pointer_px: [f32; 2],
 }
 
 #[derive(Clone, Copy)]
 pub struct FrameProfile {
     pub frame_index: u64,
     pub encode: Duration,
-    pub scene_updated: bool,
     pub draw_calls: u32,
     /// Graphics passes actually recorded, including atlas and effect work.
     pub render_passes: u32,

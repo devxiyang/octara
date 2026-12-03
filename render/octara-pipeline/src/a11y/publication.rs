@@ -1,14 +1,15 @@
 //! Committed accessibility state for the current window.
 
-use super::{AccessibilityWork, Entry, Run, ScopeInput, Staging, TEXT_RUN_TAG, node_identity};
+use super::entry::Run;
+use super::{AccessibilityWork, Entry, ScopeInput, Staging, TEXT_RUN_TAG, node_identity};
 use accesskit as ak;
+
 use octara_core::model::identity::{EntityMap, TargetGuard, TreeId};
 use octara_core::model::input::HostReply;
 use octara_core::model::semantics::{A11yAction, TextPosition};
 use octara_core::runtime::engine::AccessibilityConsumer;
 use octara_core::tree::semantics::SemanticScope;
-use octara_core::tree::{DirtyBitmap, NodeId, Tree};
-use octara_render::abi::{WORLD_CLIPPED_OUT, WORLD_VISIBLE, WorldSpatial};
+use octara_core::tree::{NodeId, Tree};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Mutex};
 
@@ -56,48 +57,6 @@ impl AccessPublication {
         }
     }
 
-    pub(crate) fn update_world(&self, native_revision: u64, rendered_frame: u64, world: &[WorldSpatial]) -> bool {
-        let mut published = self.0.lock().expect("accessibility publication");
-        let Some(focus) = published.focus.filter(|_| published.active()) else { return false };
-        if published.last_completed_frame >= rendered_frame {
-            return false;
-        }
-        published.last_completed_frame = rendered_frame;
-        let root_scale = ak::Affine::scale(f64::from(published.scale));
-        let mut nodes = Vec::new();
-        for (id, entry) in published.entries.iter_mut() {
-            let Some(spatial) = world.get(id.index() as usize) else { continue };
-            let Some(transform) = spatial_transform(spatial) else { continue };
-            let local_transform = if let Some(parent) = entry.parent {
-                let Some(parent) = world.get(parent.index() as usize).and_then(spatial_transform) else { continue };
-                parent.inverse() * transform
-            } else {
-                root_scale * transform
-            };
-            let bounds = spatial_bounds(spatial, transform, entry.geometry.logical_size());
-            if entry.node.bounds() != Some(bounds) || entry.node.transform().copied() != Some(local_transform) {
-                entry.node.set_bounds(bounds);
-                entry.node.set_transform(local_transform);
-                nodes.push((node_identity(id), entry.node.clone()));
-            }
-            for run in &mut entry.runs {
-                let transform = run.node.transform().copied().unwrap_or(ak::Affine::IDENTITY);
-                let visible = transform.inverse().transform_rect_bbox(bounds);
-                let bounds = if visible.is_empty() { ak::Rect::ZERO } else { run.settled_bounds.intersect(visible) };
-                if run.node.bounds() != Some(bounds) {
-                    run.node.set_bounds(bounds);
-                    nodes.push((run.id, run.node.clone()));
-                }
-            }
-        }
-        if nodes.is_empty() {
-            return false;
-        }
-        let update = Arc::new(ak::TreeUpdate { nodes, tree: None, tree_id: ak::TreeId::ROOT, focus: node_identity(focus) });
-        published.record_platform_update(native_revision, &update);
-        true
-    }
-
     pub(crate) fn has_tree(&self) -> bool {
         self.0.lock().expect("accessibility publication").root.is_some()
     }
@@ -136,23 +95,6 @@ impl AccessPublication {
 
     pub(crate) fn snapshot_full(&self) -> Option<ak::TreeUpdate> {
         self.0.lock().expect("accessibility publication").snapshot_full()
-    }
-
-    /// A skipped frame may supply a delta needed by later deltas, so replace the
-    /// whole batch with the final submitted tree when crossing a skipped revision.
-    pub(crate) fn coalesce_for_submission(&self, tree: TreeId, version: u64) {
-        let mut published = self.0.lock().expect("accessibility publication");
-        if published.tree_id != Some(tree)
-            || !published.platform_updates.as_ref().is_some_and(|commits| commits.iter().any(|commit| commit.version != version))
-        {
-            return;
-        }
-        if let (Some(context), Some(snapshot)) = (published.context(), published.snapshot_full())
-            && let Some(updates) = &mut published.platform_updates
-        {
-            updates.clear();
-            updates.push(AccessibilityCommit { version, context, update: Arc::new(snapshot) });
-        }
     }
 
     pub(crate) fn publish_sampled(&self, commit: &AccessibilityCommit, previous: Option<&AccessibilityCommit>) {
@@ -229,7 +171,6 @@ pub(super) struct Published {
     platform_active: bool,
     inspector_active: bool,
     platform_updates: Option<Vec<AccessibilityCommit>>,
-    last_completed_frame: u64,
     pub work: AccessibilityWork,
     pub tree_id: Option<TreeId>,
     pub root: Option<NodeId>,
@@ -237,7 +178,6 @@ pub(super) struct Published {
     pub scale: f32,
     pub modal: Option<Arc<SemanticScope>>,
     pub entries: EntityMap<Entry>,
-    pub projected_bounds: DirtyBitmap,
     pub scopes: EntityMap<ScopeInput>,
     pub names: EntityMap<[Option<Arc<str>>; 2]>,
     pub related: FxHashMap<Arc<str>, Dependents>,
@@ -275,15 +215,6 @@ impl Published {
             work: self.work,
             ..Self::default()
         };
-    }
-
-    pub(super) fn record_platform_update(&mut self, version: u64, update: &Arc<ak::TreeUpdate>) {
-        if self.platform_active
-            && let Some(context) = self.context()
-            && let Some(updates) = &mut self.platform_updates
-        {
-            updates.push(AccessibilityCommit { version, context, update: update.clone() });
-        }
     }
 
     fn context(&self) -> Option<AccessibilityContext> {
@@ -368,9 +299,6 @@ impl Published {
                 }
             }
             self.index(id, &entry, true);
-            if entry.geometry.projected.is_some() {
-                self.projected_bounds.insert(id);
-            }
             self.entries.insert(id, entry);
         }
         for id in staged.geometry.undo_keys() {
@@ -378,11 +306,6 @@ impl Published {
             let entry = self.entries.get_mut(id).expect("geometry patch has a published node");
             geometry.apply(&mut entry.node);
             entry.geometry = geometry;
-            if geometry.projected.is_some() {
-                self.projected_bounds.insert(id);
-            } else {
-                self.projected_bounds.remove(id);
-            }
             if emit {
                 nodes.push((node_identity(id), entry.node.clone()));
             }
@@ -398,7 +321,6 @@ impl Published {
 
     fn remove_entry(&mut self, id: NodeId) -> Option<Entry> {
         let old = self.entries.remove(id)?;
-        self.projected_bounds.remove(id);
         self.index(id, &old, false);
         Some(old)
     }
@@ -427,23 +349,6 @@ impl Published {
 }
 
 type Dependents = FxHashSet<NodeId>;
-
-fn spatial_transform(spatial: &WorldSpatial) -> Option<ak::Affine> {
-    let [x, y] = spatial.world_origin.map(f64::from);
-    let [sx, sy] = spatial.world_scale.map(f64::from);
-    ([x, y, sx, sy].into_iter().all(f64::is_finite) && sx.abs() > f64::EPSILON && sy.abs() > f64::EPSILON)
-        .then(|| ak::Affine::translate((x, y)) * ak::Affine::scale_non_uniform(sx, sy))
-}
-
-fn spatial_bounds(spatial: &WorldSpatial, transform: ak::Affine, size: [f32; 2]) -> ak::Rect {
-    if spatial.flags & WORLD_VISIBLE == 0 || spatial.flags & WORLD_CLIPPED_OUT != 0 || spatial.world_opacity <= 0.0 {
-        return ak::Rect::ZERO;
-    }
-    let [left, top, right, bottom] = spatial.world_clip.map(f64::from);
-    let clip = transform.inverse().transform_rect_bbox(ak::Rect::new(left, top, right, bottom));
-    let [width, height] = size.map(f64::from);
-    ak::Rect::new(0.0, 0.0, width, height).intersect(clip)
-}
 
 fn remove_dependent(others: &mut Dependents, id: NodeId) -> bool {
     others.remove(&id);

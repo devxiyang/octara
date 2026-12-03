@@ -6,6 +6,7 @@ layout(location=0) out vec2 local_position;
 layout(location=1) out vec2 root_position;
 layout(location=2) flat out uint draw_index;
 layout(location=3) flat out float opacity;
+layout(location=4) flat out vec2 local_pixel_span;
 
 const vec2 corners[6] = vec2[](vec2(0, 0), vec2(1, 0), vec2(0, 1), vec2(0, 1), vec2(1, 0), vec2(1, 1));
 
@@ -17,6 +18,9 @@ void main() {
     mat2 basis = transform_basis(transform);
     mat2 inverse_basis = inverse(basis);
     vec2 fringe = (abs(inverse_basis[0]) + abs(inverse_basis[1])) / scale;
+    bool axis_aligned = (basis[0].y == 0.0 && basis[1].x == 0.0)
+        || (basis[0].x == 0.0 && basis[1].y == 0.0);
+    local_pixel_span = axis_aligned ? fringe : vec2(0.0);
     vec4 bounds = as_vec4(draw.bounds);
     vec2 shift = vec2(0.0);
     if (draw.kind == FRAME_DRAW_Quad && (octara_draw_quad_flags(draw) & QUAD_SHADOW) != 0u) {

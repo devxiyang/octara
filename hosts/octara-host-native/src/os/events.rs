@@ -82,11 +82,6 @@ pub enum PlatformEvent {
         window: WindowId,
         active: bool,
     },
-    #[cfg(target_os = "macos")]
-    WindowVisibility {
-        window: WindowId,
-        visible: bool,
-    },
     WindowRedrawRequested(WindowId),
     CursorMoved {
         window: WindowId,

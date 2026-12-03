@@ -18,7 +18,6 @@ pub(super) struct Run {
     pub(super) id: ak::NodeId,
     pub(super) node: ak::Node,
     pub(super) bytes: Arc<[usize]>,
-    pub(super) settled_bounds: ak::Rect,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,7 +34,6 @@ pub(super) struct Entry {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Geometry {
     rect: Rect,
-    pub(super) projected: Option<Rect>,
     offset: Vec2,
     pub(super) visual_offset: Vec2,
     range: Option<ScrollRange>,
@@ -46,16 +44,11 @@ impl Geometry {
     pub(super) fn read(layout: &LayoutKernel, node: NodeId, scale: f32) -> Self {
         Self {
             rect: layout.placed_geometry(node).map_or_else(Rect::default, |geometry| geometry.rect),
-            projected: None,
             offset: layout.scroll_offset(node),
             visual_offset: layout.visual_scroll_offset(node),
             range: layout.scroll_range(node),
             scale,
         }
-    }
-
-    pub(super) fn logical_size(self) -> [f32; 2] {
-        [self.rect.w, self.rect.h]
     }
 
     pub(super) fn apply(self, node: &mut ak::Node) {
@@ -64,11 +57,7 @@ impl Geometry {
         let offset = (f64::from(self.visual_offset.x), f64::from(self.visual_offset.y));
         let transform = ak::Affine::translate((f64::from(self.rect.x) - offset.0, f64::from(self.rect.y) - offset.1));
         node.set_transform(ak::Affine::scale(f64::from(self.scale)) * transform);
-        let bounds = self.projected.map_or_else(
-            || ak::Rect::new(offset.0, offset.1, offset.0 + f64::from(self.rect.w), offset.1 + f64::from(self.rect.h)),
-            ak_rect,
-        );
-        node.set_bounds(bounds);
+        node.set_bounds(ak::Rect::new(offset.0, offset.1, offset.0 + f64::from(self.rect.w), offset.1 + f64::from(self.rect.h)));
         if let Some(range) = self.range {
             node.set_scroll_x(f64::from(self.offset.x));
             node.set_scroll_y(f64::from(self.offset.y));
@@ -373,7 +362,7 @@ fn text_runs(id: NodeId, value: &str, offset: Vec2, geometry: &TextGeometry) -> 
             )));
             let synthetic = TEXT_RUN_TAG | ((runs.len() as u64) << u32::BITS) | u64::from(id.bits());
             let bytes = spans.iter().map(|part| part.range.start).chain(std::iter::once(end)).collect();
-            runs.push(Run { id: ak::NodeId(synthetic), node: run, bytes, settled_bounds });
+            runs.push(Run { id: ak::NodeId(synthetic), node: run, bytes });
         }
     }
     runs

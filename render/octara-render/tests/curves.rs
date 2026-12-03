@@ -1,7 +1,6 @@
 use octara_core::model::geometry::point;
 use octara_core::model::paint::{FillRule, FontFace, FontId, Path, PathStyle, Stroke, Transform};
-use octara_render::curves::{CURVE_FILL_EVEN_ODD, CurveBuf, GlyphBatchRequest, OutlineFont};
-use octara_render::pages::SceneFontInstance;
+use octara_render::curves::{CURVE_FILL_EVEN_ODD, CurveBuf, OutlineFont};
 use skrifa::{FontRef, MetadataProvider};
 
 #[test]
@@ -68,23 +67,15 @@ fn strokes_expand_into_closed_outlines_before_banding() {
 fn glyph_bands_preserve_the_shaped_face_synthesis_in_em_coordinates() {
     let data: &'static [u8] = include_bytes!("../fonts/NotoSansSC-Regular-subset.ttf");
     let glyph = FontRef::new(data).unwrap().charmap().map('\u{4e2d}').unwrap().to_u32();
-    let instance = SceneFontInstance::from(FontFace { id: FontId(1), data: data.into(), index: 0 });
+    let face = FontFace { id: FontId(1), data: data.into(), index: 0 };
     let mut store = CurveBuf::default();
-    let regular = store.add_glyph(&OutlineFont::new(&instance).unwrap(), glyph).unwrap();
-    let italic = store.add_glyph_instance(&SceneFontInstance { skew: 12.0, ..instance.clone() }, glyph).unwrap();
-    let bold = store.add_glyph_instance(&SceneFontInstance { embolden: true, ..instance.clone() }, glyph).unwrap();
+    let regular = store.add_glyph(&OutlineFont::from_face(&face, &[], false, 0.0).unwrap(), glyph).unwrap();
+    let italic = store.add_glyph(&OutlineFont::from_face(&face, &[], false, 12.0).unwrap(), glyph).unwrap();
+    let bold = store.add_glyph(&OutlineFont::from_face(&face, &[], true, 0.0).unwrap(), glyph).unwrap();
 
     assert_eq!(regular.bounds[1], italic.bounds[1]);
     assert_eq!(regular.bounds[3], italic.bounds[3]);
     assert_ne!([regular.bounds[0], regular.bounds[2]], [italic.bounds[0], italic.bounds[2]]);
     assert!(bold.bounds[0] < regular.bounds[0] && bold.bounds[2] > regular.bounds[2]);
     assert!(regular.first_band < italic.first_band && italic.first_band < bold.first_band);
-
-    let prepared = GlyphBatchRequest { fonts: vec![instance], keys: vec![(0, glyph), (0, glyph)] }.prepare();
-    assert_eq!(prepared.entries.len(), 1);
-    let first_curve = store.curves.len() as u32;
-    let first_index = store.indices.len() as u32;
-    let first_band = store.append_batch(prepared.curves).unwrap() as usize;
-    assert_eq!(store.bands[first_band].first_index, first_index);
-    assert!(store.indices[first_index as usize..].iter().all(|&index| index >= first_curve));
 }

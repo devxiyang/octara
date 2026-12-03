@@ -23,7 +23,7 @@ struct QueryKey {
 
 impl NativeEngine {
     pub(in crate::native) fn uses_logical_input(&self) -> bool {
-        self.frame_backend == FrameBackend::DstHeadless
+        matches!(self.frame_backend, FrameBackend::DstHeadless | FrameBackend::NativeProjection)
     }
 
     pub(in crate::native) fn logical_input<R>(&self, tree: &Tree, now: Duration, query: impl FnOnce(&Geometry) -> R) -> Option<R> {
@@ -31,7 +31,7 @@ impl NativeEngine {
         let stamp = SampleStamp { tree: tree.id(), native_revision: frame.number, epoch: self.epoch(), sampled_at: now };
         let key = QueryKey { stamp, tree_revision: tree.revision(), scrollbar_focus: self.scrollbar_focus };
         let build = || {
-            let mut motion = self.direct.as_ref().map_or_else(Default::default, |state| state.motion.clone());
+            let mut motion = self.paint.motion.clone();
             Geometry::sample(
                 GeometryInputs {
                     tree,

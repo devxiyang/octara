@@ -110,7 +110,7 @@ impl SampleCache {
         submitted: Option<&FramePublication>,
         now: Duration,
         reduced_motion: bool,
-    ) -> crate::gpu_emit::EmitFeedback {
+    ) -> (Vec<octara_core::model::input::HostReply>, Option<Duration>) {
         self.retirement.stage(tree, &delta.retired, submitted, now, reduced_motion)
     }
 
@@ -147,7 +147,7 @@ impl SampleCache {
             if leaving {
                 continue;
             }
-            let band = text.gpu_band(tree, layout, node);
+            let band = text.visible_band(tree, layout, node);
             if self.leaves.get(node).is_none_or(|leaf| leaf.band != band) {
                 self.leaves.insert(node, Arc::new(paint::compile(tree, layout, text, node, band, active)));
                 self.metrics.drawings_compiled = self.metrics.drawings_compiled.saturating_add(1);
@@ -180,8 +180,7 @@ impl NativeEngine {
     /// Install the publication belonging to a successfully submitted frame.
     pub fn install_submitted(&mut self, stamp: FrameStamp, publication: FramePublication) -> bool {
         let sample = publication.stamp;
-        if !self.direct_rendering
-            || sample.tree != stamp.tree
+        if sample.tree != stamp.tree
             || sample.native_revision != stamp.native_rev
             || sample.epoch != stamp.epoch
             || sample.sampled_at != stamp.sample.sampled_at
@@ -210,7 +209,7 @@ impl NativeEngine {
         self.submitted.as_deref().map(|(stamp, publication)| (*stamp, publication))
     }
 
-    /// Sample the last successful projection without mutating the legacy GPU scene.
+    /// Sample the last successful projection at the presentation timestamp.
     ///
     /// The viewport is the layout viewport published by the same commit.
     pub fn sample<'a>(
@@ -262,7 +261,7 @@ impl NativeEngine {
             epoch: latest.epoch,
             sampled_at: monotonic_time.max(latest.sampled_at),
         };
-        let cache = self.direct.get_or_insert_with(Default::default);
+        let cache = &mut self.paint;
         let interval = self.frame_interval.unwrap_or(Duration::from_nanos(16_666_667));
         let input = GeometryInputs {
             tree,
@@ -278,7 +277,7 @@ impl NativeEngine {
         };
         let mut geometry =
             if live { Geometry::sample(input, &mut cache.motion) } else { Geometry::sample(input, &mut cache.motion.clone()) };
-        if self.direct_rendering && !self.config.reduced_motion {
+        if !self.config.reduced_motion {
             cache.retirement.schedule(&mut geometry, stamp.sampled_at, interval);
         }
         cache.refresh_leaves(tree, &self.layout, &mut self.text, &geometry, self.window_active);

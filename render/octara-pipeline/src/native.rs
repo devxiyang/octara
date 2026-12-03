@@ -10,8 +10,7 @@ pub use sample::{
 
 #[cfg(feature = "a11y")]
 use crate::a11y::{AccessKitProjector, AccessPublication, AccessibilityCommit, AccessibilityContext, AccessibilityWork};
-use crate::gpu_emit::{BuildOptions, GpuEmitter, GpuProjection, source_point, world_rect};
-use crate::interaction::{InputProjection, InteractionGeometry};
+use crate::interaction::InteractionGeometry;
 use crate::layout::LayoutKernel;
 use crate::telemetry::{ProjectionProfile, WorkCounters};
 use crate::text::TextEngine;
@@ -31,8 +30,7 @@ use octara_core::runtime::engine::AccessibilityConsumer;
 use octara_core::runtime::engine::ScrollRange;
 use octara_core::runtime::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
 use octara_core::tree::arbiter::{ScrollbarHit, ScrollbarKey};
-use octara_core::tree::{NodeId, NodeKind, Tree, TreeDelta};
-use octara_render::abi::WorldSpatial;
+use octara_core::tree::{NodeId, Tree, TreeDelta};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,14 +47,13 @@ pub struct NativeEngineConfig {
     pub supports_window_vibrancy: bool,
 }
 
-/// A published native frame. Accessibility, native placements and paint use the same geometry.
+/// A settled logical projection, before sampling and submission.
 pub struct NativeFrame {
     pub tree: octara_core::model::identity::TreeId,
     pub number: u64,
     pub epoch: FencingEpoch,
     pub sampled_at: std::time::Duration,
     pub viewport: WindowViewport,
-    pub scene_revision: u64,
     pub has_native_cutout: bool,
     /// Cumulative text work through this publication, including its projection rounds.
     pub text_work: TextWork,
@@ -70,8 +67,6 @@ pub struct NativeFrame {
     pub measurements: Vec<NativeMeasureRequest>,
 }
 
-type WorldReader = dyn Fn(&mut dyn FnMut(u64, &[WorldSpatial]));
-
 pub struct NativeEngine {
     config: NativeEngineConfig,
     window_active: bool,
@@ -79,9 +74,7 @@ pub struct NativeEngine {
     pub(super) layout: LayoutKernel,
     interaction: InteractionGeometry,
     pub(super) text: TextEngine,
-    emitter: GpuEmitter,
-    direct: Option<Box<sample::SampleCache>>,
-    direct_rendering: bool,
+    paint: Box<sample::SampleCache>,
     query_cache: sample::QueryCache,
     submitted: Option<Box<(octara_core::model::identity::FrameStamp, FramePublication)>>,
     scrollbar_focus: sample::ScrollbarFocus,
@@ -93,40 +86,18 @@ pub struct NativeEngine {
     committed_scale: f32,
     committed_at: Duration,
     interaction_time: Option<Duration>,
-    projection: GpuProjection,
     latest: Option<NativeFrame>,
     pending_native_changes: Vec<NativeChange>,
-    staged_scene_inputs: TreeDelta,
-    pending_scene_inputs: TreeDelta,
-    scene_writes_pending: bool,
-    scene_stage_deferred: bool,
     #[cfg(feature = "a11y")]
     access: AccessPublication,
     clock: Cell<FencingEpoch>,
     geometry_floor: Cell<FencingEpoch>,
-    world_reader: Option<Box<WorldReader>>,
     frame_backend: FrameBackend,
     profile: Option<ProjectionProfile>,
 }
 
 impl NativeEngine {
     pub fn new(config: NativeEngineConfig) -> Self {
-        Self::with_scene(config, octara_render::GpuScene::default())
-    }
-
-    /// Use direct frame streams as the only paint output for this window.
-    pub fn direct(config: NativeEngineConfig) -> Self {
-        let mut engine = Self::new(config);
-        engine.direct_rendering = true;
-        engine.direct = Some(Box::default());
-        engine
-    }
-
-    pub fn uses_direct_rendering(&self) -> bool {
-        self.direct_rendering
-    }
-
-    pub fn with_scene(config: NativeEngineConfig, scene: octara_render::GpuScene) -> Self {
         #[cfg(feature = "a11y")]
         let access = AccessPublication::for_window_host();
         Self {
@@ -136,9 +107,7 @@ impl NativeEngine {
             layout: LayoutKernel::default(),
             interaction: InteractionGeometry::default(),
             text: TextEngine::new(config.system_fonts),
-            emitter: GpuEmitter::default(),
-            direct: None,
-            direct_rendering: false,
+            paint: Box::default(),
             query_cache: sample::QueryCache::default(),
             submitted: None,
             scrollbar_focus: sample::ScrollbarFocus::default(),
@@ -150,55 +119,15 @@ impl NativeEngine {
             committed_scale: 1.0,
             committed_at: Duration::ZERO,
             interaction_time: None,
-            projection: GpuProjection::with_scene(scene),
             latest: None,
             pending_native_changes: Vec::new(),
-            staged_scene_inputs: TreeDelta::default(),
-            pending_scene_inputs: TreeDelta::default(),
-            scene_writes_pending: false,
-            scene_stage_deferred: false,
             #[cfg(feature = "a11y")]
             access,
             clock: Cell::default(),
             geometry_floor: Cell::default(),
-            world_reader: None,
             frame_backend: FrameBackend::NativeProjection,
             profile: None,
         }
-    }
-
-    fn scene_options(&self, viewport: WindowViewport, now: f64) -> BuildOptions {
-        BuildOptions {
-            viewport,
-            now,
-            window_active: self.window_active,
-            transparent: self.config.transparent_window || self.vibrant_window,
-            reduced_motion: self.config.reduced_motion,
-            hovered: None,
-            dragged: None,
-        }
-    }
-
-    /// Install logical edits after the last command using the authored pages has retired.
-    pub fn flush_scene_updates(&mut self, tree: &Tree) -> Result<bool, ProjectError> {
-        if self.direct_rendering || !self.scene_writes_pending {
-            return Ok(true);
-        }
-        if !self.projection.scene.pages_writable() {
-            return Ok(false);
-        }
-        let frame = self.latest.as_ref().expect("deferred scene has a logical frame");
-        let options = self.scene_options(frame.viewport, frame.sampled_at.as_secs_f64());
-        if let Err(error) = self.emitter.project(&self.projection, tree, &self.pending_scene_inputs, &self.layout, &mut self.text, options)
-        {
-            self.emitter.rollback();
-            return Err(ProjectError(error.to_string()));
-        }
-        self.emitter.commit(&mut self.projection, tree, self.frame);
-        self.latest.as_mut().expect("deferred scene has a logical frame").scene_revision = self.projection.revision();
-        self.pending_scene_inputs.clear_scene_inputs();
-        self.scene_writes_pending = false;
-        Ok(true)
     }
 
     #[cfg(feature = "a11y")]
@@ -241,16 +170,6 @@ impl NativeEngine {
         self.latest.as_ref()
     }
 
-    /// The native scene and its geometry are owned by this window engine.
-    pub fn projection(&self) -> &GpuProjection {
-        &self.projection
-    }
-
-    pub fn with_gpu_scene<R>(&self, read: impl FnOnce(&GpuProjection, u64) -> R) -> Option<R> {
-        self.latest.as_ref()?;
-        (!self.direct_rendering).then(|| read(&self.projection, self.projection.revision()))
-    }
-
     pub fn take_native_changes(&mut self, destination: &mut Vec<NativeChange>) {
         destination.clear();
         std::mem::swap(destination, &mut self.pending_native_changes);
@@ -272,17 +191,6 @@ impl NativeEngine {
         epoch
     }
 
-    pub fn set_world_reader(&mut self, read: Box<WorldReader>) {
-        self.world_reader = Some(read);
-    }
-
-    fn read_world<R>(&self, read: impl FnOnce(&[WorldSpatial]) -> R) -> Option<R> {
-        let mut read = Some(read);
-        let mut output = None;
-        self.world_reader.as_ref()?(&mut |_, world| output = read.take().map(|read| read(world)));
-        output
-    }
-
     /// Change the motion policy used by the next projection.
     pub fn set_reduced_motion(&mut self, reduced_motion: bool) {
         self.config.reduced_motion = reduced_motion;
@@ -301,11 +209,7 @@ impl NativeEngine {
     }
 
     pub fn paint_metrics(&self) -> PaintMetrics {
-        if self.direct_rendering {
-            self.direct.as_ref().map_or_else(PaintMetrics::default, |direct| direct.metrics)
-        } else {
-            self.emitter.metrics()
-        }
+        self.paint.metrics
     }
 
     /// Register a font and its supported script tags before mounting application windows.
@@ -341,28 +245,13 @@ impl NativeEngine {
                 self.logical_input(tree, self.input_time(), |geometry| geometry.text_source_point(node, pos, &self.layout, true))??;
             return self.text.hit_text(node, &self.layout, source).map(|(byte, _)| byte);
         }
-        self.text.hit_text(node, &self.layout, self.text_source_point(tree, node, pos, true)?).map(|(byte, _)| byte)
-    }
-
-    fn text_source_point(&self, tree: &Tree, node: NodeId, pos: Point, visible: bool) -> Option<Point> {
-        let projection = self.input_projection(tree, self.input_time());
-        let mut pos = if visible { projection.visible_source_point(node, pos)? } else { projection.source_point(node, pos)? };
-        if self.text.scroll_clip(node).is_some() {
-            let ancestor = projection.scroll_shift(node).y;
-            let own = projection.offset(node);
-            let baseline = self.layout.visual_scroll_offset(node);
-            pos.x += own.x - baseline.x;
-            pos.y += self.layout.scroll_aligned_y(ancestor) - self.layout.scroll_aligned_y(ancestor - own.y) - baseline.y;
-        }
-        Some(pos)
+        let publication = self.submitted()?.1;
+        publication.hit_world().source_point(node, pos)?;
+        publication.text_hit(node, pos).map(|(byte, _)| byte)
     }
 
     fn input_time(&self) -> Duration {
         self.interaction_time.unwrap_or(self.committed_at)
-    }
-
-    fn input_projection<'a>(&'a self, tree: &'a Tree, now: Duration) -> InputProjection<'a> {
-        self.interaction.projection(tree, &self.layout, now.as_secs_f64())
     }
 
     pub fn text_vertical(&self, node: NodeId, byte: usize, direction: i32, column: Option<f32>) -> Option<(usize, f32)> {
@@ -428,7 +317,7 @@ impl NativeViews {
                         id: NativeId::from(node),
                         slot: native.slot,
                         rect,
-                        radius: crate::gpu_emit::radius(visual, rect),
+                        radius: rect.corner_radii(visual.radius),
                         clip,
                         clip_radius: 0.0,
                         opacity: visual.opacity,
@@ -520,10 +409,18 @@ impl NativeViews {
 impl NativeEngine {
     /// Build a complete snapshot of the active AccessKit tree.
     pub fn snapshot_full(&self) -> Option<accesskit::TreeUpdate> {
-        if self.direct_rendering {
-            return Some(self.submitted()?.1.accessibility_commit()?.update.as_ref().clone());
+        if let Some(commit) = self.submitted_accessibility() {
+            return Some(commit.update.as_ref().clone());
         }
-        self.access.snapshot_full()
+        self.uses_logical_input().then(|| self.access.snapshot_full()).flatten()
+    }
+
+    fn submitted_accessibility(&self) -> Option<&AccessibilityCommit> {
+        let (stamp, frame) = self.submitted()?;
+        if self.uses_logical_input() && self.latest.as_ref().is_none_or(|latest| latest.epoch != stamp.epoch) {
+            return None;
+        }
+        frame.accessibility_commit()
     }
 
     pub fn accessibility_work(&self) -> AccessibilityWork {
@@ -540,26 +437,9 @@ impl NativeEngine {
         self.access.take_platform_commits()
     }
 
-    /// Keep platform updates scoped to the scene which actually submitted.
-    pub fn coalesce_accessibility_for_submission(&self, stamp: octara_core::model::identity::FrameStamp) {
-        if !self.direct_rendering
-            && self.latest.as_ref().is_some_and(|frame| frame.number == stamp.native_rev && frame.epoch == stamp.epoch)
-        {
-            self.access.coalesce_for_submission(stamp.tree, stamp.native_rev);
-        }
-    }
-
-    /// Publish changed platform accessibility bounds from a completed frame.
-    pub fn update_accessibility_world(&self, native_revision: u64, rendered_frame: u64, world: &[WorldSpatial]) -> bool {
-        self.access.update_world(native_revision, rendered_frame, world)
-    }
-
     /// Scope and scale of the tree returned by `snapshot_full`.
     pub fn accessibility_context(&self) -> Option<AccessibilityContext> {
-        if self.direct_rendering {
-            return Some(self.submitted()?.1.accessibility_commit()?.context);
-        }
-        self.access.context()
+        if self.uses_logical_input() { self.access.context() } else { Some(self.submitted()?.1.accessibility_commit()?.context) }
     }
 
     /// Resolve an exposed, committed platform node to a guarded runtime target.

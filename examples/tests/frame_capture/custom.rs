@@ -4,13 +4,13 @@ use octara_core::model::{
     custom::{CustomPass, CustomPassMode},
     paint::{PaintInput, PaintMount},
 };
-use octara_inspect::driver::CaptureProvider;
+use octara_inspect::driver::PaintedCapture;
 use octara_render::frame::{
     assets::{AssetResolver, CpuAssetResolver},
     *,
 };
 
-pub(super) fn render_custom(provider: &mut CaptureProvider, pass: CustomPass) -> Result<Picture, String> {
+pub(super) fn render_custom(provider: &mut PaintedCapture, pass: CustomPass) -> Result<Picture, String> {
     let mut resolver = CpuAssetResolver::default();
     let mut writer = RamFrameWriter::new([40.0, 28.0], 1.0);
     let transform = writer.push_transform(Transform2D::IDENTITY).unwrap();
@@ -34,7 +34,7 @@ pub(super) fn render_custom(provider: &mut CaptureProvider, pass: CustomPass) ->
     provider.render(frame.view(), &resolver.finish())
 }
 
-pub(super) fn unsupported_custom_pass(provider: &mut CaptureProvider) {
+pub(super) fn unsupported_custom_pass(provider: &mut PaintedCapture) {
     let result = render_custom(provider, CustomPass::new(CustomPassMode::Volatile));
     assert!(result.is_err(), "an authored pass with no backend binding cannot capture successfully");
     let mut writer = RamFrameWriter::new([8.0; 2], 1.0);
@@ -46,7 +46,7 @@ pub(super) fn unsupported_custom_pass(provider: &mut CaptureProvider) {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn metal_compute_and_graphics(provider: &mut CaptureProvider) {
+pub(super) fn metal_compute_and_graphics(provider: &mut PaintedCapture) {
     use objc2_foundation::NSString;
     use objc2_metal::*;
     use octara_core::model::custom::CustomComputePass;

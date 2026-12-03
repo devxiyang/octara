@@ -7,7 +7,7 @@ use octara::{
 use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
 use octara_inspect::{
     AgentRequest, InspectHost, Inspector,
-    driver::CaptureProvider,
+    driver::PaintedCapture,
     protocol::{BuildIdentity, Capture},
     transport::unix::UnixTransport,
 };
@@ -43,7 +43,7 @@ pub fn run(startup: fn() -> AppDefinition, _entry: &str) -> ExitCode {
 struct Bridge {
     transport: UnixTransport,
     inspector: Inspector,
-    painted: CaptureProvider,
+    painted: PaintedCapture,
     build: BuildIdentity,
     #[cfg(feature = "dev-restart")]
     shutdown: bool,
@@ -106,7 +106,7 @@ impl ShellHook for Bridge {
 
 struct NativeObservation<'a> {
     frames: &'a ShellFrames<'a>,
-    painted: &'a mut CaptureProvider,
+    painted: &'a mut PaintedCapture,
     #[cfg(feature = "dev-restart")]
     shutdown: &'a mut bool,
 }

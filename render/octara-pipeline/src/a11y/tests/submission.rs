@@ -8,13 +8,20 @@ fn a_submitted_tree_never_announces_focus_from_an_overwritten_frame() {
     let mut projector = Projection::new();
     projector.access = AccessKitProjector::new(publication.clone());
 
-    let mut project = |tree: &Tree, delta: &TreeDelta, version| {
+    let mut project = |tree: &Tree, delta: &TreeDelta| {
         projector.project(tree, delta, true);
         projector.layout.commit_stage();
         projector.text.commit_stage();
-        projector.access.commit(version, true).unwrap()
+        projector.access.commit().unwrap()
     };
-    project(&tree, &tree.initial_delta(), 1);
+    project(&tree, &tree.initial_delta());
+    let accepted = |version| super::super::AccessibilityCommit {
+        version,
+        context: publication.context().unwrap(),
+        update: std::sync::Arc::new(publication.snapshot_full().unwrap()),
+    };
+    let original = accepted(1);
+    publication.publish_sampled(&original, None);
     assert_eq!(publication.take_platform_commits().len(), 1);
 
     let mut tx = tree.transaction();
@@ -26,17 +33,16 @@ fn a_submitted_tree_never_announces_focus_from_an_overwritten_frame() {
     let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
     let transient = receipt.node(transient).unwrap();
     delta.merge(tree.apply_runtime(RuntimeOp::SetFocus { node: Some(transient), visible: true }));
-    assert_eq!(project(&tree, &delta, 2).focus, node_identity(transient));
+    assert_eq!(project(&tree, &delta).focus, node_identity(transient));
+    assert!(publication.take_platform_commits().is_empty());
 
     let mut tx = tree.transaction();
     tx.retire(tree.node_ref(transient), Retirement::Destroy);
     let (_, delta) = tree.apply(tx.finish()).unwrap();
-    project(&tree, &delta, 3);
-    publication.coalesce_for_submission(tree.id(), 3);
-    let commits = publication.take_platform_commits();
-    assert_eq!(commits.len(), 1);
-    assert_eq!(commits[0].version, 3);
-    assert_eq!(commits[0].update.as_ref(), &publication.snapshot_full().unwrap());
-    assert_ne!(commits[0].update.focus, node_identity(transient));
-    assert!(commits[0].update.nodes.iter().all(|(id, _)| *id != node_identity(transient)));
+    project(&tree, &delta);
+    let current = accepted(3);
+    publication.publish_sampled(&current, Some(&original));
+    assert!(publication.take_platform_commits().is_empty(), "the skipped focus never reached the platform");
+    assert_ne!(current.update.focus, node_identity(transient));
+    assert!(current.update.nodes.iter().all(|(id, _)| *id != node_identity(transient)));
 }

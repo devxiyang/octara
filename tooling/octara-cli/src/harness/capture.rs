@@ -1,7 +1,7 @@
 // Compiled into both inspection runners. Initialize the GPU only for painted capture.
-fn capture_provider() -> octara_inspect::driver::CaptureProvider {
+fn capture_provider() -> octara_inspect::driver::PaintedCapture {
     let mut capture = None;
-    octara_inspect::driver::CaptureProvider::new(move |view, assets| {
+    octara_inspect::driver::PaintedCapture::new(move |view, assets| {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             if capture.is_none() {

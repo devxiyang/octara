@@ -111,9 +111,6 @@ pub(crate) struct FrameRenderer {
 
 impl FrameRenderer {
     pub(crate) fn new(context: Arc<GpuContext>) -> Result<Self, VulkanError> {
-        if !context.supports_frames() {
-            return Err(VulkanError::Invalid("the Vulkan frame renderer requires a frame context"));
-        }
         let commands = Commands::new(&context.device)?;
         let graphics = graphics::Graphics::new(context.device.clone(), context.frame_capabilities().sampled_images)?;
         let slot = FrameSlot {
@@ -214,7 +211,6 @@ impl FrameRenderer {
                         &self.context.device,
                         (frame_used as u64).next_power_of_two(),
                         vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::STORAGE_BUFFER,
-                        false,
                     )?);
                 }
                 self.slot.device_frame.as_ref().expect("the staging destination exists").address

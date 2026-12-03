@@ -11,9 +11,7 @@ pub mod layout;
 #[cfg(feature = "text")]
 pub mod text;
 
-#[cfg(feature = "paint")]
-mod gpu_emit;
-#[cfg(feature = "text")]
+#[cfg(any(feature = "paint", all(test, feature = "text")))]
 mod icon;
 #[cfg(feature = "paint")]
 mod interaction;
@@ -26,8 +24,6 @@ mod telemetry;
 
 #[cfg(feature = "a11y")]
 pub use a11y::{AccessibilityCommit, AccessibilityContext, AccessibilityWork};
-#[cfg(feature = "paint")]
-pub use gpu_emit::{GpuProjection, NativeCutoutGeometry, NativeHitRegion};
 #[cfg(feature = "paint")]
 pub use native::{
     DrawObservation, DrawRole, EmitError, FramePublication, HitWorld, NativeEngine, NativeEngineConfig, NativeFrame, NativeHitRegions,

@@ -167,7 +167,6 @@ jobs:
         if: runner.os == 'Linux' && steps.lavapipe-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          # Use Mesa's 512-bit fragment implementations for subgroup size 16 and framebuffer fetch.
           sudo apt-get install -y ninja-build llvm-19-dev flex bison libdrm-dev libelf-dev libexpat1-dev libzstd-dev python3-venv
           venv="$RUNNER_TEMP/octara-mesa-python"
           python3 -m venv "$venv"
@@ -189,7 +188,7 @@ jobs:
           icd="$RUNNER_TEMP/octara-lavapipe/lvp_icd.json"
           printf '%s\n' '{"file_format_version":"1.0.0","ICD":{"library_path":"./libvulkan_lvp.so","api_version":"1.4.368"}}' > "$icd"
           printf 'VK_DRIVER_FILES=%s\n' "$icd" >> "$GITHUB_ENV"
-          printf 'LP_NATIVE_VECTOR_WIDTH=512\n' >> "$GITHUB_ENV"
+          printf 'LP_NATIVE_VECTOR_WIDTH=128\n' >> "$GITHUB_ENV"
       - name: Windows Vulkan shader compiler
         if: runner.os == 'Windows'
         shell: pwsh

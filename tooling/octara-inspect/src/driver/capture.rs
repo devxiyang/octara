@@ -22,11 +22,11 @@ type ReadFrame = dyn FnMut(FrameView<'_>, &FrameAssets) -> Result<Picture, Strin
 
 /// Owns a readback callback across requests. A host can move a persistent GPU
 /// session into it and reuse that session even when the window or extent changes.
-pub struct CaptureProvider {
+pub struct PaintedCapture {
     read_frame: Box<ReadFrame>,
 }
 
-impl CaptureProvider {
+impl PaintedCapture {
     pub fn new(read_frame: impl FnMut(FrameView<'_>, &FrameAssets) -> Result<Picture, String> + 'static) -> Self {
         Self { read_frame: Box::new(read_frame) }
     }
@@ -81,7 +81,7 @@ impl CaptureFrame {
         })
     }
 
-    fn capture(&self, provider: &mut CaptureProvider, source: CaptureSource) -> Result<Capture, String> {
+    fn capture(&self, provider: &mut PaintedCapture, source: CaptureSource) -> Result<Capture, String> {
         if self.unsupported_paint {
             return Err("the direct frame cannot represent every paint operation in the window".into());
         }

@@ -230,11 +230,6 @@ impl Shell {
         {
             return Ok(());
         }
-        if let Some(active) = active {
-            for host in self.windows.values_mut() {
-                host.set_application_active(active);
-            }
-        }
         if self.definition.is_some() {
             self.pending_lifecycle.push(event);
             return Ok(());
@@ -341,12 +336,6 @@ impl Shell {
                 }
                 self.tick_window(window, DrawTrigger::Redraw(Instant::now()))?;
                 self.poll_frames();
-            }
-            #[cfg(target_os = "macos")]
-            PlatformEvent::WindowVisibility { window, visible } => {
-                if let Some(host) = self.windows.get_mut(&window) {
-                    host.set_native_visible(visible);
-                }
             }
             PlatformEvent::WindowFocused { window, active } => {
                 self.focus_changed |= os.follows_window_focus();

@@ -14,12 +14,6 @@ pub(crate) fn shared_buffer(device: &Device, byte_count: usize) -> Result<Buffer
     device.newBufferWithLength_options(byte_count.max(16), options).ok_or_else(|| "Could not allocate a shared Metal buffer".into())
 }
 
-pub(crate) fn gpu_buffer(device: &Device, byte_count: usize) -> Result<Buffer, MetalError> {
-    device
-        .newBufferWithLength_options(byte_count.max(16), MTLResourceOptions::StorageModePrivate)
-        .ok_or_else(|| "Could not allocate a private Metal buffer".into())
-}
-
 pub(crate) fn texture(
     device: &Device,
     format: MTLPixelFormat,

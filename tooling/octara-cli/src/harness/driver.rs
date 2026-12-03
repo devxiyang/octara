@@ -44,7 +44,7 @@ fn execute(startup: fn() -> AppDefinition, entry: &str) -> Result<bool, Box<dyn 
                 .map(|_| {
                     if has_pixels {
                         #[cfg(feature = "gpu-capture")]
-                        return archive.verify_with_capture_provider(entry, startup(), capture_provider());
+                        return archive.verify_with_capture(entry, startup(), capture_provider());
                         #[cfg(not(feature = "gpu-capture"))]
                         return Err(octara_inspect::repro::ReproError::Invalid("pixel verification requires a painted capture harness"));
                     }
@@ -56,9 +56,9 @@ fn execute(startup: fn() -> AppDefinition, entry: &str) -> Result<bool, Box<dyn 
         }
         Some("run") => {
             let options: WindowOverrides = serde_json::from_str(options.to_str().ok_or("harness options are not UTF-8")?)?;
-            let driver = HeadlessDriver::direct(Default::default());
+            let driver = HeadlessDriver::default();
             #[cfg(feature = "gpu-capture")]
-            let driver = driver.with_capture_provider(capture_provider());
+            let driver = driver.with_capture(capture_provider());
             let mut driver = driver;
             startup().launch_with_window_options(driver.app_mut(), None, |window| options.apply(window))?;
             let mut exchange = |request| driver.execute(request);
@@ -70,6 +70,12 @@ fn execute(startup: fn() -> AppDefinition, entry: &str) -> Result<bool, Box<dyn 
                 stdout.flush()?;
             }
             Ok(true)
+        }
+        #[cfg(feature = "software-capture")]
+        Some("capture") => {
+            let options: SoftwareCaptureOptions = serde_json::from_str(options.to_str().ok_or("harness options are not UTF-8")?)?;
+            let destination = args.next().ok_or("missing PNG destination")?;
+            capture_software(startup, options, std::path::Path::new(&destination))
         }
         Some("check") => {
             let options: CheckOptions = serde_json::from_str(options.to_str().ok_or("harness options are not UTF-8")?)?;
@@ -188,7 +194,7 @@ fn check(startup: fn() -> AppDefinition, options: CheckOptions) -> Result<CheckR
     for theme in themes {
         for size in &sizes {
             let cell = format!("{}/{}", theme.name(), size.name);
-            let mut driver = HeadlessDriver::direct(Default::default());
+            let mut driver = HeadlessDriver::default();
             let overrides = WindowOverrides { size: Some(Size::new(size.width, size.height)), theme: Some(theme), touch: Some(size.touch) };
             startup().launch_with_window_options(driver.app_mut(), None, |window| overrides.apply(window))?;
             let windows: Vec<_> = driver.app().runtime().windows().map(|(&window, _)| window).collect();

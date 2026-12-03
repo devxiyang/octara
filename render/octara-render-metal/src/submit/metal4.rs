@@ -1,7 +1,6 @@
 //! Metal 4 queues, recording slots, and retirement.
 
 mod bindings;
-pub(crate) mod counters;
 mod encoder;
 mod flight;
 
@@ -100,10 +99,6 @@ impl Metal4Window {
             Arc::strong_count(slot) == 1 && slot.flight.is_available(&slot.event)
         })
     }
-
-    pub(crate) fn allocated_bytes(&self) -> [u64; 2] {
-        self.slots.each_ref().map(|slot| slot.allocator.allocatedSize())
-    }
 }
 
 struct Slot {
@@ -116,9 +111,6 @@ struct Slot {
     compute: Table,
     vertex: Table,
     fragment: Table,
-    tile: Table,
-    object: Table,
-    mesh: Table,
     fences: RefCell<Vec<usize>>,
     flight: Flight,
 }
@@ -139,9 +131,6 @@ impl Slot {
             compute: Table::new(device)?,
             vertex: Table::new(device)?,
             fragment: Table::new(device)?,
-            tile: Table::new(device)?,
-            object: Table::new(device)?,
-            mesh: Table::new(device)?,
             fences: RefCell::new(Vec::new()),
             allocator,
             event: event.clone(),

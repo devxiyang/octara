@@ -56,8 +56,9 @@ impl Retirement {
         submitted: Option<&FramePublication>,
         now: Duration,
         reduced_motion: bool,
-    ) -> crate::gpu_emit::EmitFeedback {
-        let mut feedback = crate::gpu_emit::EmitFeedback::default();
+    ) -> (Vec<HostReply>, Option<Duration>) {
+        let mut replies = Vec::new();
+        let mut deadline: Option<Duration> = None;
         for &change in changes {
             match change {
                 RetiredNode::Destroyed(node) => {
@@ -70,7 +71,7 @@ impl Retirement {
                     }
                     let exit = submitted.filter(|_| !reduced_motion).and_then(|frame| freeze(tree, frame, ticket, now));
                     if exit.is_none() {
-                        feedback.replies.push(HostReply::ExitFinished(ticket));
+                        replies.push(HostReply::ExitFinished(ticket));
                     }
                     self.staged.insert(node, exit);
                 }
@@ -88,12 +89,12 @@ impl Retirement {
                 continue;
             }
             if reduced_motion || exit.deadline <= now {
-                feedback.replies.push(HostReply::ExitFinished(exit.ticket));
+                replies.push(HostReply::ExitFinished(exit.ticket));
             } else {
-                feedback.deadline = Some(feedback.deadline.map_or(exit.deadline, |current| current.min(exit.deadline)));
+                deadline = Some(deadline.map_or(exit.deadline, |current| current.min(exit.deadline)));
             }
         }
-        feedback
+        (replies, deadline)
     }
 
     pub(super) fn commit(&mut self) {

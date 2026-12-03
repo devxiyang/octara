@@ -74,7 +74,7 @@ fn view(_: &mut BuildCx<'_>) -> El {
 
 fn configured_window(bundled: bool) -> App {
     let mut app = App::new(move |_, _| {
-        let mut engine = NativeEngine::direct(NativeEngineConfig::default());
+        let mut engine = NativeEngine::new(NativeEngineConfig::default());
         if bundled {
             for data in BUNDLED_FACES {
                 engine.register_font_data(data.into(), &octara_render::fonts::cjk::SCRIPTS);

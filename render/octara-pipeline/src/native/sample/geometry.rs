@@ -459,11 +459,14 @@ impl Geometry {
     }
 
     pub(in crate::native) fn selection(&self, node: NodeId, tree: &Tree, layout: &LayoutKernel, text: &TextEngine) -> Option<Rect> {
-        let mut rect = text.selection_rect(tree, layout, node)?;
-        if text.scroll_clip(node).is_some() {
+        self.text_rect(node, layout, text.selection_rect(tree, layout, node)?)
+    }
+
+    pub(in crate::native) fn text_rect(&self, node: NodeId, layout: &LayoutKernel, mut rect: Rect) -> Option<Rect> {
+        let sampled = self.nodes.get(node)?;
+        if sampled.scrolling_text {
             let settled = layout.visual_scroll_offset(node);
-            let current = self.nodes.get(node)?.scroll_offset;
-            rect = offset(rect, settled.x - current.x, settled.y - current.y);
+            rect = offset(rect, settled.x - sampled.scroll_offset.x, settled.y - sampled.scroll_offset.y);
         }
         self.project_rect(node, layout, rect)
     }

@@ -41,7 +41,7 @@ fn headless_hit_queries_follow_nested_transforms_before_publication() {
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let [parent, child] = [parent, child].map(|node| receipt.node(node).unwrap());
     let root = tree.root();
-    let mut engine = NativeEngine::direct(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
+    let mut engine = NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
     engine.commit(&mut tree, viewport(), Duration::ZERO);
     assert_eq!(hit(&engine, &tree, 2.0, 2.0), Some(root));
@@ -75,7 +75,7 @@ fn overlay_hits_use_the_root_clip_and_rejected_geometry_stays_unpublished() {
     tx.place(tree.node_ref(tree.overlay_root()), 0, child);
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let child = receipt.node(child).unwrap();
-    let mut engine = NativeEngine::direct(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
+    let mut engine = NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
     assert!(tree.node_geometry(child).is_none());
     engine.commit(&mut tree, viewport(), Duration::ZERO);
@@ -109,7 +109,7 @@ fn accepted_geometry_tracks_scroll_and_preserves_the_unclipped_axis() {
     tx.place(port, 0, child);
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let [port, child] = [port, child].map(|node| receipt.node(node).unwrap());
-    let mut engine = NativeEngine::direct(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
+    let mut engine = NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
     engine.commit(&mut tree, viewport(), Duration::ZERO);
     let original = tree.node_geometry(child).copied();

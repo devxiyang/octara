@@ -59,9 +59,6 @@ impl HostWindow {
             cursor: CursorStyle::Arrow,
             redraw_at: None,
             suspended: false,
-            application_active: true,
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            native_visible: true,
         })
     }
 
@@ -71,7 +68,6 @@ impl HostWindow {
         let surface = surface.with_color_space(self.color_space);
         self.hit_regions = super::hit_routing::HitRegions::install(&mut *self.os);
         self.surface = surface;
-        self.update_surface_activity();
         Ok(())
     }
 }

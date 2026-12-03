@@ -56,7 +56,7 @@ impl NativeViewInstance for CutoutView {
 
 #[test]
 fn native_cutout_routes_hits_at_the_completed_position_and_respects_coverage() {
-    let mut driver = HeadlessDriver::direct(Default::default());
+    let mut driver = HeadlessDriver::default();
     let moved = driver.app_mut().build(|build| build.signal(false)).unwrap();
     let definition = AppDefinition::new().with_module(CutoutModule).window(WindowDefinition::new(options(), move |_| {
         el().position(Position::Relative).size(rel(1.0)).child((

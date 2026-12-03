@@ -1,8 +1,8 @@
 use super::{CurveChunk, FontInstanceKey, device::DeviceOwner};
 use crate::{
-    abi::{CurveBand, QuadraticBezier},
     bitmap::ColorStrikes,
     curves::{CurveBuf, OutlineFont},
+    frame::{CurveBand, QuadraticBezier},
 };
 use octara_core::model::image::Sample;
 use skrifa::FontRef;

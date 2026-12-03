@@ -1,4 +1,4 @@
-use super::{ShaderMaterial, SpirVEntry};
+use super::ShaderMaterial;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -7,44 +7,17 @@ const PENDING: u8 = 0;
 const PREPARED: u8 = 1;
 const REJECTED: u8 = 2;
 
-/// The owned output of the optional developer shader compiler.
+/// An owned WebGPU shader callable from the developer shader compiler.
 #[derive(Debug, PartialEq, Eq, Hash)]
-pub struct LiveShaderArtifact(Source);
-
-#[derive(Debug, PartialEq, Eq, Hash)]
-enum Source {
-    Metal(String),
-    SpirV(Vec<u32>, SpirVEntry),
-    Wgsl(String),
-}
+pub struct LiveShaderArtifact(String);
 
 impl LiveShaderArtifact {
-    pub fn msl(source: String) -> Self {
-        Self(Source::Metal(source))
-    }
-
     pub fn wgsl_callable(source: String) -> Self {
-        Self(Source::Wgsl(source))
+        Self(source)
     }
 
-    /// # Safety
-    ///
-    /// The words must satisfy the same SPIR-V requirements as
-    /// [`super::SpirVModule::new_unchecked`].
-    pub unsafe fn spirv_unchecked(words: Vec<u32>, entry: SpirVEntry) -> Self {
-        Self(Source::SpirV(words, entry))
-    }
-
-    pub(super) fn metal(&self) -> Option<&str> {
-        if let Source::Metal(source) = &self.0 { Some(source) } else { None }
-    }
-
-    pub(super) fn wgsl(&self) -> Option<&str> {
-        if let Source::Wgsl(source) = &self.0 { Some(source) } else { None }
-    }
-
-    pub(super) fn spirv(&self) -> Option<(&[u32], SpirVEntry)> {
-        if let Source::SpirV(words, entry) = &self.0 { Some((words, *entry)) } else { None }
+    pub(super) fn wgsl(&self) -> &str {
+        &self.0
     }
 }
 

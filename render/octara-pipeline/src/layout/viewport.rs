@@ -259,9 +259,8 @@ impl LayoutKernel {
             if previous.map(Frame::anchor_bounds) != next.map(Frame::anchor_bounds) {
                 self.queue_anchor_watchers(tree, node, projection);
             }
-            if !self.gpu_anchor_motion
-                && previous.map_or_else(Vec2::default, Frame::visual_scroll_offset)
-                    != next.map_or_else(Vec2::default, Frame::visual_scroll_offset)
+            if previous.map_or_else(Vec2::default, Frame::visual_scroll_offset)
+                != next.map_or_else(Vec2::default, Frame::visual_scroll_offset)
             {
                 for target in self.anchors.watchers.keys() {
                     if self.scroll_parents(target).any(|parent| parent == node) {

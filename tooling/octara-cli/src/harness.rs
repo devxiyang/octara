@@ -170,7 +170,10 @@ impl Host<'_> {
         }
         match self {
             Self::Headless(HeadlessMode::Painted) => concat!(include_str!("harness/driver.rs"), "\n", include_str!("harness/capture.rs")),
-            Self::Headless(_) => include_str!("harness/driver.rs"),
+            Self::Headless(HeadlessMode::Software) => {
+                concat!(include_str!("harness/driver.rs"), "\n", include_str!("harness/software_capture.rs"))
+            }
+            Self::Headless(HeadlessMode::Logic) => include_str!("harness/driver.rs"),
             Self::Bundle(_) => include_str!("harness/release.rs"),
             Self::Native | Self::Dev(_) => concat!(include_str!("harness/native.rs"), "\n", include_str!("harness/capture.rs")),
         }
@@ -202,16 +205,21 @@ fn generate(t: &Target, host: Host<'_>, dir: &Path, name: &str) -> Result<(), St
         _ => {
             let mut dependencies = format!("octara-inspect = {}\nserde = {{ version = \"1\", features = [\"derive\"] }}\n", t.inspect);
             if matches!(host, Host::Native | Host::Dev(_)) {
-                let features = if matches!(host, Host::Dev(_)) { "\"octara-inspect/live-shaders\"" } else { "" };
-                dependencies += &format!("octara-host-native = {}\n\n[features]\ndev-restart = [{features}]\n", t.native);
+                dependencies += &format!("octara-host-native = {}\n\n[features]\ndev-restart = []\n", t.native);
             } else {
                 let default = match host {
                     Host::Headless(HeadlessMode::Logic) => "",
                     Host::Headless(HeadlessMode::Painted) => "\"gpu-capture\", \"octara-inspect/system-fonts\"",
-                    Host::Headless(HeadlessMode::Software) => "\"octara-inspect/software\"",
+                    Host::Headless(HeadlessMode::Software) => "\"software-capture\"",
                     _ => unreachable!(),
                 };
-                dependencies += &format!("\n[features]\ndefault = [{default}]\ngpu-capture = []\n");
+                let software = if matches!(host, Host::Headless(HeadlessMode::Software)) {
+                    dependencies += "png = { version = \"0.18.1\", optional = true }\n";
+                    "\"dep:png\", \"octara-inspect/software\""
+                } else {
+                    ""
+                };
+                dependencies += &format!("\n[features]\ndefault = [{default}]\ngpu-capture = []\nsoftware-capture = [{software}]\n");
             }
             dependencies
         }

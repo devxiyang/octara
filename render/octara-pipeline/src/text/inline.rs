@@ -1,10 +1,11 @@
 //! Inline boxes reserve space for attachments and span edges while retaining source offsets.
 
-use super::{
-    Shaper, Span, TextWork,
-    shape_cache::{ShapeStyle, ShapedParagraph},
-};
-use octara_core::model::geometry::{Point, Size};
+#[cfg(any(feature = "paint", test))]
+use super::shape_cache::ShapedParagraph;
+use super::{Shaper, Span, TextWork, shape_cache::ShapeStyle};
+#[cfg(any(feature = "paint", test))]
+use octara_core::model::geometry::Point;
+use octara_core::model::geometry::Size;
 use octara_core::model::text::{InlineAlign, InlineAttachment, InlineContent, InlinePill, PillStyle};
 use parley::{InlineBox, InlineBoxKind, Layout, RangedBuilder, StyleProperty, TextWrapMode, VerticalAlign};
 use std::borrow::Cow;
@@ -17,11 +18,20 @@ const OBJECT: char = '\u{fffc}';
 const OBJECT_BYTES: usize = OBJECT.len_utf8();
 
 pub(super) enum Content {
-    Edge { brush: u16, span: Range<usize>, opening: bool },
+    Edge {
+        brush: u16,
+        span: Range<usize>,
+        opening: bool,
+    },
     Attachment(usize),
-    Pill { index: usize, label: Option<PillLabel> },
+    Pill {
+        index: usize,
+        #[cfg(any(feature = "paint", test))]
+        label: Option<PillLabel>,
+    },
 }
 
+#[cfg(any(feature = "paint", test))]
 pub(super) struct PillLabel {
     pub(super) shape: Arc<ShapedParagraph>,
     pub(super) origin: Point,
@@ -48,6 +58,13 @@ pub(super) struct Pill {
     pub(super) label: Arc<str>,
     has_icon: bool,
     style: PillStyle,
+}
+
+struct PillMetrics {
+    size: Size,
+    baseline: f32,
+    #[cfg(any(feature = "paint", test))]
+    label: Option<PillLabel>,
 }
 
 impl Attachment {
@@ -123,8 +140,13 @@ impl Box {
                     inherited.family = span.family.unwrap_or(inherited.family);
                     inherited.italic |= span.italic;
                 }
-                let (size, baseline, label) = pill.measure(shaper, inherited, work);
-                (Content::Pill { index, label }, size, InlineAlign::Baseline, Some(baseline))
+                let metrics = pill.measure(shaper, inherited, work);
+                let content = Content::Pill {
+                    index,
+                    #[cfg(any(feature = "paint", test))]
+                    label: metrics.label,
+                };
+                (content, metrics.size, InlineAlign::Baseline, Some(metrics.baseline))
             } else {
                 (Content::Attachment(index), attachment.size, attachment.align, attachment.baseline)
             };
@@ -232,14 +254,19 @@ impl Box {
 }
 
 impl Pill {
-    fn measure(&self, shaper: &mut Shaper, inherited: ShapeStyle, work: &mut TextWork) -> (Size, f32, Option<PillLabel>) {
+    fn measure(&self, shaper: &mut Shaper, inherited: ShapeStyle, work: &mut TextWork) -> PillMetrics {
         let style = self.style;
         let icon = if self.has_icon { style.size } else { 0.0 };
         let label = &self.label;
         if label.is_empty() {
             let size = Size::new(icon + 2.0 * style.padding_x, icon + 2.0 * style.padding_y);
             let baseline = if self.has_icon { style.padding_y + icon } else { size.height };
-            return (size, baseline, None);
+            return PillMetrics {
+                size,
+                baseline,
+                #[cfg(any(feature = "paint", test))]
+                label: None,
+            };
         }
 
         let gap = if self.has_icon { style.gap } else { 0.0 };
@@ -257,15 +284,18 @@ impl Pill {
                 work,
             )
             .at(None, false, work);
-        let (width, height, x, y, baseline) = {
-            let line = shape.layout.get(0).expect("nonempty pill label");
-            let metrics = line.metrics();
-            (metrics.advance, metrics.line_height, metrics.offset + metrics.inline_min_coord, metrics.block_min_coord, metrics.baseline)
-        };
-        let body_height = icon.max(height);
-        let top = style.padding_y + (body_height - height) * 0.5;
-        let size = Size::new(2.0 * style.padding_x + icon + gap + width, 2.0 * style.padding_y + body_height);
-        let origin = Point::new(style.padding_x + icon + gap - x, top - y);
-        (size, origin.y + baseline, Some(PillLabel { shape, origin }))
+        let metrics = shape.layout.get(0).expect("nonempty pill label").metrics();
+        let body_height = icon.max(metrics.line_height);
+        let origin_y = style.padding_y + (body_height - metrics.line_height) * 0.5 - metrics.block_min_coord;
+        let size = Size::new(2.0 * style.padding_x + icon + gap + metrics.advance, 2.0 * style.padding_y + body_height);
+        PillMetrics {
+            size,
+            baseline: origin_y + metrics.baseline,
+            #[cfg(any(feature = "paint", test))]
+            label: {
+                let origin_x = style.padding_x + icon + gap - (metrics.offset + metrics.inline_min_coord);
+                Some(PillLabel { shape, origin: Point::new(origin_x, origin_y) })
+            },
+        }
     }
 }

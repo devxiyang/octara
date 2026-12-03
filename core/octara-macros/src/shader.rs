@@ -1,6 +1,6 @@
-//! Compile-time WGSL translation for custom Octara materials and backdrop effects.
+//! Compile-time validation of custom WebGPU materials and backdrop effects.
 
-use octara_shader_compiler::{Artifact, Backend, Kind, compile_fused};
+use octara_shader_compiler::{Kind, compile_fused};
 use proc_macro::TokenStream;
 use proc_macro_crate::FoundCrate;
 use proc_macro2::Span;
@@ -9,7 +9,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{Ident, LitStr, Token, bracketed, parse_macro_input};
 
-/// Compiles a WGSL fragment callable into an `octara::ShaderArtifact`.
+/// Compiles a WebGPU fragment callable into an `octara::ShaderArtifact`.
 ///
 /// A material receives a `MaterialInput` with `uv: vec2f` (normalized box coordinates),
 /// `params: vec4f`, and `time: f32` (seconds). A backdrop receives a `BackdropInput`
@@ -31,51 +31,28 @@ use syn::{Ident, LitStr, Token, bracketed, parse_macro_input};
 /// straight linear-light `vec4f` from the preceding stage, and returns a `vec4f`.
 /// Coverage and blending apply once after the final stage. Perform neighborhood
 /// sampling in the initial backdrop callable.
-/// The generated artifact is MSL on Apple platforms, SPIR-V on Linux and Android,
-/// HLSL on Windows, and WGSL on the web.
+/// Native applications use a scoped `CustomPass` encoder.
 pub(crate) fn octara_shader(input: TokenStream) -> TokenStream {
     let Shader { kind, source, stages } = parse_macro_input!(input as Shader);
     let macros = crate_path("octara-macros");
     let kind = Ident::new(kind.name(), Span::call_site());
-    let shader = quote!(#kind, #source, [#stages]);
-
-    // A proc macro runs on the host. Let the consuming crate's target remove the
-    // inactive branches before their nested macros are expanded.
     quote!({
-        #[cfg(all(not(target_family = "wasm"), target_vendor = "apple"))]
-        let artifact = #macros::__octara_compile_shader!(metal, #shader);
-        #[cfg(all(not(target_family = "wasm"), not(target_vendor = "apple"),
-                  any(target_os = "linux", target_os = "android")))]
-        let artifact = #macros::__octara_compile_shader!(spirv, #shader);
-        #[cfg(all(not(target_family = "wasm"), not(target_vendor = "apple"), target_os = "windows"))]
-        let artifact = #macros::__octara_compile_shader!(hlsl, #shader);
         #[cfg(target_family = "wasm")]
-        let artifact = #macros::__octara_compile_shader!(wgsl, #shader);
-        #[cfg(not(any(target_family = "wasm", target_vendor = "apple",
-                      target_os = "linux", target_os = "android", target_os = "windows")))]
-        let artifact = compile_error!("Octara shaders are unsupported on this target");
+        let artifact = #macros::__octara_compile_shader!(#kind, #source, [#stages]);
+        #[cfg(not(target_family = "wasm"))]
+        let artifact = compile_error!("Use CustomPass with a scoped Metal or Vulkan encoder for native GPU effects");
         artifact
     })
     .into()
 }
 
 pub(crate) fn __octara_compile_shader(input: TokenStream) -> TokenStream {
-    let Compile { backend, shader: Shader { kind, source, stages } } = parse_macro_input!(input as Compile);
+    let Shader { kind, source, stages } = parse_macro_input!(input as Shader);
     let octara = crate_path("octara");
     let names: Vec<_> = stages.iter().map(Ident::to_string).collect();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
-    match compile_fused(kind, backend, &source.value(), &names) {
-        Ok(Artifact::Metal(source)) => quote!(#octara::ShaderArtifact::Metal(#source)),
-        Ok(Artifact::SpirV(words)) => {
-            let entry = match kind {
-                Kind::Material => quote!(#octara::SpirVEntry::Material),
-                Kind::Backdrop => quote!(#octara::SpirVEntry::Backdrop),
-            };
-            // SAFETY: compile validated the wrapper for this exact Octara entry before SPIR-V emission.
-            quote!(#octara::ShaderArtifact::SpirV(unsafe { #octara::SpirVModule::new_unchecked(&[#(#words),*], #entry) }))
-        }
-        Ok(Artifact::Hlsl(source)) => quote!(#octara::ShaderArtifact::Hlsl(#source)),
-        Ok(Artifact::Wgsl(source)) => quote!(#octara::ShaderArtifact::Wgsl(#source)),
+    match compile_fused(kind, &source.value(), &names) {
+        Ok(source) => quote!(#octara::ShaderArtifact::Wgsl(#source)),
         Err(error) => syn::Error::new(source.span(), error).into_compile_error(),
     }
     .into()
@@ -119,25 +96,5 @@ impl Parse for Shader {
             }
         }
         Ok(Self { kind, source, stages })
-    }
-}
-
-struct Compile {
-    backend: Backend,
-    shader: Shader,
-}
-
-impl Parse for Compile {
-    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let backend: Ident = input.parse()?;
-        let backend = match backend.to_string().as_str() {
-            "metal" => Backend::Metal,
-            "spirv" => Backend::SpirV,
-            "hlsl" => Backend::Hlsl,
-            "wgsl" => Backend::Wgsl,
-            _ => return Err(syn::Error::new(backend.span(), "unknown Octara shader backend")),
-        };
-        input.parse::<Token![,]>()?;
-        Ok(Self { backend, shader: input.parse()? })
     }
 }

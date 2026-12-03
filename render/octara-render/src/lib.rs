@@ -1,21 +1,15 @@
-//! Cross-backend frame records, GPU scene memory, and extension contracts.
+//! Cross-backend frame records, rendering assets, and presentation receipts.
 
-pub mod abi;
-pub mod bitmap;
+mod bitmap;
 pub mod capabilities;
 pub mod curves;
 pub mod device;
-pub mod extensions;
 pub mod frame;
-pub mod pages;
 pub mod pixels;
 pub mod presentation;
-
-pub use abi::GPU_SCENE_ABI_VERSION;
-pub use pages::GpuScene;
-pub use pixels::OutputColor;
-
 pub mod video;
+
+pub use pixels::OutputColor;
 
 #[cfg(feature = "software")]
 pub mod software;

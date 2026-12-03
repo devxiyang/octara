@@ -97,7 +97,7 @@ impl Shell {
         let workers = if config.manual_clock { WorkerPool::inline() } else { WorkerPool::native() };
         let mut app = App::new(move |_, _| {
             let config = NativeEngineConfig { system_fonts: true, supports_window_vibrancy: supports_vibrancy, ..Default::default() };
-            let engine = NativeEngine::direct(config);
+            let engine = NativeEngine::new(config);
             let engine = engine.with_telemetry_backend(native_frame_backend());
             Box::new(if workers.is_native() { engine.with_parallel_layout() } else { engine })
         });

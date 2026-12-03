@@ -35,7 +35,7 @@ pub fn store(item: TokenStream) -> TokenStream {
     store::expand(&input).unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
-/// Compiles a WGSL fragment callable into an `octara::ShaderArtifact`.
+/// Compiles a WebGPU fragment callable into an `octara::ShaderArtifact`.
 #[cfg(feature = "shader")]
 #[proc_macro]
 pub fn octara_shader(input: TokenStream) -> TokenStream {

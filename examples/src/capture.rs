@@ -4,9 +4,9 @@
 use octara_render::pixels::dimensions;
 
 /// Reuse one direct offscreen session across inspection requests.
-pub fn provider() -> octara_inspect::driver::CaptureProvider {
+pub fn provider() -> octara_inspect::driver::PaintedCapture {
     let mut session = None;
-    octara_inspect::driver::CaptureProvider::new(move |frame, assets| {
+    octara_inspect::driver::PaintedCapture::new(move |frame, assets| {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             if session.is_none() {

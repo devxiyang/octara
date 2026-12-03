@@ -1,4 +1,4 @@
-//! Logical layout motion for semantic input before GPU spatial data is available.
+//! Logical layout motion shared by paint and input sampling.
 
 use crate::{layout::LayoutKernel, projected::DenseProjected};
 use octara_core::model::geometry::Rect;
@@ -28,10 +28,6 @@ pub(super) struct LayoutMotions {
 }
 
 impl LayoutMotions {
-    pub(super) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
     pub(super) fn get(&self, node: NodeId) -> Option<LayoutFlip> {
         self.entries.get(node).copied()
     }

@@ -221,8 +221,7 @@ impl HostWindow {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         self.report_drawable_stages(&mut target, &time, stamp, telemetry.zip(ticket));
         target.set_frame_reservation(reservation, assets.clone());
-        let parameters =
-            FrameParameters { stamp, scene_revision: stamp.native_rev, scale: request.viewport.scale, pointer_px: request.pointer_px };
+        let parameters = FrameParameters { stamp };
         let storage = match &frame {
             FrameStorage::Ram(_) => "ram",
             FrameStorage::Mapped(_) => "mapped",

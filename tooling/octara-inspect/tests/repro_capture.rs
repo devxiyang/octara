@@ -83,16 +83,16 @@ fn registered_diagnostic_triggers_capture_before_the_receipt_drains_it() {
 #[test]
 fn direct_frame_reference_pixels_verify_with_the_injected_provider() {
     use octara_core::model::capture::Picture;
-    use octara_inspect::driver::CaptureProvider;
+    use octara_inspect::driver::PaintedCapture;
 
     let provider = || {
-        CaptureProvider::new(|view, _| {
+        PaintedCapture::new(|view, _| {
             let [width, height] = view.header.viewport_px.map(|value| value.ceil().max(1.0) as u32);
             let color = view.streams.draws.last().map_or(0, |item| item.color).to_le_bytes();
             Ok(Picture::new(width, height, color.repeat((width * height) as usize)).unwrap())
         })
     };
-    let mut driver = HeadlessDriver::default().with_inspector(Inspector::default().with_repro_app(ENTRY)).with_capture_provider(provider());
+    let mut driver = HeadlessDriver::default().with_inspector(Inspector::default().with_repro_app(ENTRY)).with_capture(provider());
     let window = driver.launch(startup()).unwrap()[0];
 
     let start = AgentCommand::StartRepro { frame_budget_ms: None, diagnostic: None };
@@ -107,5 +107,5 @@ fn direct_frame_reference_pixels_verify_with_the_injected_provider() {
     let bytes = recording.decode_archive().unwrap().unwrap();
     let archive = Archive::read(bytes.as_slice()).unwrap();
     assert!(archive.reference.windows[0].pixels.is_some());
-    assert!(archive.verify_with_capture_provider(ENTRY, startup(), provider()).is_ok());
+    assert!(archive.verify_with_capture(ENTRY, startup(), provider()).is_ok());
 }

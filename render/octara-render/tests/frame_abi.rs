@@ -1,6 +1,10 @@
 use std::mem::{align_of, offset_of, size_of};
 
-use octara_core::model::backdrop::BackdropBlendMode;
+use octara_core::model::{
+    backdrop::BackdropBlendMode,
+    diagnostics::{Severity, codes},
+};
+use octara_render::capabilities::UnsupportedGpuHardware;
 use octara_render::frame::*;
 
 #[test]
@@ -14,6 +18,10 @@ fn direct_frame_layout_and_generated_shader_headers_agree() {
     assert_eq!((size_of::<GradientStop>(), align_of::<GradientStop>()), (16, 16));
     assert_eq!((size_of::<ShadowParam>(), align_of::<ShadowParam>()), (32, 16));
     assert_eq!((size_of::<VideoColorParam>(), align_of::<VideoColorParam>()), (64, 16));
+    assert_eq!((size_of::<QuadraticBezier>(), align_of::<QuadraticBezier>()), (32, 16));
+    assert_eq!((size_of::<CurveBand>(), align_of::<CurveBand>()), (32, 16));
+    assert_eq!(offset_of!(QuadraticBezier, end), 16);
+    assert_eq!(offset_of!(CurveBand, interval), 16);
     assert_eq!(offset_of!(DrawItem, kind), 16);
     assert_eq!(offset_of!(DrawItem, clip_chain_id), 20);
     assert_eq!(offset_of!(DrawItem, transform_id), 24);
@@ -34,6 +42,14 @@ fn direct_frame_layout_and_generated_shader_headers_agree() {
         assert!(header.contains("octara_draw_curve_band_count"));
         assert!(header.contains("octara_draw_cutout_depth"));
     }
+}
+
+#[test]
+fn unsupported_hardware_uses_the_registered_diagnostic() {
+    let error = UnsupportedGpuHardware::new("the device has no usable graphics queue");
+    assert_eq!(error.0.code, codes::lookup("UNSUPPORTED_GPU_HARDWARE").unwrap());
+    assert_eq!(error.0.severity(), Severity::Error);
+    assert_eq!(error.to_string(), "UNSUPPORTED_GPU_HARDWARE: the device has no usable graphics queue");
 }
 
 #[test]
