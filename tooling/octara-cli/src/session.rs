@@ -16,11 +16,24 @@ pub(crate) enum Session {
 
 impl Session {
     pub(crate) fn open(app: &AppArgs, options: &WindowArgs, connect: Option<&Path>) -> Result<Self, String> {
+        Self::open_using(app, options, connect, harness::build_logic)
+    }
+
+    pub(crate) fn open_software(app: &AppArgs, options: &WindowArgs) -> Result<Self, String> {
+        Self::open_using(app, options, None, harness::build_software)
+    }
+
+    fn open_using(
+        app: &AppArgs,
+        options: &WindowArgs,
+        connect: Option<&Path>,
+        build: impl FnOnce(&harness::Target) -> Result<std::path::PathBuf, String>,
+    ) -> Result<Self, String> {
         if let Some(path) = connect {
             return live::Client::connect(path).map(Self::Live);
         }
         let options = options.options()?;
-        let exe = harness::build(&app.target()?)?;
+        let exe = build(&app.target()?)?;
         let mut child = Command::new(&exe)
             .args(["run", &options.to_string()])
             .stdin(Stdio::piped())
@@ -107,7 +120,7 @@ pub(crate) fn run(
         Some(path) => Box::new(BufReader::new(File::open(path).map_err(|error| format!("{}: {error}", path.display()))?)),
         None => Box::new(io::stdin().lock()),
     };
-    let mut session = Session::open(app, window, connect)?;
+    let mut session = Session::open_using(app, window, connect, harness::build)?;
     if expected.is_some() || connect.is_none() {
         let observed = session.command(None, AgentCommand::ListWindows)?;
         if let Some(refusal) = expected.and_then(|expected| expected.mismatch(&observed)) {

@@ -4,18 +4,19 @@ use octara_core::model::geometry::{Point, Size, Vec2, WindowViewport};
 use octara_core::model::identity::TreeId;
 use octara_core::model::scroll::{ActiveScrollTrack, ScrollActivity, ScrollState, ScrollTrack};
 use octara_core::model::style::{FlexDirection, Overflow, Position, StyleProp};
+use octara_core::model::telemetry::FrameBackend;
 use octara_core::model::theme::{Color, Fill, rgb};
 use octara_core::runtime::HostEngine;
 use octara_core::tree::tables::AuthoredStyle;
 use octara_core::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
-use octara_render::abi::{MOTION_MOMENTUM, PrimKind, SolidPayload};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering::Relaxed},
 };
+use std::time::Duration;
 use std::time::Instant;
 
 struct CountingAllocator;
@@ -80,7 +81,7 @@ fn warm_frame_paint_and_hit_testing_do_not_allocate() {
     let (_, mounted) = tree.apply(tx.finish()).unwrap();
     let mut initial = tree.initial_delta();
     initial.merge(mounted);
-    let mut engine = NativeEngine::new(NativeEngineConfig::default());
+    let mut engine = NativeEngine::direct(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
     let viewport = WindowViewport { size: Size::new(1536.0, 1536.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
     engine.project(&tree, &initial, viewport, 0.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
@@ -99,6 +100,7 @@ fn warm_frame_paint_and_hit_testing_do_not_allocate() {
         engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(frame as f64));
         frame_allocations += ALLOCATIONS.swap(INACTIVE, Relaxed);
     }
+    assert!(engine.hit_test(&tree, point).is_some());
     let iterations = 512;
     let start = Instant::now();
     ALLOCATIONS.store(0, Relaxed);
@@ -171,17 +173,12 @@ fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
     let mut initial = tree.initial_delta();
     initial.merge(mounted);
     let viewport = WindowViewport { size: Size::new(480.0, 480.0), scale: 2.0, safe_area: None, keyboard_inset: 0.0 };
-    let mut engine = NativeEngine::new(NativeEngineConfig::default());
+    let mut engine = NativeEngine::direct(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
     engine.project(&tree, &initial, viewport, 0.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
     assert!(engine.scroll_range(scroll).unwrap().max.y > 400.0);
-    let target_page = engine
-        .with_gpu_scene(|projection, _| {
-            projection.scene.page_order().iter().copied().find(|&page| projection.page_source(page, 0) == Some(target))
-        })
-        .flatten()
-        .unwrap();
-    let initial_revision = engine.with_gpu_scene(|projection, _| projection.scene.page_revision(target_page)).unwrap();
+    let shapes = engine.text_work().shapes_built;
+    let text_node = tree.children(scroll)[10];
 
     for (phase, name) in ["scroll", "style edit"].into_iter().enumerate() {
         let mut timings = [0u64; SAMPLES];
@@ -206,9 +203,9 @@ fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
             let now = 0.01 + (phase * (WARMUP as usize + SAMPLES) + frame as usize) as f64 / 120.0;
             let start = Instant::now();
             let projected = engine.project(&tree, &delta, viewport, now);
-            engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
-            let observed = engine.with_gpu_scene(|projection, _| projection.scene.scene_revision()).unwrap();
-            black_box(observed);
+            let at = Duration::from_secs_f64(now);
+            engine.commit(&mut tree, viewport, at);
+            black_box(engine.latest().unwrap().number);
             let elapsed = start.elapsed();
             if measured {
                 max_allocations = max_allocations.max(ALLOCATIONS.swap(INACTIVE, Relaxed));
@@ -217,27 +214,26 @@ fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
             let feedback = projected.unwrap();
             assert!(feedback.updates.is_empty());
             assert!(feedback.replies.is_empty());
-            engine
-                .with_gpu_scene(|projection, _| {
-                    if phase == 0 {
-                        assert_eq!(projection.scene.spatial_nodes[scroll.index() as usize].local_scroll[1], offset);
-                        assert_eq!(projection.scene.page_revision(target_page), initial_revision);
-                    } else {
-                        let expected = u32::from_le_bytes(color.to_rgba8().to_u8_array());
-                        assert!(projection.primitives().any(|(source, header, payload)| {
-                            source == Some(target)
-                                && header.kind() == Some(PrimKind::SolidOpaque)
-                                && SolidPayload::from(*payload).color == expected
-                        }));
-                    }
-                })
-                .unwrap();
+            if phase == 0 {
+                assert_eq!(tree.scroll(scroll).unwrap().offset.y, offset);
+            }
+            if frame == WARMUP || frame == WARMUP + SAMPLES as u32 - 1 {
+                let sample = engine.sample(&tree, viewport, at).unwrap();
+                if phase == 0 {
+                    assert_eq!(sample.hit_world().bounds(text_node).unwrap().y, 200.0 - offset);
+                } else {
+                    let frame = sample.observe().unwrap();
+                    let expected = u32::from_le_bytes(color.to_rgba8().to_u8_array());
+                    assert!(frame.draws_for(target).any(|draw| draw.item.color == expected));
+                }
+            }
+            assert_eq!(engine.text_work().shapes_built, shapes);
         }
         timings.sort_unstable();
         let p99 = timings[(SAMPLES * 99).div_ceil(100) - 1];
         let p999 = timings[(SAMPLES * 999).div_ceil(1000) - 1];
-        eprintln!("{row_count} rows, warm {name}: {max_allocations} allocations/frame max, p99 {p99} ns, p99.9 {p999} ns");
-        assert_eq!(max_allocations, 0, "{name} allocated during projection, publication, or host sampling");
+        eprintln!("{row_count} rows, warm logical {name}: {max_allocations} allocations/frame max, p99 {p99} ns, p99.9 {p999} ns");
+        assert_eq!(max_allocations, 0, "{name} allocated during logical projection or commit");
         if !cfg!(debug_assertions) {
             if let Some(ceiling) = p99_ceiling {
                 assert!(p99 < ceiling, "{name} exceeded the P99 CPU budget: {p99} ns");
@@ -255,31 +251,16 @@ fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
     });
     engine.project(&tree, &delta, viewport, 20.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(20.0));
-    let motion = engine
-        .with_gpu_scene(|projection, _| {
-            let port = projection.scene.spatial_nodes[scroll.index() as usize];
-            projection.scene.tracks[port.track_offset_id as usize]
-        })
-        .unwrap();
-    assert_eq!(motion.kind, MOTION_MOMENTUM);
-    assert_eq!(motion.start_time_s, 20.0);
-    assert_eq!(motion.duration_s, 2.0);
-    let revision = engine.with_gpu_scene(|projection, _| projection.scene.page_revision(target_page)).unwrap();
-    let mut max_allocations = 0;
-    for index in 0..WARMUP as usize + SAMPLES {
-        let measured = index >= WARMUP as usize;
-        if measured {
-            ALLOCATIONS.store(0, Relaxed);
-        }
-        engine
-            .with_gpu_scene(|projection, _| {
-                assert_eq!(projection.scene.page_revision(target_page), revision);
-                black_box(&projection.scene.tracks);
-            })
-            .unwrap();
-        if measured {
-            max_allocations = max_allocations.max(ALLOCATIONS.swap(INACTIVE, Relaxed));
-        }
+    let now = Duration::from_millis(20_300);
+    let sample = engine.sample(&tree, viewport, now).unwrap();
+    let expected = (track.sample(now.as_secs_f64()).0.y * viewport.scale).round() / viewport.scale;
+    assert_eq!(sample.hit_world().bounds(text_node).unwrap().y, 200.0 - expected);
+    assert!(sample.next_deadline().is_some());
+
+    assert!(engine.interaction_bounds(&tree, text_node).is_some());
+    ALLOCATIONS.store(0, Relaxed);
+    for _ in 0..SAMPLES {
+        black_box(engine.interaction_bounds(&tree, text_node));
     }
-    assert_eq!(max_allocations, 0);
+    assert_eq!(ALLOCATIONS.swap(INACTIVE, Relaxed), 0);
 }

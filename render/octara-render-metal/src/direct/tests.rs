@@ -8,6 +8,9 @@ use octara_render::frame::{
     assets::{AssetResolver, FontInstanceKey, GlyphBinding},
 };
 use skrifa::MetadataProvider;
+use std::sync::Mutex;
+
+static DIRECT_TEST_DEVICE: Mutex<()> = Mutex::new(());
 
 fn prepare_glyph(policy: &DeviceAssets) -> (RamFrame, PreparedFrameAssets) {
     let bytes = octara_render::fonts::cjk::REGULAR;
@@ -41,6 +44,7 @@ fn prepare_glyph(policy: &DeviceAssets) -> (RamFrame, PreparedFrameAssets) {
 
 #[test]
 fn metal_retirement_failure_releases_scheduled_glyphs_and_critical_pages() {
+    let _serialized = DIRECT_TEST_DEVICE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     objc2::rc::autoreleasepool(|_| {
         let context = match GpuContext::system_default_frame() {
             Ok(context) => context,
@@ -72,5 +76,79 @@ fn metal_retirement_failure_releases_scheduled_glyphs_and_critical_pages() {
         let (retry, prepared) = prepare_glyph(&policy);
         let image = session.capture_prepared(retry.view(), prepared).unwrap();
         assert!((0..32).any(|x| (0..32).any(|y| image.pixel(x, y).unwrap()[3] > 128)));
+    });
+}
+
+#[test]
+fn mapped_slots_overlap_preparation_and_retire_across_pressure_epochs() {
+    let _serialized = DIRECT_TEST_DEVICE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    objc2::rc::autoreleasepool(|_| {
+        let context = match GpuContext::system_default_frame() {
+            Ok(context) => context,
+            Err(error) if error.diagnostic().is_some() && std::env::var_os("OCTARA_REQUIRE_GPU").is_none() => return,
+            Err(error) => panic!("{error}"),
+        };
+        let mut session = MetalFrameSession::new(context.clone()).unwrap();
+        let writer = session.mapped_writer([4.0; 2], 1.0).unwrap();
+        let old = writer.finish().unwrap();
+        let address = old.streams().addresses[FrameStream::Draw as usize];
+        let target = Offscreen::new(context.device(), 4, 4).unwrap();
+        session
+            .record_frame(&target.target, FrameInput::Mapped(old), &FrameAssets::default(), [0.0; 4], Some(target.residency.set()), None)
+            .unwrap();
+        session.submit(None, false, None, |_| {}).unwrap();
+        let mut second = session.mapped_writer([4.0; 2], 1.0).unwrap();
+        second.push_transform(Transform2D::IDENTITY).unwrap();
+        assert!(session.mapped_writer([4.0; 2], 1.0).is_err());
+        let second = second.finish().unwrap();
+        assert_ne!(second.streams().addresses[FrameStream::Draw as usize], address);
+        session.set_pressure(true);
+        if session.pending.is_some() {
+            session.wait_for_frame().unwrap();
+        }
+
+        let fresh = session.mapped_writer([4.0; 2], 1.0).unwrap().finish().unwrap();
+        assert_ne!(fresh.streams().addresses[FrameStream::Draw as usize], second.streams().addresses[FrameStream::Draw as usize]);
+        drop(second);
+        drop(fresh);
+        session.set_pressure(false);
+        let frame = session.mapped_writer([4.0; 2], 1.0).unwrap().finish().unwrap();
+        assert_eq!(session.capture_mapped(frame, &FrameAssets::default()).unwrap().pixel(1, 1), Some([0; 4]));
+    });
+}
+
+#[test]
+fn mapped_overflow_rolls_back_cold_glyph_reservations_before_replay() {
+    let _serialized = DIRECT_TEST_DEVICE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    objc2::rc::autoreleasepool(|_| {
+        let context = match GpuContext::system_default_frame() {
+            Ok(context) => context,
+            Err(error) if error.diagnostic().is_some() && std::env::var_os("OCTARA_REQUIRE_GPU").is_none() => return,
+            Err(error) => panic!("{error}"),
+        };
+        let policy = context.frame_assets(1);
+        let mut session = MetalFrameSession::new(context).unwrap();
+        let emit = |writer: &mut MappedMetalFrameWriter, view: FrameView<'_>| {
+            writer.push_transform(view.streams.transforms[0]).unwrap();
+            writer.push_raster_job(view.streams.raster_jobs[0]).unwrap();
+            for _ in 0..300 {
+                writer.push_draw(view.streams.draws[0]).unwrap();
+            }
+            writer.push_pass_op(PassOp::DrawSpan(0..300)).unwrap();
+        };
+
+        let (ram, aborted) = prepare_glyph(&policy);
+        let mut overflow = session.mapped_writer([32.0; 2], 1.0).unwrap();
+        emit(&mut overflow, ram.view());
+        assert!(matches!(overflow.finish(), Err(octara_render::frame::FrameError::SizeOverflow)));
+        drop(aborted);
+
+        let (ram, fresh) = prepare_glyph(&policy);
+        let mut replay = session.mapped_writer([32.0; 2], 1.0).unwrap();
+        emit(&mut replay, ram.view());
+        let frame = replay.finish().unwrap();
+        let rendered = session.capture_mapped_prepared(frame, fresh).unwrap();
+        assert_eq!(session.last_recorded_stats().unwrap().glyph_raster_passes, 1);
+        assert!((0..32).any(|x| (0..32).any(|y| rendered.pixel(x, y).unwrap()[3] > 128)));
     });
 }

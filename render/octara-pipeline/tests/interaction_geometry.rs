@@ -3,11 +3,11 @@
 use octara_core::model::geometry::{Point, Size, Vec2, WindowViewport};
 use octara_core::model::identity::{NodeId, TreeId};
 use octara_core::model::style::{Overflow, Position, Radius, StyleProp, Transform3D};
+use octara_core::model::telemetry::FrameBackend;
 use octara_core::runtime::HostEngine;
 use octara_core::tree::tables::AuthoredStyle;
 use octara_core::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree};
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
-use octara_render::abi::{WORLD_VISIBLE, WorldSpatial};
 use std::time::Duration;
 
 fn style(props: impl IntoIterator<Item = StyleProp>) -> NodeChange {
@@ -28,7 +28,7 @@ fn hit(engine: &NativeEngine, tree: &Tree, x: f32, y: f32) -> Option<NodeId> {
 }
 
 #[test]
-fn hit_walks_nested_transforms_and_uses_the_completed_world_when_available() {
+fn headless_hit_queries_follow_nested_transforms_before_publication() {
     let mut tree = Tree::new(TreeId::new([7, 29], 1), Default::default());
     let mut tx = tree.transaction();
     let parent = tx.create(NodeSpec::new(NodeContent::Box));
@@ -41,26 +41,25 @@ fn hit_walks_nested_transforms_and_uses_the_completed_world_when_available() {
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let [parent, child] = [parent, child].map(|node| receipt.node(node).unwrap());
     let root = tree.root();
-    let mut engine = NativeEngine::new(NativeEngineConfig::default());
+    let mut engine = NativeEngine::direct(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
     engine.commit(&mut tree, viewport(), Duration::ZERO);
     assert_eq!(hit(&engine, &tree, 2.0, 2.0), Some(root));
     assert_eq!(hit(&engine, &tree, 103.0, 2.0), Some(parent));
     assert_eq!(hit(&engine, &tree, 112.0, 2.0), Some(child));
 
-    let mut completed = vec![WorldSpatial::default(); child.index() as usize + 1];
-    completed[root.index() as usize] =
-        WorldSpatial { world_scale: [1.0; 2], world_clip: [0.0, 0.0, 320.0, 240.0], flags: WORLD_VISIBLE, ..Default::default() };
-    completed[child.index() as usize] = WorldSpatial {
-        world_origin: [210.0, 30.0],
-        world_scale: [1.0; 2],
-        world_clip: [213.0, 30.0, 225.0, 45.0],
-        flags: WORLD_VISIBLE,
-        ..Default::default()
-    };
-    engine.set_world_reader(Box::new(move |read| read(1, &completed)));
-    assert_eq!(hit(&engine, &tree, 214.0, 32.0), Some(child));
-    assert_eq!(hit(&engine, &tree, 211.0, 32.0), Some(root));
+    assert!(engine.submitted().is_none());
+    let mut tx = tree.transaction();
+    tx.change(
+        tree.node_ref(parent),
+        style(box_at(0, 0, 50).into_iter().chain([StyleProp::Position(Position::Relative), translate(200.0)])),
+    );
+    let (_, delta) = tree.apply(tx.finish()).unwrap();
+    engine.project(&tree, &delta, viewport(), 0.1).unwrap();
+    engine.commit(&mut tree, viewport(), Duration::from_millis(100));
+    assert_eq!(hit(&engine, &tree, 112.0, 2.0), Some(root));
+    assert_eq!(hit(&engine, &tree, 212.0, 2.0), Some(child));
+    assert!(engine.submitted().is_none());
 }
 
 #[test]
@@ -76,7 +75,7 @@ fn overlay_hits_use_the_root_clip_and_rejected_geometry_stays_unpublished() {
     tx.place(tree.node_ref(tree.overlay_root()), 0, child);
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let child = receipt.node(child).unwrap();
-    let mut engine = NativeEngine::new(NativeEngineConfig::default());
+    let mut engine = NativeEngine::direct(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
     assert!(tree.node_geometry(child).is_none());
     engine.commit(&mut tree, viewport(), Duration::ZERO);
@@ -110,7 +109,7 @@ fn accepted_geometry_tracks_scroll_and_preserves_the_unclipped_axis() {
     tx.place(port, 0, child);
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let [port, child] = [port, child].map(|node| receipt.node(node).unwrap());
-    let mut engine = NativeEngine::new(NativeEngineConfig::default());
+    let mut engine = NativeEngine::direct(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
     engine.commit(&mut tree, viewport(), Duration::ZERO);
     let original = tree.node_geometry(child).copied();

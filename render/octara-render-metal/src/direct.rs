@@ -3,11 +3,16 @@
 mod clips;
 mod custom;
 mod effects;
+mod frame_data;
+mod mapped;
 mod pipeline;
+mod readback;
 mod resources;
 #[cfg(test)]
 mod tests;
 pub use custom::{MetalCustomCapabilities, MetalCustomCompute, MetalCustomGraphics, MetalCustomPass, MetalCustomPassContext};
+pub(crate) use mapped::MappedPool;
+pub use mapped::{MappedMetalFrame, MappedMetalFrameWriter};
 pub(crate) use pipeline::Pipelines;
 
 use crate::{
@@ -18,16 +23,18 @@ use crate::{
 };
 use bytemuck::{Pod, Zeroable, bytes_of};
 use effects::Scratch;
+use frame_data::FrameData;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 use octara_core::model::capture::Picture;
 use octara_render::{
     frame::{
-        FrameStream, FrameView,
+        FrameHeader, FrameStream, FrameView,
         assets::{DeviceAssets, FrameAssets, FrameReservation, GpuCompletionToken, PreparedFrameAssets},
     },
     presentation::GpuError,
 };
+use readback::Offscreen;
 use std::{
     ptr,
     sync::Arc,
@@ -43,6 +50,7 @@ pub struct MetalFrameSession {
     next_frame: u64,
     pending: Option<PendingFrame>,
     offscreen: Option<Offscreen>,
+    mapped_pool: MappedPool,
     pressure: bool,
     last_recorded: Option<MetalDirectFrameStats>,
     #[cfg(test)]
@@ -58,14 +66,18 @@ pub struct MetalDirectFrameStats {
     pub render_passes: u32,
     pub glyph_raster_passes: u32,
     pub clip_mask_passes: u32,
-    /// Bytes copied from the typed frame streams. Excludes external and cached asset uploads.
+    /// Bytes copied from RAM streams into staging at encode. Excludes direct
+    /// writes into mapped streams, external and cached asset uploads.
     pub upload_bytes: u64,
+    /// Actual bytes written to frame buffers while building a mapped frame.
+    pub mapped_write_bytes: u64,
 }
 
 struct PendingFrame {
     prepared: Prepared,
     _target: Texture,
     _external: external::Frame,
+    _mapped: Option<MappedMetalFrame>,
 }
 
 struct FrameSlot {
@@ -95,11 +107,39 @@ struct TargetUniforms {
     _pad: [u32; 2],
 }
 
+pub(crate) enum FrameInput<'a> {
+    Ram(FrameView<'a>),
+    Mapped(MappedMetalFrame),
+}
+
+impl FrameInput<'_> {
+    pub(crate) fn header(&self) -> &FrameHeader {
+        match self {
+            Self::Ram(view) => view.header,
+            Self::Mapped(frame) => frame.header(),
+        }
+    }
+
+    fn data(&self) -> FrameData<'_> {
+        match self {
+            Self::Ram(view) => FrameData::ram(*view),
+            Self::Mapped(frame) => frame.data(),
+        }
+    }
+}
+
+impl GpuContext {
+    pub fn supports_mapped_frames(&self) -> bool {
+        self.device().hasUnifiedMemory()
+    }
+}
+
 impl MetalFrameSession {
     pub fn new(context: Arc<GpuContext>) -> Result<Self, MetalError> {
         let device = context.device();
         let pipelines = context.frame_pipelines()?;
         let slots = [FrameSlot::new(device)?, FrameSlot::new(device)?];
+        let mapped_pool = MappedPool::new(&context, 0);
         let modern = (context.submit_backend() == SubmitBackend::Metal4).then(|| Metal4Window::new(device)).transpose()?;
         Ok(Self {
             context,
@@ -109,6 +149,7 @@ impl MetalFrameSession {
             next_frame: 1,
             pending: None,
             offscreen: None,
+            mapped_pool,
             pressure: false,
             last_recorded: None,
             #[cfg(test)]
@@ -120,15 +161,37 @@ impl MetalFrameSession {
         self.last_recorded
     }
 
+    /// Acquires a write-only stream lease for this persistent offscreen session.
+    pub fn mapped_writer(&self, viewport_px: [f32; 2], scale: f32) -> Result<MappedMetalFrameWriter, MetalError> {
+        self.mapped_pool.set_pressure(self.pressure || self.pipelines.pressure());
+        self.mapped_pool.begin(viewport_px, scale)
+    }
+
+    pub fn capture_mapped(&mut self, frame: MappedMetalFrame, assets: &FrameAssets) -> Result<Picture, GpuError> {
+        self.capture_cpu_assets(FrameInput::Mapped(frame), assets)
+    }
+
     pub fn capture(&mut self, view: FrameView<'_>, assets: &FrameAssets) -> Result<Picture, GpuError> {
+        self.capture_cpu_assets(FrameInput::Ram(view), assets)
+    }
+
+    fn capture_cpu_assets(&mut self, source: FrameInput<'_>, assets: &FrameAssets) -> Result<Picture, GpuError> {
         if assets.device_generation().is_some() {
             return Err(GpuError::Readback("device frame assets require a Metal capture reservation".into()));
         }
-        self.capture_with_reservation(view, assets, None)
+        self.capture_with_reservation(source, assets, None)
     }
 
     /// Captures a frame using the same atlas reservation lifecycle as a display frame.
     pub fn capture_prepared(&mut self, view: FrameView<'_>, prepared: PreparedFrameAssets) -> Result<Picture, GpuError> {
+        self.capture_device_assets(FrameInput::Ram(view), prepared)
+    }
+
+    pub fn capture_mapped_prepared(&mut self, frame: MappedMetalFrame, prepared: PreparedFrameAssets) -> Result<Picture, GpuError> {
+        self.capture_device_assets(FrameInput::Mapped(frame), prepared)
+    }
+
+    fn capture_device_assets(&mut self, source: FrameInput<'_>, prepared: PreparedFrameAssets) -> Result<Picture, GpuError> {
         let generation = prepared.reservation.device_generation();
         let assets =
             self.context.frame_asset_policy().ok_or_else(|| GpuError::Readback("the Metal session has no device asset policy".into()))?;
@@ -138,17 +201,17 @@ impl MetalFrameSession {
         {
             return Err(GpuError::Readback("the Metal capture reservation belongs to a stale generation".into()));
         }
-        self.capture_with_reservation(view, &prepared.assets, Some((prepared.reservation, assets)))
+        self.capture_with_reservation(source, &prepared.assets, Some((prepared.reservation, assets)))
     }
 
     fn capture_with_reservation(
         &mut self,
-        view: FrameView<'_>,
+        source: FrameInput<'_>,
         assets: &FrameAssets,
         reservation: Option<(FrameReservation, DeviceAssets)>,
     ) -> Result<Picture, GpuError> {
         let fail = |error: MetalError| GpuError::Readback(error.to_string());
-        let [width, height] = view.header.viewport_px;
+        let [width, height] = source.header().viewport_px;
         let extent = octara_render::pixels::dimensions((width, height), 1.0).map_err(GpuError::Readback)?;
         if self.offscreen.as_ref().is_none_or(|capture| capture.extent != [extent.0, extent.1]) {
             self.offscreen = Some(Offscreen::new(self.context.device(), extent.0, extent.1).map_err(fail)?);
@@ -156,7 +219,7 @@ impl MetalFrameSession {
 
         let offscreen = self.offscreen.take().expect("Metal frame capture target");
         let capture = (|| {
-            self.record(&offscreen.target, view, assets, [0.0; 4], Some(offscreen.residency.set()), Some(offscreen.copy()))?;
+            self.record_frame(&offscreen.target, source, assets, [0.0; 4], Some(offscreen.residency.set()), Some(offscreen.copy()))?;
             let (completed, retirement) = std::sync::mpsc::sync_channel(1);
             if let Err(error) = self.submit(None, false, reservation, move |result| {
                 let _ = completed.send(result.map_err(|failure| failure.error));
@@ -177,6 +240,7 @@ impl MetalFrameSession {
 
     pub(crate) fn set_pressure(&mut self, pressure: bool) {
         self.pressure = pressure;
+        self.mapped_pool.set_pressure(pressure || self.pipelines.pressure());
         self.ready_for_frame();
     }
 
@@ -285,10 +349,23 @@ impl MetalFrameSession {
         completion
     }
 
-    pub(crate) fn record(
+    #[cfg(test)]
+    pub(super) fn record(
         &mut self,
         target: &ProtocolObject<dyn MTLTexture>,
         view: FrameView<'_>,
+        assets: &FrameAssets,
+        clear: [f64; 4],
+        target_residency: Option<&ProtocolObject<dyn MTLResidencySet>>,
+        readback: Option<ReadbackCopy<'_>>,
+    ) -> Result<MetalDirectFrameStats, MetalError> {
+        self.record_frame(target, FrameInput::Ram(view), assets, clear, target_residency, readback)
+    }
+
+    pub(crate) fn record_frame(
+        &mut self,
+        target: &ProtocolObject<dyn MTLTexture>,
+        source: FrameInput<'_>,
         assets: &FrameAssets,
         clear: [f64; 4],
         target_residency: Option<&ProtocolObject<dyn MTLResidencySet>>,
@@ -298,21 +375,39 @@ impl MetalFrameSession {
             return Err("a Metal frame is still pending".into());
         }
         let start = Instant::now();
-        view.validate().map_err(|error| MetalError::from(error.to_string()))?;
+        match &source {
+            FrameInput::Ram(view) => view.validate().map_err(|error| MetalError::from(error.to_string()))?,
+            FrameInput::Mapped(frame) if !frame.matches_queue(&self.context) => {
+                return Err("the mapped Metal frame belongs to another device context".into());
+            }
+            FrameInput::Mapped(_) => {}
+        }
         if !ptr::eq(&*target.device(), self.context.device()) {
             return Err("the Metal target belongs to another device".into());
         }
-        if !drawable_fits(target, &view) {
+        if !drawable_fits(target, source.header()) {
             return Err("the Metal target is smaller than the frame viewport".into());
         }
-        resources::validate(&view, assets)?;
+        let data = source.data();
+        resources::validate(&data, assets)?;
 
         let index = self.next_frame;
         let next_frame = index.checked_add(1).ok_or("the Metal frame counter was exhausted")?;
         let slot = &mut self.slots[(index & 1) as usize];
-        slot.upload(self.context.device(), &view)?;
-        slot.scratch.prepare(self.context.device(), &mut slot.residency, target, &view, assets)?;
-        slot.clips.prepare(self.context.device(), &mut slot.residency, &view, assets, viewport_extent(&view))?;
+        let wire_bytes =
+            FrameStream::ALL.into_iter().map(|stream| u64::from(data.header.counts[stream as usize]) * u64::from(stream.stride())).sum();
+        let (upload_bytes, mapped_write_bytes, mapped_residency) = match &source {
+            FrameInput::Ram(view) => {
+                slot.upload(self.context.device(), view)?;
+                (wire_bytes, 0, None)
+            }
+            FrameInput::Mapped(frame) => {
+                write(&slot.bindings, 0, bytes_of(&frame.streams()));
+                (0, wire_bytes, Some(frame.residence()))
+            }
+        };
+        slot.scratch.prepare(self.context.device(), &mut slot.residency, target, &data, assets)?;
+        slot.clips.prepare(self.context.device(), &mut slot.residency, &data, assets, viewport_extent(data.header))?;
         let policy = self.context.frame_asset_policy();
         if assets.device_generation().is_some() && !policy.as_ref().is_some_and(|policy| policy.owns_frame(assets)) {
             return Err("the Metal frame assets belong to a different or stale device generation".into());
@@ -320,7 +415,16 @@ impl MetalFrameSession {
         slot.resources.prepare(self.context.device(), &mut slot.residency, &self.pipelines.assets, assets, policy.as_ref())?;
         // SAFETY: The borrowed target is held by the caller through this retain.
         let pinned_target = unsafe { objc2::rc::Retained::retain(ptr::from_ref(target).cast_mut()) }.expect("live Metal target");
-        let draw = Drawing { view, assets, slot, target: &pinned_target, target_residency, clear, pipelines: &self.pipelines };
+        let draw = Drawing {
+            view: data,
+            assets,
+            slot,
+            target: &pinned_target,
+            target_residency,
+            mapped_residency,
+            clear,
+            pipelines: &self.pipelines,
+        };
         let recorded = (|| {
             let result = match &self.context.queue {
                 Queue::Metal3(queue) => {
@@ -347,7 +451,11 @@ impl MetalFrameSession {
                 return Err(error);
             }
         };
-        self.pending = Some(PendingFrame { prepared, _target: pinned_target, _external: external });
+        let mapped = match source {
+            FrameInput::Ram(_) => None,
+            FrameInput::Mapped(frame) => Some(frame),
+        };
+        self.pending = Some(PendingFrame { prepared, _target: pinned_target, _external: external, _mapped: mapped });
         self.next_frame = next_frame;
         let stats = MetalDirectFrameStats {
             frame_index: index,
@@ -356,19 +464,20 @@ impl MetalFrameSession {
             render_passes: work.passes,
             glyph_raster_passes: work.glyph_passes,
             clip_mask_passes: work.clip_passes,
-            upload_bytes: FrameStream::ALL.into_iter().map(|stream| view.stream_bytes(stream).len() as u64).sum(),
+            upload_bytes,
+            mapped_write_bytes,
         };
         self.last_recorded = Some(stats);
         Ok(stats)
     }
 }
 
-fn viewport_extent(view: &FrameView<'_>) -> [usize; 2] {
-    view.header.viewport_px.map(|pixels| pixels.ceil().max(1.0) as usize)
+fn viewport_extent(header: &octara_render::frame::FrameHeader) -> [usize; 2] {
+    header.viewport_px.map(|pixels| pixels.ceil().max(1.0) as usize)
 }
 
-pub(crate) fn drawable_fits(target: &ProtocolObject<dyn MTLTexture>, view: &FrameView<'_>) -> bool {
-    let [width, height] = viewport_extent(view);
+pub(crate) fn drawable_fits(target: &ProtocolObject<dyn MTLTexture>, header: &FrameHeader) -> bool {
+    let [width, height] = viewport_extent(header);
     target.width() >= width && target.height() >= height
 }
 
@@ -426,11 +535,12 @@ fn write(buffer: &Buffer, offset: usize, bytes: &[u8]) {
 }
 
 struct Drawing<'a> {
-    view: FrameView<'a>,
+    view: FrameData<'a>,
     assets: &'a FrameAssets,
     slot: &'a FrameSlot,
     target: &'a Texture,
     target_residency: Option<&'a ProtocolObject<dyn MTLResidencySet>>,
+    mapped_residency: Option<&'a ProtocolObject<dyn MTLResidencySet>>,
     clear: [f64; 4],
     pipelines: &'a Pipelines,
 }
@@ -445,7 +555,7 @@ struct DirectWork {
 impl Drawing<'_> {
     fn encode(self, frame: &impl FrameEncoder, readback: Option<ReadbackCopy<'_>>) -> Result<(DirectWork, external::Frame), MetalError> {
         frame.use_residency(self.slot.residency.set());
-        if let Some(residency) = self.target_residency {
+        for residency in [self.target_residency, self.mapped_residency].into_iter().flatten() {
             frame.use_residency(residency);
         }
 
@@ -453,60 +563,11 @@ impl Drawing<'_> {
         let glyph_passes = self.rasterize_glyphs(frame)?;
         let (prefix_passes, clip_draws) = self.rasterize_clip_masks(frame, glyph_passes)?;
         let clip_passes = prefix_passes - glyph_passes;
-        let (passes, draws) = self.effects(frame, prefix_passes, self.view.streams.raster_jobs.len() as u32 + clip_draws)?;
+        let (passes, draws) = self.effects(frame, prefix_passes, self.view.raster_jobs.len() as u32 + clip_draws)?;
         if let Some(copy) = readback {
             frame.copy_texture(self.target, copy.pixels, copy.size, copy.row, copy.bytes)?;
         }
         external.finish(frame);
         Ok((DirectWork { passes, draws, glyph_passes, clip_passes }, external))
-    }
-}
-
-struct Offscreen {
-    extent: [u32; 2],
-    target: Texture,
-    pixels: Buffer,
-    stride: usize,
-    length: usize,
-    residency: Residency,
-}
-
-impl Offscreen {
-    fn new(device: &Device, width: u32, height: u32) -> Result<Self, MetalError> {
-        let stride =
-            (width as usize).checked_mul(4).and_then(|row| row.checked_next_multiple_of(256)).ok_or("Metal readback row overflow")?;
-        let length = stride.checked_mul(height as usize).ok_or("Metal readback size overflow")?;
-        let target = target::texture(
-            device,
-            MTLPixelFormat::RGBA8Unorm_sRGB,
-            width as usize,
-            height as usize,
-            MTLStorageMode::Private,
-            MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead,
-        )?;
-        let pixels = target::shared_buffer(device, length)?;
-        let mut residency = Residency::new(device, "Octara persistent frame readback")?;
-        residency.add(ProtocolObject::from_ref(&*target));
-        residency.add(ProtocolObject::from_ref(&*pixels));
-        residency.commit();
-        Ok(Self { extent: [width, height], target, pixels, stride, length, residency })
-    }
-
-    fn copy(&self) -> ReadbackCopy<'_> {
-        let [width, height] = self.extent.map(|px| px as usize);
-        ReadbackCopy { pixels: &self.pixels, size: MTLSize { width, height, depth: 1 }, row: self.stride, bytes: self.length }
-    }
-
-    fn picture(&self) -> Result<Picture, MetalError> {
-        let [width, height] = self.extent;
-        let row = width as usize * 4;
-        let mut rgba = Vec::with_capacity(row * height as usize);
-        // SAFETY: The readback command completed and the mapped buffer spans the checked rows.
-        let bytes = unsafe { std::slice::from_raw_parts(self.pixels.contents().cast::<u8>().as_ptr(), self.length) };
-        for scanline in bytes.chunks_exact(self.stride) {
-            rgba.extend_from_slice(&scanline[..row]);
-        }
-        octara_render::pixels::premultiplied_srgb_to_picture(width, height, rgba)
-            .ok_or_else(|| "Metal returned an invalid frame readback".into())
     }
 }

@@ -1,6 +1,6 @@
 //! Coverage masks for clip chains that exceed the fragment inline budget.
 
-use super::{Drawing, pipeline::Pass, write};
+use super::{Drawing, frame_data::FrameData, pipeline::Pass, write};
 use crate::{
     MetalError,
     residency::Residency,
@@ -10,7 +10,7 @@ use crate::{
 use bytemuck::{Pod, Zeroable, bytes_of};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
-use octara_render::frame::{CLIP_ROOT, FrameView, PassOp, assets::FrameAssets};
+use octara_render::frame::{CLIP_ROOT, PassOp, assets::FrameAssets};
 
 const INLINE_LIMIT: u8 = 8;
 const MASK_BUDGET: usize = 64 * 1024 * 1024;
@@ -61,15 +61,16 @@ impl ClipMasks {
         &mut self,
         device: &Device,
         residency: &mut Residency,
-        view: &FrameView<'_>,
+        view: &FrameData<'_>,
         assets: &FrameAssets,
         extent: [usize; 2],
     ) -> Result<(), MetalError> {
         self.ids.clear();
-        if view.streams.clip_nodes.len() > INLINE_LIMIT as usize {
-            let mut depths = Vec::with_capacity(view.streams.clip_nodes.len());
-            for node in view.streams.clip_nodes {
-                let parent: u8 = if node.parent_id == CLIP_ROOT { 0 } else { depths[node.parent_id as usize] };
+        if view.clip_count() > INLINE_LIMIT as usize {
+            let mut depths = Vec::with_capacity(view.clip_count());
+            for index in 0..view.clip_count() {
+                let parent_id = view.clip_parent(index as u32);
+                let parent: u8 = if parent_id == CLIP_ROOT { 0 } else { depths[parent_id as usize] };
                 depths.push(parent.saturating_add(1));
             }
 
@@ -79,12 +80,12 @@ impl ClipMasks {
                 }
             };
             let mut groups = vec![CLIP_ROOT];
-            for op in view.streams.pass_ops {
+            for op in view.pass_ops {
                 let stop = *groups.last().expect("current mask scope");
                 match op {
                     PassOp::DrawSpan(span) => {
-                        for draw in &view.streams.draws[span.start as usize..span.end as usize] {
-                            add(draw.clip_chain_id, stop);
+                        for draw in span.clone() {
+                            add(view.draw_clip(draw), stop);
                         }
                     }
                     PassOp::BeginGroup { clip_chain_id, .. } => {
@@ -187,7 +188,7 @@ impl Drawing<'_> {
                     if chunk == CLIP_ROOT || chunk == stop {
                         break;
                     }
-                    chunk = self.view.streams.clip_nodes[chunk as usize].parent_id;
+                    chunk = self.view.clip_parent(chunk);
                 }
             }
             encoder.update_fence(&self.slot.fence, MTLRenderStages::Fragment);

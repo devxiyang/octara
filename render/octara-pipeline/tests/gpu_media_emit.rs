@@ -9,14 +9,16 @@ use octara_core::model::{
 };
 use octara_core::runtime::HostEngine;
 use octara_core::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, Tree, tables::AuthoredStyle, transaction::Retirement};
-use octara_pipeline::NativeEngine;
-use octara_render::{
-    abi::{PrimKind, QuadPayload, SCENE_HAS_NATIVE_CUTOUT},
-    pages::SceneTexture,
-};
+use octara_pipeline::{NativeEngine, ObservedFrame};
+use octara_render::frame::{DrawPayload, assets::ImageBindingSource};
+use std::time::Duration;
+
+fn observe(engine: &mut NativeEngine, tree: &Tree, viewport: WindowViewport, time: f64) -> ObservedFrame {
+    engine.sample_capture(tree, viewport, Duration::from_secs_f64(time)).unwrap().observe().unwrap()
+}
 
 #[test]
-fn native_media_frames_reuse_scene_texture_slots_without_cutouts_or_page_updates() {
+fn native_media_frames_keep_geometry_and_hold_pixels_until_the_last_reader() {
     let mut tree = Tree::new(TreeId::new([3, 22], 1), Default::default());
     let mut tx = tree.transaction();
     let node = tx.create(NodeSpec::new(NodeContent::Native { kind: "video", slot: NativeSlot::Media }));
@@ -35,27 +37,18 @@ fn native_media_frames_reuse_scene_texture_slots_without_cutouts_or_page_updates
     delta.merge(tree.apply_runtime(RuntimeOp::SetNativeLive { node, live: true }));
 
     let viewport = WindowViewport { size: Size::new(256.0, 256.0), ..Default::default() };
-    let mut engine = NativeEngine::new(Default::default());
+    let mut engine = NativeEngine::direct(Default::default());
     engine.project(&tree, &delta, viewport, 0.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
-    engine
-        .with_gpu_scene(|projection, _| {
-            assert!(!projection.primitives().any(|(source, _, _)| source == Some(node)));
-            assert_eq!(projection.scene.flags & SCENE_HAS_NATIVE_CUTOUT, 0);
-        })
-        .unwrap();
-
-    let inspect = |projection: &octara_pipeline::GpuProjection, frame: &ExternalTextureHandle| {
-        let (source, header, payload) = projection.primitives().find(|(source, _, _)| *source == Some(node)).unwrap();
-        assert_eq!(source, Some(node));
-        assert_eq!(header.kind(), Some(PrimKind::RoundedQuad));
-        let quad = QuadPayload::from(*payload);
-        assert_eq!(quad.rect, [0.0, 15.0, 100.0, 65.0]);
-        assert_eq!(projection.scene.textures, [SceneTexture::Stream(Some(frame.clone()))]);
-        assert_eq!(quad.texture, 0);
-        assert_eq!(projection.scene.flags & SCENE_HAS_NATIVE_CUTOUT, 0);
-        let page = projection.scene.page_order().iter().copied().find(|&page| projection.page_source(page, 0) == Some(node)).unwrap();
-        (page, projection.scene.page_revision(page))
+    assert!(observe(&mut engine, &tree, viewport, 0.0).draws_for(node).next().is_none());
+    assert!(!engine.latest().unwrap().has_native_cutout);
+    let inspect = |observed: &ObservedFrame, frame: &ExternalTextureHandle| {
+        let draw = observed.draws_for(node).next().unwrap();
+        assert_eq!(draw.item.bounds, [0.0, 15.0, 100.0, 65.0]);
+        let Some(DrawPayload::Image(image)) = draw.item.decoded_payload() else { panic!("native media image draw") };
+        assert_eq!(observed.assets.image(image.texture_slot), Some(&ImageBindingSource::External(frame.clone())));
+        assert_eq!(observed.draws_for(node).count(), 1);
+        draw.item
     };
 
     let first = ExternalTextureHandle::new(ExternalTextureKind::CoreVideo, (100, 50), ());
@@ -63,15 +56,20 @@ fn native_media_frames_reuse_scene_texture_slots_without_cutouts_or_page_updates
     let delta = tree.apply_runtime(RuntimeOp::SetNativeFrame { node, frame: Some(first.clone()) });
     engine.project(&tree, &delta, viewport, 0.01).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.01));
-    let initial = engine.with_gpu_scene(|projection, _| inspect(projection, &first)).unwrap();
+    let initial = observe(&mut engine, &tree, viewport, 0.01);
+    let first_draw = inspect(&initial, &first);
     drop(first);
 
     let next = ExternalTextureHandle::new(ExternalTextureKind::CoreVideo, (100, 50), ());
     let delta = tree.apply_runtime(RuntimeOp::SetNativeFrame { node, frame: Some(next.clone()) });
     engine.project(&tree, &delta, viewport, 0.02).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.02));
-    assert_eq!(engine.with_gpu_scene(|projection, _| inspect(projection, &next)).unwrap(), initial);
+    let current = observe(&mut engine, &tree, viewport, 0.02);
+    assert_eq!(inspect(&current, &next), first_draw);
+    assert!(previous.upgrade().is_some(), "the earlier frame still reads its own pixels");
+    drop(initial);
     assert!(previous.upgrade().is_none());
+    drop(current);
 
     let last = next.downgrade();
     drop(next);
@@ -80,11 +78,8 @@ fn native_media_frames_reuse_scene_texture_slots_without_cutouts_or_page_updates
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport, 0.03).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.03));
-    engine
-        .with_gpu_scene(|projection, _| {
-            assert!(!projection.primitives().any(|(source, _, _)| source == Some(node)));
-            assert_eq!(projection.scene.textures, [SceneTexture::Stream(None)]);
-        })
-        .unwrap();
+    let retired = observe(&mut engine, &tree, viewport, 0.03);
+    assert!(retired.draws_for(node).next().is_none());
+    assert_eq!(retired.assets.images().len(), 0);
     assert!(last.upgrade().is_none());
 }

@@ -5,7 +5,8 @@ use octara_core::model::{
     input::{HostReply, WheelPhase, WheelStage},
     motion::{Curve, Spring},
 };
-use octara_render::abi::{SCROLLBAR_ENGAGED, SCROLLBAR_VERTICAL, ScrollbarDesc};
+use octara_core::tree::arbiter::ScrollbarAxis;
+use octara_pipeline::{DrawObservation, DrawRole};
 use std::time::Duration;
 
 fn node(driver: &HeadlessDriver, id: WindowId, name: &str) -> NodeId {
@@ -310,20 +311,17 @@ fn a_scroll_to_end_glide_keeps_follow_tail_alive_until_it_arrives() {
     driver.advance_to(Duration::from_millis(70)).unwrap();
     let current = offset(&driver, id, port).y;
     assert!((160.0..240.0).contains(&current));
+    let track = driver.app().runtime().window(id).unwrap().tree().scroll(port).unwrap().track;
+    let time = driver.app().runtime().now().as_secs_f64();
+    let sampled_offset = track.map_or(current, |track| track.track.sample(time.min(track.horizon_time)).0.y);
     driver
-        .native_engine(id)
-        .unwrap()
-        .with_gpu_scene(|projection, _| {
-            let scene = &projection.scene;
-            let port_spatial = &scene.spatial_nodes[port.index() as usize];
-            assert!((port_spatial.local_scroll[1] - current).abs() < 0.001 || port_spatial.track_offset_id != u32::MAX);
-            assert!(projection.primitives().any(|(source, header, _)| {
-                source == Some(row)
-                    && std::iter::successors(scene.spatial_nodes.get(header.spatial_id as usize), |node| {
-                        scene.spatial_nodes.get(node.parent as usize)
-                    })
-                    .any(|node| std::ptr::eq(node, port_spatial))
-            }));
+        .with_sampled_frame(id, |sample| {
+            let observed = sample.observe().unwrap();
+            let draw = observed.draws_for(row).find(|draw| draw.role == DrawRole::Quad).expect("painted row");
+            let port = sample.visual_bounds(port).unwrap();
+            let snapped_offset = (sampled_offset * sample.viewport.scale).round() / sample.viewport.scale;
+            assert!((draw.bounds().y + snapped_offset - port.y).abs() < 0.001);
+            assert_eq!(draw.clipped_bounds(), draw.bounds().intersect(&port));
         })
         .unwrap();
     driver.advance_to(Duration::from_secs(1)).unwrap();
@@ -656,7 +654,7 @@ fn virtual_fast_thumb_placeholders_hydrate_on_a_frame_after_the_gesture() {
         })
         .unwrap();
     let port = node(&driver, id, "virtual-port");
-    let grab = thumb_center(&driver, id, port);
+    let grab = thumb_center(&mut driver, id, port);
     let contact = PointerId(1);
     let mods = Modifiers::empty();
     down(&mut driver, id, contact, grab);
@@ -676,29 +674,18 @@ fn virtual_fast_thumb_placeholders_hydrate_on_a_frame_after_the_gesture() {
     assert_eq!(offset(&driver, id, port), expected);
 }
 
-fn scrollbar(driver: &HeadlessDriver, id: WindowId, port: NodeId) -> Option<ScrollbarDesc> {
-    driver.native_engine(id)?.with_gpu_scene(|projection, _| {
-        projection
-            .scene
-            .scrollbars
-            .iter()
-            .find(|bar| {
-                bar.scroll_spatial_id == port.index()
-                    && bar.axis & !SCROLLBAR_ENGAGED == SCROLLBAR_VERTICAL
-                    && bar.target_page_prim_ref != u32::MAX
-            })
-            .copied()
-    })?
+fn scrollbar(driver: &mut HeadlessDriver, id: WindowId, port: NodeId) -> Option<DrawObservation> {
+    driver
+        .with_sampled_frame(id, |sample| {
+            let observed = sample.observe().unwrap();
+            observed.draws_for(port).find(|draw| draw.role == DrawRole::Scrollbar(ScrollbarAxis::Vertical)).copied()
+        })
+        .unwrap()
 }
 
-fn thumb_center(driver: &HeadlessDriver, id: WindowId, port: NodeId) -> Point {
-    let bar = scrollbar(driver, id, port).expect("structured vertical scrollbar");
-    let bounds = driver.app().runtime().window(id).unwrap().geometry(port).unwrap().rect;
-    let [top, right, bottom, _] = bar.track_insets;
-    let track = bounds.h - top - bottom;
-    let thumb = (track * bar.viewport_extent / bar.content_extent).clamp(bar.min_thumb_px, track);
-    let progress = offset(driver, id, port).y / (bar.content_extent - bar.viewport_extent);
-    Point::new(bounds.right() - right - 2.5, bounds.y + top + (track - thumb) * progress + thumb * 0.5)
+fn thumb_center(driver: &mut HeadlessDriver, id: WindowId, port: NodeId) -> Point {
+    let bounds = scrollbar(driver, id, port).expect("visible vertical scrollbar").bounds();
+    Point::new(bounds.x + bounds.w * 0.5, bounds.y + bounds.h * 0.5)
 }
 
 fn pointer(driver: &mut HeadlessDriver, id: WindowId, event: InteractionEvent) {
@@ -829,7 +816,7 @@ fn scrollbar_drag_keeps_its_progress_when_content_extent_changes() {
         })
         .unwrap();
     let port = node(&driver, id, "port");
-    let grab = thumb_center(&driver, id, port);
+    let grab = thumb_center(&mut driver, id, port);
     let contact = PointerId(1);
     let mods = Modifiers::empty();
     down(&mut driver, id, contact, grab);
@@ -928,45 +915,48 @@ fn scrollbar_pages_drags_detaches_and_cancels_when_hidden() {
     pointer(&mut driver, id, InteractionEvent::PointerUp { id: contact, target: None, pos: track, mods });
     assert_eq!(offset(&driver, id, port).y, 240.0);
     assert!(!driver.app().runtime().window(id).unwrap().tree().scroll(port).unwrap().follow_tail_active);
-    let grab = thumb_center(&driver, id, port);
+    let grab = thumb_center(&mut driver, id, port);
     down(&mut driver, id, contact, grab);
     let at = Point::new(170.0, grab.y - 16.0);
     pointer(&mut driver, id, InteractionEvent::PointerMove { id: contact, pos: at, mods });
     let dragged = offset(&driver, id, port).y;
     assert!(dragged < 160.0, "{dragged}");
     driver.app_mut().update(|w| w.set(visible, false)).unwrap();
-    assert!(scrollbar(&driver, id, port).is_none());
+    assert!(scrollbar(&mut driver, id, port).is_none());
     pointer(&mut driver, id, InteractionEvent::PointerUp { id: contact, target: None, pos: Point::new(170.0, 0.0), mods });
     assert_eq!(offset(&driver, id, port).y, dragged);
 }
 
 #[test]
-fn auto_scrollbar_supplies_hover_and_wheel_activity_to_the_gpu() {
+fn auto_scrollbar_supplies_hover_and_wheel_activity_to_the_frame() {
     let mut driver = driver();
     let id = driver
         .app_mut()
         .open_window(options(), |_| col().test_id("port").w(100).h(80).scroll_policy(instant_wheel()).child(el().h(400).shrink(0.0)))
         .unwrap();
     let port = node(&driver, id, "port");
-    let initial = scrollbar(&driver, id, port).expect("auto scrollbar has reserved GPU geometry");
+    assert!(scrollbar(&mut driver, id, port).is_none());
     let edge = Point::new(95.0, 30.0);
     let mods = Modifiers::empty();
     pointer(&mut driver, id, InteractionEvent::PointerMove { id: PointerId(1), pos: edge, mods });
-    let hovered = scrollbar(&driver, id, port).unwrap();
-    assert_ne!(hovered.last_active_time_s, initial.last_active_time_s);
-    assert_ne!(hovered.axis & SCROLLBAR_ENGAGED, 0);
+    let hovered = scrollbar(&mut driver, id, port).unwrap();
+    assert!(hovered.item.color.to_le_bytes()[3] > 0);
+    assert_eq!(driver.with_sampled_frame(id, |sample| sample.next_deadline()).unwrap(), None);
     driver.advance_to(Duration::from_secs(2)).unwrap();
-    assert_eq!(scrollbar(&driver, id, port).unwrap(), hovered);
+    assert_eq!(scrollbar(&mut driver, id, port).unwrap(), hovered);
     pointer(&mut driver, id, InteractionEvent::PointerLeave);
     pointer(
         &mut driver,
         id,
         InteractionEvent::Wheel { pos: Point::new(50.0, 25.0), delta: Vec2::new(0.0, 40.0), phase: WheelPhase::Discrete, mods },
     );
-    let scrolling = scrollbar(&driver, id, port).unwrap();
-    assert_eq!(scrolling.last_active_time_s, 2.0);
-    assert_eq!(scrolling.axis & SCROLLBAR_ENGAGED, 0);
-    assert_eq!(scrolling.target_page_prim_ref, initial.target_page_prim_ref);
+    let scrolling = scrollbar(&mut driver, id, port).unwrap();
+    assert!(scrolling.item.color.to_le_bytes()[3] < hovered.item.color.to_le_bytes()[3]);
+    assert!(scrolling.bounds().y > hovered.bounds().y);
+    driver.advance_to(Duration::from_millis(2800)).unwrap();
+    let fading = scrollbar(&mut driver, id, port).unwrap();
+    assert_eq!(fading.bounds(), scrolling.bounds());
+    assert!(fading.item.color.to_le_bytes()[3] < scrolling.item.color.to_le_bytes()[3]);
     driver.advance_to(Duration::from_secs(3)).unwrap();
-    assert_eq!(scrollbar(&driver, id, port).unwrap(), scrolling, "only the GPU clock fades the thumb");
+    assert!(scrollbar(&mut driver, id, port).is_none());
 }

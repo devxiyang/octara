@@ -74,6 +74,7 @@ struct Shell {
     device: Option<Arc<NativeGpuContext>>,
     device_generation: Option<Arc<DeviceGeneration>>,
     generation: u64,
+    mapped_frames: bool,
     started: Instant,
     frames: u64,
     capture_writer: Option<CaptureWriter>,
@@ -87,7 +88,7 @@ impl Shell {
         let NativeAppOptions { config, media_transport, hook, first_frame, .. } = options;
         let config = config.unwrap_or_else(ShellConfig::from_env);
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let device = Some(NativeGpuContext::system_default_frame().map_err(|error| error.to_string())?);
+        let device = Some(rendering::apple_frame_device().map_err(|error| error.to_string())?);
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let device = None;
         let generation = u64::from(device.is_some());
@@ -131,6 +132,7 @@ impl Shell {
             device,
             device_generation,
             generation,
+            mapped_frames: prefer_mapped_frames(),
             started: Instant::now(),
             frames: 0,
             capture_writer: None,
@@ -155,6 +157,16 @@ impl Shell {
     fn input_time(&self) -> Option<Duration> {
         (!self.config.manual_clock).then(|| self.started.elapsed().max(self.app.runtime().now()))
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn prefer_mapped_frames() -> bool {
+    std::env::var_os("OCTARA_METAL_FRAME_STORAGE").is_none_or(|storage| storage != "ram")
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+fn prefer_mapped_frames() -> bool {
+    std::env::var_os("OCTARA_VULKAN_FRAME_STORAGE").is_some_and(|storage| storage == "mapped")
 }
 
 impl Drop for Shell {

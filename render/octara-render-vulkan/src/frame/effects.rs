@@ -3,6 +3,7 @@ mod record;
 use super::{
     COLOR, FramePush, RenderTarget,
     assets::image_sampled,
+    commands::FrameCommands,
     custom_pass,
     graphics::{GRAPHICS_STAGES, Graphics},
 };
@@ -16,7 +17,6 @@ use octara_render::frame::{
     abi::{CLIP_ROOT, ClipNode, DrawKind},
     assets::FrameAssets,
     ops::{BACKDROP_READ_PARENT, BackdropStyle, PassOp},
-    view::FrameView,
 };
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
@@ -136,7 +136,7 @@ struct Request {
 }
 
 pub(super) struct Plan<'a> {
-    frame: FrameView<'a>,
+    frame: FrameCommands<'a>,
     ops: Vec<Op<'a>>,
     requests: Vec<Request>,
     mask: Option<Layer>,
@@ -145,31 +145,26 @@ pub(super) struct Plan<'a> {
 
 impl<'a> Plan<'a> {
     pub(super) fn new(
-        frame: FrameView<'a>,
+        frame: FrameCommands<'a>,
         assets: &'a FrameAssets,
         target: &RenderTarget<'_>,
         clear: [f32; 4],
         capabilities: FrameCapabilities,
+        needs_depth: bool,
     ) -> Result<Self, VulkanError> {
-        let needs_readable_root = frame.streams.pass_ops.iter().any(|op| matches!(op, PassOp::BackdropBlur { .. }));
+        let needs_readable_root = frame.pass_ops.iter().any(|op| matches!(op, PassOp::BackdropBlur { .. }));
         let output = Layer { scratch: None, area: Area::full(target.extent), format: target.format, clip_stop: CLIP_ROOT };
         let root = if needs_readable_root { Layer { scratch: Some(Scratch::Root), format: LINEAR, ..output } } else { output };
-        let mut plan = Self {
-            frame,
-            ops: vec![Op::Clear(root, clear)],
-            requests: Vec::new(),
-            mask: None,
-            needs_depth: frame.streams.draws.iter().any(|draw| draw.kind() == Some(DrawKind::Cutout)),
-        };
+        let mut plan = Self { frame, ops: vec![Op::Clear(root, clear)], requests: Vec::new(), mask: None, needs_depth };
         plan.require(root);
-        if has_deep_clips(frame.streams.clip_nodes) {
+        if has_deep_clips(frame.clip_nodes) {
             let mask = Layer { scratch: Some(Scratch::Mask), format: LINEAR, ..output };
             plan.require(mask);
             plan.mask = Some(mask);
         }
         let mut groups = Vec::<Group>::new();
         let scale = frame.header.scale;
-        for operation in frame.streams.pass_ops {
+        for operation in frame.pass_ops {
             let into = groups.last().map_or(root, |group| group.layer);
             match operation {
                 PassOp::DrawSpan(range) if into.area.visible() => plan.ops.push(Op::Draw(into, range.clone())),
@@ -231,11 +226,10 @@ impl<'a> Plan<'a> {
                 PassOp::BackdropBlur { .. } => {}
                 PassOp::CustomPass { pass_id } if into.area.visible() => {
                     let pass = custom_pass::Resolved::new(assets, *pass_id, capabilities)?;
-                    if pass.binding.clip_chain_id != CLIP_ROOT && pass.binding.clip_chain_id as usize >= frame.streams.clip_nodes.len() {
+                    if pass.binding.clip_chain_id != CLIP_ROOT && pass.binding.clip_chain_id as usize >= frame.clip_nodes.len() {
                         return Err(VulkanError::Invalid("Vulkan custom pass clip is out of bounds"));
                     }
                     let transform = frame
-                        .streams
                         .transforms
                         .get(pass.binding.transform_id as usize)
                         .ok_or(VulkanError::Invalid("Vulkan custom pass transform is out of bounds"))?;

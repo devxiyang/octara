@@ -136,3 +136,93 @@ fn an_app_without_an_entry_is_told_how_to_name_one() {
     let error = octara_cli::harness::find(Some(&manifest), Some("octara-kit")).unwrap_err();
     assert!(error.contains("[package.metadata.octara]"), "{error}");
 }
+
+#[test]
+fn software_capture_writes_deterministic_png_and_reports_partial_without_gpu_dependencies() {
+    use std::{fs, io::Cursor};
+
+    let fixture = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let name = format!("software-capture-fixture-{}", std::process::id());
+    let dir = fixture.path();
+    let manifest = dir.join("Cargo.toml");
+    let root = octara_cli::api::workspace_root();
+    let workspace_target = octara_cli::harness::find(Some(&root.join("examples/Cargo.toml")), Some("octara-examples")).unwrap();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::copy(root.join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
+    fs::write(
+        &manifest,
+        format!(
+            "[package]\nname = {name:?}\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+             [package.metadata.octara]\nentry = {:?}\n\
+             [dependencies]\noctara = {{ path = {:?} }}\n\
+             [workspace]\n\
+             [profile.dev.package.\"*\"]\nopt-level = 2\n",
+            format!("{}::startup", name.replace('-', "_")),
+            root.join("ui/octara"),
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/lib.rs"),
+        r#"
+        use octara::{model::backdrop::BackdropFilter, prelude::*};
+        pub fn startup() -> AppDefinition {
+            let filter = std::env::var_os("OCTARA_TEST_SOFTWARE_BACKDROP").is_some();
+            AppDefinition::new().window(WindowDefinition::new(WindowOptions::default(), move |_| {
+                let content = col().child(el().w(12).h(8).bg(rgb(0xff0000)));
+                if filter {
+                    content.child(el().w(12).h(6).backdrop_filter(BackdropFilter::new(2.0)))
+                } else {
+                    content
+                }
+            }))
+        }
+        "#,
+    )
+    .unwrap();
+
+    let capture = |file, partial| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_octara"));
+        command
+            .args(["capture", "--software", "--size", "24x16", "--manifest-path"])
+            .arg(&manifest)
+            .arg("--output")
+            .arg(dir.join(file))
+            .env("CARGO_TARGET_DIR", &workspace_target.target_dir)
+            .env_remove("OCTARA_TEST_SOFTWARE_BACKDROP");
+        if partial {
+            command.env("OCTARA_TEST_SOFTWARE_BACKDROP", "1");
+        }
+        command.output().unwrap()
+    };
+    success(capture("first.png", false));
+    success(capture("second.png", false));
+    let bytes = fs::read(dir.join("first.png")).unwrap();
+    assert_eq!(bytes, fs::read(dir.join("second.png")).unwrap());
+    let mut decoder = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+    let mut pixels = vec![0; decoder.output_buffer_size().unwrap()];
+    let info = decoder.next_frame(&mut pixels).unwrap();
+    assert_eq!((info.width, info.height), (24, 16));
+    assert_eq!(&pixels[0..4], &[255, 0, 0, 255]);
+
+    let partial = capture("partial.png", true);
+    assert_eq!(partial.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&partial.stderr).contains("partial software capture omitted backdrop_blur"));
+    assert!(dir.join("partial.png").is_file());
+
+    let harness_name = format!("octara-software-{name}-");
+    let harness = fs::read_dir(workspace_target.target_dir.join("octara/harness"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(&harness_name))
+        .unwrap();
+    let dependency_tree = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .args(["tree", "--locked", "-e", "normal,build", "--prefix", "none", "--manifest-path"])
+        .arg(harness.join("Cargo.toml"))
+        .output()
+        .unwrap();
+    let dependency_tree = success(dependency_tree);
+    for forbidden in ["octara-render-metal", "octara-render-vulkan", "octara-host-native", "wgpu"] {
+        assert!(!dependency_tree.lines().any(|line| line.starts_with(forbidden)), "{dependency_tree}");
+    }
+}

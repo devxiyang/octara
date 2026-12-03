@@ -3,7 +3,10 @@
 mod drawable;
 pub use drawable::{MetalDrawableTarget, MetalFrameReport, MetalFrameTimestamps};
 
-use crate::{GpuContext, MetalFrameSession, SubmitBackend, WindowGpuState};
+use crate::{
+    GpuContext, MappedMetalFrame, MappedMetalFrameWriter, MetalFrameSession, SubmitBackend, WindowGpuState,
+    direct::{FrameInput, MappedPool},
+};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, msg_send};
@@ -32,6 +35,7 @@ pub struct MetalSurface {
     layer: Retained<CAMetalLayer>,
     color_space: WindowColorSpace,
     window: Rc<RefCell<Option<Window>>>,
+    mapped: Rc<RefCell<Option<MappedPool>>>,
     policy: Rc<Cell<(bool, bool)>>,
 }
 
@@ -56,7 +60,13 @@ impl MetalSurface {
     }
 
     pub fn new(layer: Retained<CAMetalLayer>) -> Self {
-        Self { layer, color_space: WindowColorSpace::default(), window: Rc::default(), policy: Rc::new(Cell::new((true, false))) }
+        Self {
+            layer,
+            color_space: WindowColorSpace::default(),
+            window: Rc::default(),
+            mapped: Rc::default(),
+            policy: Rc::new(Cell::new((true, false))),
+        }
     }
 
     pub fn with_color_space(mut self, color_space: WindowColorSpace) -> Self {
@@ -150,6 +160,9 @@ impl MetalSurface {
         let (active, _) = self.policy.get();
         let pressure = pressure != octara_core::model::memory::MemoryPressure::Normal;
         self.policy.set((active, pressure));
+        if let Some(pool) = self.mapped.borrow().as_ref() {
+            pool.set_pressure(pressure);
+        }
         if let Ok(mut window) = self.window.try_borrow_mut()
             && let Some(window) = window.as_mut()
         {
@@ -239,13 +252,64 @@ impl MetalSurface {
         Ok(DrawnFrame { target, stamp, profile, progress })
     }
 
+    /// Acquires a write-only Metal UMA stream slot before a drawable is needed.
+    pub fn mapped_writer(
+        &self,
+        context: &Arc<GpuContext>,
+        generation: &Arc<DeviceGeneration>,
+        viewport_px: [f32; 2],
+        scale: f32,
+    ) -> Result<MappedMetalFrameWriter, GpuError> {
+        if generation.is_lost() || !context.supports_mapped_frames() {
+            return Err(GpuError::Unavailable);
+        }
+        let mut state = self.mapped.borrow_mut();
+        if state.as_ref().is_none_or(|pool| !pool.matches(context, generation.number())) {
+            *state = Some(MappedPool::new(context, generation.number()));
+        }
+        let pool = state.as_ref().expect("Metal window mapped slot pool");
+        pool.set_pressure(self.policy.get().1);
+        if !pool.available() {
+            return Err(GpuError::Busy);
+        }
+        pool.begin(viewport_px, scale).map_err(|error| GpuError::Encode(error.to_string()))
+    }
+
+    /// Records an Apple UMA frame and keeps its mapped lease until GPU retirement.
+    pub fn draw_mapped_frame(
+        &self,
+        context: &Arc<GpuContext>,
+        generation: &Arc<DeviceGeneration>,
+        target: MetalDrawableTarget,
+        frame: MappedMetalFrame,
+        assets: &FrameAssets,
+        parameters: FrameParameters,
+    ) -> Result<DrawnFrame<MetalDrawableTarget>, GpuError> {
+        if !self.mapped.borrow().as_ref().is_some_and(|pool| pool.matches(context, generation.number()) && pool.owns(&frame)) {
+            return Err(GpuError::Unavailable);
+        }
+        self.record_direct(context, generation, target, FrameInput::Mapped(frame), assets, parameters)
+    }
+
     /// Records a validated direct frame into an acquired layer drawable.
     pub fn draw_frame(
         &self,
         context: &Arc<GpuContext>,
         generation: &Arc<DeviceGeneration>,
-        mut target: MetalDrawableTarget,
+        target: MetalDrawableTarget,
         view: FrameView<'_>,
+        assets: &FrameAssets,
+        parameters: FrameParameters,
+    ) -> Result<DrawnFrame<MetalDrawableTarget>, GpuError> {
+        self.record_direct(context, generation, target, FrameInput::Ram(view), assets, parameters)
+    }
+
+    fn record_direct(
+        &self,
+        context: &Arc<GpuContext>,
+        generation: &Arc<DeviceGeneration>,
+        mut target: MetalDrawableTarget,
+        source: FrameInput<'_>,
         assets: &FrameAssets,
         parameters: FrameParameters,
     ) -> Result<DrawnFrame<MetalDrawableTarget>, GpuError> {
@@ -257,7 +321,7 @@ impl MetalSurface {
         }
 
         let texture = target.drawable.texture();
-        if !crate::direct::drawable_fits(&texture, &view) {
+        if !crate::direct::drawable_fits(&texture, source.header()) {
             return Err(GpuError::Busy);
         }
         let mut slot = self.window.borrow_mut();
@@ -283,7 +347,7 @@ impl MetalSurface {
         }
         let clear = if target.color == OutputColor::SrgbOpaque { [0.0, 0.0, 0.0, 1.0] } else { [0.0; 4] };
         let stats = state
-            .record(&texture, view, assets, clear, window.drawable_residency.as_deref(), None)
+            .record_frame(&texture, source, assets, clear, window.drawable_residency.as_deref(), None)
             .map_err(|error| GpuError::Encode(error.to_string()))?;
         let stamp = parameters.stamp;
         let scene_updated = window.scene_revision != Some(parameters.scene_revision);

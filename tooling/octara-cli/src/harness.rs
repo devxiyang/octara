@@ -84,10 +84,17 @@ fn profiles(manifest: &str) -> String {
 
 #[derive(Clone, Copy)]
 enum Host<'a> {
-    Headless,
+    Headless(HeadlessMode),
     Native,
     Dev(DevPlatform),
     Bundle(BundleBuild<'a>),
+}
+
+#[derive(Clone, Copy)]
+enum HeadlessMode {
+    Logic,
+    Painted,
+    Software,
 }
 
 /// The application executable to build for packaging.
@@ -162,7 +169,8 @@ impl Host<'_> {
             return include_str!("harness/web.rs");
         }
         match self {
-            Self::Headless => concat!(include_str!("harness/driver.rs"), "\n", include_str!("harness/capture.rs")),
+            Self::Headless(HeadlessMode::Painted) => concat!(include_str!("harness/driver.rs"), "\n", include_str!("harness/capture.rs")),
+            Self::Headless(_) => include_str!("harness/driver.rs"),
             Self::Bundle(_) => include_str!("harness/release.rs"),
             Self::Native | Self::Dev(_) => concat!(include_str!("harness/native.rs"), "\n", include_str!("harness/capture.rs")),
         }
@@ -170,7 +178,9 @@ impl Host<'_> {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Headless => "headless",
+            Self::Headless(HeadlessMode::Logic) => "logic",
+            Self::Headless(HeadlessMode::Painted) => "headless",
+            Self::Headless(HeadlessMode::Software) => "software",
             Self::Native => "native",
             Self::Dev(DevPlatform::Desktop) => "dev",
             Self::Dev(DevPlatform::Web) => "dev-web",
@@ -195,12 +205,18 @@ fn generate(t: &Target, host: Host<'_>, dir: &Path, name: &str) -> Result<(), St
                 let features = if matches!(host, Host::Dev(_)) { "\"octara-inspect/live-shaders\"" } else { "" };
                 dependencies += &format!("octara-host-native = {}\n\n[features]\ndev-restart = [{features}]\n", t.native);
             } else {
-                dependencies += "\n[features]\ndefault = [\"octara-inspect/system-fonts\"]\n";
+                let default = match host {
+                    Host::Headless(HeadlessMode::Logic) => "",
+                    Host::Headless(HeadlessMode::Painted) => "\"gpu-capture\", \"octara-inspect/system-fonts\"",
+                    Host::Headless(HeadlessMode::Software) => "\"octara-inspect/software\"",
+                    _ => unreachable!(),
+                };
+                dependencies += &format!("\n[features]\ndefault = [{default}]\ngpu-capture = []\n");
             }
             dependencies
         }
     };
-    let renderers = if host.is_web() || matches!(host, Host::Bundle(_)) {
+    let renderers = if host.is_web() || matches!(host, Host::Bundle(_) | Host::Headless(HeadlessMode::Logic | HeadlessMode::Software)) {
         String::new()
     } else {
         format!(
@@ -265,9 +281,19 @@ fn generate(t: &Target, host: Host<'_>, dir: &Path, name: &str) -> Result<(), St
     Ok(())
 }
 
-/// Builds the target's headless harness using the application's Cargo target directory.
+/// Builds the headless harness with offscreen painted capture.
 pub fn build(t: &Target) -> Result<PathBuf, String> {
-    build_harness(t, Host::Headless, None, File::lock, Command::output, Ok)
+    build_harness(t, Host::Headless(HeadlessMode::Painted), None, File::lock, Command::output, Ok)
+}
+
+/// Builds the logic-only harness without a native graphics backend.
+pub fn build_logic(t: &Target) -> Result<PathBuf, String> {
+    build_harness(t, Host::Headless(HeadlessMode::Logic), None, File::lock, Command::output, Ok)
+}
+
+/// Builds the scoped software capture harness without a native graphics backend.
+pub fn build_software(t: &Target) -> Result<PathBuf, String> {
+    build_harness(t, Host::Headless(HeadlessMode::Software), None, File::lock, Command::output, Ok)
 }
 
 /// Builds the target's native inspection host.

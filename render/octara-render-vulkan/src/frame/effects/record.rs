@@ -41,7 +41,7 @@ struct Recorder<'a> {
     graphics: &'a mut Graphics,
     output: &'a RenderTarget<'a>,
     effects: &'a Effects,
-    frame: FrameView<'a>,
+    frame: FrameCommands<'a>,
     mask: Option<Layer>,
     stats: Stats,
 }
@@ -128,39 +128,47 @@ impl Recorder<'_> {
         if range.is_empty() {
             return Ok(());
         }
-        let draws = self.frame.streams.draws;
-        let clips = self.frame.streams.clip_nodes;
+        let draws = self.frame.draws;
+        let clips = self.frame.clip_nodes;
         let depth = self.depth(layer).is_some();
         let normal = self.graphics.draw_for_format(layer.format, false, depth)?;
-        let cutout = if draws[range.start as usize..range.end as usize].iter().any(|draw| draw.kind() == Some(DrawKind::Cutout)) {
+        let cutout = if range.clone().any(|index| draws.at(index).kind == DrawKind::Cutout) {
             self.graphics.draw_for_format(layer.format, true, depth)?
         } else {
             normal
         };
         let mut first = range.start;
         let mut open = false;
-        for run in draws[range.start as usize..range.end as usize].chunk_by(|left, right| {
-            (left.kind() == Some(DrawKind::Cutout)) == (right.kind() == Some(DrawKind::Cutout))
-                && (left.clip_chain_id == right.clip_chain_id
-                    || (!clip_is_deep(clips, left.clip_chain_id, layer.clip_stop)
-                        && !clip_is_deep(clips, right.clip_chain_id, layer.clip_stop)))
-        }) {
-            let pipeline = if run[0].kind() == Some(DrawKind::Cutout) { cutout } else { normal };
+        while first < range.end {
+            let draw = draws.at(first);
+            let is_cutout = draw.kind == DrawKind::Cutout;
+            let deep = clip_is_deep(clips, draw.clip, layer.clip_stop);
+            let mut end = first + 1;
+            while end < range.end {
+                let next = draws.at(end);
+                if is_cutout != (next.kind == DrawKind::Cutout)
+                    || next.clip != draw.clip && (deep || clip_is_deep(clips, next.clip, layer.clip_stop))
+                {
+                    break;
+                }
+                end += 1;
+            }
+            let pipeline = if is_cutout { cutout } else { normal };
             let mut draw_push = push;
             draw_push.cell[3] = layer.clip_stop;
-            if clip_is_deep(clips, run[0].clip_chain_id, layer.clip_stop) {
+            if deep {
                 if open {
                     self.end();
                     open = false;
                 }
-                self.bind_mask(run[0].clip_chain_id, layer.clip_stop, &mut draw_push)?;
+                self.bind_mask(draw.clip, layer.clip_stop, &mut draw_push)?;
             }
             if !open {
                 self.begin(layer, vk::AttachmentLoadOp::LOAD, [0.0; 4]);
                 open = true;
             }
-            self.encode_draw(pipeline, layer.push(draw_push), run.len() as u32, first);
-            first += run.len() as u32;
+            self.encode_draw(pipeline, layer.push(draw_push), end - first, first);
+            first = end;
         }
         self.end();
         Ok(())
@@ -341,7 +349,7 @@ impl Recorder<'_> {
     }
 
     fn bind_mask(&mut self, mut clip: u32, stop: u32, push: &mut FramePush) -> Result<(), VulkanError> {
-        let clips = self.frame.streams.clip_nodes;
+        let clips = self.frame.clip_nodes;
         if !clip_is_deep(clips, clip, stop) {
             return Ok(());
         }

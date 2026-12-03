@@ -22,8 +22,8 @@ mod window;
 
 pub use context::GpuContext;
 pub use direct::{
-    MetalCustomCapabilities, MetalCustomCompute, MetalCustomGraphics, MetalCustomPass, MetalCustomPassContext, MetalDirectFrameStats,
-    MetalFrameSession,
+    MappedMetalFrame, MappedMetalFrameWriter, MetalCustomCapabilities, MetalCustomCompute, MetalCustomGraphics, MetalCustomPass,
+    MetalCustomPassContext, MetalDirectFrameStats, MetalFrameSession,
 };
 pub use external::{
     MetalTextureCache, MetalTextureFence, external_texture_from_iosurface, external_texture_from_iosurface_with_fence,

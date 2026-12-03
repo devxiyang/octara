@@ -62,9 +62,14 @@ pub fn create_os_host() -> Box<dyn OsHost> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) use octara_render_metal::MappedMetalFrame as MappedNativeFrame;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use octara_render_metal::{GpuContext as NativeGpuContext, MetalDrawableTarget as Drawable, MetalSurface as NativeSurfaceSession};
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub(crate) use octara_render_vulkan::MappedVulkanFrame as MappedNativeFrame;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub use octara_render_vulkan::{GpuContext as NativeGpuContext, VulkanDrawableTarget as Drawable, VulkanSurface as NativeSurfaceSession};
+
 pub type DrawableAcquisition = octara_render::presentation::DrawableAcquisition<Drawable>;
 
 pub struct OsWindowContext<'a> {

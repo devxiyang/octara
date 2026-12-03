@@ -1,6 +1,11 @@
 //! Physical frame assets and their slot-scoped GPU bindings.
 
-use super::{Drawing, FrameSlot, pipeline::Pass, write};
+use super::{
+    Drawing, FrameSlot,
+    frame_data::{AssetReference, CurveReference, FrameData},
+    pipeline::Pass,
+    write,
+};
 use crate::{
     MetalError,
     assets::{Assets as TextureCache, TextureSlot},
@@ -15,7 +20,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 use octara_core::model::image::ExternalTextureHandle;
 use octara_render::frame::{
-    CLIP_ROOT, DrawItem, DrawPayload, FrameView, GlyphRasterJob,
+    CLIP_ROOT, DrawItem, DrawPayload, GlyphRasterJob,
     assets::{CurveChunk, DeviceAssets, FrameAssets, GlyphAtlasPolicy, ImageBindingSource},
 };
 use std::{
@@ -352,7 +357,7 @@ struct RasterUniforms {
 
 impl Drawing<'_> {
     pub(super) fn rasterize_glyphs(&self, frame: &impl FrameEncoder) -> Result<u32, MetalError> {
-        let jobs = self.view.streams.raster_jobs;
+        let jobs = self.view.raster_jobs;
         if jobs.is_empty() {
             return Ok(0);
         }
@@ -390,10 +395,10 @@ impl Drawing<'_> {
 }
 
 /// Verify view references before creating GPU commands from external frame data.
-pub(super) fn validate(view: &FrameView<'_>, assets: &FrameAssets) -> Result<(), MetalError> {
-    let check_curve = |outline: octara_render::frame::CurveDraw| {
-        if outline.curve_space_id != octara_render::frame::CurveSpaceId::TRANSIENT {
-            let chunk = assets.curve(outline.curve_space_id).ok_or("Metal frame has an unbound curve space")?;
+pub(super) fn validate(view: &FrameData<'_>, assets: &FrameAssets) -> Result<(), MetalError> {
+    let check_curve = |outline: CurveReference| {
+        if outline.space != octara_render::frame::CurveSpaceId::TRANSIENT {
+            let chunk = assets.curve(outline.space).ok_or("Metal frame has an unbound curve space")?;
             let end = outline.band_count.checked_mul(2).and_then(|count| outline.first_band.checked_add(count));
             if end.is_none_or(|end| end as usize > chunk.curves.bands.len()) {
                 return Err(MetalError::from("Metal frame curve bands exceed the immutable curve chunk"));
@@ -401,20 +406,16 @@ pub(super) fn validate(view: &FrameView<'_>, assets: &FrameAssets) -> Result<(),
         }
         Ok(())
     };
-    for draw in view.streams.draws {
-        match draw.decoded_payload() {
-            Some(DrawPayload::Image(image)) if assets.image(image.texture_slot).is_none() => {
-                return Err("Metal frame has an unbound image".into());
-            }
-            Some(DrawPayload::Curve(curve)) => check_curve(curve)?,
-            Some(DrawPayload::Glyph(glyph)) if !assets.atlas_pages().any(|page| page == glyph.atlas_page) => {
-                return Err("Metal frame has an unbound glyph page".into());
-            }
-            _ => {}
+    view.visit_assets(|reference| match reference {
+        AssetReference::Image(id) if assets.image(id).is_none() => Err("Metal frame has an unbound image".into()),
+        AssetReference::GlyphPage(id) if !assets.atlas_pages().any(|page| page == id) => {
+            Err("Metal frame has an unbound glyph page".into())
         }
-    }
-    for job in view.streams.raster_jobs {
-        check_curve(job.outline)?;
+        AssetReference::Curve(curve) => check_curve(curve),
+        _ => Ok(()),
+    })?;
+    for job in view.raster_jobs {
+        check_curve(job.outline.into())?;
         if !assets.atlas_pages().any(|page| page == job.atlas_page) {
             return Err("Metal frame glyph job has an unbound atlas page".into());
         }

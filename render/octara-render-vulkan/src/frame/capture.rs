@@ -1,4 +1,4 @@
-use super::{COLOR, FrameRenderer, RenderTarget};
+use super::{COLOR, FrameRenderer, FrameSource, MappedFramePool, MappedVulkanFrame, MappedVulkanFrameWriter, RenderTarget};
 use crate::{
     GpuContext, VulkanError,
     memory::{Buffer, Image},
@@ -17,6 +17,7 @@ const FORMAT: vk::Format = vk::Format::R8G8B8A8_SRGB;
 /// Retains an offscreen render slot across captures on the same Vulkan device.
 pub struct VulkanFrameCapture {
     renderer: FrameRenderer,
+    mapped: MappedFramePool,
     target: Option<CaptureTarget>,
 }
 
@@ -28,7 +29,7 @@ struct CaptureTarget {
 
 impl VulkanFrameCapture {
     pub fn new(context: Arc<GpuContext>) -> Result<Self, VulkanError> {
-        Ok(Self { renderer: FrameRenderer::new(context)?, target: None })
+        Ok(Self { renderer: FrameRenderer::new(context)?, mapped: MappedFramePool::default(), target: None })
     }
 
     pub fn frame_assets(&self, generation: u64) -> DeviceAssets {
@@ -38,6 +39,17 @@ impl VulkanFrameCapture {
     pub fn set_memory_pressure(&mut self, pressure: MemoryPressure) {
         self.renderer.context.set_memory_pressure(pressure);
         self.renderer.set_memory_pressure(pressure);
+        if pressure == MemoryPressure::Critical {
+            self.mapped.trim();
+        }
+    }
+
+    /// Creates a write-only slot for a capture on a device with coherent UMA memory.
+    /// Obtain device-bound frame assets before leasing their writer.
+    pub fn mapped_writer(&self, viewport_px: [f32; 2], scale: f32) -> Result<MappedVulkanFrameWriter, VulkanError> {
+        let context = &self.renderer.context;
+        let generation = context.current_frame_assets().map_or(0, |assets| assets.device_generation());
+        self.mapped.writer(context, generation, viewport_px, scale)
     }
 
     /// Read back tightly packed straight-alpha sRGB pixels in top-to-bottom order.
@@ -52,7 +64,22 @@ impl VulkanFrameCapture {
         if assets.device_generation().is_some() {
             return Err(VulkanError::Invalid("device-bound Vulkan capture requires its prepared reservation"));
         }
-        self.capture_frame(view, assets, [width, height], clear_color, None)
+        self.capture_frame(FrameSource::Staged(view), assets, [width, height], clear_color, None)
+    }
+
+    /// Captures a directly emitted mapped frame in straight-alpha sRGB.
+    pub fn capture_mapped(
+        &mut self,
+        frame: MappedVulkanFrame,
+        assets: &FrameAssets,
+        width: u32,
+        height: u32,
+        clear_color: [f32; 4],
+    ) -> Result<Picture, VulkanError> {
+        if assets.device_generation().is_some() {
+            return Err(VulkanError::Invalid("device-bound Vulkan capture requires its prepared reservation"));
+        }
+        self.capture_frame(FrameSource::Mapped(frame), assets, [width, height], clear_color, None)
     }
 
     /// Submits a device-bound frame and retires its asset reservation after the readback.
@@ -62,6 +89,28 @@ impl VulkanFrameCapture {
         prepared: PreparedFrameAssets,
         width: u32,
         height: u32,
+        clear_color: [f32; 4],
+    ) -> Result<Picture, VulkanError> {
+        self.capture_prepared_frame(FrameSource::Staged(view), prepared, [width, height], clear_color)
+    }
+
+    /// Captures a directly emitted frame and retires its asset reservation on GPU completion.
+    pub fn capture_prepared_mapped(
+        &mut self,
+        frame: MappedVulkanFrame,
+        prepared: PreparedFrameAssets,
+        width: u32,
+        height: u32,
+        clear_color: [f32; 4],
+    ) -> Result<Picture, VulkanError> {
+        self.capture_prepared_frame(FrameSource::Mapped(frame), prepared, [width, height], clear_color)
+    }
+
+    fn capture_prepared_frame(
+        &mut self,
+        source: FrameSource<'_>,
+        prepared: PreparedFrameAssets,
+        extent: [u32; 2],
         clear_color: [f32; 4],
     ) -> Result<Picture, VulkanError> {
         let PreparedFrameAssets { assets, reservation, missing } = prepared;
@@ -74,12 +123,12 @@ impl VulkanFrameCapture {
             .current_frame_assets()
             .filter(|policy| policy.owns(&reservation) && reservation.owns_assets(&assets))
             .ok_or(VulkanError::Invalid("the Vulkan capture reservation does not belong to this device and asset table"))?;
-        self.capture_frame(view, &assets, [width, height], clear_color, Some((reservation, policy)))
+        self.capture_frame(source, &assets, extent, clear_color, Some((reservation, policy)))
     }
 
     fn capture_frame(
         &mut self,
-        view: FrameView<'_>,
+        source: FrameSource<'_>,
         assets: &FrameAssets,
         [width, height]: [u32; 2],
         clear_color: [f32; 4],
@@ -109,7 +158,7 @@ impl VulkanFrameCapture {
             present: None,
             copy: Some(&capture.readback),
         };
-        let submission = self.renderer.submit(&target, view, assets, clear_color)?.submission;
+        let submission = self.renderer.submit(&target, source, assets, clear_color)?.submission;
         if let Some((reservation, policy)) = reservation {
             let token = GpuCompletionToken { device_gen: reservation.device_generation(), submission: submission.epoch() };
             reservation.commit(token).map_err(|_| VulkanError::Invalid("Vulkan capture asset submission was rejected"))?;

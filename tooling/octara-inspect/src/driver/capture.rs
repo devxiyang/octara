@@ -89,3 +89,30 @@ impl CaptureFrame {
         Ok(Capture { source, sample: self.sample, picture, effects: Vec::new() })
     }
 }
+
+#[cfg(feature = "software")]
+pub(super) fn capture_software(app: &mut App, window: WindowId) -> Result<crate::protocol::SoftwareCapture, String> {
+    use crate::protocol::{SoftwareCapture, SoftwareCaptureOutcome};
+    use octara_render::software::{CaptureOutcome, rasterize};
+
+    let sampled_at = app.runtime().now();
+    let frame = with_sampled_frame_at(app, window, sampled_at, CaptureFrame::emit)
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    let outcome = rasterize(frame.frame.view(), &frame.assets).map_err(|error| error.to_string())?;
+    let (picture, mut unsupported) = match outcome {
+        CaptureOutcome::Complete(picture) => (picture, Vec::new()),
+        CaptureOutcome::Partial { picture, unsupported } => {
+            (picture, unsupported.into_iter().map(|feature| feature.as_str().to_owned()).collect())
+        }
+    };
+    if frame.unsupported_paint {
+        unsupported.push("paint_projection".into());
+    }
+    let outcome = if unsupported.is_empty() {
+        SoftwareCaptureOutcome::Complete { picture }
+    } else {
+        SoftwareCaptureOutcome::Partial { picture, unsupported }
+    };
+    Ok(SoftwareCapture { sample: frame.sample, outcome })
+}

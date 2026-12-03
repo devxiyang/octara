@@ -15,6 +15,7 @@ links = "octara_scene_abi"
 [features]
 default = []
 cjk-fonts = []
+software = []
 
 [dependencies]
 bytemuck.workspace = true

@@ -1,6 +1,7 @@
 //! Write ordered direct frame records from immutable logical geometry.
 use super::SampledFrame;
 use super::geometry::{NodeGeometry, edges, rect_bounds, union};
+use super::observation::{DrawObservation, DrawRole, Observer};
 use super::paint::{LocalClip, PaintOp, conservative_glyph_bounds, pack, shadow_bounds};
 use super::retire::ExitPaint;
 use crate::text::TextBand;
@@ -50,8 +51,14 @@ impl From<AssetError> for EmitError {
     }
 }
 
-pub(super) fn frame(sample: &SampledFrame<'_>, writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) -> Result<(), EmitError> {
-    let mut emitter = Emitter { writer, resolver, span: None, scale: sample.viewport.scale };
+pub(super) fn frame<'a>(
+    sample: &SampledFrame<'_>,
+    writer: &'a mut dyn FrameWriter,
+    resolver: &'a mut dyn AssetResolver,
+    observe: Option<&'a mut dyn FnMut(DrawObservation)>,
+) -> Result<(), EmitError> {
+    let observer = observe.map(|observe| Observer::new(observe, sample.geometry.viewport));
+    let mut emitter = Emitter { writer, resolver, observer, span: None, scale: sample.viewport.scale };
     if let Some(background) = sample.background.filter(|_| !sample.geometry.viewport.is_empty()) {
         let transform = emitter.writer.push_transform(Transform2D::IDENTITY)?;
         emitter.draw(sample.geometry.viewport, CLIP_ROOT, transform, pack(background), DrawPayload::Quad(QuadDraw::default()))?;
@@ -97,13 +104,17 @@ pub(super) fn frame(sample: &SampledFrame<'_>, writer: &mut dyn FrameWriter, res
                 let color = ColorToken::TextSubtle.alpha(0.55).resolve(sample.tree.theme_at(node)).0;
                 let transform = Transform2D { opacity: state.alpha, ..geometry.transform };
                 for bar in geometry.bars.into_iter().flatten().filter(|bar| bar.alpha > 0.0) {
+                    if let Some(observer) = &mut emitter.observer {
+                        observer.node(node, geometry.total_opacity);
+                        observer.paint(DrawRole::Scrollbar(bar.key.axis), transform.m, geometry.child_clip_bounds);
+                    }
                     let id = emitter.writer.push_transform(transform)?;
                     let radii = [bar.thumb.w.min(bar.thumb.h) * 0.5; 4];
                     emitter.draw(
                         bar.thumb,
                         resolve_clip(geometry.child_clip, &clip_ids),
                         id,
-                        pack(color.multiply_alpha(bar.alpha)),
+                        pack(color.multiply_alpha(bar.alpha * if bar.engaged { 0.8 / 0.55 } else { 1.0 })),
                         DrawPayload::Quad(QuadDraw { radii, ..QuadDraw::default() }),
                     )?;
                 }
@@ -147,6 +158,9 @@ pub(super) fn frame(sample: &SampledFrame<'_>, writer: &mut dyn FrameWriter, res
         } else {
             emitter.writer.push_transform(Transform2D { opacity: own_alpha, ..geometry.transform })?
         };
+        if let Some(observer) = &mut emitter.observer {
+            observer.node(node, geometry.total_opacity);
+        }
         emitter.paint(geometry, leaf, clip, child_clip, (transform, own_alpha))?;
     }
     for exit in trailing_exits {
@@ -207,13 +221,18 @@ fn resolve_clip(id: u32, clips: &[u32]) -> u32 {
 struct Emitter<'a> {
     writer: &'a mut dyn FrameWriter,
     resolver: &'a mut dyn AssetResolver,
+    observer: Option<Observer<'a>>,
     span: Option<Range<u32>>,
     scale: f32,
 }
 
 impl Emitter<'_> {
     fn draw(&mut self, rect: Rect, clip: u32, transform: u32, color: u32, payload: DrawPayload) -> Result<(), FrameError> {
-        let id = self.writer.push_draw(DrawItem::new(edges(rect), clip, transform, color, payload))?;
+        let item = DrawItem::new(edges(rect), clip, transform, color, payload);
+        let id = self.writer.push_draw(item)?;
+        if let Some(observer) = &mut self.observer {
+            observer.draw(id, item);
+        }
         let end = id.checked_add(1).ok_or(FrameError::SizeOverflow)?;
         self.span.get_or_insert(id..end).end = end;
         Ok(())
@@ -252,6 +271,9 @@ impl Emitter<'_> {
             self.pass(PassOp::BeginGroup { rect: edges(exit.bounds), opacity, clip_chain_id: CLIP_ROOT, target_format: 0, flags: 0 })?;
         }
         for layer in &exit.layers {
+            if let Some(observer) = &mut self.observer {
+                observer.node(layer.node, opacity * layer.geometry.total_opacity);
+            }
             let relative_alpha = (layer.geometry.total_opacity / outer_alpha).clamp(0.0, 1.0);
             let alpha = if group { relative_alpha } else { opacity * relative_alpha };
             let transform = self.writer.push_transform(Transform2D { opacity: alpha, ..layer.geometry.transform })?;
@@ -301,6 +323,18 @@ impl Emitter<'_> {
                 if index >= leaf.content_start { (child_clip, geometry.child_clip_bounds) } else { (parent_clip, geometry.clip_bounds) };
             let clip = clips.last().copied().unwrap_or(root);
             let visible = |rect: Rect| !rect_bounds(matrix, rect).intersect(&viewport).is_empty();
+            if let Some(observer) = &mut self.observer {
+                let role = match op {
+                    PaintOp::Quad { .. } => DrawRole::Quad,
+                    PaintOp::Gradient { .. } => DrawRole::Gradient,
+                    PaintOp::Shadow { .. } => DrawRole::Shadow,
+                    PaintOp::Outline { .. } => DrawRole::Outline,
+                    PaintOp::Image { .. } => DrawRole::Image,
+                    PaintOp::Cutout { .. } => DrawRole::Cutout,
+                    _ => DrawRole::Quad,
+                };
+                observer.paint(role, matrix, viewport);
+            }
             match op {
                 PaintOp::PushClip(clip_shape) => clips.push(self.clip(*clip_shape, transform, clip)?),
                 PaintOp::PopClip => {
@@ -388,6 +422,15 @@ impl Emitter<'_> {
                             continue;
                         }
                         let binding = self.resolver.resolve_glyph(font, glyph.id, size)?;
+                        if let Some(observer) = &mut self.observer {
+                            observer.glyph(DrawRole::Glyph {
+                                font: run.font.id,
+                                glyph: glyph.id,
+                                baseline: point,
+                                size: run.size,
+                                source_end: glyph.source_end,
+                            });
+                        }
                         match binding {
                             GlyphBinding::Missing => {}
                             GlyphBinding::Image { texture_slot, bounds } => {

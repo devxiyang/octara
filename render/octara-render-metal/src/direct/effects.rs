@@ -2,7 +2,7 @@
 
 mod scratch;
 pub(super) use scratch::Scratch;
-use scratch::{Rect, blur_region, format_slot, frame_draws, group_format, is_cutout, pointwise};
+use scratch::{Rect, blur_region, format_slot, group_format, pointwise};
 
 use super::{Drawing, TargetUniforms, custom, pipeline::Pass};
 use crate::{
@@ -104,14 +104,13 @@ impl Drawing<'_> {
         let mut domains = vec![(extent, format)];
         let mut scopes =
             vec![Scope { target: Some(root), area: extent, clear: self.clear, loaded: false, group: None, mask: None, mask_loaded: false }];
-        for op in self.view.streams.pass_ops {
+        for op in self.view.pass_ops {
             match op {
                 PassOp::DrawSpan(span) if !span.is_empty() => {
                     let scope = scopes.last_mut().expect("frame draw scope");
                     if let Some(target) = scope.target {
-                        let mut first = span.start as usize;
-                        for run in frame_draws(&self.view, span).chunk_by(|left, right| is_cutout(left) == is_cutout(right)) {
-                            let cutout = is_cutout(&run[0]);
+                        for (cutout, run) in self.view.cutout_runs(span.clone()) {
+                            let first = run.start as usize;
                             let encoder = if cutout {
                                 let depth = self.slot.scratch.depth.as_deref().expect("Metal cutout depth");
                                 begin_pass(frame, scope, Some(depth), &self.slot.fence, passes != 0)?
@@ -138,7 +137,6 @@ impl Drawing<'_> {
                                 finish(encoder, &self.slot.fence);
                                 passes += 1;
                             }
-                            first += run.len();
                         }
                     }
                 }

@@ -1,47 +1,71 @@
 use crate::protocol::devtools::{DevtoolsSnapshot, GpuPage, HUD_ROOT, HUD_VISUALIZATION, OverdrawTile};
-use octara::WindowRuntime;
-use octara_core::model::geometry::Rect;
-use octara_core::model::identity::DirtyBitmap;
-use octara_pipeline::GpuProjection;
-use octara_render::{
-    GpuScene,
-    abi::{PRIMS_PER_PAGE, PrimHeader, PrimKind, PrimPageDesc, PrimPayload, WorldSpatial},
-    pages::PageId,
+use octara::{App, WindowRuntime};
+use octara_core::{
+    model::{
+        geometry::Rect,
+        identity::{DirtyBitmap, WindowId},
+    },
+    tree::NodeId,
 };
+use octara_pipeline::{DrawObservation, NativeEngine, ObservedFrame};
+use octara_render::frame::{DrawPayload, PassOp, QUAD_SHADOW, ShadowParam};
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     hash::{DefaultHasher, Hash, Hasher},
+    time::Duration,
 };
+
+type Revision = (u64, u64, Duration);
 
 #[derive(Default)]
 pub(super) struct PaintObservation {
-    revision: Option<(u64, u64)>,
-    page_history: HashMap<PageId, PageState>,
-    pages: Vec<GpuPage>,
+    revision: Option<Revision>,
+    previous: BTreeMap<NodeId, RegionState>,
+    coverage: Vec<GpuPage>,
     damage: Vec<Rect>,
     backdrop: Vec<Rect>,
     overdraw: Vec<OverdrawTile>,
 }
 
-struct PageState {
-    seen: (u64, u64),
+struct RegionState {
     fingerprint: u64,
     bounds: Rect,
 }
 
+#[derive(Default)]
+struct Region {
+    fingerprint: DefaultHasher,
+    bounds: Option<Rect>,
+}
+
 impl PaintObservation {
-    pub(super) fn observe(
-        &mut self,
-        window: &WindowRuntime,
-        projection: &GpuProjection,
-        scene_revision: u64,
-        snapshot: &mut DevtoolsSnapshot,
-    ) {
-        let revision = (window.observation_revision(), scene_revision);
-        if self.revision != Some(revision) {
-            self.refresh(window, projection, revision);
+    pub(super) fn sample(&mut self, app: &mut App, id: WindowId) {
+        let runtime = app.runtime_mut();
+        let now = runtime.now();
+        let Some(window) = runtime.window(id) else { return };
+        let observation = window.observation_revision();
+        let Some(engine) = window.host_engine::<NativeEngine>() else { return };
+        let Some(latest) = engine.latest() else { return };
+        let revision = (observation, latest.number, now.max(latest.sampled_at));
+        if self.revision == Some(revision) {
+            return;
         }
-        snapshot.pages.clone_from(&self.pages);
+        let viewport = latest.viewport;
+        let observed = runtime
+            .with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| {
+                engine.sample_capture(tree, viewport, revision.2).ok().and_then(|sample| sample.observe().ok())
+            })
+            .flatten();
+        if let Some(observed) = observed {
+            let window = runtime.window(id).expect("observing paint preserves its window");
+            self.refresh(window, observed, revision);
+        } else {
+            *self = Self::default();
+        }
+    }
+
+    pub(super) fn write(&self, window: &WindowRuntime, snapshot: &mut DevtoolsSnapshot) {
+        snapshot.pages.clone_from(&self.coverage);
         let damage =
             window.last_commit().and_then(|commit| commit.frame).and_then(|frame| window.frame_telemetry()?.inspection_damage(frame));
         snapshot.damage = damage.unwrap_or_else(|| self.damage.clone());
@@ -49,59 +73,67 @@ impl PaintObservation {
         snapshot.overdraw.clone_from(&self.overdraw);
     }
 
-    fn refresh(&mut self, window: &WindowRuntime, projection: &GpuProjection, revision: (u64, u64)) {
+    fn refresh(&mut self, window: &WindowRuntime, observed: ObservedFrame, revision: Revision) {
         let first = self.revision.replace(revision).is_none();
-        self.pages.clear();
+        self.coverage.clear();
         self.damage.clear();
         self.backdrop.clear();
-        self.overdraw.clear();
-        let size = projection.viewport.size;
+        let size = window.options().viewport.size;
         let viewport = Rect::new(0.0, 0.0, size.width, size.height);
         let mut tiles = Tiles::new(viewport);
         let tree = window.tree();
         let hud_nodes: DirtyBitmap =
             [HUD_ROOT, HUD_VISUALIZATION].into_iter().flat_map(|id| tree.test_ids(id)).flat_map(|&root| tree.subtree(root)).collect();
+        let mut regions = BTreeMap::<NodeId, Region>::new();
+        let view = observed.view();
 
-        for &page in projection.scene.page_order() {
-            let index = page.index() as usize;
-            let desc = projection.scene.page_descs()[index];
-            let contents = page_contents(&projection.scene, desc);
-            let spatial = projection.static_world(desc.spatial_id);
-            let clip = spatial.map_or(viewport, |world| rect(world.world_clip).intersect(&viewport));
-            let page_rect = world_rect(rect(desc.local_bounds), spatial).intersect(&clip);
-            let fingerprint = page_fingerprint(desc, contents, &projection.scene);
-            let prior = self.page_history.insert(page, PageState { seen: revision, fingerprint, bounds: page_rect });
-            let reused = prior.as_ref().is_some_and(|prior| prior.fingerprint == fingerprint && prior.bounds == page_rect);
+        for &draw in &observed.draws {
+            let source = draw.node.unwrap_or(NodeId::SYNTHETIC);
+            if source != NodeId::SYNTHETIC && hud_nodes.contains(&source) {
+                continue;
+            }
+            let bounds = paint_bounds(draw, view.streams.shadows).intersect(&viewport);
+            if bounds.is_empty() {
+                continue;
+            }
+            let region = regions.entry(source).or_default();
+            region.bounds = Some(region.bounds.map_or(bounds, |old| union(old, bounds)));
+            draw.item.kind.hash(&mut region.fingerprint);
+            draw.item.color.hash(&mut region.fingerprint);
+            draw.item.payload.hash(&mut region.fingerprint);
+            draw.item.bounds.map(f32::to_bits).hash(&mut region.fingerprint);
+            draw.transform.map(f32::to_bits).hash(&mut region.fingerprint);
+            let Rect { x, y, w, h } = draw.clip_bounds;
+            [x, y, w, h].map(f32::to_bits).hash(&mut region.fingerprint);
+            draw.node_opacity.to_bits().hash(&mut region.fingerprint);
+            tiles.add(bounds);
+        }
+
+        let mut previous = std::mem::take(&mut self.previous);
+        for (source, region) in regions {
+            let bounds = region.bounds.expect("a paint region contains a visible draw");
+            let fingerprint = region.fingerprint.finish();
+            let prior = previous.remove(&source);
+            let reused = prior.as_ref().is_some_and(|prior| prior.fingerprint == fingerprint && prior.bounds == bounds);
             if !reused {
-                if !page_rect.is_empty() {
-                    self.damage.push(page_rect);
-                }
+                self.damage.push(bounds);
                 if let Some(prior) = prior
-                    && !prior.bounds.is_empty()
-                    && prior.bounds != page_rect
+                    && prior.bounds != bounds
                 {
                     self.damage.push(prior.bounds);
                 }
             }
-            let source = projection.page_source(page, 0).filter(|source| tree.is_live(*source));
-            if source.is_some_and(|source| hud_nodes.contains(&source)) {
-                continue;
-            }
-            if !page_rect.is_empty() {
-                self.pages.push(GpuPage { id: page.index(), target: source.map(|source| tree.guard(source)), bounds: page_rect, reused });
-            }
-            for (header, payload) in contents.0.iter().zip(contents.1) {
-                let kind = header.kind();
-                let region = world_rect(primitive_bounds(kind, *payload), spatial).intersect(&clip);
-                tiles.add(region);
-                if kind == Some(PrimKind::BackdropEffect) && !region.is_empty() {
-                    self.backdrop.push(region);
-                }
-            }
+            let target = (source != NodeId::SYNTHETIC && tree.is_live(source)).then(|| tree.guard(source));
+            self.coverage.push(GpuPage { id: source.bits(), target, bounds, reused });
+            self.previous.insert(source, RegionState { fingerprint, bounds });
         }
-        self.damage.extend(
-            self.page_history.extract_if(|_, page| page.seen != revision).map(|(_, page)| page.bounds).filter(|bounds| !bounds.is_empty()),
-        );
+        self.damage.extend(previous.values().map(|state| state.bounds));
+
+        self.backdrop.extend(view.streams.pass_ops.iter().filter_map(|op| {
+            let PassOp::BackdropBlur { rect: [x, y, right, bottom], .. } = *op else { return None };
+            let bounds = Rect::new(x, y, right - x, bottom - y).intersect(&viewport);
+            (!bounds.is_empty()).then_some(bounds)
+        }));
         if first && !viewport.is_empty() {
             self.damage.clear();
             self.damage.push(viewport);
@@ -110,55 +142,23 @@ impl PaintObservation {
     }
 }
 
-fn page_fingerprint(desc: PrimPageDesc, (headers, payloads): (&[PrimHeader], &[PrimPayload]), scene: &GpuScene) -> u64 {
-    let mut hash = DefaultHasher::new();
-    [desc.spatial_id, desc.chunk_id, desc.z_base].hash(&mut hash);
-    for (header, payload) in headers.iter().zip(payloads) {
-        [header.kind_and_flags, header.spatial_id, header.payload_slot, header.z_or_hit_id].hash(&mut hash);
-        payload.words.hash(&mut hash);
+fn paint_bounds(mut draw: DrawObservation, shadows: &[ShadowParam]) -> Rect {
+    if let Some(DrawPayload::Quad(quad)) = draw.item.decoded_payload()
+        && quad.flags & QUAD_SHADOW != 0
+        && let Some(shadow) = shadows.get(quad.param_offset as usize)
+    {
+        let [x0, y0, x1, y1] = draw.item.bounds;
+        let [x, y] = shadow.offset;
+        let reach = (shadow.sigma * 3.0 + shadow.spread).max(0.0);
+        draw.item.bounds = [x0 + x - reach, y0 + y - reach, x1 + x + reach, y1 + y + reach];
     }
-    if let Some(spatial) = scene.spatial_nodes.get(desc.spatial_id as usize) {
-        [spatial.parent, spatial.track_offset_id, spatial.track_opacity_id].hash(&mut hash);
-        spatial.flags.hash(&mut hash);
-        spatial.local_origin.map(f32::to_bits).hash(&mut hash);
-        spatial.local_scroll.map(f32::to_bits).hash(&mut hash);
-        spatial.local_clip.map(f32::to_bits).hash(&mut hash);
-        spatial.base_opacity().to_bits().hash(&mut hash);
-    }
-    hash.finish()
+    draw.clipped_bounds()
 }
 
-fn primitive_bounds(kind: Option<PrimKind>, payload: PrimPayload) -> Rect {
-    let [x0, y0, x1, y1, _, _, sigma, spread] = payload.words.map(f32::from_bits);
-    match kind {
-        Some(PrimKind::GlyphPrim) => Rect::new(x0, y0 - (y1 - y0), x1 - x0, y1 - y0),
-        Some(PrimKind::AnalyticShadow) => {
-            let reach = 3.0 * sigma + spread.max(0.0);
-            rect([x0 - reach, y0 - reach, x1 + reach, y1 + reach])
-        }
-        _ => rect([x0, y0, x1, y1]),
-    }
-}
-
-fn rect([x0, y0, x1, y1]: [f32; 4]) -> Rect {
-    Rect::new(x0, y0, x1 - x0, y1 - y0)
-}
-
-fn world_rect(bounds: Rect, spatial: Option<WorldSpatial>) -> Rect {
-    let Some(spatial) = spatial else { return bounds };
-    let [sx, sy] = spatial.world_scale;
-    let [ox, oy] = spatial.world_origin;
-    let [x0, x1] = [bounds.x, bounds.right()].map(|x| ox + x * sx);
-    let [y0, y1] = [bounds.y, bounds.bottom()].map(|y| oy + y * sy);
-    Rect::new(x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs())
-}
-
-fn page_contents(scene: &GpuScene, desc: PrimPageDesc) -> (&[PrimHeader], &[PrimPayload]) {
-    let segment = scene.segment(desc.segment_index()).expect("an active page has a resident segment");
-    let header_start = desc.page_in_segment as usize * PRIMS_PER_PAGE;
-    let payload_start = desc.payload_page_slot as usize * PRIMS_PER_PAGE;
-    let count = desc.primitive_count();
-    (&segment.headers()[header_start..header_start + count], &segment.payloads()[payload_start..payload_start + count])
+fn union(a: Rect, b: Rect) -> Rect {
+    let left = a.x.min(b.x);
+    let top = a.y.min(b.y);
+    Rect::new(left, top, a.right().max(b.right()) - left, a.bottom().max(b.bottom()) - top)
 }
 
 const TILES: usize = 16;

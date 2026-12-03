@@ -19,6 +19,7 @@ pub(super) struct FrozenClip {
 }
 
 pub(super) struct FrozenLayer {
+    pub(super) node: NodeId,
     pub(super) geometry: NodeGeometry,
     pub(super) leaf: Arc<Leaf>,
     pub(super) clip: Vec<FrozenClip>,
@@ -165,6 +166,7 @@ fn freeze(tree: &Tree, frame: &FramePublication, ticket: ExitTicket, now: Durati
         }
         bounds = union(bounds, extent);
         layers.push(FrozenLayer {
+            node,
             geometry: geometry.frozen(),
             leaf: Arc::clone(leaf),
             clip: freeze_clip(world, geometry.clip),

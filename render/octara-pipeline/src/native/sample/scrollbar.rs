@@ -33,6 +33,7 @@ pub(super) struct Bar {
     pub(super) key: ScrollbarKey,
     pub(super) thumb: Rect,
     pub(super) alpha: f32,
+    pub(super) engaged: bool,
     track: Rect,
     page: f32,
     travel: f32,
@@ -119,7 +120,7 @@ pub(super) fn sample(input: &GeometryInputs<'_>, motion: &mut Motion, node: Node
                 (Rect::new(first, cross_start, size, THICKNESS), Rect::new(start, cross - EDGE, extent - extra, EDGE))
             }
         };
-        Some(Bar { key, thumb, alpha, track, page: extent, travel })
+        Some(Bar { key, thumb, alpha, engaged: held, track, page: extent, travel })
     });
     (bars, next)
 }

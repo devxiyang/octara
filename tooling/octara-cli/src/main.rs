@@ -11,6 +11,7 @@ use std::process::ExitCode;
 mod app_package;
 mod audit;
 mod bundle;
+mod capture;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod dev;
 mod launch;
@@ -102,6 +103,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Render a deterministic PNG with the scoped CPU renderer.
+    Capture(capture::CaptureArgs),
     /// Drive the app with octara.inspect/1 requests, one per JSON line.
     /// Scripts stop at the first unsuccessful receipt. Stdin receives a reply after each request.
     #[command(args_conflicts_with_subcommands = true)]
@@ -293,6 +296,7 @@ fn main() -> ExitCode {
         Command::Audit { app, window, connect, window_id, json } => {
             result(audit::run(&mut out, &app, &window, connect.as_deref(), window_id, json))
         }
+        Command::Capture(arguments) => result(arguments.run(&mut out)),
         Command::Run { target: Some(RunTarget::Ios { app, locked, out_dir, device, simulator }), .. } => result(
             bundle::apple::run_ios(&app, out_dir.as_deref(), locked, device.as_deref(), simulator, &mut out).map(|()| ExitCode::SUCCESS),
         ),
@@ -481,7 +485,7 @@ fn result(result: Result<ExitCode, String>) -> ExitCode {
 fn check(out: &mut String, app: &AppArgs, json: bool) -> ExitCode {
     result((|| {
         let target = app.target()?;
-        let exe = harness::build(&target)?;
+        let exe = harness::build_logic(&target)?;
         let output = std::process::Command::new(&exe)
             .args(["check", &target.options.to_string()])
             .output()

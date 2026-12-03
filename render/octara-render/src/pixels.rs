@@ -22,6 +22,14 @@ pub fn count(width: u32, height: u32) -> Option<usize> {
     (width as usize).checked_mul(height as usize)
 }
 
+pub(crate) fn srgb_to_linear(srgb: f32) -> f32 {
+    if srgb <= 0.04045 { srgb / 12.92 } else { ((srgb + 0.055) / 1.055).powf(2.4) }
+}
+
+pub(crate) fn linear_to_srgb(linear: f32) -> f32 {
+    if linear <= 0.0031308 { linear * 12.92 } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 }
+}
+
 /// Converts premultiplied `RGBA8Unorm_sRGB` pixels from a GPU readback into
 /// straight-alpha sRGB `RGBA8` in place using linear-light unpremultiplication.
 pub fn premultiplied_srgb_to_straight(rgba: &mut [u8]) {
@@ -33,9 +41,9 @@ pub fn premultiplied_srgb_to_straight(rgba: &mut [u8]) {
             let scale = 255.0 / f32::from(alpha);
             for component in &mut pixel[..3] {
                 let value = f32::from(*component) / 255.0;
-                let linear = if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) };
+                let linear = srgb_to_linear(value);
                 let straight = (linear * scale).min(1.0);
-                let srgb = if straight <= 0.0031308 { straight * 12.92 } else { 1.055 * straight.powf(1.0 / 2.4) - 0.055 };
+                let srgb = linear_to_srgb(straight);
                 *component = (srgb * 255.0).round() as u8;
             }
         }

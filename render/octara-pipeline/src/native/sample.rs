@@ -3,14 +3,18 @@
 mod emit;
 mod geometry;
 mod native_hits;
+mod observation;
 mod paint;
 mod publication;
+mod queries;
 mod retire;
 mod scrollbar;
 
 pub use emit::EmitError;
 pub use native_hits::NativeHitRegions;
+pub use observation::{DrawObservation, DrawRole, ObservedFrame};
 pub use publication::{FramePublication, HitWorld};
+pub(super) use queries::QueryCache;
 pub(super) use scrollbar::Focus as ScrollbarFocus;
 
 use self::geometry::{Geometry, GeometryInputs, Motion};
@@ -29,8 +33,8 @@ use octara_core::model::{
 };
 use octara_core::tree::arbiter::ScrollbarHit;
 use octara_core::tree::{DirtyBitmap, NodeId, Tree, TreeDelta};
-use octara_render::frame::assets::AssetResolver;
-use octara_render::frame::writer::FrameWriter;
+use octara_render::frame::assets::{AssetResolver, CpuAssetResolver};
+use octara_render::frame::writer::{FrameWriter, RamFrameWriter};
 use std::{sync::Arc, time::Duration};
 
 /// Logical identity captured before a backend acquires a presentation target.
@@ -78,6 +82,7 @@ pub(super) struct SampleCache {
     retired: Vec<NodeId>,
     window_active: Option<bool>,
     image_generation: u64,
+    pub(super) metrics: octara_core::model::telemetry::PaintMetrics,
     motion: Motion,
 }
 
@@ -85,7 +90,14 @@ impl SampleCache {
     pub(super) fn stage(&mut self, delta: &TreeDelta, layout: &LayoutKernel, text: &TextEngine) {
         self.dirty.extend(delta.created.iter().copied());
         self.dirty.extend(delta.paint_dirty.iter().filter(|&node| !delta.spatial_only.contains(&node)));
-        self.dirty.extend(layout.paint_changes().filter_map(|(node, change)| change.local.then_some(node)));
+        for (node, change) in layout.paint_changes() {
+            if change.local
+                && let Some(current) = paint::LeafGeometry::read(layout, node)
+                && self.leaves.get(node).is_some_and(|leaf| leaf.geometry != Some(current))
+            {
+                self.dirty.insert(node);
+            }
+        }
         self.dirty.union_with(text.changed());
         self.dirty.union_with(&delta.editor_dirty);
         self.retired.extend(delta.retired.iter().map(|retired| retired.node()));
@@ -138,6 +150,7 @@ impl SampleCache {
             let band = text.gpu_band(tree, layout, node);
             if self.leaves.get(node).is_none_or(|leaf| leaf.band != band) {
                 self.leaves.insert(node, Arc::new(paint::compile(tree, layout, text, node, band, active)));
+                self.metrics.drawings_compiled = self.metrics.drawings_compiled.saturating_add(1);
             }
         }
     }
@@ -336,6 +349,10 @@ impl SampledFrame<'_> {
         Some(sampled.bounds.intersect(&sampled.clip_bounds))
     }
 
+    pub fn retained_text_lines(&self, node: NodeId) -> Option<std::ops::Range<usize>> {
+        Some(self.leaves.get(node)?.band.as_ref()?.lines.clone())
+    }
+
     pub fn next_deadline(&self) -> Option<Duration> {
         self.geometry.next_deadline
     }
@@ -417,6 +434,25 @@ impl SampledFrame<'_> {
     /// Replay immutable geometry into a new frame. The caller seals the writer and
     /// commits the asset reservation only after successful backend submission.
     pub fn emit(&self, writer: &mut dyn FrameWriter, resolver: &mut dyn AssetResolver) -> Result<(), EmitError> {
-        emit::frame(self, writer, resolver)
+        emit::frame(self, writer, resolver, None)
+    }
+
+    /// Observe provenance after each successful draw write.
+    pub fn emit_observed(
+        &self,
+        writer: &mut dyn FrameWriter,
+        resolver: &mut dyn AssetResolver,
+        observe: &mut dyn FnMut(DrawObservation),
+    ) -> Result<(), EmitError> {
+        emit::frame(self, writer, resolver, Some(observe))
+    }
+
+    /// Build a GPU-independent frame with CPU asset bindings and draw provenance.
+    pub fn observe(&self) -> Result<ObservedFrame, EmitError> {
+        let mut writer = RamFrameWriter::new(self.viewport_px(), self.viewport.scale);
+        let mut assets = CpuAssetResolver::default();
+        let mut draws = Vec::new();
+        self.emit_observed(&mut writer, &mut assets, &mut |draw| draws.push(draw))?;
+        Ok(ObservedFrame { frame: writer.finish()?, assets: assets.finish(), draws })
     }
 }

@@ -1,47 +1,65 @@
 #![cfg(feature = "paint")]
 
+use octara_core::model::capture::PaintSample;
 use octara_core::model::geometry::{Point, Rect, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport};
-use octara_core::model::identity::{NativeId, TreeId};
+use octara_core::model::identity::{FrameStamp, NativeId, TreeId};
 use octara_core::model::native::{NativeChange, NativeSlot, TypedNativeProps};
 use octara_core::model::scroll::{ScrollAnchorPolicy, ScrollAxes, ScrollPolicy as PortPolicy};
 use octara_core::model::style::{FlexDirection, Overflow, Position as PositionMode, Radius, ScrollbarVisibility, StyleProp};
+use octara_core::model::telemetry::FrameBackend;
 use octara_core::model::theme::{Fill, rgb};
 use octara_core::runtime::HostEngine;
 use octara_core::tree::tables::AuthoredStyle;
 use octara_core::tree::{NodeChange, NodeContent, NodeId, NodeSpec, Retirement, RuntimeOp, ScrollUpdate, Tree};
-use octara_pipeline::{NativeEngine, NativeEngineConfig};
-use octara_render::abi::{PrimKind, QuadPayload, SPATIAL_HAS_CLIP, SolidPayload};
+use octara_pipeline::{DrawRole, NativeEngine, NativeEngineConfig};
+use std::time::Duration;
 
 fn engine() -> NativeEngine {
-    NativeEngine::new(NativeEngineConfig { check_layout_cache: true, ..Default::default() })
+    NativeEngine::direct(NativeEngineConfig { check_layout_cache: true, ..Default::default() })
+        .with_telemetry_backend(FrameBackend::DstHeadless)
 }
 
-fn quad_rect(engine: &NativeEngine, node: NodeId, clipped: bool) -> Option<Rect> {
-    engine
-        .with_gpu_scene(|projection, _| {
-            projection.primitives().find_map(|(source, header, payload)| {
-                if source != Some(node) {
-                    return None;
-                }
-                let coords = match header.kind()? {
-                    PrimKind::SolidOpaque => SolidPayload::from(*payload).rect,
-                    PrimKind::RoundedQuad => QuadPayload::from(*payload).rect,
-                    _ => return None,
-                };
-                let world = projection.static_world(header.spatial_id)?;
-                let [sx, sy] = world.world_scale;
-                let [x, y] = world.world_origin;
-                let [x0, y0, x1, y1] = coords;
-                let rect = Rect::new(x + x0 * sx, y + y0 * sy, (x1 - x0) * sx, (y1 - y0) * sy);
-                if !clipped {
-                    return Some(rect);
-                }
-                let [x0, y0, x1, y1] = world.world_clip;
-                let visible = rect.intersect(&Rect::new(x0, y0, x1 - x0, y1 - y0));
-                (!visible.is_empty()).then_some(visible)
-            })
-        })
-        .flatten()
+fn commit(engine: &mut NativeEngine, tree: &mut Tree, viewport: WindowViewport, time: Duration) {
+    engine.commit(tree, viewport, time);
+    let publication = engine.sample(tree, viewport, time).unwrap().into_publication();
+    let stamp = publication.stamp;
+    assert!(engine.install_submitted(
+        FrameStamp {
+            tree: stamp.tree,
+            frame: stamp.native_revision,
+            surface_generation: 1,
+            device_generation: 1,
+            native_rev: stamp.native_revision,
+            epoch: stamp.epoch,
+            sample: PaintSample { revision: stamp.native_revision, sampled_at: stamp.sampled_at },
+        },
+        publication
+    ));
+}
+
+fn quad_rect(engine: &mut NativeEngine, tree: &Tree, node: NodeId, clipped: bool) -> Option<Rect> {
+    let latest = engine.latest()?;
+    let frame = engine.sample_capture(tree, latest.viewport, latest.sampled_at).unwrap().observe().unwrap();
+    frame
+        .draws_for(node)
+        .find(|draw| matches!(draw.role, DrawRole::Quad | DrawRole::Scrollbar(_)))
+        .map(|draw| if clipped { draw.clipped_bounds() } else { draw.bounds() })
+}
+fn rotated(rect: Rect, about: Rect, transform: octara_core::model::style::Transform3D) -> Rect {
+    let matrix = transform.device_matrix(about, 1.0);
+    let mut limits = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    for (x, y) in [(rect.x, rect.y), (rect.right(), rect.y), (rect.right(), rect.bottom()), (rect.x, rect.bottom())] {
+        let tx = matrix[0][0] * x + matrix[1][0] * y + matrix[3][0];
+        let ty = matrix[0][1] * x + matrix[1][1] * y + matrix[3][1];
+        limits = [limits[0].min(tx), limits[1].min(ty), limits[2].max(tx), limits[3].max(ty)];
+    }
+    Rect::new(limits[0], limits[1], limits[2] - limits[0], limits[3] - limits[1])
+}
+
+fn assert_rect(actual: Rect, expected: Rect) {
+    let expected = [expected.x, expected.y, expected.w, expected.h];
+    let actual = [actual.x, actual.y, actual.w, actual.h];
+    assert!(actual.into_iter().zip(expected).all(|(got, expected)| (got - expected).abs() < 0.001), "{actual:?} != {expected:?}");
 }
 
 fn tree() -> Tree {
@@ -110,7 +128,7 @@ fn two_dimensional_slots_use_client_coordinates_and_contain_fixed_descendants() 
 
     let mut engine = engine();
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
 
     let slot_bounds = Rect::new(27.0, 23.0, 40.0, 30.0);
     assert_eq!(engine.geometry(slot).unwrap().rect, Rect::new(0.0, 0.0, 40.0, 30.0));
@@ -118,10 +136,10 @@ fn two_dimensional_slots_use_client_coordinates_and_contain_fixed_descendants() 
     assert_eq!(engine.interaction_bounds(&tree, slot), Some(slot_bounds));
     assert_eq!(engine.interaction_local_point(&tree, slot, Point::new(30.0, 34.0)), Some(Point::new(3.0, 11.0)));
     assert_eq!(hit(&engine, &tree, 30.0, 34.0), Some(slot));
-    assert_eq!(quad_rect(&engine, slot, false), Some(slot_bounds));
+    assert_eq!(quad_rect(&mut engine, &tree, slot, false), Some(slot_bounds));
     assert_eq!(engine.interaction_bounds(&tree, overflow), Some(Rect::new(72.0, 29.0, 8.0, 8.0)));
     assert_ne!(hit(&engine, &tree, 74.0, 32.0), Some(overflow));
-    assert_eq!(quad_rect(&engine, overflow, true), None);
+    assert_eq!(quad_rect(&mut engine, &tree, overflow, true), None);
 }
 
 #[test]
@@ -179,33 +197,33 @@ fn moving_a_slot_preserves_scrolled_transforms_and_native_clips() {
     let mut engine = engine();
     let viewport = WindowViewport { scale: 2.0, ..viewport() };
     engine.project(&tree, &delta, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
-    let previous_thumb = quad_rect(&engine, inner, false).unwrap();
-    assert_eq!(quad_rect(&engine, fixed, false), Some(Rect::new(45.75, 22.5, 8.0, 8.0)));
+    commit(&mut engine, &mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    let previous_thumb = quad_rect(&mut engine, &tree, inner, false).unwrap();
+    let initial_inner = tree.node_bounds(inner).unwrap();
+    assert_rect(quad_rect(&mut engine, &tree, fixed, false).unwrap(), rotated(Rect::new(45.75, 22.5, 8.0, 8.0), initial_inner, transform));
 
     let before = engine.paint_metrics();
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(slot), origin(12.75, 35.75));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport, 0.1).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.1));
+    commit(&mut engine, &mut tree, viewport, std::time::Duration::from_secs_f64(0.1));
     let after = engine.paint_metrics();
     assert_eq!(after.drawings_compiled, before.drawings_compiled);
     assert!(engine.interaction_bounds(&tree, inner).unwrap().w > 30.0);
-    assert_eq!(quad_rect(&engine, content, false), Some(Rect::new(12.75, 20.75, 10.0, 60.0)));
-    assert_eq!(quad_rect(&engine, fixed, false), Some(Rect::new(48.25, 28.0, 8.0, 8.0)));
-    assert_eq!(
-        quad_rect(&engine, inner, false),
-        Some(Rect::new(previous_thumb.x + 2.5, previous_thumb.y + 5.5, previous_thumb.w, previous_thumb.h))
+    let moved_inner = tree.node_bounds(inner).unwrap();
+    assert_rect(
+        quad_rect(&mut engine, &tree, content, false).unwrap(),
+        rotated(Rect::new(12.75, 20.75, 10.0, 60.0), moved_inner, transform),
     );
-    engine
-        .with_gpu_scene(|projection, _| {
-            let spatial = projection.scene.spatial_nodes[inner.index() as usize];
-            assert_ne!(spatial.flags & SPATIAL_HAS_CLIP, 0);
-            let cutout = projection.native_cutout_geometry().find(|cutout| cutout.id == NativeId::from(native)).unwrap();
-            assert_eq!(cutout.rect, Rect::new(72.75, 55.75, 20.0, 20.0));
-        })
-        .unwrap();
+    assert_rect(quad_rect(&mut engine, &tree, fixed, false).unwrap(), rotated(Rect::new(48.25, 28.0, 8.0, 8.0), moved_inner, transform));
+    assert_rect(
+        quad_rect(&mut engine, &tree, inner, false).unwrap(),
+        Rect::new(previous_thumb.x + 2.5, previous_thumb.y + 5.5, previous_thumb.w, previous_thumb.h),
+    );
+    let (_, publication) = engine.submitted().unwrap();
+    let native_cutout = publication.placement_plan.placements.iter().find(|placement| placement.id == NativeId::from(native)).unwrap();
+    assert_eq!(native_cutout.rect, Rect::new(72.75, 55.75, 20.0, 20.0));
 
     let mut changes = Vec::new();
     engine.take_native_changes(&mut changes);
@@ -240,7 +258,7 @@ fn a_visible_slot_exit_uses_its_committed_offset_after_rollback() {
     }));
     let mut engine = engine();
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     let committed = Rect::new(10.25, 20.25, 50.0, 30.0);
     assert_eq!(engine.interaction_bounds(&tree, slot), Some(committed));
 
@@ -255,9 +273,9 @@ fn a_visible_slot_exit_uses_its_committed_offset_after_rollback() {
     tx.retire(tree.node_ref(slot), Retirement::VisibleExit);
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.2).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.2));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.2));
     assert_eq!(engine.interaction_bounds(&tree, slot), None);
-    assert_eq!(quad_rect(&engine, slot, false), Some(committed));
+    assert_eq!(quad_rect(&mut engine, &tree, slot, false), Some(committed));
 }
 
 #[test]
@@ -297,7 +315,7 @@ fn mount_park_and_resize_keep_surviving_slot_layout_and_paint_warm() {
     let rows: Vec<_> = rows.into_iter().map(|node| receipt.node(node).unwrap()).collect();
     let mut engine = engine();
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     let row_layouts = |engine: &NativeEngine| rows.iter().map(|&node| engine.geometry(node).unwrap()).collect::<Vec<_>>();
     let layout = row_layouts(&engine);
     assert_eq!(layout[1].rect, Rect::new(0.0, 0.0, 120.0, 20.0));
@@ -312,7 +330,7 @@ fn mount_park_and_resize_keep_surviving_slot_layout_and_paint_warm() {
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let added = receipt.node(added).unwrap();
     engine.project(&tree, &delta, viewport(), 0.1).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.1));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.1));
     assert_eq!(hit(&engine, &tree, 30.0, 25.0), Some(added));
     assert_eq!(row_layouts(&engine), layout);
     let mounted_layout = engine.layout_work();
@@ -325,10 +343,10 @@ fn mount_park_and_resize_keep_surviving_slot_layout_and_paint_warm() {
     tx.park(tree.node_ref(added));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.2).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.2));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.2));
     assert_eq!(engine.geometry(added), None);
     assert_ne!(hit(&engine, &tree, 30.0, 25.0), Some(added));
-    assert_eq!(quad_rect(&engine, added, true), None);
+    assert_eq!(quad_rect(&mut engine, &tree, added, true), None);
     assert_eq!(row_layouts(&engine), layout);
     let parked_layout = engine.layout_work();
     let parked_paint = engine.paint_metrics();
@@ -340,7 +358,7 @@ fn mount_park_and_resize_keep_surviving_slot_layout_and_paint_warm() {
     tx.place(tree.node_ref(port), 1, tree.node_ref(added));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.3).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.3));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.3));
     assert_eq!(hit(&engine, &tree, 30.0, 25.0), Some(added));
     assert_eq!(engine.layout_work().computes, parked_layout.computes);
     assert_eq!(engine.paint_metrics().drawings_compiled, parked_paint.drawings_compiled);
@@ -350,7 +368,7 @@ fn mount_park_and_resize_keep_surviving_slot_layout_and_paint_warm() {
         update: ScrollUpdate::Resolve { offset: Vec2::new(0.0, 40.0), clamped: false },
     });
     engine.project(&tree, &delta, viewport(), 0.4).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.4));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.4));
     let anchored = engine.interaction_bounds(&tree, rows[1]);
     let before_resize = engine.layout_work();
     let paint = engine.paint_metrics();
@@ -363,12 +381,12 @@ fn mount_park_and_resize_keep_surviving_slot_layout_and_paint_warm() {
     tx.adjust_virtual_scroll(tree.node_ref(port), Vec2::new(0.0, 10.0));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.5).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.5));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.5));
     assert_eq!(engine.layout_work().computes - before_resize.computes, 1);
     assert_eq!(engine.geometry(rows[0]).unwrap().rect.h, 30.0);
     assert_eq!(row_layouts(&engine)[1..], layout[1..]);
     assert_eq!(engine.interaction_bounds(&tree, rows[1]), anchored);
-    assert_eq!(quad_rect(&engine, rows[1], false), anchored);
+    assert_eq!(quad_rect(&mut engine, &tree, rows[1], false), anchored);
     assert_eq!(engine.scroll_range(port).unwrap().max.y, 1_210.0);
     let after_resize = engine.paint_metrics();
     assert_eq!(after_resize.drawings_compiled - paint.drawings_compiled, 1);
@@ -378,7 +396,7 @@ fn mount_park_and_resize_keep_surviving_slot_layout_and_paint_warm() {
     tx.retire(tree.node_ref(added), Retirement::Destroy);
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.6).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.6));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.6));
     assert_eq!(engine.geometry(added), None);
     assert_eq!(engine.interaction_bounds(&tree, rows[1]), anchored);
     assert_eq!(engine.layout_work().computes, before_evict.computes);
@@ -406,7 +424,7 @@ fn horizontal_slot_resolves_cross_axis_sizing_and_relayouts_after_a_parked_edit(
     let [port, slot, content] = [port, slot, content].map(|node| receipt.node(node).unwrap());
     let mut engine = engine();
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     assert_eq!(engine.geometry(slot).unwrap().rect, Rect::new(0.0, 0.0, 54.0, 48.0));
 
     let before_extent = engine.layout_work();
@@ -415,7 +433,7 @@ fn horizontal_slot_resolves_cross_axis_sizing_and_relayouts_after_a_parked_edit(
     tx.change(tree.node_ref(port), extent(420.0, 48.0));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.1).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.1));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.1));
     assert_eq!(engine.scroll_range(port).unwrap().max.x, 330.0);
     assert_eq!(engine.layout_work().computes, before_extent.computes);
     assert_eq!(engine.layout_work().frames - before_extent.frames, 1);
@@ -425,14 +443,14 @@ fn horizontal_slot_resolves_cross_axis_sizing_and_relayouts_after_a_parked_edit(
     tx.change(tree.node_ref(port), port_style(60.0));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.2).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.2));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.2));
     assert_eq!(engine.geometry(slot).unwrap().rect, Rect::new(0.0, 0.0, 54.0, 58.0));
 
     let mut tx = tree.transaction();
     tx.park(tree.node_ref(slot));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.3).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.3));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.3));
     assert_eq!(engine.geometry(content), None);
 
     let mut tx = tree.transaction();
@@ -443,7 +461,7 @@ fn horizontal_slot_resolves_cross_axis_sizing_and_relayouts_after_a_parked_edit(
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let extra = receipt.node(extra).unwrap();
     engine.project(&tree, &delta, viewport(), 0.4).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.4));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.4));
     assert_eq!(engine.geometry(extra), None);
 
     let mut tx = tree.transaction();
@@ -451,7 +469,7 @@ fn horizontal_slot_resolves_cross_axis_sizing_and_relayouts_after_a_parked_edit(
     tx.place(tree.node_ref(port), 0, tree.node_ref(slot));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.5).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.5));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.5));
     assert_eq!(engine.geometry(slot).unwrap().rect, Rect::new(0.0, 0.0, 68.0, 58.0));
     assert_eq!(hit(&engine, &tree, 52.0, 10.0), Some(extra));
 }
@@ -474,14 +492,14 @@ fn auto_virtual_scrollport_sizes_to_its_extent_with_port_and_parent_limits() {
     let [popup, port] = [popup, port].map(|node| receipt.node(node).unwrap());
     let mut engine = engine();
     engine.project(&tree, &delta, viewport(), 0.0).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.0));
     assert_eq!(engine.geometry(port).unwrap().rect.h, 6.0);
 
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(port), extent(120.0, 38.0));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.1).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.1));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.1));
     assert_eq!(engine.geometry(port).unwrap().rect.h, 40.0);
     assert_eq!(engine.scroll_range(port).unwrap().max.y, 0.0);
 
@@ -489,7 +507,7 @@ fn auto_virtual_scrollport_sizes_to_its_extent_with_port_and_parent_limits() {
     tx.change(tree.node_ref(port), extent(120.0, 300.0));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.2).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.2));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.2));
     assert_eq!(engine.geometry(port).unwrap().rect.h, 70.0);
     assert_eq!(engine.scroll_range(port).unwrap().max.y, 232.0);
 
@@ -497,7 +515,7 @@ fn auto_virtual_scrollport_sizes_to_its_extent_with_port_and_parent_limits() {
     tx.change(tree.node_ref(popup), popup_style(50.0));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     engine.project(&tree, &delta, viewport(), 0.3).unwrap();
-    engine.commit(&mut tree, viewport(), std::time::Duration::from_secs_f64(0.3));
+    commit(&mut engine, &mut tree, viewport(), std::time::Duration::from_secs_f64(0.3));
     assert_eq!(engine.geometry(port).unwrap().rect.h, 50.0);
     assert_eq!(engine.scroll_range(port).unwrap().max.y, 252.0);
 }

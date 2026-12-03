@@ -3,7 +3,7 @@
 #[path = "support/metal.rs"]
 mod metal;
 
-use octara::prelude::*;
+use octara::{CaptureSource, HostReply, Input, prelude::*};
 use octara_examples::{capture, window_options};
 use octara_inspect::HeadlessDriver;
 
@@ -12,7 +12,7 @@ fn metal_readback_contains_the_span_background_and_foreground_glyphs() {
     if !metal::available() {
         return;
     }
-    let mut driver = HeadlessDriver::default();
+    let mut driver = HeadlessDriver::direct(Default::default());
     let window = driver
         .app_mut()
         .open_window(window_options("Rich paint", 240.0, 64.0), |_| {
@@ -33,8 +33,12 @@ fn metal_readback_contains_the_span_background_and_foreground_glyphs() {
             ))
         })
         .unwrap();
+    let mut capture = capture::provider();
+    let mut viewport = driver.app().runtime().window(window).unwrap().options().viewport;
     for scale in [1.0, 2.0] {
-        let pixels = capture::window(driver.app().runtime().window(window).unwrap(), scale, driver.app().runtime().now()).unwrap();
+        viewport.scale = scale;
+        driver.dispatch(window, Input::Host(HostReply::ViewportChanged(viewport))).unwrap();
+        let pixels = capture.capture_window(driver.app_mut(), window, CaptureSource::Painted).unwrap().picture;
         let rgba = pixels.rgba().as_chunks::<4>().0;
         assert!(rgba.iter().any(|&[r, g, b, a]| g > 240 && r < 16 && b < 16 && a == 255));
         assert!(rgba.iter().any(|&[r, g, b, a]| r > 200 && g < 72 && b < 16 && a == 255));

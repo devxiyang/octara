@@ -43,10 +43,12 @@ fn execute(startup: fn() -> AppDefinition, entry: &str) -> Result<bool, Box<dyn 
             let results = (0..runs)
                 .map(|_| {
                     if has_pixels {
-                        archive.verify_with_capture_provider(entry, startup(), capture_provider())
-                    } else {
-                        archive.verify(entry, startup())
+                        #[cfg(feature = "gpu-capture")]
+                        return archive.verify_with_capture_provider(entry, startup(), capture_provider());
+                        #[cfg(not(feature = "gpu-capture"))]
+                        return Err(octara_inspect::repro::ReproError::Invalid("pixel verification requires a painted capture harness"));
                     }
+                    archive.verify(entry, startup())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             println!("{}", serde_json::to_string(&results)?);
@@ -54,7 +56,10 @@ fn execute(startup: fn() -> AppDefinition, entry: &str) -> Result<bool, Box<dyn 
         }
         Some("run") => {
             let options: WindowOverrides = serde_json::from_str(options.to_str().ok_or("harness options are not UTF-8")?)?;
-            let mut driver = HeadlessDriver::default().with_capture_provider(capture_provider());
+            let driver = HeadlessDriver::direct(Default::default());
+            #[cfg(feature = "gpu-capture")]
+            let driver = driver.with_capture_provider(capture_provider());
+            let mut driver = driver;
             startup().launch_with_window_options(driver.app_mut(), None, |window| options.apply(window))?;
             let mut exchange = |request| driver.execute(request);
             let stdin = io::stdin().lock();
@@ -183,7 +188,7 @@ fn check(startup: fn() -> AppDefinition, options: CheckOptions) -> Result<CheckR
     for theme in themes {
         for size in &sizes {
             let cell = format!("{}/{}", theme.name(), size.name);
-            let mut driver = HeadlessDriver::default();
+            let mut driver = HeadlessDriver::direct(Default::default());
             let overrides = WindowOverrides { size: Some(Size::new(size.width, size.height)), theme: Some(theme), touch: Some(size.touch) };
             startup().launch_with_window_options(driver.app_mut(), None, |window| overrides.apply(window))?;
             let windows: Vec<_> = driver.app().runtime().windows().map(|(&window, _)| window).collect();

@@ -89,6 +89,11 @@ pub enum AgentCommand {
         #[serde(default)]
         settle_ms: u64,
     },
+    /// Capture the scoped deterministic CPU output, including unsupported features.
+    CaptureSoftware {
+        #[serde(default)]
+        settle_ms: u64,
+    },
     AdvanceClock {
         ms: u64,
     },
@@ -212,6 +217,8 @@ pub struct AgentReceipt {
     pub findings: Option<Vec<AuditFinding>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capture: Option<Capture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software_capture: Option<SoftwareCapture>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows: Option<Vec<WindowInfo>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -248,6 +255,7 @@ impl AgentReceipt {
             repro: None,
             findings: None,
             capture: None,
+            software_capture: None,
             windows: None,
             restart_state: None,
             diagnostics: Vec::new(),
@@ -321,4 +329,19 @@ pub struct Capture {
     pub sample: PaintSample,
     pub picture: Picture,
     pub effects: Vec<PaintReceipt>,
+}
+
+/// A CPU capture of one committed sample. Unsupported features are explicit in its outcome.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoftwareCapture {
+    pub sample: PaintSample,
+    #[serde(flatten)]
+    pub outcome: SoftwareCaptureOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SoftwareCaptureOutcome {
+    Complete { picture: Picture },
+    Partial { picture: Picture, unsupported: Vec<String> },
 }

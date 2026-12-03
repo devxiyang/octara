@@ -1,6 +1,6 @@
 //! Offscreen GPU capture of the native example applications.
 
-use octara::{Picture, prelude::*};
+use octara::{CaptureSource, Picture, prelude::*};
 use octara_examples::{apps, capture, design_gallery, showcase, window_options};
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use std::{path::Path, time::Duration};
@@ -53,9 +53,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect()
     };
+    let mut capture = capture::provider();
     for (name, view) in cases {
         let mut app = App::new(move |_, _| {
-            let mut engine = NativeEngine::new(NativeEngineConfig { system_fonts: !bundled, ..Default::default() });
+            let mut engine = NativeEngine::direct(NativeEngineConfig { system_fonts: !bundled, ..Default::default() });
             if bundled {
                 for data in [octara_render::fonts::cjk::REGULAR, octara_render::fonts::cjk::SEMIBOLD] {
                     engine.register_font_data(data.into(), &octara_render::fonts::cjk::SCRIPTS);
@@ -63,13 +64,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Box::new(engine)
         });
-        let window = app.open_window(window_options(name.as_str(), size.0, size.1), view)?;
+        let mut options = window_options(name.as_str(), size.0, size.1);
+        options.viewport.scale = scale;
+        let window = app.open_window(options, view)?;
         if gallery {
             app.advance_to(Duration::from_millis(500))?;
         }
         let path = dir.join(format!("{name}.png"));
-        let runtime = app.runtime();
-        let pixels = capture::window(runtime.window(window).expect("open example window"), scale, runtime.now())?;
+        let pixels = capture.capture_window(&mut app, window, CaptureSource::Painted)?.picture;
         write_png(&path, &pixels)?;
         println!("{}", path.display());
     }

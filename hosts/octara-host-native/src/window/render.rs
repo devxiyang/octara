@@ -43,8 +43,13 @@ pub(crate) struct SampleRequest {
     pointer_px: [f32; 2],
 }
 
+pub(crate) enum FrameStorage {
+    Ram(RamFrame),
+    Mapped(crate::os::MappedNativeFrame),
+}
+
 pub(crate) struct PreparedWindowFrame {
-    pub frame: RamFrame,
+    pub frame: FrameStorage,
     pub assets: FrameAssets,
     pub reservation: FrameReservation,
     pub publication: FramePublication,
@@ -218,7 +223,15 @@ impl HostWindow {
         target.set_frame_reservation(reservation, assets.clone());
         let parameters =
             FrameParameters { stamp, scene_revision: stamp.native_rev, scale: request.viewport.scale, pointer_px: request.pointer_px };
-        let submitted = match self.surface.draw_frame(device, generation, target, frame.view(), &bindings, parameters) {
+        let storage = match &frame {
+            FrameStorage::Ram(_) => "ram",
+            FrameStorage::Mapped(_) => "mapped",
+        };
+        let drawn = match frame {
+            FrameStorage::Ram(frame) => self.surface.draw_frame(device, generation, target, frame.view(), &bindings, parameters),
+            FrameStorage::Mapped(frame) => self.surface.draw_mapped_frame(device, generation, target, frame, &bindings, parameters),
+        };
+        let submitted = match drawn {
             Ok(frame) => frame,
             Err(GpuError::Busy) => {
                 self.abandon_native_view_frame();
@@ -246,9 +259,6 @@ impl HostWindow {
                 },
             );
         }
-        if time.trace_stages {
-            crate::trace::frame_wire(self.id, stamp, prepare_time, submitted.profile);
-        }
         #[cfg(target_os = "linux")]
         if let Some(presentation) = self.os.presentation() {
             presentation.update_native_input(request.viewport.size, publication.native_hit_regions());
@@ -267,6 +277,10 @@ impl HostWindow {
                 }
             });
         };
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let present_request_s = time.trace_stages.then(|| objc2_quartz_core::CACurrentMediaTime());
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let present_request_s = None;
         let presented = match self.os.presentation() {
             Some(presentation) => presentation.present_with_native_views(submitted.target, stamp.native_rev, &mut commit_native_views),
             None => submitted.target.present().inspect(|&presented| {
@@ -275,6 +289,16 @@ impl HostWindow {
                 }
             }),
         };
+        if time.trace_stages {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            let backend = match device.submit_backend() {
+                octara_render_metal::SubmitBackend::Metal3 => "metal3",
+                octara_render_metal::SubmitBackend::Metal4 => "metal4",
+            };
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            let backend = "vulkan";
+            crate::trace::frame_wire(self.id, stamp, backend, storage, prepare_time, submitted.profile, present_request_s);
+        }
         match presented {
             Ok(DrawablePresent::Presented) => {}
             Ok(DrawablePresent::PresentedSuboptimal) => suboptimal = true,

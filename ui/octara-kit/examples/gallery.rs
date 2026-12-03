@@ -85,24 +85,27 @@ fn sample() -> View {
         .into()
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-use octara_render_metal::capture_picture;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-use octara_render_vulkan::capture_picture;
+use octara_render::frame::{RamFrameWriter, assets::CpuAssetResolver};
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let out = args.next().unwrap_or_else(|| "gallery.png".into());
     let query: Option<String> = args.next();
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let mut capture =
+        octara_render_metal::MetalFrameSession::new(octara_render_metal::GpuContext::system_default_frame().unwrap()).unwrap();
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    let mut capture = octara_render_vulkan::VulkanFrameCapture::new(octara_render_vulkan::GpuContext::headless_frame().unwrap()).unwrap();
     let mut shots = Vec::new();
     for theme in [Theme::light(), Theme::dark()] {
         let q = query.clone();
-        let mut app = App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig::default())));
+        let mut app = App::new(|_, _| Box::new(NativeEngine::direct(NativeEngineConfig::default())));
         let options = WindowOptions {
             viewport: WindowViewport { size: Size::new(720.0, 520.0), scale: 2.0, safe_area: None, keyboard_inset: 0.0 },
             presentation: WindowPresentation { theme, ..Default::default() },
             ..Default::default()
         };
+        let viewport = options.viewport;
         let window = app
             .open_window(options, move |_| match &q {
                 Some(q) => row()
@@ -117,18 +120,24 @@ fn main() {
                 None => sample(),
             })
             .unwrap();
-        let shot = app
-            .runtime()
-            .window(window)
-            .unwrap()
-            .host_engine::<NativeEngine>()
-            .unwrap()
-            .with_gpu_scene(|projection, _| {
-                let size = projection.viewport.size;
-                let (width, height) = octara_render::pixels::dimensions((size.width, size.height), 2.0).unwrap();
-                capture_picture(&projection.scene, width, height, 2.0, app.runtime().now().as_secs_f64()).unwrap()
+        let at = app.runtime().now();
+        let (frame, assets) = app
+            .runtime_mut()
+            .with_host_engine_mut::<NativeEngine, _>(window, |tree, engine| {
+                let sample = engine.sample_capture(tree, viewport, at).unwrap();
+                let mut writer = RamFrameWriter::new(sample.viewport_px(), sample.viewport.scale);
+                let mut resolver = CpuAssetResolver::default();
+                sample.emit(&mut writer, &mut resolver).unwrap();
+                (writer.finish().unwrap(), resolver.finish())
             })
             .unwrap();
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let shot = capture.capture(frame.view(), &assets).unwrap();
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let shot = {
+            let [width, height] = frame.view().header.viewport_px.map(|axis| axis.ceil() as u32);
+            capture.capture(frame.view(), &assets, width, height, [0.0; 4]).unwrap()
+        };
         shots.push(shot);
     }
     // Light above dark.

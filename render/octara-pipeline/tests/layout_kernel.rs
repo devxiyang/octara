@@ -17,7 +17,6 @@ use octara_core::tree::tables::{AuthoredStyle, SemanticsSlot};
 use octara_core::tree::transaction::{OverlaySpec, PendingNode};
 use octara_core::tree::{NodeChange, NodeContent, NodeId, NodeRef, NodeSpec, RuntimeOp, Tree, TreeDelta, TxBuilder};
 use octara_pipeline::{NativeEngine, NativeEngineConfig, a11y::node_identity};
-use octara_render::abi::SPATIAL_HAS_CLIP;
 use std::collections::{HashMap, HashSet};
 
 const ROW_COUNT: usize = 160;
@@ -34,7 +33,8 @@ fn viewport(height: f32) -> WindowViewport {
 }
 
 fn engine(tree: &Tree) -> NativeEngine {
-    let engine = NativeEngine::new(NativeEngineConfig { check_layout_cache: true, check_a11y_cache: true, ..Default::default() });
+    let engine = NativeEngine::direct(NativeEngineConfig { check_layout_cache: true, check_a11y_cache: true, ..Default::default() })
+        .with_telemetry_backend(octara_core::model::telemetry::FrameBackend::DstHeadless);
     engine.set_accessibility_active(tree, AccessibilityConsumer::Inspector, true);
     engine
 }
@@ -261,7 +261,13 @@ fn row_growth_moves_later_rows_without_reprojecting_their_descendants() {
         .collect();
 
     // Include synthetic AccessKit text runs among the descendants that must stay untouched.
-    let snapshot = engine.snapshot_full().expect("active initial accessibility tree");
+    let published = engine.latest().unwrap();
+    let snapshot = engine
+        .sample_capture(&tree, published.viewport, published.sampled_at)
+        .unwrap()
+        .accessibility()
+        .cloned()
+        .expect("sampled accessibility tree");
     let access_nodes: HashMap<_, _> = snapshot.nodes.iter().map(|(id, node)| (*id, node)).collect();
     let mut pending: Vec<_> = shifted.iter().flat_map(|&row| access_nodes[&node_identity(row)].children().iter().copied()).collect();
     let mut access_descendants = HashSet::new();
@@ -450,21 +456,15 @@ fn strict_containment_isolates_intrinsic_size_fixed_positioning_and_paint() {
     assert_eq!(engine.interaction_bounds(&tree, boundary), Some(boundary_rect));
     assert_eq!(engine.interaction_bounds(&tree, overflow), Some(Rect::new(0.0, 30.0, 80.0, 152.0)));
     assert_eq!(engine.interaction_bounds(&tree, fixed), Some(fixed_rect));
-    let snapshot = engine.snapshot_full().unwrap();
+    let sample = engine.sample_capture(&tree, viewport, std::time::Duration::from_secs_f64(0.1)).unwrap();
+    let snapshot = sample.accessibility().unwrap();
     let (_, access_port) = snapshot.nodes.iter().find(|(id, _)| *id == node_identity(port)).unwrap();
     assert_eq!(access_port.scroll_x_max(), Some(0.0));
     assert_eq!(access_port.scroll_y_max(), Some(0.0));
-    engine
-        .with_gpu_scene(|projection, _| {
-            assert!(projection.primitives().any(|(source, _, _)| source == Some(fixed)));
-            let node = projection.scene.spatial_nodes[boundary.index() as usize];
-            assert_ne!(node.flags & SPATIAL_HAS_CLIP, 0);
-            assert_eq!(
-                projection.static_world(boundary.index()).unwrap().world_clip,
-                [boundary_rect.x, boundary_rect.y, boundary_rect.right(), boundary_rect.bottom()]
-            );
-        })
-        .unwrap();
+    let frame = sample.observe().unwrap();
+    let draw = frame.draws_for(fixed).next().expect("visible fixed descendant");
+    assert_eq!(draw.bounds(), fixed_rect);
+    assert_eq!(draw.clip_bounds, boundary_rect);
     assert_eq!(hit(&engine, &tree, Point::new(65.0, 55.0)), Some(fixed));
     assert_ne!(hit(&engine, &tree, Point::new(85.0, 55.0)), Some(fixed));
     assert_ne!(hit(&engine, &tree, Point::new(65.0, 75.0)), Some(fixed));

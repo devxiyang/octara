@@ -17,5 +17,8 @@ pub use pixels::OutputColor;
 
 pub mod video;
 
+#[cfg(feature = "software")]
+pub mod software;
+
 #[cfg(feature = "cjk-fonts")]
 pub mod fonts;

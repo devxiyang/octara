@@ -12,7 +12,6 @@ use octara_core::tree::arbiter::ScrollbarAxis;
 use octara_core::tree::tables::{AuthoredStyle, CustomPaintBinding, PaintSlot};
 use octara_core::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
 use octara_pipeline::{NativeEngine, NativeEngineConfig, SampledFrame};
-use octara_render::abi::{PrimKind, SolidPayload};
 use octara_render::frame::assets::CpuAssetResolver;
 use octara_render::frame::{CLIP_ROOT, DrawKind, FrameWriter, NullFrameWriter, PassOp, RamFrame, RamFrameWriter};
 use std::time::Duration;
@@ -35,7 +34,7 @@ fn fill(color: Color) -> StyleProp {
 }
 
 fn engine() -> NativeEngine {
-    NativeEngine::new(NativeEngineConfig { transparent_window: true, ..Default::default() })
+    NativeEngine::direct(NativeEngineConfig { transparent_window: true, ..Default::default() })
 }
 
 fn project(engine: &mut NativeEngine, tree: &mut Tree, delta: &TreeDelta, now: Duration) {
@@ -54,7 +53,7 @@ fn rgba(color: Color) -> u32 {
 }
 
 #[test]
-fn direct_draws_match_settled_opaque_order_and_recheck_visibility_after_commits() {
+fn direct_draws_follow_settled_opaque_order_and_recheck_visibility_after_commits() {
     let mut tree = Tree::new(TreeId::new([17, 25], 1), Default::default());
     let mut tx = tree.transaction();
     let root = tree.node_ref(tree.root());
@@ -83,21 +82,10 @@ fn direct_draws_match_settled_opaque_order_and_recheck_visibility_after_commits(
     let mut engine = engine();
     project(&mut engine, &mut tree, &delta, Duration::ZERO);
 
-    let reference = engine
-        .with_gpu_scene(|projection, _| {
-            projection
-                .primitives()
-                .filter(|(_, header, _)| header.kind() == Some(PrimKind::SolidOpaque))
-                .map(|(_, _, payload)| SolidPayload::from(*payload).color)
-                .filter(|&color| color != rgba(rgb(0x00ff00)))
-                .collect::<Vec<_>>()
-        })
-        .unwrap();
     let sample = engine.sample(&tree, viewport(), Duration::ZERO).unwrap();
     let frame = emit(&sample);
     let view = frame.view();
-    assert_eq!(view.streams.draws.iter().map(|draw| draw.color).collect::<Vec<_>>(), reference);
-    assert_eq!(reference, [rgba(rgb(0x0000ff)), rgba(rgb(0xff0000))]);
+    assert_eq!(view.streams.draws.iter().map(|draw| draw.color).collect::<Vec<_>>(), [rgba(rgb(0x0000ff)), rgba(rgb(0xff0000))]);
     assert_eq!(view.streams.pass_ops, &[PassOp::DrawSpan(0..2)]);
     let contact = sample.hit_test(Point::new(14.0, 14.0)).unwrap();
     assert_eq!(contact.hit.node(), Some(red));
@@ -446,7 +434,7 @@ fn sampled_editor_accessibility_and_selection_follow_the_same_world() {
         panic!("expected selection update");
     };
     delta.merge(tree.apply_runtime(RuntimeOp::EditorApply { node, update }));
-    let mut engine = engine();
+    let mut engine = engine().with_telemetry_backend(octara_core::model::telemetry::FrameBackend::DstHeadless);
     engine.set_accessibility_active(&tree, AccessibilityConsumer::Inspector, true);
     project(&mut engine, &mut tree, &delta, Duration::ZERO);
     let reference = (engine.caret_rect(&tree, node), engine.selection_rect(&tree, node), engine.geometry(node));
@@ -490,7 +478,6 @@ fn direct_queries_keep_the_last_submitted_geometry_until_the_new_stamp_is_accept
         sample: PaintSample { revision: sample.native_revision, sampled_at: sample.sampled_at },
     };
     let point = Point::new(7.0, 7.0);
-    assert!(engine.with_gpu_scene(|_, _| ()).is_none());
     assert!(engine.hit_test(&tree, point).is_none());
     let sample = engine.sample(&tree, viewport(), Duration::ZERO).unwrap().into_publication();
     let stamp = stamp_for(1, sample.stamp);

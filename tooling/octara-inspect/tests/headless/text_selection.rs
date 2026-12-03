@@ -7,11 +7,12 @@ use octara::{
 use octara_core::model::{
     ask::{ServiceOutcome, ServiceRequest},
     input::{Button, EditorEvent, HostReply, InteractionEvent, Key, KeyEvent, Modifiers, PointerId, PointerKind},
+    telemetry::FrameBackend,
     text::TextFragment,
     theme::ColorToken,
 };
 use octara_inspect::HeadlessDriver;
-use octara_pipeline::{NativeEngine, NativeEngineConfig};
+use octara_pipeline::{DrawRole, NativeEngine, NativeEngineConfig};
 use std::time::Duration;
 use std::{cell::RefCell, rc::Rc};
 
@@ -23,7 +24,12 @@ fn options() -> WindowOptions {
 }
 
 fn native_app() -> App {
-    App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig { check_a11y_cache: true, ..Default::default() })))
+    App::new(|_, _| {
+        Box::new(
+            NativeEngine::direct(NativeEngineConfig { check_a11y_cache: true, ..Default::default() })
+                .with_telemetry_backend(FrameBackend::DstHeadless),
+        )
+    })
 }
 
 fn engine(app: &App, window: WindowId) -> &NativeEngine {
@@ -364,35 +370,43 @@ fn selectable_document_keeps_tree_order_and_pauses_selection_rendering_when_inac
     let tree = app.runtime().window(window).unwrap().tree();
     let normal = tree.theme().get(ColorToken::Selection);
     let dim = ColorToken::TextSubtle.alpha(0.28).resolve(tree.theme()).0;
-    let assert_color = |app: &App, expected: Color| {
+    let assert_color = |app: &mut App, expected: Color| {
         let expected = expected.to_rgba8().to_u8_array();
-        engine(app, window)
-            .with_gpu_scene(|projection, _| {
+        let runtime = app.runtime_mut();
+        let now = runtime.now();
+        runtime
+            .with_host_engine_mut::<NativeEngine, _>(window, |tree, engine| {
+                let viewport = engine.latest().unwrap().viewport;
+                let sample = engine.sample_capture(tree, viewport, now).unwrap();
+                let observed = sample.observe().unwrap();
                 for node in [one, two, editor] {
-                    let paragraph = projection.paragraph_id(node).expect("selection paragraph");
+                    let selection = sample.selection(node).expect("the active selection has geometry");
                     assert!(
-                        projection.scene.selections.iter().any(|selection| {
-                            selection.paragraph_or_grid_id == paragraph
-                                && selection.start_index < selection.end_index
-                                && selection.color.to_le_bytes() == expected
+                        observed.draws_for(node).any(|draw| {
+                            if draw.role != DrawRole::Quad || draw.clipped_bounds().intersect(&selection).is_empty() {
+                                return false;
+                            }
+                            let mut rgba = draw.item.color.to_le_bytes();
+                            octara_render::pixels::premultiplied_srgb_to_straight(&mut rgba);
+                            rgba[3] == expected[3]
+                                && rgba[..3].iter().zip(&expected[..3]).all(|(actual, expected)| actual.abs_diff(*expected) <= 3)
                         }),
-                        "node {node:?}, paragraph {paragraph}, expected {expected:?}, ranges: {:?}",
-                        projection.scene.selections
+                        "node {node:?} has no colored selection quad near {selection:?} for {expected:?}",
                     );
                 }
             })
             .unwrap();
     };
-    assert_color(&app, normal);
+    assert_color(&mut app, normal);
     assert!(engine(&app, window).latest().unwrap().editor_caret.is_some());
     app.dispatch(window, Input::Interaction(InteractionEvent::WindowActive(false))).unwrap();
-    assert_color(&app, dim);
+    assert_color(&mut app, dim);
     let inactive = engine(&app, window).latest().unwrap();
     assert!(inactive.editor_caret.is_none());
     let inactive_frame = inactive.number;
     app.advance_to(Duration::from_secs(2)).unwrap();
     assert_eq!(engine(&app, window).latest().unwrap().number, inactive_frame);
     app.dispatch(window, Input::Interaction(InteractionEvent::WindowActive(true))).unwrap();
-    assert_color(&app, normal);
+    assert_color(&mut app, normal);
     assert!(engine(&app, window).latest().unwrap().editor_caret.is_some());
 }

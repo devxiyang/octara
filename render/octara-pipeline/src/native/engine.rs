@@ -277,6 +277,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn hit_test_at(&self, tree: &Tree, pos: Point, time: Duration) -> Option<ContactTarget> {
+        if self.uses_logical_input() {
+            return self.logical_input(tree, time, |geometry| geometry.hit(pos)).flatten();
+        }
         if self.direct_rendering {
             let mut contact = self.submitted()?.1.hit_world().hit_test(pos)?;
             if !tree.contains_target(contact.hit) {
@@ -328,6 +331,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn interaction_bounds(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
+        if self.uses_logical_input() {
+            return self.logical_input(tree, self.input_time(), |geometry| geometry.bounds(node)).flatten();
+        }
         if self.direct_rendering {
             return self.submitted()?.1.hit_world().bounds(node);
         }
@@ -346,6 +352,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn interaction_local_point(&self, tree: &Tree, node: NodeId, pos: Point) -> Option<Point> {
+        if self.uses_logical_input() {
+            return self.logical_input(tree, self.input_time(), |geometry| geometry.local_point(node, pos)).flatten();
+        }
         if self.direct_rendering {
             return self.submitted()?.1.hit_world().local_point(node, pos);
         }
@@ -358,11 +367,18 @@ impl HostEngine for NativeEngine {
     }
 
     fn inline_attachment_bounds(&self, tree: &Tree, node: NodeId, index: usize) -> Option<Rect> {
-        self.input_projection(tree, self.input_time()).rect(node, self.text.attachment_bounds(node, index, &self.layout)?, true)
+        let bounds = self.text.attachment_bounds(node, index, &self.layout)?;
+        if self.uses_logical_input() {
+            return self.logical_input(tree, self.input_time(), |geometry| geometry.project_rect(node, &self.layout, bounds)).flatten();
+        }
+        self.input_projection(tree, self.input_time()).rect(node, bounds, true)
     }
 
     fn caret_rect(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
         (tree.focus() == Some(node)).then_some(())?;
+        if self.uses_logical_input() {
+            return self.logical_input(tree, self.input_time(), |geometry| geometry.editor_caret(node, &self.layout, &self.text)).flatten();
+        }
         if self.direct_rendering {
             let publication = self.submitted()?.1;
             return publication
@@ -374,6 +390,11 @@ impl HostEngine for NativeEngine {
     }
 
     fn selection_rect(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
+        if self.uses_logical_input() {
+            return self
+                .logical_input(tree, self.input_time(), |geometry| geometry.selection(node, tree, &self.layout, &self.text))
+                .flatten();
+        }
         if self.direct_rendering {
             return self.submitted()?.1.selection(node);
         }
@@ -385,6 +406,11 @@ impl HostEngine for NativeEngine {
     }
 
     fn text_pointer_hit(&self, tree: &Tree, node: NodeId, pos: Point) -> Option<(usize, usize)> {
+        if self.uses_logical_input() {
+            let source =
+                self.logical_input(tree, self.input_time(), |geometry| geometry.text_source_point(node, pos, &self.layout, false))??;
+            return self.text.hit_text(node, &self.layout, source);
+        }
         if self.direct_rendering {
             return self.submitted()?.1.text_hit(node, pos);
         }
@@ -408,6 +434,9 @@ impl HostEngine for NativeEngine {
     }
 
     fn scrollbar_hit(&self, tree: &Tree, position: Point) -> Option<ScrollbarHit> {
+        if self.uses_logical_input() {
+            return self.logical_input(tree, self.input_time(), |geometry| geometry.scrollbar_hit(position)).flatten();
+        }
         if self.direct_rendering {
             return self.submitted()?.1.scrollbar_hit(position).filter(|hit| tree.is_interactive(hit.key.node));
         }

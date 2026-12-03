@@ -26,7 +26,7 @@ pub use capabilities::{Adapter, FrameCapabilities, Probe};
 pub use context::{GpuContext, Submission};
 #[cfg(target_os = "linux")]
 pub use dma_buf::{DmaBufFrame, DmaBufOrder, DmaBufPlane, DmaBufVideoFormat, DmaBufVideoFrame, import_dma_buf, import_video_dma_buf};
-pub use frame::{VulkanCustomPass, VulkanCustomPassContext, VulkanFrameCapture};
+pub use frame::{MappedVulkanFrame, MappedVulkanFrameWriter, VulkanCustomPass, VulkanCustomPassContext, VulkanFrameCapture};
 pub use native_surface::{VulkanDrawableTarget, VulkanSurface, capture_picture};
 pub use surface::{AcquiredImage, Surface};
 pub use window::{FrameParameters, Readback, SubmittedFrame, WindowGpuState, capture, capture_frame};

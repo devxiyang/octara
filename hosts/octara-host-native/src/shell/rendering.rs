@@ -1,20 +1,31 @@
 use super::{CaptureStage, Shell, trace};
 use crate::capture_output::CaptureWriter;
 use crate::os::{NativeGpuContext, NativeSurfaceSession, OsHost, PlatformEvent, PlatformSender};
-use crate::window::{DrawTime, DrawTrigger, FrameOutcome, PreparedWindowFrame, SampleRequest};
+use crate::window::{DrawTime, DrawTrigger, FrameOutcome, FrameStorage, PreparedWindowFrame, SampleRequest};
 use octara::runtime::WindowId;
 use octara_core::model::capture::Picture;
-use octara_pipeline::NativeEngine;
+use octara_pipeline::{NativeEngine, SampledFrame};
 use octara_render::{
     device::DeviceGeneration,
     frame::{
-        FrameView, RamFrameWriter,
-        assets::{CpuAssetResolver, DeviceAssets, FrameAssets, PreparedFrameAssets},
+        FrameView, FrameWriter, RamFrameWriter,
+        assets::{CpuAssetResolver, DeviceAssets, FrameAssets, FrameReservation, PreparedFrameAssets},
     },
     presentation::FrameProgress,
 };
 use std::sync::Arc;
 use std::time::Instant;
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(super) fn apple_frame_device() -> Result<Arc<NativeGpuContext>, octara_render_metal::MetalError> {
+    use octara_render_metal::SubmitBackend;
+
+    match std::env::var_os("OCTARA_METAL_SUBMIT").as_deref() {
+        Some(mode) if mode == "metal3" => NativeGpuContext::system_default_frame_with_backend(SubmitBackend::Metal3),
+        Some(mode) if mode == "metal4" => NativeGpuContext::system_default_frame_with_backend(SubmitBackend::Metal4),
+        _ => NativeGpuContext::system_default_frame(),
+    }
+}
 
 impl Shell {
     pub(super) fn track_device(number: u64, sender: &PlatformSender) -> Arc<DeviceGeneration> {
@@ -31,7 +42,7 @@ impl Shell {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let context = {
             let _ = surface;
-            NativeGpuContext::system_default_frame()
+            apple_frame_device()
         };
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let context = NativeGpuContext::for_frame_surface(surface.physical_surface());
@@ -114,6 +125,7 @@ impl Shell {
         let Some(request) = host.plan_frame(runtime, generation.number(), &time) else { return Ok(()) };
         let assets = device.frame_assets(generation.number());
 
+        let mapped_target = self.mapped_frames.then(|| MappedTarget { surface: host.surface(), device, generation });
         if !host.has_prepared(request) {
             host.retain_prepared(None);
             if let Some(outcome) = host.poll_outlines(&assets, now, interval)? {
@@ -121,7 +133,9 @@ impl Shell {
                 return Ok(());
             }
             loop {
-                let Some(candidate) = prepare_window_frame(self.app.runtime_mut(), id, request, &assets)? else { return Ok(()) };
+                let Some(candidate) = prepare_window_frame(self.app.runtime_mut(), id, request, &assets, mapped_target.as_ref())? else {
+                    return Ok(());
+                };
                 match candidate {
                     Candidate::Frame(frame) => {
                         host.retain_prepared(Some(*frame));
@@ -259,32 +273,76 @@ enum Candidate {
     Outlines(octara_render::frame::assets::OutlineRequest),
 }
 
+impl Candidate {
+    fn ready(
+        frame: FrameStorage,
+        assets: FrameAssets,
+        reservation: FrameReservation,
+        sample: SampledFrame<'_>,
+        request: SampleRequest,
+        started: Instant,
+    ) -> Self {
+        let publication = sample.into_publication();
+        Self::Frame(Box::new(PreparedWindowFrame { frame, assets, reservation, publication, request, prepare_time: started.elapsed() }))
+    }
+}
+
+struct MappedTarget<'a> {
+    surface: NativeSurfaceSession,
+    device: &'a Arc<NativeGpuContext>,
+    generation: &'a Arc<DeviceGeneration>,
+}
+
 fn prepare_window_frame(
     app: &mut octara::runtime::AppRuntime,
     id: WindowId,
     request: SampleRequest,
     assets: &DeviceAssets,
+    mapped_target: Option<&MappedTarget<'_>>,
 ) -> Result<Option<Candidate>, String> {
     let start = Instant::now();
     app.with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| {
         let sample = engine.sample(tree, request.viewport, request.stamp.sample.sampled_at).map_err(|error| error.to_string())?;
+        let emit = |writer: &mut dyn FrameWriter| {
+            let mut resolver = assets.begin().map_err(|error| error.to_string())?;
+            sample.emit(writer, &mut resolver).map_err(|error| error.to_string())?;
+            Ok::<_, String>(resolver.finish())
+        };
+
+        if let Some(target) = mapped_target {
+            use octara_render::{frame::FrameError, presentation::GpuError};
+
+            // Retry from the same immutable sample after the pool grows. The failed
+            // attempt's reservation drops before any asset can become ready.
+            for _ in 0..2 {
+                let mut writer =
+                    match target.surface.mapped_writer(target.device, target.generation, sample.viewport_px(), request.viewport.scale) {
+                        Ok(writer) => writer,
+                        Err(GpuError::Busy | GpuError::Unavailable) => break,
+                        Err(error) => return Err(error.to_string()),
+                    };
+                let PreparedFrameAssets { assets, reservation, missing } = emit(&mut writer)?;
+                let frame = writer.finish();
+                if let Some(missing) = missing {
+                    return Ok(Candidate::Outlines(missing));
+                }
+                match frame {
+                    Ok(frame) => {
+                        return Ok(Candidate::ready(FrameStorage::Mapped(frame), assets, reservation, sample, request, start));
+                    }
+                    Err(FrameError::SizeOverflow) => drop(reservation),
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+        }
+
         let mut writer = RamFrameWriter::new(sample.viewport_px(), request.viewport.scale);
-        let mut resolver = assets.begin().map_err(|error| error.to_string())?;
-        sample.emit(&mut writer, &mut resolver).map_err(|error| error.to_string())?;
-        let PreparedFrameAssets { assets, reservation, missing } = resolver.finish();
+        let PreparedFrameAssets { assets, reservation, missing } = emit(&mut writer)?;
         if let Some(missing) = missing {
             return Ok(Candidate::Outlines(missing));
         }
         let frame = writer.finish().map_err(|error| error.to_string())?;
-        let publication = sample.into_publication();
-        Ok(Candidate::Frame(Box::new(PreparedWindowFrame {
-            frame,
-            assets,
-            reservation,
-            publication,
-            request,
-            prepare_time: start.elapsed(),
-        })))
+        Ok(Candidate::ready(FrameStorage::Ram(frame), assets, reservation, sample, request, start))
     })
     .transpose()
 }

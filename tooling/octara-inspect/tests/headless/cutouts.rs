@@ -1,4 +1,4 @@
-use super::{driver, options};
+use super::{HeadlessDriver, options};
 use octara::{
     module::{
         CallTicket, HostSurface, HostSurfaceKind, ModuleCallCx, ModuleError, ModuleId, ModuleInstallCx, NativeViewEmitter,
@@ -7,7 +7,6 @@ use octara::{
     prelude::*,
 };
 use octara_core::model::{identity::NativeId, native::TypedNativeProps};
-use octara_render::abi::SCENE_HAS_NATIVE_CUTOUT;
 use std::any::Any;
 
 const KIND: &str = "test.cutout";
@@ -57,7 +56,7 @@ impl NativeViewInstance for CutoutView {
 
 #[test]
 fn native_cutout_routes_hits_at_the_completed_position_and_respects_coverage() {
-    let mut driver = driver();
+    let mut driver = HeadlessDriver::direct(Default::default());
     let moved = driver.app_mut().build(|build| build.signal(false)).unwrap();
     let definition = AppDefinition::new().with_module(CutoutModule).window(WindowDefinition::new(options(), move |_| {
         el().position(Position::Relative).size(rel(1.0)).child((
@@ -79,17 +78,11 @@ fn native_cutout_routes_hits_at_the_completed_position_and_respects_coverage() {
     let left = Point::new(76.0, 40.0);
     let right = Point::new(152.0, 40.0);
     let covered = Point::new(40.0, 40.0);
-    let hits = |driver: &octara_inspect::HeadlessDriver| {
-        driver
-            .native_engine(window)
-            .unwrap()
-            .with_gpu_scene(|projection, _| {
-                assert_ne!(projection.scene.flags & SCENE_HAS_NATIVE_CUTOUT, 0);
-                let spatial: Vec<_> =
-                    (0..projection.scene.spatial_nodes.len()).map(|id| projection.static_world(id as u32).unwrap_or_default()).collect();
-                [left, right, covered].map(|point| projection.native_cutout_at(&spatial, point))
-            })
-            .unwrap()
+    let hits = |driver: &HeadlessDriver| {
+        let (_, submitted) = driver.native_engine(window).unwrap().submitted().expect("headless frame publication");
+        let regions = submitted.native_hit_regions();
+        assert_eq!(regions.cutout_bounds().count(), 1);
+        [left, right, covered].map(|point| regions.native_at(point))
     };
     assert_eq!(hits(&driver), [Some(view), None, None]);
 

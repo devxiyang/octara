@@ -244,15 +244,20 @@ impl InspectionState {
                     }
                     Err(error) => receipt.fail(error.code, error.message, error.delivered),
                 },
-                AgentCommand::Capture { source, settle_ms } => {
+                command @ (AgentCommand::Capture { settle_ms, .. } | AgentCommand::CaptureSoftware { settle_ms }) => {
                     if settle_ms > 0
                         && let Err(error) = host.advance_clock(app, Duration::from_millis(settle_ms))
                     {
                         receipt.fail(app_error_code(&error), error.to_string(), false);
                     } else if app.runtime().window(id).is_some_and(|window| window.settled().is_some()) {
-                        match host.capture_window(app, id, source) {
-                            Ok(capture) => receipt.capture = Some(capture),
-                            Err(error) => receipt.fail(&codes::CAPTURE_UNAVAILABLE, error, false),
+                        let captured = match command {
+                            AgentCommand::Capture { source, .. } => {
+                                host.capture_window(app, id, source).map(|capture| receipt.capture = Some(capture))
+                            }
+                            _ => host.capture_software(app, id).map(|capture| receipt.software_capture = Some(capture)),
+                        };
+                        if let Err(error) = captured {
+                            receipt.fail(&codes::CAPTURE_UNAVAILABLE, error, false);
                         }
                     } else {
                         receipt.fail(&codes::NOT_SETTLED, "window has no settled capture", false);

@@ -46,13 +46,20 @@ impl Default for HeadlessDriver {
 impl HeadlessDriver {
     pub fn new(config: NativeEngineConfig) -> Self {
         let host = HeadlessHost::default();
-        let app = App::new(NativeHost::engine_factory(config));
+        let app = App::new(NativeHost::engine_factory(config, false));
+        Self { app, inspector: Inspector::default(), host }
+    }
+
+    /// Drive only the direct CPU frame pipeline.
+    pub fn direct(config: NativeEngineConfig) -> Self {
+        let host = HeadlessHost { native: NativeHost::direct(), ..Default::default() };
+        let app = App::new(NativeHost::engine_factory(config, true));
         Self { app, inspector: Inspector::default(), host }
     }
 
     pub fn with_namespace(namespace: [u64; 2], config: NativeEngineConfig) -> Self {
         let host = HeadlessHost::default();
-        let app = App::with_namespace(namespace, NativeHost::engine_factory(config));
+        let app = App::with_namespace(namespace, NativeHost::engine_factory(config, false));
         Self { app, inspector: Inspector::default(), host }
     }
 
@@ -230,6 +237,11 @@ impl InspectHost for HeadlessHost {
 
     fn supports_capture(&self, source: CaptureSource) -> bool {
         self.capture.is_some() && source == CaptureSource::Painted
+    }
+
+    #[cfg(feature = "software")]
+    fn capture_software(&mut self, app: &mut App, window: WindowId) -> Result<crate::protocol::SoftwareCapture, String> {
+        capture::capture_software(app, window)
     }
 
     fn capture_at(&mut self, app: &mut App, window: WindowId, source: CaptureSource, sampled_at: Duration) -> Result<Capture, String> {

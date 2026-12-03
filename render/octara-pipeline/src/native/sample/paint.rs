@@ -39,11 +39,31 @@ pub(super) enum PaintOp {
 
 pub(super) struct Leaf {
     pub(super) ops: Vec<PaintOp>,
+    pub(super) geometry: Option<LeafGeometry>,
     pub(super) content_start: usize,
     pub(super) scrolling_text: Option<Range<usize>>,
     pub(super) bounds: Rect,
     pub(super) band: Option<TextBand>,
     pub(super) unsupported_custom: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct LeafGeometry {
+    rect: Rect,
+    client: Rect,
+    content: Rect,
+    border: [f32; 4],
+}
+
+impl LeafGeometry {
+    pub(super) fn read(layout: &LayoutKernel, node: NodeId) -> Option<Self> {
+        let bounds = layout.geometry(node)?;
+        let rect = Rect::new(0.0, 0.0, bounds.rect.w, bounds.rect.h);
+        let border = [bounds.border.top, bounds.border.right, bounds.border.bottom, bounds.border.left];
+        let client = layout.local_client(node).unwrap_or(rect);
+        let content = layout.local_content(node).unwrap_or(client);
+        Some(Self { rect, client, content, border })
+    }
 }
 
 pub(super) fn pack(color: Color) -> u32 {
@@ -68,11 +88,8 @@ pub(super) fn compile(
     let mut unsupported_custom = false;
     let mut content_start = 0;
     let mut scrolling_text = None;
-    if let Some(bounds) = layout.geometry(node) {
-        let rect = Rect::new(0.0, 0.0, bounds.rect.w, bounds.rect.h);
-        let border = [bounds.border.top, bounds.border.right, bounds.border.bottom, bounds.border.left];
-        let client = layout.local_client(node).unwrap_or(rect);
-        let content = layout.local_content(node).unwrap_or(client);
+    let geometry = LeafGeometry::read(layout, node);
+    if let Some(LeafGeometry { rect, client, content, border }) = geometry {
         let visual = tree.visual(node);
         let theme = tree.theme_at(node);
         let radii = rect.corner_radii(visual.radius);
@@ -160,7 +177,7 @@ pub(super) fn compile(
         scrolling_text = text.scroll_clip(node).is_some().then_some(text_start..builder.ops.len());
     }
     let bounds = builder.ops.iter().fold(Rect::default(), |bounds, op| union(bounds, op.bounds()));
-    Leaf { ops: builder.ops, content_start, scrolling_text, bounds, band, unsupported_custom }
+    Leaf { ops: builder.ops, geometry, content_start, scrolling_text, bounds, band, unsupported_custom }
 }
 
 impl PaintOp {

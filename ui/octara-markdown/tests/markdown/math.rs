@@ -1,9 +1,6 @@
 use super::*;
 use octara_markdown::{BuiltinMathRenderer, MathError, MathLayout, MathRenderStyle, MathRenderer};
-use octara_render::{
-    abi::{CurvePayload, GlyphPayload, PrimKind},
-    curves::CurveBuf,
-};
+use octara_render::{curves::CurveBuf, frame::DrawKind};
 
 #[test]
 fn builtin_math_typesets_supported_tex_as_deterministic_paths() {
@@ -33,21 +30,15 @@ fn formula_node(mounted: &Mounted, row: &str) -> NodeId {
     descendant(mounted, block(mounted, row), |node| mounted.tree().text(node).is_some_and(|text| !text.attachments.is_empty()))
 }
 
-fn paint_color(mounted: &Mounted, node: NodeId) -> [u8; 4] {
-    mounted
-        .driver
-        .native_engine(mounted.id)
-        .unwrap()
-        .with_gpu_scene(|projection, _| {
-            projection
-                .primitives()
-                .find_map(|(source, header, payload)| {
-                    (source == Some(node) && header.kind() == Some(PrimKind::AnalyticCurve))
-                        .then(|| CurvePayload::from(*payload).color.to_le_bytes())
-                })
-                .expect("formula uses an analytic curve")
-        })
-        .unwrap()
+fn paint_color(mounted: &mut Mounted, node: NodeId) -> [u8; 4] {
+    let observed = mounted.driver.with_sampled_frame(mounted.id, |sample| sample.observe()).unwrap().unwrap();
+    observed
+        .draws_for(node)
+        .find(|draw| draw.item.kind() == Some(DrawKind::Curve) && draw.glyph_baseline().is_none())
+        .expect("formula uses an analytic curve")
+        .item
+        .color
+        .to_le_bytes()
 }
 
 #[test]
@@ -71,16 +62,16 @@ fn inline_math_keeps_exact_source_and_updates_vector_color() {
     assert_eq!(slot.attachments[0].align, InlineAlign::Baseline);
     assert!(matches!(slot.attachments[0].content, InlineContent::Vector { .. }));
     let before = slot.attachments[0].clone();
-    assert_eq!(paint_color(&mounted, node), green.to_rgba8().to_u8_array());
+    assert_eq!(paint_color(&mut mounted, node), green.to_rgba8().to_u8_array());
     mounted.update(|w| w.set(color, red));
-    assert_eq!(paint_color(&mounted, node), red.to_rgba8().to_u8_array());
+    assert_eq!(paint_color(&mut mounted, node), red.to_rgba8().to_u8_array());
     assert_eq!(mounted.tree().text(node).unwrap().attachments[0], before);
     assert_copied(&mut mounted, TextPosition { node, offset: range.start }, TextPosition { node, offset: range.end }, formula);
 }
 
 #[test]
 fn inline_math_baseline_aligns_with_surrounding_text() {
-    let mounted = Mounted::new(HeadlessDriver::default(), |b| markdown(b, "g $g_j$ y").test_id("markdown"));
+    let mut mounted = Mounted::new(HeadlessDriver::default(), |b| markdown(b, "g $g_j$ y").test_id("markdown"));
     let node = formula_node(&mounted, "b0");
     let slot = mounted.tree().text(node).unwrap();
     let attachment = &slot.attachments[0];
@@ -90,21 +81,14 @@ fn inline_math_baseline_aligns_with_surrounding_text() {
     let InlineContent::Vector { ops } = &attachment.content else { panic!("math vector attachment") };
     let [CanvasOp::Path { path, style, transform, .. }] = ops.as_ref() else { panic!("one mathematical path") };
     let ink_top = CurveBuf::default().add_path(path, style, *transform).unwrap().bounds[1];
-    let (path_top, glyph_y) = mounted
-        .driver
-        .native_engine(mounted.id)
+    let observed = mounted.driver.with_sampled_frame(mounted.id, |sample| sample.observe()).unwrap().unwrap();
+    let path_top = observed
+        .draws_for(node)
+        .find(|draw| draw.item.kind() == Some(DrawKind::Curve) && draw.glyph_baseline().is_none())
         .unwrap()
-        .with_gpu_scene(|projection, _| {
-            let primitives = || projection.primitives().filter(|(source, _, _)| *source == Some(node));
-            let path_top = primitives().find_map(|(_, header, payload)| {
-                (header.kind() == Some(PrimKind::AnalyticCurve)).then(|| CurvePayload::from(*payload).rect[1])
-            });
-            let text_baseline = primitives().find_map(|(_, header, payload)| {
-                (header.kind() == Some(PrimKind::GlyphPrim)).then(|| GlyphPayload::from(*payload).rect[1])
-            });
-            (path_top.unwrap(), text_baseline.unwrap())
-        })
-        .unwrap();
+        .bounds()
+        .y;
+    let glyph_y = observed.draws_for(node).find_map(|draw| draw.glyph_baseline()).unwrap().y;
     assert!((path_top - ink_top + baseline - glyph_y).abs() < 0.5);
 }
 

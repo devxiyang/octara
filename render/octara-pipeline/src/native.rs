@@ -3,7 +3,10 @@
 mod engine;
 mod sample;
 
-pub use sample::{EmitError, FramePublication, HitWorld, NativeHitRegions, PlacementPlan, SampleError, SampleStamp, SampledFrame};
+pub use sample::{
+    DrawObservation, DrawRole, EmitError, FramePublication, HitWorld, NativeHitRegions, ObservedFrame, PlacementPlan, SampleError,
+    SampleStamp, SampledFrame,
+};
 
 #[cfg(feature = "a11y")]
 use crate::a11y::{AccessKitProjector, AccessPublication, AccessibilityCommit, AccessibilityContext, AccessibilityWork};
@@ -79,6 +82,7 @@ pub struct NativeEngine {
     emitter: GpuEmitter,
     direct: Option<Box<sample::SampleCache>>,
     direct_rendering: bool,
+    query_cache: sample::QueryCache,
     submitted: Option<Box<(octara_core::model::identity::FrameStamp, FramePublication)>>,
     scrollbar_focus: sample::ScrollbarFocus,
     frame_interval: Option<Duration>,
@@ -135,6 +139,7 @@ impl NativeEngine {
             emitter: GpuEmitter::default(),
             direct: None,
             direct_rendering: false,
+            query_cache: sample::QueryCache::default(),
             submitted: None,
             scrollbar_focus: sample::ScrollbarFocus::default(),
             frame_interval: None,
@@ -284,7 +289,7 @@ impl NativeEngine {
     }
 
     pub fn drawings_compiled(&self) -> u64 {
-        self.emitter.metrics().drawings_compiled
+        self.paint_metrics().drawings_compiled
     }
 
     pub fn layout_work(&self) -> LayoutWork {
@@ -296,7 +301,11 @@ impl NativeEngine {
     }
 
     pub fn paint_metrics(&self) -> PaintMetrics {
-        self.emitter.metrics()
+        if self.direct_rendering {
+            self.direct.as_ref().map_or_else(PaintMetrics::default, |direct| direct.metrics)
+        } else {
+            self.emitter.metrics()
+        }
     }
 
     /// Register a font and its supported script tags before mounting application windows.
@@ -327,6 +336,11 @@ impl NativeEngine {
     }
 
     pub fn text_hit(&self, tree: &Tree, node: NodeId, pos: Point) -> Option<usize> {
+        if self.uses_logical_input() {
+            let source =
+                self.logical_input(tree, self.input_time(), |geometry| geometry.text_source_point(node, pos, &self.layout, true))??;
+            return self.text.hit_text(node, &self.layout, source).map(|(byte, _)| byte);
+        }
         self.text.hit_text(node, &self.layout, self.text_source_point(tree, node, pos, true)?).map(|(byte, _)| byte)
     }
 

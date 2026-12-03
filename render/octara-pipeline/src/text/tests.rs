@@ -439,29 +439,26 @@ fn inline_image_drawings_refresh_the_sample_and_keep_logical_accessibility_text(
     let mut engine = NativeEngine::new(NativeEngineConfig::default());
     engine.project(&tree, &delta, viewport, 0.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
-    let version = |projection: &crate::GpuProjection| {
-        use octara_render::abi::{PrimKind, QuadPayload};
-        use octara_render::pages::SceneTexture;
-        projection.primitives().find_map(|(source, header, payload)| {
-            (source == Some(label) && header.kind() == Some(PrimKind::RoundedQuad))
-                .then(|| {
-                    let texture = QuadPayload::from(*payload).texture;
-                    match projection.scene.textures.get(texture as usize)? {
-                        SceneTexture::Pixels(sample) => Some(sample.clone()),
-                        SceneTexture::External(_) | SceneTexture::Stream(_) => None,
-                    }
-                })
-                .flatten()
-        })
+    let version = |engine: &mut NativeEngine, tree: &Tree, time| {
+        use octara_render::frame::{DrawPayload, assets::ImageBindingSource};
+        let observed = engine.sample_capture(tree, viewport, time).unwrap().observe().unwrap();
+        observed
+            .draws_for(label)
+            .find_map(|draw| {
+                let DrawPayload::Image(image) = draw.item.decoded_payload()? else { return None };
+                let ImageBindingSource::Pixels(sample) = observed.assets.image(image.texture_slot)? else { return None };
+                Some(sample.clone())
+            })
+            .unwrap()
     };
-    let first = engine.with_gpu_scene(|scene, _| version(scene)).flatten().unwrap();
+    let first = version(&mut engine, &tree, std::time::Duration::ZERO);
     assert_eq!(first.frame().version, 0);
     engine.set_accessibility_active(&tree, octara_core::runtime::engine::AccessibilityConsumer::Inspector, true);
     assert!(engine.snapshot_full().unwrap().nodes.iter().any(|(_, node)| node.value() == Some(source)));
     image.set(1, 1, [0, 180, 0, 255]);
     engine.project(&tree, &TreeDelta::default(), viewport, 1.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(1.0));
-    let latest = engine.with_gpu_scene(|scene, _| version(scene)).flatten().unwrap();
+    let latest = version(&mut engine, &tree, std::time::Duration::from_secs(1));
     assert_eq!(latest.frame().version, 1);
     assert_eq!(first.frame().version, 0);
 }

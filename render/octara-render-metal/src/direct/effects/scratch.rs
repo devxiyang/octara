@@ -7,9 +7,9 @@ use crate::{
 };
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
-use octara_render::frame::{BACKDROP_READ_PARENT, BackdropStyle, DrawItem, DrawKind, FrameView, PassOp, assets::FrameAssets};
+use octara_render::frame::{BACKDROP_READ_PARENT, BackdropStyle, PassOp, assets::FrameAssets};
 
-use super::custom;
+use super::{super::frame_data::FrameData, custom};
 
 const SCRATCH_LIMIT: usize = 256 * 1024 * 1024;
 
@@ -17,8 +17,8 @@ const SCRATCH_LIMIT: usize = 256 * 1024 * 1024;
 pub(super) struct Rect(pub(super) [u32; 4]);
 
 impl Rect {
-    pub(super) fn viewport_area(view: &FrameView<'_>) -> Self {
-        let [width, height] = crate::direct::viewport_extent(view).map(|pixels| pixels as u32);
+    pub(super) fn viewport_area(view: &FrameData<'_>) -> Self {
+        let [width, height] = crate::direct::viewport_extent(view.header).map(|pixels| pixels as u32);
         Self([0, 0, width, height])
     }
 
@@ -72,7 +72,7 @@ impl Scratch {
         device: &Device,
         residency: &mut Residency,
         target: &ProtocolObject<dyn MTLTexture>,
-        view: &FrameView<'_>,
+        view: &FrameData<'_>,
         assets: &FrameAssets,
     ) -> Result<(), MetalError> {
         let format = target.pixelFormat();
@@ -85,7 +85,7 @@ impl Scratch {
         let mut needs_depth = false;
         let mut needs_readable_target = false;
         let scale = view.header.scale;
-        for op in view.streams.pass_ops {
+        for op in view.pass_ops {
             let &(current, parent_format) = domains.last().expect("frame effect target");
             match op {
                 PassOp::BeginGroup { rect, target_format, .. } => {
@@ -111,7 +111,7 @@ impl Scratch {
                         canvas_size = [canvas_size[0].max(w), canvas_size[1].max(h)];
                     }
                 }
-                PassOp::DrawSpan(span) if frame_draws(view, span).iter().any(is_cutout) => {
+                PassOp::DrawSpan(span) if view.has_cutout(span) => {
                     needs_depth = true;
                     for (depth, (group, _)) in domains.iter().enumerate().skip(1) {
                         while mask_sizes.len() < depth {
@@ -271,14 +271,6 @@ pub(super) fn blur_region(domains: &[(Rect, MTLPixelFormat)], rect: [f32; 4], si
     let visible = Rect::from_logical(rect, scale).intersect(domains[current].0);
     let region = visible.halo((3.0 * sigma).ceil() as u32).intersect(domains[source].0);
     (!visible.empty() && !region.empty()).then_some((region, source))
-}
-
-pub(super) fn frame_draws<'a>(view: &FrameView<'a>, span: &std::ops::Range<u32>) -> &'a [DrawItem] {
-    &view.streams.draws[span.start as usize..span.end as usize]
-}
-
-pub(super) fn is_cutout(draw: &DrawItem) -> bool {
-    draw.kind() == Some(DrawKind::Cutout)
 }
 
 pub(super) fn pointwise(sigma: f32, style: BackdropStyle, flags: u32) -> bool {

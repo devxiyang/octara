@@ -1,4 +1,4 @@
-use crate::protocol::Capture;
+use crate::protocol::{Capture, SoftwareCapture};
 use octara::{App, AppError, runtime::WindowRuntime};
 use octara_core::model::{capture::CaptureSource, identity::WindowId};
 use std::time::Duration;
@@ -46,6 +46,11 @@ pub trait InspectHost {
     fn capture_at(&mut self, app: &mut App, id: WindowId, source: CaptureSource, sampled_at: Duration) -> Result<Capture, String> {
         let window = app.runtime().window(id).ok_or("the capture window is closed")?;
         self.capture(window, source, sampled_at)
+    }
+
+    /// Sample the committed window and render the supported software features.
+    fn capture_software(&mut self, _app: &mut App, _id: WindowId) -> Result<SoftwareCapture, String> {
+        Err("the host does not offer software capture".into())
     }
 
     fn capture(&mut self, _window: &WindowRuntime, _source: CaptureSource, _now: Duration) -> Result<Capture, String> {

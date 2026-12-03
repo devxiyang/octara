@@ -7,7 +7,7 @@ use octara::model::input::WheelStage;
 use octara::prelude::*;
 use octara::{CaptureSource, Input, InteractionEvent, WheelPhase};
 use octara_examples::{capture, window_options};
-use octara_inspect::{AgentCommand, AgentRequest, HeadlessDriver, driver::PaintedCapture};
+use octara_inspect::{AgentCommand, AgentRequest, HeadlessDriver};
 
 #[test]
 fn metal_readback_tracks_scroll_positions_at_retina_scales() {
@@ -15,9 +15,7 @@ fn metal_readback_tracks_scroll_positions_at_retina_scales() {
         return;
     }
     for scale in [2.0, 3.0] {
-        let mut driver = HeadlessDriver::default().with_capture(PaintedCapture::new(|scene, width, height, scale, sample| {
-            capture::scene(scene, width, height, scale, sample).map_err(|error| error.to_string())
-        }));
+        let mut driver = HeadlessDriver::direct(Default::default()).with_capture_provider(capture::provider());
         let mut options = window_options("Scrolling rows", 168.0, 112.0);
         options.viewport.scale = scale;
         let window = driver
@@ -57,13 +55,13 @@ fn metal_readback_tracks_scroll_positions_at_retina_scales() {
 }
 
 #[test]
-fn auto_scrollbar_readback_holds_on_hover_and_fades_on_the_gpu_clock() {
+fn auto_scrollbar_readback_holds_on_hover_and_fades_on_the_virtual_clock() {
     if !metal::available() {
         return;
     }
     use std::time::Duration;
 
-    let mut driver = HeadlessDriver::default();
+    let mut driver = HeadlessDriver::direct(Default::default());
     let window = driver
         .app_mut()
         .open_window(window_options("Automatic scrollbar", 100.0, 80.0), |_| {
@@ -75,12 +73,13 @@ fn auto_scrollbar_readback_holds_on_hover_and_fades_on_the_gpu_clock() {
                 .child(el().h(400).shrink(0.0))
         })
         .unwrap();
-    let contrast = |driver: &HeadlessDriver, y| {
-        let picture = capture::window(driver.app().runtime().window(window).unwrap(), 1.0, driver.app().runtime().now()).unwrap();
+    let mut capture = capture::provider();
+    let mut contrast = |driver: &mut HeadlessDriver, y| {
+        let picture = capture.capture_window(driver.app_mut(), window, CaptureSource::Painted).unwrap().picture;
         let [r, g, b, _] = picture.pixel(95, y).unwrap();
         765 - (u16::from(r) + u16::from(g) + u16::from(b))
     };
-    assert_eq!(contrast(&driver, 12), 0);
+    assert_eq!(contrast(&mut driver, 12), 0);
     driver
         .dispatch(
             window,
@@ -91,10 +90,10 @@ fn auto_scrollbar_readback_holds_on_hover_and_fades_on_the_gpu_clock() {
             }),
         )
         .unwrap();
-    let hovered = contrast(&driver, 12);
+    let hovered = contrast(&mut driver, 12);
     assert!(hovered > 0);
     driver.advance_to(Duration::from_secs(2)).unwrap();
-    assert_eq!(contrast(&driver, 12), hovered);
+    assert_eq!(contrast(&mut driver, 12), hovered);
 
     driver.dispatch(window, Input::Interaction(InteractionEvent::PointerLeave)).unwrap();
     driver
@@ -108,10 +107,10 @@ fn auto_scrollbar_readback_holds_on_hover_and_fades_on_the_gpu_clock() {
             }),
         )
         .unwrap();
-    let active = contrast(&driver, 18);
+    let active = contrast(&mut driver, 18);
     driver.advance_to(Duration::from_millis(2800)).unwrap();
-    let fading = contrast(&driver, 18);
+    let fading = contrast(&mut driver, 18);
     assert!(0 < fading && fading < active && active < hovered, "hovered={hovered}, active={active}, fading={fading}");
     driver.advance_to(Duration::from_secs(3)).unwrap();
-    assert_eq!(contrast(&driver, 18), 0);
+    assert_eq!(contrast(&mut driver, 18), 0);
 }

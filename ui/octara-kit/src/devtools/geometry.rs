@@ -115,7 +115,7 @@ fn marks(receipt: &AgentReceipt, picked: Option<TargetRef>, layers: Layers) -> V
             marks.push(Mark { bounds, color, fill: None, dashed });
         }
     };
-    if layers.pages {
+    if layers.paint_coverage {
         let hud = receipt.snapshot.as_ref().map_or_else(HashSet::new, hud_nodes);
         for page in &snapshot.pages {
             if page.target.is_some_and(|node| hud.contains(&node)) {

@@ -4,7 +4,8 @@ use octara::{
     runtime::{Input, WindowRuntime, cycle::WINDOW_ROUNDS},
 };
 use octara_core::model::{
-    identity::{NativeId, WindowId},
+    capture::PaintSample,
+    identity::{FrameStamp, NativeId, WindowId},
     input::HostReply,
     native::{NativeChange, NativePlacement},
 };
@@ -24,6 +25,7 @@ pub(super) struct NativeHost {
     window_ids: Vec<WindowId>,
     windows: BTreeMap<WindowId, WindowViews>,
     keep_ram_frames: bool,
+    direct: bool,
 }
 
 #[derive(Default)]
@@ -31,16 +33,25 @@ struct WindowViews {
     mounts: NativeViewMounts,
     changes: Vec<NativeChange>,
     sample: Option<SampleStamp>,
+    submitted: u64,
     deadline: Option<Duration>,
     placements: Vec<NativePlacement>,
     ram_frame: Option<(RamFrame, FrameAssets)>,
 }
 
 impl NativeHost {
+    pub(super) fn direct() -> Self {
+        Self { direct: true, ..Default::default() }
+    }
+
     pub(super) fn engine_factory(
         config: NativeEngineConfig,
+        direct: bool,
     ) -> impl Fn(WindowId, &octara::WindowOptions) -> Box<dyn octara::HostEngine> + 'static + use<> {
-        move |_, _| Box::new(NativeEngine::new(config).with_telemetry_backend(octara_core::model::telemetry::FrameBackend::DstHeadless))
+        move |_, _| {
+            let engine = if direct { NativeEngine::direct(config) } else { NativeEngine::new(config) };
+            Box::new(engine.with_telemetry_backend(octara_core::model::telemetry::FrameBackend::DstHeadless))
+        }
     }
 
     pub(super) fn keep_ram_frames(&mut self) {
@@ -69,12 +80,15 @@ impl NativeHost {
         let dispatcher = runtime.module_dispatcher();
         let now = runtime.now();
         let keep_ram_frames = self.keep_ram_frames;
+        let direct = self.direct;
         let mut replies = Vec::new();
         let mut called_view = false;
         for &id in &self.window_ids {
             let views = self.windows.entry(id).or_default();
             let sampled = runtime
-                .with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| views.sample_frame(id, tree, engine, now, keep_ram_frames))
+                .with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| {
+                    views.sample_frame(id, tree, engine, now, keep_ram_frames, direct)
+                })
                 .transpose()?
                 .flatten();
             let Some((placements, committed)) = sampled else { continue };
@@ -144,6 +158,7 @@ impl WindowViews {
         engine: &mut NativeEngine,
         now: Duration,
         keep_ram: bool,
+        direct: bool,
     ) -> Result<Option<(Vec<NativePlacement>, bool)>, AppError> {
         let Some(frame) = engine.latest() else { return Ok(None) };
         let committed = self.sample.is_none_or(|sample| sample.native_revision != frame.number);
@@ -152,10 +167,33 @@ impl WindowViews {
             return Ok(None);
         }
         let sample = engine.sample(tree, frame.viewport, now).map_err(|error| project_error(id, error))?;
-        self.ram_frame = emit(&sample, keep_ram).map_err(|error| project_error(id, error))?;
-        self.sample = Some(sample.stamp);
-        self.deadline = sample.next_deadline();
-        let placements = sample.placement_plan.placements;
+        let ram_frame = emit(&sample, keep_ram).map_err(|error| project_error(id, error))?;
+        let sample_stamp = sample.stamp;
+        let deadline = sample.next_deadline();
+        let placements = if direct {
+            let frame = self.submitted.checked_add(1).ok_or_else(|| project_error(id, "headless frame counter exhausted"))?;
+            let stamp = FrameStamp {
+                tree: sample_stamp.tree,
+                frame,
+                surface_generation: 1,
+                device_generation: 1,
+                native_rev: sample_stamp.native_revision,
+                epoch: sample_stamp.epoch,
+                sample: PaintSample { revision: sample_stamp.native_revision, sampled_at: sample_stamp.sampled_at },
+            };
+            let placements = sample.placement_plan.placements.clone();
+            let publication = sample.into_publication();
+            if !engine.install_submitted(stamp, publication) {
+                return Err(project_error(id, "the sampled headless frame was not accepted"));
+            }
+            self.submitted = frame;
+            placements
+        } else {
+            sample.placement_plan.placements
+        };
+        self.ram_frame = ram_frame;
+        self.sample = Some(sample_stamp);
+        self.deadline = deadline;
         if committed {
             engine.take_native_changes(&mut self.changes);
         }

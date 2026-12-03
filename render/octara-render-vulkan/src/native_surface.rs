@@ -1,6 +1,6 @@
 //! Native Vulkan swapchain lifetime and timeline completion.
 
-use crate::frame::{FrameRenderer, RenderTarget};
+use crate::frame::{FrameRenderer, FrameSource, MappedFramePool, MappedVulkanFrame, MappedVulkanFrameWriter, RenderTarget};
 use crate::{AcquiredImage, FrameParameters as VulkanFrameParameters, GpuContext, Submission, Surface, VulkanError, WindowGpuState};
 use octara_core::model::{capture::Picture, memory::MemoryPressure};
 use octara_render::{
@@ -29,6 +29,7 @@ pub struct VulkanSurface {
     surface: Surface,
     window: Rc<RefCell<Option<Window>>>,
     frame_window: Rc<RefCell<Option<FrameWindow>>>,
+    mapped: MappedFramePool,
     generation: Rc<RefCell<Option<Arc<DeviceGeneration>>>>,
 }
 
@@ -122,7 +123,13 @@ impl VulkanSurface {
     pub unsafe fn from_window(display: RawDisplayHandle, window: RawWindowHandle) -> Result<Self, String> {
         // SAFETY: The caller keeps both handles valid for this surface's lifetime.
         let surface = unsafe { Surface::new(display, window) }.map_err(|error| error.to_string())?;
-        Ok(Self { surface, window: Rc::default(), frame_window: Rc::default(), generation: Rc::default() })
+        Ok(Self {
+            surface,
+            window: Rc::default(),
+            frame_window: Rc::default(),
+            mapped: MappedFramePool::default(),
+            generation: Rc::default(),
+        })
     }
 
     pub fn physical_surface(&self) -> &Surface {
@@ -157,6 +164,9 @@ impl VulkanSurface {
     }
 
     pub fn set_surface_memory_pressure(&self, pressure: octara_core::model::memory::MemoryPressure) {
+        if pressure == MemoryPressure::Critical {
+            self.mapped.trim();
+        }
         if let Ok(mut slot) = self.window.try_borrow_mut()
             && let Some(window) = slot.as_mut()
         {
@@ -317,8 +327,61 @@ impl VulkanSurface {
         &self,
         context: &Arc<GpuContext>,
         generation: &Arc<DeviceGeneration>,
-        mut target: VulkanDrawableTarget,
+        target: VulkanDrawableTarget,
         view: FrameView<'_>,
+        assets: &FrameAssets,
+        parameters: FrameParameters,
+    ) -> Result<DrawnFrame<VulkanDrawableTarget>, GpuError> {
+        self.draw_source(context, generation, target, FrameSource::Staged(view), assets, parameters)
+    }
+
+    /// Leases a second slot so CPU paint can run while a submitted frame retires.
+    pub fn mapped_writer(
+        &self,
+        context: &Arc<GpuContext>,
+        generation: &DeviceGeneration,
+        viewport_px: [f32; 2],
+        scale: f32,
+    ) -> Result<MappedVulkanFrameWriter, GpuError> {
+        if generation.is_lost() || !context.supports_mapped_frames() {
+            return Err(GpuError::Unavailable);
+        }
+        self.mapped.writer(context, generation.number(), viewport_px, scale).map_err(|error| match error {
+            VulkanError::Unsupported(_)
+            | VulkanError::Driver(ash::vk::Result::ERROR_OUT_OF_HOST_MEMORY | ash::vk::Result::ERROR_OUT_OF_DEVICE_MEMORY) => {
+                GpuError::Unavailable
+            }
+            error if error.device_lost() => {
+                context.mark_lost();
+                generation.mark_lost();
+                GpuError::Unavailable
+            }
+            error => encode_error(error),
+        })
+    }
+
+    /// Submits a sealed mapped slot. Ownership remains with Vulkan through GPU completion.
+    pub fn draw_mapped_frame(
+        &self,
+        context: &Arc<GpuContext>,
+        generation: &Arc<DeviceGeneration>,
+        target: VulkanDrawableTarget,
+        frame: MappedVulkanFrame,
+        assets: &FrameAssets,
+        parameters: FrameParameters,
+    ) -> Result<DrawnFrame<VulkanDrawableTarget>, GpuError> {
+        if !frame.belongs_to(&context.device, Some(generation.number())) {
+            return Err(GpuError::Unavailable);
+        }
+        self.draw_source(context, generation, target, FrameSource::Mapped(frame), assets, parameters)
+    }
+
+    fn draw_source(
+        &self,
+        context: &Arc<GpuContext>,
+        generation: &Arc<DeviceGeneration>,
+        mut target: VulkanDrawableTarget,
+        source: FrameSource<'_>,
         assets: &FrameAssets,
         parameters: FrameParameters,
     ) -> Result<DrawnFrame<VulkanDrawableTarget>, GpuError> {
@@ -355,7 +418,7 @@ impl VulkanSurface {
         let framebuffer =
             RenderTarget { image, view: view_image, extent, format, present: Some(target.image.sync().map_err(encode_error)?), copy: None };
         let clear = if target.color == OutputColor::SrgbOpaque { [0.0, 0.0, 0.0, 1.0] } else { [0.0; 4] };
-        let submitted = window.state.submit(&framebuffer, view, assets, clear).map_err(|error| {
+        let submitted = window.state.submit(&framebuffer, source, assets, clear).map_err(|error| {
             if error.device_lost() {
                 generation.mark_lost();
                 GpuError::Unavailable

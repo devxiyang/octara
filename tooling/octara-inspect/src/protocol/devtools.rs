@@ -52,6 +52,7 @@ pub struct ThemeTokens {
 pub struct DevtoolsSnapshot {
     pub hovered: Option<TargetRef>,
     pub nodes: Vec<BoxModel>,
+    /// Conservative paint coverage grouped by source node.
     pub pages: Vec<GpuPage>,
     pub damage: Vec<Rect>,
     pub backdrop: Vec<Rect>,
@@ -76,6 +77,7 @@ pub struct GpuPage {
     pub id: u32,
     pub target: Option<TargetRef>,
     pub bounds: Rect,
+    /// The region's observed draws and bounds match the previous sample.
     pub reused: bool,
 }
 

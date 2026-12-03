@@ -1,5 +1,6 @@
 //! Scoped Metal hooks for authored custom canvas passes.
 
+use super::frame_data::FrameData;
 use crate::{
     GpuContext, MetalError, SubmitBackend,
     extensions::ProfileStage,
@@ -9,7 +10,7 @@ use crate::{
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 use octara_core::model::custom::CustomPass;
-use octara_render::frame::{CustomPassBinding, FrameView};
+use octara_render::frame::CustomPassBinding;
 use std::{any::Any, cell::Cell};
 
 type Texture = ProtocolObject<dyn MTLTexture>;
@@ -202,15 +203,15 @@ impl<F: FrameEncoder, E: ComputeEncoder> MetalCustomCompute for Compute<'_, F, E
     }
 }
 
-pub(super) fn extent(view: &FrameView<'_>, binding: &CustomPassBinding) -> Result<[u32; 2], MetalError> {
+pub(super) fn extent(view: &FrameData<'_>, binding: &CustomPassBinding) -> Result<[u32; 2], MetalError> {
     let [left, top, right, bottom] = binding.rect;
-    let t = view.streams.transforms.get(binding.transform_id as usize).ok_or("Metal custom canvas transform is out of bounds")?;
-    if binding.clip_chain_id != octara_render::frame::CLIP_ROOT && binding.clip_chain_id as usize >= view.streams.clip_nodes.len() {
+    let [xx, yx, xy, yy] = view.transform_axes(binding.transform_id).ok_or("Metal custom canvas transform is out of bounds")?;
+    if binding.clip_chain_id != octara_render::frame::CLIP_ROOT && binding.clip_chain_id as usize >= view.clip_count() {
         return Err("Metal custom canvas clip is out of bounds".into());
     }
     let scale = view.header.scale;
-    let x = t.m[0].hypot(t.m[1]) * scale;
-    let y = t.m[2].hypot(t.m[3]) * scale;
+    let x = xx.hypot(yx) * scale;
+    let y = xy.hypot(yy) * scale;
     let width = ((right - left) * x).ceil();
     let height = ((bottom - top) * y).ceil();
     if !width.is_finite() || !height.is_finite() || width > 16_384.0 || height > 16_384.0 {
@@ -224,7 +225,7 @@ pub(super) fn render<F: FrameEncoder>(
     target: &Texture,
     binding: &CustomPassBinding,
     fence: &Fence,
-    view: &FrameView<'_>,
+    view: &FrameData<'_>,
     display_p3: bool,
     (passes, draws): (&mut u32, &mut u32),
 ) -> Result<[u32; 2], MetalError> {

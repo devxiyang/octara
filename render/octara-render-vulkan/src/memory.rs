@@ -18,6 +18,7 @@ enum Placement {
     Device,
     Host,
     FrameStaging,
+    MappedFrame,
     SharedWhenAvailable,
     Preprocess,
 }
@@ -36,6 +37,10 @@ impl Buffer {
 
     pub(crate) fn frame_staging(device: &Arc<Device>, size: u64, usage: vk::BufferUsageFlags) -> Result<Self, VulkanError> {
         Self::allocate(device, &buffer_info(size, usage), Placement::FrameStaging, u32::MAX)
+    }
+
+    pub(crate) fn mapped_frame(device: &Arc<Device>, size: u64) -> Result<Self, VulkanError> {
+        Self::allocate(device, &buffer_info(size, vk::BufferUsageFlags::STORAGE_BUFFER), Placement::MappedFrame, u32::MAX)
     }
 
     pub(crate) fn preprocess(device: &Arc<Device>, size: u64, memory_types: u32) -> Result<Self, VulkanError> {
@@ -75,6 +80,13 @@ impl Buffer {
             Placement::FrameStaging => {
                 (device.find_memory_type(compatible, visible | coherent).map_or_else(|| device.memory_type(compatible, visible), Ok)?, true)
             }
+            Placement::MappedFrame => (
+                device.find_memory_type(compatible, MAPPED_FRAME_MEMORY).ok_or_else(|| {
+                    octara_render::capabilities::UnsupportedGpuHardware::new("the Vulkan frame buffer has no coherent device-local memory")
+                        .0
+                })?,
+                true,
+            ),
             Placement::Preprocess => (
                 device
                     .find_memory_type(compatible, device_local)
@@ -111,6 +123,10 @@ impl Buffer {
 
     pub(crate) fn is_mapped(&self) -> bool {
         self.mapped.is_some()
+    }
+
+    pub(crate) fn belongs_to(&self, device: &Arc<Device>) -> bool {
+        Arc::ptr_eq(&self.device, device)
     }
 
     pub(crate) fn write_segment<T: Pod>(&mut self, offset: usize, values: &[T]) -> Result<(), VulkanError> {
@@ -168,6 +184,12 @@ impl Buffer {
         unsafe { std::slice::from_raw_parts(mapped.as_ptr(), len) }
     }
 }
+
+pub(crate) const MAPPED_FRAME_MEMORY: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::from_raw(
+    vk::MemoryPropertyFlags::DEVICE_LOCAL.as_raw()
+        | vk::MemoryPropertyFlags::HOST_VISIBLE.as_raw()
+        | vk::MemoryPropertyFlags::HOST_COHERENT.as_raw(),
+);
 
 fn buffer_info(size: u64, usage: vk::BufferUsageFlags) -> vk::BufferCreateInfo<'static> {
     vk::BufferCreateInfo::default().size(size.max(16)).usage(usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS)

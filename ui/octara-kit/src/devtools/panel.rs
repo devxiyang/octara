@@ -122,7 +122,7 @@ fn toggle(state: State, name: &'static str, layer: fn(&mut Layers) -> &mut bool)
 
 fn layout(state: State) -> El {
     col().gap(6).child((
-        toggle(state, "GPU pages", |layers| &mut layers.pages),
+        toggle(state, "Paint coverage", |layers| &mut layers.paint_coverage),
         label("Green cached · Red rebuilt"),
         label(move |read: &mut ReadCx<'_>| {
             let Some(receipt) = state.receipt(read) else { return String::new() };

@@ -1,6 +1,6 @@
 use octara::{HostCommand, HostReply, Input, InteractionEvent, PointerId, PointerKind, prelude::*};
 use octara_inspect::HeadlessDriver;
-use octara_pipeline::NativeEngineConfig;
+use octara_pipeline::{DrawRole, NativeEngine, NativeEngineConfig};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -27,7 +27,7 @@ fn initial_presentation_resolves_custom_tokens_during_mount() {
 
 #[test]
 fn reactive_and_imperative_presentation_share_the_published_frame() {
-    let mut driver = HeadlessDriver::new(NativeEngineConfig { supports_window_vibrancy: true, ..Default::default() });
+    let mut driver = HeadlessDriver::direct(NativeEngineConfig { supports_window_vibrancy: true, ..Default::default() });
     let app = driver.app_mut();
     let (title, dark, vibrant, status_bar, level) = app
         .build(|build| {
@@ -52,28 +52,23 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
         )
         .launch(app, None)
         .unwrap()[0];
-    let root = driver.app().runtime().window(window).unwrap().tree().root();
     let app = driver.app_mut();
-    let background = |app: &octara::App| {
-        app.runtime()
-            .window(window)
-            .unwrap()
-            .host_engine::<octara_pipeline::NativeEngine>()
-            .unwrap()
-            .with_gpu_scene(|projection, _| {
-                projection
-                    .primitives()
-                    .find_map(|(source, header, payload)| {
-                        (source == Some(root) && header.kind() == Some(octara_render::abi::PrimKind::SolidOpaque))
-                            .then(|| octara_render::abi::SolidPayload::from(*payload).color.to_le_bytes())
-                    })
-                    .unwrap_or([0; 4])
+    let background = |app: &mut App| {
+        let runtime = app.runtime_mut();
+        let now = runtime.now();
+        runtime
+            .with_host_engine_mut::<NativeEngine, _>(window, |tree, engine| {
+                let viewport = engine.latest().unwrap().viewport;
+                let sample = engine.sample_capture(tree, viewport, now).unwrap();
+                let observed = sample.observe().unwrap();
+                observed.draws.iter().find(|draw| draw.role == DrawRole::Background).map_or([0; 4], |draw| draw.item.color.to_le_bytes())
             })
             .unwrap()
     };
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.presentation().title.as_ref(), "Initial");
-    assert_eq!(background(app), current.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array());
+    let initial_color = current.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array();
+    assert_eq!(background(app), initial_color);
     assert!(matches!(app.runtime_mut().take_host_commands().as_slice(), [
         HostCommand::Opened(opened),
         HostCommand::UpdateWindowPresentation {

@@ -8,7 +8,7 @@ pub(crate) use outlines::tests as outline_test_fixture;
 mod pacing;
 mod receipts;
 mod render;
-pub(crate) use render::{FrameOutcome, PreparedWindowFrame, SampleRequest, WakeRegistration};
+pub(crate) use render::{FrameOutcome, FrameStorage, PreparedWindowFrame, SampleRequest, WakeRegistration};
 #[path = "os/surface_session.rs"]
 mod surface;
 

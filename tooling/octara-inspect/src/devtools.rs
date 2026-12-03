@@ -23,6 +23,11 @@ pub(crate) struct Observations {
 impl Observations {
     pub(crate) fn observe(&mut self, app: &mut App, _host: &impl InspectHost, id: WindowId, picking: bool, receipt: &mut AgentReceipt) {
         app.runtime_mut().enable_devtools_observation(id);
+        #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+        {
+            self.painting.retain(|&id, _| app.runtime().window(id).is_some());
+            self.painting.entry(id).or_default().sample(app, id);
+        }
         let runtime = app.runtime();
         let window = runtime.window(id).expect("validated window");
         let world = runtime.world();
@@ -65,12 +70,7 @@ impl Observations {
         #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
         let observation = {
             let mut observation = observation;
-            self.painting.retain(|&id, _| runtime.window(id).is_some());
-            if let Some(engine) = window.host_engine::<octara_pipeline::NativeEngine>() {
-                engine.with_gpu_scene(|projection, revision| {
-                    self.painting.entry(id).or_default().observe(window, projection, revision, &mut observation);
-                });
-            }
+            self.painting[&id].write(window, &mut observation);
             observation
         };
         receipt.snapshot = Some(snapshot(window, picking));

@@ -180,7 +180,7 @@ impl NodeGeometry {
     }
 }
 
-pub(super) struct Geometry {
+pub(in crate::native) struct Geometry {
     pub(super) nodes: EntityMap<NodeGeometry>,
     pub(super) clips: Vec<LogicalClip>,
     pub(super) order: Vec<(NodeId, bool)>,
@@ -342,10 +342,12 @@ impl Geometry {
         let total_opacity = opacity * parent.map_or(1.0, |parent| parent.total_opacity);
         self.has_translucency |= total_opacity > 0.0 && opacity < 1.0;
         let clip_ancestor = layout.clip_ancestor(node);
-        let inherits_parent_clip = physical_parent.is_some_and(|parent| {
-            let effective = if layout.clip_axes(parent) == [false; 2] { layout.clip_ancestor(parent) } else { Some(parent) };
-            effective == clip_ancestor
-        });
+        let inherits_parent_clip = node == tree.overlay_root()
+            || physical_parent == Some(tree.overlay_root())
+            || physical_parent.is_some_and(|parent| {
+                let effective = if layout.clip_axes(parent) == [false; 2] { layout.clip_ancestor(parent) } else { Some(parent) };
+                effective == clip_ancestor
+            });
         let clip_owner = if inherits_parent_clip { parent } else { clip_ancestor.and_then(|owner| self.nodes.get(owner)) };
         let (mut clip, clip_bounds) = clip_owner.map_or((CLIP_ROOT, self.viewport), |owner| (owner.child_clip, owner.child_clip_bounds));
         let mut clip_bounds = clip_bounds;
@@ -447,7 +449,7 @@ impl Geometry {
         }
     }
 
-    pub(super) fn editor_caret(&self, node: NodeId, layout: &LayoutKernel, text: &TextEngine) -> Option<Rect> {
+    pub(in crate::native) fn editor_caret(&self, node: NodeId, layout: &LayoutKernel, text: &TextEngine) -> Option<Rect> {
         if text.scroll_clip(node).is_some() {
             let sample = self.nodes.get(node)?;
             let rect = rect_bounds(sample.text_transform().m, text.local_caret(node)?).intersect(&sample.child_clip_bounds);
@@ -456,7 +458,7 @@ impl Geometry {
         self.project_rect(node, layout, text.caret(node, layout)?)
     }
 
-    pub(super) fn selection(&self, node: NodeId, tree: &Tree, layout: &LayoutKernel, text: &TextEngine) -> Option<Rect> {
+    pub(in crate::native) fn selection(&self, node: NodeId, tree: &Tree, layout: &LayoutKernel, text: &TextEngine) -> Option<Rect> {
         let mut rect = text.selection_rect(tree, layout, node)?;
         if text.scroll_clip(node).is_some() {
             let settled = layout.visual_scroll_offset(node);
@@ -466,7 +468,7 @@ impl Geometry {
         self.project_rect(node, layout, rect)
     }
 
-    pub(super) fn project_rect(&self, node: NodeId, layout: &LayoutKernel, rect: Rect) -> Option<Rect> {
+    pub(in crate::native) fn project_rect(&self, node: NodeId, layout: &LayoutKernel, rect: Rect) -> Option<Rect> {
         let sample = self.nodes.get(node)?;
         let base = layout.bounds(node)?;
         let rect = rect_bounds(sample.transform.m, offset(rect, -base.x, -base.y)).intersect(&sample.child_clip_bounds);
@@ -485,7 +487,7 @@ impl Geometry {
         true
     }
 
-    pub(super) fn hit(&self, pos: Point) -> Option<ContactTarget> {
+    pub(in crate::native) fn hit(&self, pos: Point) -> Option<ContactTarget> {
         if !self.viewport.contains(pos) {
             return None;
         }
@@ -504,7 +506,7 @@ impl Geometry {
         })
     }
 
-    pub(super) fn scrollbar_hit(&self, position: Point) -> Option<ScrollbarHit> {
+    pub(in crate::native) fn scrollbar_hit(&self, position: Point) -> Option<ScrollbarHit> {
         let hit = self.hit(position)?.hit.node()?;
         std::iter::successors(Some(hit), |&node| self.nodes.get(node)?.parent)
             .filter_map(|node| {
@@ -518,7 +520,27 @@ impl Geometry {
             .last()
     }
 
-    pub(super) fn local_point(&self, node: NodeId, pos: Point) -> Option<Point> {
+    pub(in crate::native) fn bounds(&self, node: NodeId) -> Option<Rect> {
+        Some(self.nodes.get(node)?.bounds)
+    }
+
+    pub(in crate::native) fn text_source_point(&self, node: NodeId, pos: Point, layout: &LayoutKernel, visible: bool) -> Option<Point> {
+        let sample = self.nodes.get(node)?;
+        if visible && (!self.viewport.contains(pos) || !self.clip_contains(sample.child_clip, pos)) {
+            return None;
+        }
+        let local = point(sample.inverse, pos);
+        let bounds = layout.bounds(node)?;
+        let correction = if sample.scrolling_text {
+            let offset = layout.visual_scroll_offset(node);
+            Vec2::new(sample.scroll_offset.x - offset.x, sample.scroll_offset.y - offset.y)
+        } else {
+            Vec2::default()
+        };
+        Some(Point::new(bounds.x + local.x + correction.x, bounds.y + local.y + correction.y))
+    }
+
+    pub(in crate::native) fn local_point(&self, node: NodeId, pos: Point) -> Option<Point> {
         let sample = self.nodes.get(node)?;
         Some(point(sample.inverse, pos))
     }

@@ -3,7 +3,7 @@
 #[path = "support/metal.rs"]
 mod metal;
 
-use octara::prelude::*;
+use octara::{CaptureSource, prelude::*};
 use octara_examples::{capture, design_gallery, window_options};
 use octara_inspect::HeadlessDriver;
 use std::time::Duration;
@@ -14,14 +14,15 @@ fn gallery_readback_distinguishes_theme_density_and_page() {
         return;
     }
     let (width, height) = design_gallery::SIZE;
-    let picture = |options| {
-        let mut driver = HeadlessDriver::default();
+    let mut capture = capture::provider();
+    let mut picture = |options| {
+        let mut driver = HeadlessDriver::direct(Default::default());
         let id = driver
             .app_mut()
             .open_window(window_options(design_gallery::TITLE, width, height), move |build| design_gallery::view_with(build, options))
             .unwrap();
         driver.advance_to(Duration::from_millis(500)).unwrap();
-        let pixels = capture::window(driver.app().runtime().window(id).unwrap(), 1.0, driver.app().runtime().now()).unwrap();
+        let pixels = capture.capture_window(driver.app_mut(), id, CaptureSource::Painted).unwrap().picture;
         assert_eq!((pixels.width(), pixels.height()), (width as u32, height as u32));
         let background = pixels.pixel(0, 0).unwrap();
         assert_eq!(background[3], 255);

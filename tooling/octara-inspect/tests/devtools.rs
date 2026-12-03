@@ -17,7 +17,7 @@ fn inspect(driver: &mut HeadlessDriver, window: WindowId, command: AgentCommand)
 
 #[test]
 fn theme_and_layout_round_trip_over_the_inspection_wire_in_under_50_ms() {
-    let mut driver = HeadlessDriver::default();
+    let mut driver = HeadlessDriver::direct(Default::default());
     let window = driver
         .app_mut()
         .open_window(WindowOptions::default(), |_| el().w(100).h(30).contain(Contain::PAINT).bg(ColorToken::Accent).test_id("preview"))
@@ -25,6 +25,9 @@ fn theme_and_layout_round_trip_over_the_inspection_wire_in_under_50_ms() {
     let before = inspect(&mut driver, window, AgentCommand::InspectDevtools);
     let target = before.snapshot.unwrap().nodes.into_iter().find(|node| node.test_id.as_deref() == Some("preview")).unwrap().target;
     let node = target.node().unwrap();
+    let coverage = before.devtools.unwrap().pages.into_iter().find(|region| region.target == Some(target)).unwrap();
+    assert_eq!(coverage.id, node.bits());
+    assert_eq!(coverage.bounds.w, 100.0);
     let tokens = ThemeTokens {
         spacing: Some(6.0),
         colors: [("accent".into(), [17, 34, 51, 255])].into(),
@@ -53,9 +56,19 @@ fn theme_and_layout_round_trip_over_the_inspection_wire_in_under_50_ms() {
         assert!(layout.ok, "{layout:?}");
         assert!(start.elapsed() < Duration::from_millis(50));
         assert_eq!(driver.app().window(window).unwrap().runtime().geometry(node).unwrap().rect.w, 140.0);
+        let resized = inspect(&mut driver, window, AgentCommand::InspectDevtools).devtools.unwrap();
+        let region = resized.pages.iter().find(|region| region.target == Some(target)).unwrap();
+        assert_eq!(region.id, coverage.id);
+        assert_eq!(region.bounds.w, 140.0);
+        assert!(!region.reused);
         assert!(inspect(&mut driver, window, AgentCommand::LivePatch { patch: LivePatch::Layout { target, probe: None } }).ok);
         assert!(inspect(&mut driver, window, AgentCommand::LivePatch { patch: LivePatch::Theme { tokens: ThemeTokens::default() } }).ok);
         assert_eq!(driver.app().window(window).unwrap().runtime().geometry(node).unwrap().rect.w, 100.0);
+        let restored = inspect(&mut driver, window, AgentCommand::InspectDevtools).devtools.unwrap();
+        let region = restored.pages.iter().find(|region| region.target == Some(target)).unwrap();
+        assert_eq!(region.id, coverage.id);
+        assert_eq!(region.bounds.w, 100.0);
+        assert!(!region.reused);
     }
     let after = inspect(&mut driver, window, AgentCommand::InspectDevtools);
     let data = after.devtools.unwrap();

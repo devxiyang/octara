@@ -21,6 +21,7 @@ pub(crate) struct Device {
     pub(crate) probe: Arc<Probe>,
     pub(crate) adapter: Adapter,
     pub(crate) limits: vk::PhysicalDeviceLimits,
+    device_type: vk::PhysicalDeviceType,
     pub(crate) mesh_shader: Option<ext::mesh_shader::Device>,
     pub(crate) task_shader: bool,
     pub(crate) local_read: bool,
@@ -123,6 +124,13 @@ impl GpuContext {
             storage_image_extended_formats: self.device.storage_image_extended_formats,
             max_compute_workgroups: self.device.limits.max_compute_work_group_count,
         }
+    }
+
+    /// Indicates whether this integrated device can consume coherently mapped frame streams.
+    pub fn supports_mapped_frames(&self) -> bool {
+        self.supports_frames()
+            && matches!(self.device.device_type, vk::PhysicalDeviceType::INTEGRATED_GPU | vk::PhysicalDeviceType::CPU)
+            && self.device.find_memory_type(u32::MAX, crate::memory::MAPPED_FRAME_MEMORY).is_some()
     }
 
     /// Returns the shared assets for windows and captures in this device generation.
@@ -252,7 +260,7 @@ impl GpuContext {
         // SAFETY: The adapter probe verified every requested core feature and queue.
         let raw = unsafe { instance.create_device(adapter.physical_device, &create, None) }?;
         let memory = unsafe { instance.get_physical_device_memory_properties(adapter.physical_device) };
-        let limits = unsafe { instance.get_physical_device_properties(adapter.physical_device) }.limits;
+        let properties = unsafe { instance.get_physical_device_properties(adapter.physical_device) };
         let queue = unsafe { raw.get_device_queue(adapter.queue_family, 0) };
         let mesh_shader = mesh_enabled.then(|| ext::mesh_shader::Device::new(instance, &raw));
         let generated_commands = generated_enabled.then(|| dgc::Device::load(instance, &raw)).flatten();
@@ -265,7 +273,8 @@ impl GpuContext {
             generated_commands,
             probe,
             adapter,
-            limits,
+            limits: properties.limits,
+            device_type: properties.device_type,
             memory,
             #[cfg(target_os = "linux")]
             dma_buf,

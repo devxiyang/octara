@@ -6,10 +6,7 @@ use octara::{
 };
 use octara_inspect::HeadlessDriver;
 use octara_markdown::{LinkPillContent, MarkdownConfig, markdown, markdown_with};
-use octara_render::{
-    abi::{PrimKind, QuadPayload, SolidPayload},
-    pages::SceneTexture,
-};
+use octara_render::frame::{DrawPayload, assets::ImageBindingSource};
 use std::future::{pending, ready};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -212,31 +209,12 @@ fn decoded_inline_image_paints_inside_its_attachment_and_retains_alt_text() {
     let text = window.tree().text(owner).unwrap();
     assert_eq!(&*text.text, "The link and chart explain it.");
     assert_eq!(text.attachments[index].size, Size::new(24.0, 20.0));
-    let engine = driver.native_engine(id).unwrap();
-    assert!(
-        engine
-            .with_gpu_scene(|projection, _| {
-                projection.primitives().any(|(source, header, payload)| {
-                    if source != Some(owner) {
-                        return false;
-                    }
-                    let (texture, rect) = match header.kind() {
-                        Some(PrimKind::RoundedQuad) => {
-                            let quad = QuadPayload::from(*payload);
-                            (quad.texture, quad.rect)
-                        }
-                        Some(PrimKind::SolidOpaque) => {
-                            let solid = SolidPayload::from(*payload);
-                            (solid.texture, solid.rect)
-                        }
-                        _ => return false,
-                    };
-                    let texture = projection.scene.textures.get(texture as usize);
-                    matches!(texture, Some(SceneTexture::Pixels(sample)) if sample.source() == &pixels)
-                        && (rect[2] - rect[0] - 24.0).abs() < 0.01
-                        && (rect[3] - rect[1] - 12.0).abs() < 0.01
-                })
-            })
-            .unwrap()
-    );
+    let observed = driver.with_sampled_frame(id, |sample| sample.observe()).unwrap().unwrap();
+    assert!(observed.draws_for(owner).any(|draw| {
+        let Some(DrawPayload::Image(image)) = draw.item.decoded_payload() else { return false };
+        let bounds = draw.local_bounds();
+        matches!(observed.assets.image(image.texture_slot), Some(ImageBindingSource::Pixels(sample)) if sample.source() == &pixels)
+            && (bounds.w - 24.0).abs() < 0.01
+            && (bounds.h - 12.0).abs() < 0.01
+    }));
 }

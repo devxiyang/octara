@@ -1,6 +1,6 @@
 //! Assertions clients can share across headless, native, and browser inspection hosts.
 
-use crate::protocol::{AgentCommand, AgentReceipt, AgentRequest, Delivery, PROTOCOL};
+use crate::protocol::{AgentCommand, AgentReceipt, AgentRequest, Delivery, PROTOCOL, SoftwareCaptureOutcome};
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +61,17 @@ pub fn verify_receipt(request: &AgentRequest, receipt: &AgentReceipt) -> Result<
         AgentCommand::Capture { source, .. } if receipt.capture.as_ref().is_none_or(|capture| capture.source != *source) => {
             Err(ContractError("capture succeeded without the requested source"))
         }
+        AgentCommand::CaptureSoftware { .. } => match &receipt.software_capture {
+            None => Err(ContractError("software capture succeeded without a result")),
+            Some(capture) => match &capture.outcome {
+                SoftwareCaptureOutcome::Partial { unsupported, .. }
+                    if unsupported.is_empty() || unsupported.iter().any(String::is_empty) =>
+                {
+                    Err(ContractError("partial software capture has no unsupported features"))
+                }
+                _ => Ok(()),
+            },
+        },
         _ => Ok(()),
     }
 }

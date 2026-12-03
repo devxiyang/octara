@@ -58,18 +58,29 @@ pub(crate) fn presented(window: WindowId, receipt: FrameReceipt) {
     eprintln!("{record}");
 }
 
-pub(crate) fn frame_wire(window: WindowId, stamp: FrameStamp, prepare: Duration, profile: FrameProfile) {
+pub(crate) fn frame_wire(
+    window: WindowId,
+    stamp: FrameStamp,
+    backend: &str,
+    storage: &str,
+    prepare: Duration,
+    profile: FrameProfile,
+    present_request_s: Option<f64>,
+) {
     let record = serde_json::json!({
         "event": "frame_wire",
         "window": window,
         "frame": stamp.frame,
         "surface_generation": stamp.surface_generation,
         "device_generation": stamp.device_generation,
+        "backend": backend,
+        "storage": storage,
         "prepare_ns": prepare.as_nanos(),
         "encode_ns": profile.encode.as_nanos(),
         "upload_bytes": profile.upload_bytes,
         "render_passes": profile.render_passes,
         "draw_calls": profile.draw_calls,
+        "present_request_s": present_request_s,
     });
     eprintln!("{record}");
 }
