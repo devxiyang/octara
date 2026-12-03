@@ -143,6 +143,14 @@ pub trait HostEngine: std::any::Any {
         None
     }
 
+    /// Current viewport geometry for media scheduling, including a staged projection.
+    fn media_bounds(&self, tree: &Tree, node: NodeId, attachment: Option<usize>, _at: Duration) -> Option<Rect> {
+        match attachment {
+            Some(index) => self.inline_attachment_bounds(tree, node, index),
+            None => self.interaction_bounds(tree, node),
+        }
+    }
+
     fn text_geometry(&self, _tree: &Tree, _node: NodeId) -> Option<TextGeometry> {
         None
     }

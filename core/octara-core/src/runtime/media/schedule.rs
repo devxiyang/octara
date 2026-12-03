@@ -233,10 +233,7 @@ impl AppRuntime {
             for (node, inline, slot) in media {
                 let mut priority = 2;
                 let mut size = (0, 0);
-                let bounds = match inline {
-                    Some(index) => runtime.engine.inline_attachment_bounds(&runtime.tree, node, index),
-                    None => runtime.engine.interaction_bounds(&runtime.tree, node),
-                };
+                let bounds = runtime.engine.media_bounds(&runtime.tree, node, inline, now);
                 if let Some(bounds) = bounds {
                     let mut visible = view;
                     let mut prefetch = expand(view);
@@ -246,7 +243,7 @@ impl AppRuntime {
                             || runtime.tree.layout_style(ancestor).display == Display::None;
                         if ancestor != node
                             && runtime.tree.scroll(ancestor).is_some()
-                            && let Some(clip) = runtime.engine.interaction_bounds(&runtime.tree, ancestor)
+                            && let Some(clip) = runtime.engine.media_bounds(&runtime.tree, ancestor, None, now)
                         {
                             visible = visible.intersect(&clip);
                             prefetch = prefetch.intersect(&expand(clip));

@@ -28,6 +28,97 @@ fn hit(engine: &NativeEngine, tree: &Tree, x: f32, y: f32) -> Option<NodeId> {
 }
 
 #[test]
+fn media_samples_first_native_projection_at_its_own_timestamp() {
+    use octara_core::model::geometry::Rect;
+    use octara_core::model::image::{ImageSource, ObjectFit};
+    use octara_core::model::scroll::{ActiveScrollTrack, ScrollActivity, ScrollState, ScrollTrack};
+
+    let mut tree = Tree::new(TreeId::new([7, 29], 4), Default::default());
+    let mut tx = tree.transaction();
+    let port = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.change(
+        port,
+        style([
+            StyleProp::Position(Position::Relative),
+            StyleProp::Width(100.into()),
+            StyleProp::Height(100.into()),
+            StyleProp::OverflowY(Overflow::Scroll),
+        ]),
+    );
+    tx.place(tree.node_ref(tree.root()), 0, port);
+    let image = tx.create(NodeSpec::new(NodeContent::ImageSource {
+        source: ImageSource::Uri("https://images.test/example.png".into()),
+        fit: ObjectFit::Contain,
+    }));
+    tx.change(image, style(box_at(25, 135, 30)));
+    tx.place(port, 0, image);
+    let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
+    let port = receipt.node(port).unwrap();
+    let image = receipt.node(image).unwrap();
+    let track = ScrollTrack::Decay { origin: Vec2::default(), velocity: Vec2::new(0.0, 100.0), rate_per_ms: 0.998, start_s: 0.0 };
+    delta.merge(tree.apply_runtime(RuntimeOp::UpdateScroll {
+        node: port,
+        update: ScrollUpdate::Motion {
+            state: ScrollState { activity: ScrollActivity::Momentum, ..Default::default() },
+            track: Some(ActiveScrollTrack { track, horizon_time: 1.0 }),
+        },
+    }));
+    let mut engine = NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::NativeMetal);
+    let at = Duration::from_millis(200);
+    engine.set_interaction_time(Duration::ZERO);
+    engine.project(&tree, &delta, viewport(), at.as_secs_f64()).unwrap();
+
+    assert!(engine.latest().is_none());
+    assert_eq!(engine.interaction_bounds(&tree, image), None);
+    let scroll = track.sample(at.as_secs_f64()).0.y.round();
+    assert!(scroll > 0.0);
+    assert_eq!(engine.media_bounds(&tree, image, None, at), Some(Rect::new(25.0, 135.0 - scroll, 30.0, 30.0)));
+    engine.rollback();
+    assert_eq!(engine.media_bounds(&tree, image, None, at), None);
+}
+
+#[test]
+fn media_queries_replace_same_time_staged_geometry_and_restore_on_rollback() {
+    use octara_core::model::geometry::Rect;
+    use octara_core::model::image::{ImageSource, ObjectFit};
+    use octara_core::tree::TreeDelta;
+
+    let mut tree = Tree::new(TreeId::new([7, 29], 5), Default::default());
+    let mut tx = tree.transaction();
+    let image = tx.create(NodeSpec::new(NodeContent::ImageSource {
+        source: ImageSource::Uri("https://images.test/example.png".into()),
+        fit: ObjectFit::Contain,
+    }));
+    tx.change(
+        image,
+        style([
+            StyleProp::Position(Position::Absolute),
+            StyleProp::Right(10.into()),
+            StyleProp::Top(15.into()),
+            StyleProp::Width(30.into()),
+            StyleProp::Height(30.into()),
+        ]),
+    );
+    tx.place(tree.node_ref(tree.root()), 0, image);
+    let (receipt, delta) = tree.apply(tx.finish()).unwrap();
+    let image = receipt.node(image).unwrap();
+    let mut engine = NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::NativeMetal);
+    engine.project(&tree, &delta, viewport(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport(), Duration::ZERO);
+
+    let at = Duration::from_secs(1);
+    let bounds = |x| Some(Rect::new(x, 15.0, 30.0, 30.0));
+    for (width, x) in [(200.0, 160.0), (240.0, 200.0)] {
+        let changed = WindowViewport { size: Size::new(width, 240.0), ..viewport() };
+        engine.project(&tree, &TreeDelta::default(), changed, at.as_secs_f64()).unwrap();
+        assert_eq!(engine.media_bounds(&tree, image, None, at), bounds(x));
+    }
+    engine.rollback();
+    assert_eq!(engine.media_bounds(&tree, image, None, at), bounds(280.0));
+    assert_eq!(engine.interaction_bounds(&tree, image), None);
+}
+
+#[test]
 fn headless_hit_queries_follow_nested_transforms_before_publication() {
     let mut tree = Tree::new(TreeId::new([7, 29], 1), Default::default());
     let mut tx = tree.transaction();

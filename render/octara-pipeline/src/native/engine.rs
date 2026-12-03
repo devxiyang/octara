@@ -83,6 +83,7 @@ impl HostEngine for NativeEngine {
         let retire = retire.and_then(CpuTimer::elapsed).unwrap_or_default();
         let layout_viewport = WindowViewport { size: viewport.unobscured_size(), keyboard_inset: 0.0, ..viewport };
         let sampled_at = Duration::from_secs_f64(now);
+        self.query_cache.stage(tree.id(), viewport, sampled_at);
         self.layout.begin_resize_reconciliation(sampled_at);
         let oracle = (self.config.check_layout_cache && !self.layout.live_resize).then(|| {
             let mut cold = LayoutKernel::default();
@@ -145,6 +146,7 @@ impl HostEngine for NativeEngine {
         self.committed_at = now;
         self.layout.publish_geometry(tree);
         self.layout.commit_stage();
+        self.query_cache.finish();
         self.interaction.commit();
         if self.latest.as_ref().is_some_and(|latest| latest.tree != tree.id()) {
             *self.paint = sample::SampleCache::default();
@@ -194,6 +196,7 @@ impl HostEngine for NativeEngine {
             self.text.take_layout_time();
         }
         self.layout.rollback_stage();
+        self.query_cache.finish();
         self.interaction.rollback();
         self.paint.rollback();
         self.text.rollback_stage();
@@ -268,6 +271,17 @@ impl HostEngine for NativeEngine {
         }
         let bounds = self.text.attachment_bounds(node, index, &self.layout)?;
         self.logical_input(tree, self.input_time(), |geometry| geometry.text_rect(node, &self.layout, bounds)).flatten()
+    }
+
+    fn media_bounds(&self, tree: &Tree, node: NodeId, attachment: Option<usize>, at: Duration) -> Option<Rect> {
+        self.logical_input(tree, at, |geometry| match attachment {
+            Some(index) => {
+                let bounds = self.text.attachment_bounds(node, index, &self.layout)?;
+                geometry.text_rect(node, &self.layout, bounds)
+            }
+            None => geometry.bounds(node),
+        })
+        .flatten()
     }
 
     fn caret_rect(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
