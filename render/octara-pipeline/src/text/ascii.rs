@@ -20,6 +20,7 @@ pub(super) struct AsciiFastScanner {
     baseline: f32,
     glyph_top: f32,
     glyph_height: f32,
+    #[cfg(any(feature = "paint", test))]
     run: Run,
 }
 
@@ -90,6 +91,7 @@ impl AsciiFastScanner {
             baseline: metrics.baseline - metrics.block_min_coord,
             glyph_top,
             glyph_height: glyph_bottom - glyph_top,
+            #[cfg(any(feature = "paint", test))]
             run: engine.glyph_run(&run, Vec::new(), Point::default()),
         })
     }
@@ -190,7 +192,12 @@ impl AsciiFastScanner {
                 glyph_height: self.glyph_height,
                 fragments: fragments.into(),
             });
-            out.glyphs.push(Run { offset: Point::new(x, y), glyphs: glyphs.into(), ..self.run.clone() });
+            out.glyphs.push(Run {
+                offset: Point::new(x, y),
+                glyphs: glyphs.into(),
+                #[cfg(any(feature = "paint", test))]
+                paint: self.run.paint.clone(),
+            });
             y += self.height;
         });
     }
