@@ -149,8 +149,18 @@ Create new module hierarchy under `render/octara-render/src/frame/` (coexisting 
 
 ---
 
-## Phase 4 — Post-`0.3.0`: Native Windows Host (`Win32 + Vulkan 1.3`)
+## Phase 4 — Post-`0.3.0` Hardening & Platform Parity Backlog
 
-- Replace the current placeholder `hosts/octara-host-native/src/os/windows/mod.rs` stub with a real native Win32 host (HWND lifecycle, per-monitor DPI, Win32 IME, UIA AccessKit, input timestamps, device loss/recovery) backed by `octara-render-vulkan` (1.3 profile).
-- Run an early **DXGI / DirectComposition interop prototype gate** testing transparent windows, hybrid integrated/discrete GPUs, HDR/SDR switching, video sharing, and child views.
-- Keep native **Direct3D 12** strictly as a data-triggered follow-up if and only if Vulkan interop on target Windows hardware repeatedly requires cross-adapter copies or misses latency/coverage gates.
+Tracked deliberately after `0.3.0` stabilizes so the core cutover stays focused, while capturing the 3 real-world capability gaps vs mature desktop frameworks (e.g., GPUI):
+
+1. **First-Class Native Windows Host (`Win32 + Vulkan 1.3`)**:
+   - Replace the current placeholder `hosts/octara-host-native/src/os/windows/mod.rs` stub with a real native Win32 host (HWND lifecycle, per-monitor DPI, Win32 IME, UIA AccessKit, monotonic input timestamps, device loss/recovery) backed by `octara-render-vulkan` (1.3 profile).
+   - Run an early **DXGI / DirectComposition interop prototype gate** testing transparent windows, hybrid integrated/discrete GPUs, HDR/SDR switching, video sharing, and child views.
+   - Keep native **Direct3D 12** strictly as a data-triggered follow-up if and only if Vulkan interop on target Windows hardware repeatedly requires cross-adapter copies or misses latency/coverage gates.
+
+2. **Low-DPI (1× Non-Retina) Text Crispness — Hinting & Subpixel Rendering**:
+   - While GPU Slug rasterization is razor-sharp on 2×/3× Retina macOS/iOS displays, 1× 1080p desktop monitors benefit noticeably from grid-fitted hinting and LCD subpixel anti-aliasing.
+   - Add an opt-in low-DPI text quality path inside the shared `GlyphAtlas` (e.g., skrifa auto-hinting + subpixel coverage masks or OS-assisted rasterization on 1× displays) without breaking the unified `FrameView` contract.
+
+3. **Real-World OS Edge-Case Polish (Linux / Windows / macOS Desktop Hardening)**:
+   - Systematically harden everyday desktop rough edges discovered through real production apps: Linux desktop-environment matrix (Wayland fractional scaling, X11 fallback/compatibility if needed, CJK IME candidate-window positioning across GNOME/KDE/Hyprland), hybrid-GPU driver quirks, multi-monitor mixed-DPI window dragging, multi-window focus/activation, and native drag-and-drop / clipboard edge cases.
