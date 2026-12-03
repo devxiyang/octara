@@ -12,11 +12,8 @@ pub(super) fn create() -> Box<dyn OsHost> {
     Box::new(WindowsHost)
 }
 
-const UNAVAILABLE: &str = if cfg!(target_os = "windows") {
-    "The native Win32 host is unavailable"
-} else {
-    "Octara has no native window host for this platform"
-};
+const UNAVAILABLE: &str =
+    if cfg!(target_os = "windows") { "The native Win32 host is unavailable" } else { "Octara has no native window host for this platform" };
 
 struct WindowsHost;
 
