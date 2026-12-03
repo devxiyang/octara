@@ -244,17 +244,10 @@ FrameSlot: Free ──(begin_frame)──▶ Prepared (exclusive lease)
 
 ## 9. Phased Execution Roadmap & Hard Verification Gates
 
-### Step 0 — `0.2.1` (Immediate P1 Fix Release + Baseline Freeze)
-**Unblocked immediately** (do not delay P1 fixes on unrelated cleanup):
-1. Fix all 4 confirmed P1 bugs:
-   - Wayland cold-glyph wake loss (`outlines.rs` + `wayland/presentation.rs`) & decouple `feedback_pending` from next-tick admission.
-   - Vulkan font-table swap stale `GlyphInstance` (`glyphs.rs` + `outlines.rs`).
-   - Metal static page stale `chunk_id` (publish `chunk_count` in `SceneRoot` and bounds-check in shader).
-   - Vulkan scrollbar `axis` bitmask (`axis & 1u`, unpacking `axis`/`flags`/`mode` into existing 16B `ScrollbarDesc` padding) + `Always` mode idle spin fix.
-2. Fix `curves.rs::close_contours` implicit close after `ClosePath` (`M ... Z L ... L ...`).
-3. Add cross-backend ABI table-driven tests, Wayland fake-clock cold-glyph wake test, and incremental font-swap / chunk-clear pixel regressions.
-4. Freeze comparable Release baseline metrics (1k / 6k / 60k visible items, 100k logical virtual rows, single giant paragraph resize, cold CJK, dual-window 60/120 Hz, 2-layer interleaved blur, HDR video, real macOS ARM64 Release 120 Hz scroll input→present→scanout P50/P95/P99/P99.9 + missed targets).
-5. Evaluate `octara-core` intra-crate 4-layer gate & `octara-kit`/`octara-modules` minimal feature hygiene independently (include if clean and zero-risk, otherwise land in `0.3.0-M1`).
+### Step 0 — Freeze `0.2.0` Baseline (Skip `0.2.1`, Go Straight to `0.3.0`)
+No intermediate `0.2.1` release will be cut; downstream is notified only after `0.3.x` stabilizes and publishes.
+1. Freeze comparable Release baseline metrics directly on `0.2.0` (`0722ec0b`): 1k / 6k / 60k visible items, 100k logical virtual rows (`hot_frame.rs` P99/P99.9), single giant paragraph resize, cold CJK, dual-window 60/120 Hz, 2-layer interleaved blur, HDR video, and real macOS ARM64 Release 120 Hz scroll input→present→scanout P50/P95/P99/P99.9 + missed targets.
+2. Carry forward the still-relevant fixes (`curves.rs::close_contours` implicit close and Wayland cold-glyph wake + `wp_presentation_feedback` decoupling) directly into `0.3.0` M1/M2, and keep all 4 end-to-end semantic regression suites (font-table replacement, visibility/bounds invalidation, vertical/horizontal/Always scrollbars, Wayland cold-glyph wake) inside `0.3.0` exit gates.
 
 ### Step 1 — `0.3.0-M1`: Core POD ABI, RAM Streams, CPU Control Plane & Single-Turn Host
 - Implement `octara-render` POD ABI (§4) with compile-time size/align/offset assertions, generated Rust/MSL/GLSL accessors, `ClipNode` chain, write-only RAM `FrameWriter`, read-only `FrameView`, and `FrameReservation` rollback transaction.

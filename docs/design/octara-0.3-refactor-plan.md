@@ -1,7 +1,8 @@
-# Octara 0.2.1 & 0.3.0 Detailed Refactor Plan
+# Octara 0.3.0 Detailed Refactor Plan
 
-> **Companion Spec**: `docs/design/octara-0.3-architecture-spec.md` (on `origin/design-docs`, commit `fd609eb4`)
+> **Companion Spec**: `docs/design/octara-0.3-architecture-spec.md` (on `origin/design-docs`)
 > **Base Commit**: `0722ec0b` (`Octara 0.2.0` on `upstream/main` & `origin/main`, 15 publishable crates live on crates.io)
+> **Release Policy**: Skip `0.2.1`; build `0.3.0` directly and notify downstream only after `0.3.x` stabilizes and publishes.
 > **Workspace**: `/Users/devxiyang/code/octoii-works/octara` (branch `main`; keep `origin/dev` and `origin/design-docs` untouched when pushing `main` / release tags; never commit internal `docs/`, `AGENTS.md`, or `skills/` onto `main`!)
 
 ---
@@ -15,64 +16,21 @@
 
 ---
 
-## Phase 0 — `Octara 0.2.1` (Fast P1 Fix Release + Baseline Freeze)
+## Phase 0 — Freeze `0.2.0` Release Baseline (No `0.2.1` Release)
 
-**Objective**: Immediately ship fixes for the 4 confirmed P1 bugs + `close_contours` + targeted regression tests, and capture a frozen Release performance/latency baseline before touching `0.3.0` core contracts. (Do NOT block `0.2.1` on unrelated `octara-core` module restructuring; evaluate intra-crate layer check & minimal feature hygiene only if zero-risk.)
+**Objective**: Capture comparable Release baseline metrics directly on `0.2.0` (`0722ec0b`) before switching to `0.3.0`, without spending engineering effort patching legacy 6-stage compute code that M3 deletes.
 
-### 0.1 Exact File-Level Changes
-
-1. **P1 #1 — Wayland Cold-Glyph Wake Loss & `feedback_pending` Decoupling**
-   - [hosts/octara-host-native/src/window/outlines.rs](/Users/devxiyang/code/octoii-works/octara/hosts/octara-host-native/src/window/outlines.rs):
-     - Pass a `HostWake` (or window-scoped `PlatformSender` callback carrying `(WindowId, device_gen, request_seq)`) into `OutlinePreparation::prepare`.
-     - When the background utility worker sends its `GlyphBatch`, immediately invoke the wake callback so the event loop wakes and schedules a redraw even after the originating `FrameClockTick` has ended.
-     - Keep retry ownership if `WorkerPool::native().try_submit(...)` returns `Err(job)` (queue full).
-   - [hosts/octara-host-native/src/os/linux/wayland/presentation.rs](/Users/devxiyang/code/octoii-works/octara/hosts/octara-host-native/src/os/linux/wayland/presentation.rs):
-     - Decouple `feedback_pending` (`wp_presentation_feedback`) from `Clock::pending()` / `try_acquire_drawable`: track presentation feedback per `FrameStamp` (small bounded queue/map) for scanout telemetry & underlay resume, while `wl_callback` (`frame_pending`) governs compositor frame pacing.
-     - Ensure `end_frame_tick()` checks a `redraw_requested_during_tick` flag so a `request_redraw()` issued during an active tick (e.g. cold outline return) re-arms a fresh tick instead of being silently swallowed by `queued_tick == true`.
-   - **Regression Test**: Add a fake-clock unit test in `hosts/octara-host-native` where the outline worker finishes *after* `end_frame_tick()` with zero subsequent mouse/timer/scanout events, asserting the window still wakes and submits the frame containing the newly prepared glyphs; plus a Wayland presentation test verifying delayed/discarded `wp_presentation_feedback` does not stall the next `wl_callback` tick.
-
-2. **P1 #2 — Vulkan Font-Table Replacement Invalidation**
-   - [render/octara-render/src/pages.rs](/Users/devxiyang/code/octoii-works/octara/render/octara-render/src/pages.rs):
-     - Add explicit `font_revision` tracking on `GpuScene` (incremented via `mark_fonts_changed()` / controlled helper and checked via `font_revision()` — or hash/fingerprint of `scene.fonts` in `GpuScene` if `scene.fonts` remains public in `0.2.1` so direct `scene.fonts[i] = ...; scene.mark_descriptors_changed();` STILL invalidates reliably!).
-     - **Important for `0.2.1` compatibility**: Because `scene.fonts` is `pub Vec<SceneFontInstance>` in `0.2.x`, compute/compare `source_fonts` (or font identity vector) in BOTH Vulkan `GlyphState` AND `OutlinePreparation` (just like Metal `scene.rs:118`), rather than relying solely on callers remembering a new method!
-   - [render/octara-render-vulkan/src/glyphs.rs](/Users/devxiyang/code/octoii-works/octara/render/octara-render-vulkan/src/glyphs.rs):
-     - Track `source_fonts: Vec<SceneFontInstance>` (or font fingerprint) in `GlyphState`; treat `fonts_changed` as invalidating `unchanged()` and clearing `self.revisions` so unchanged pages re-bind to the new font outlines.
-   - [hosts/octara-host-native/src/window/outlines.rs](/Users/devxiyang/code/octoii-works/octara/hosts/octara-host-native/src/window/outlines.rs):
-     - Include a font-table fingerprint/revision in `RequestKey` so replacing `scene.fonts[i]` invalidates `self.ready`.
-   - **Regression Test**: Add a Vulkan `lavapipe` parity test reusing the same window, same page, and same `glyph_id`, replacing `scene.fonts[0]` with a visually distinct font face + `mark_descriptors_changed()`, asserting incremental render matches a cold rebuild pixel-for-pixel.
-
-3. **P1 #3 — Metal Static Page Stale `chunk_id`**
-   - [render/octara-render/src/abi.rs](/Users/devxiyang/code/octoii-works/octara/render/octara-render/src/abi.rs):
-     - Verify `SceneRoot` has `chunk_bounds_count: u32` (or add it using existing padding/regen via `build.rs`).
-   - [render/octara-render-metal/src/scene.rs](/Users/devxiyang/code/octoii-works/octara/render/octara-render-metal/src/scene.rs) & [render/octara-render-metal/src/shaders/stage2_cull_icb.metal](/Users/devxiyang/code/octoii-works/octara/render/octara-render-metal/src/shaders/stage2_cull_icb.metal):
-     - Publish `root.chunk_count = scene.chunk_bounds.len() as u32` into `SceneRoot`.
-     - Stop mutating/baking `descriptor.chunk_id = u32::MAX` at page upload time; instead bounds-check `page.chunk_id >= root.chunk_count` directly in `page_visible()` (line 137) on GPU! (Verify Vulkan `cull.comp` does the exact same bounds check.)
-   - **Regression Test**: Add a Metal 4/3 parity test keeping a static page untouched while cycling `chunk_bounds`: valid off-screen chunk → empty `chunk_bounds` (page MUST become visible!) → restored on-screen/off-screen chunk, asserting exact visible pixels at every step.
-
-4. **P1 #4 — Vulkan Scrollbar Axis Bitmask & `Always` Idle Spin**
-   - [render/octara-render/src/abi.rs](/Users/devxiyang/code/octoii-works/octara/render/octara-render/src/abi.rs) & [render/octara-pipeline/src/gpu_emit/spatial.rs](/Users/devxiyang/code/octoii-works/octara/render/octara-pipeline/src/gpu_emit/spatial.rs):
-     - Use `ScrollbarDesc`'s existing 16B trailing padding (keeping exact 64B stride!) to store clean unpacked fields: `axis: u32` (`0` = vertical, `1` = horizontal), `flags: u32` (`SCROLLBAR_ENGAGED`, `SCROLLBAR_ALWAYS_VISIBLE`), keeping `axis` strictly `0` or `1`.
-   - [render/octara-render-metal/src/shaders/stage1_motion_spatial.metal](/Users/devxiyang/code/octoii-works/octara/render/octara-render-metal/src/shaders/stage1_motion_spatial.metal) & [render/octara-render-vulkan/src/shaders/stages.comp](/Users/devxiyang/code/octoii-works/octara/render/octara-render-vulkan/src/shaders/stages.comp):
-     - Decode `bar.axis == SCROLLBAR_VERTICAL` cleanly on both backends.
-     - Explicitly separate **visible** (`always_visible || engaged || fade > 0`) from **animating** (`!always_visible && !engaged && fade > 0 && fade < 1`, or still within fade-out timer) so `Always` mode renders at full alpha with **`any_track_active == 0`** when idle!
-   - **Regression Test**: Table-driven tests on BOTH Metal and Vulkan covering `(Vertical | Horizontal) × (Idle | Hover/Engaged | Drag | Always)`, asserting BOTH thumb rect coordinates AND `feedback.any_track_active`!
-
-5. **Curve Closing Fix (`close_contours`)**
-   - [render/octara-render/src/curves.rs](/Users/devxiyang/code/octoii-works/octara/render/octara-render/src/curves.rs) (line 286):
-     - In `close_contours`, set `open = true` not only on `MoveTo`, but also on `LineTo`, `QuadTo`, and `CurveTo` (handling paths like `M ... Z L ... L ...` that rely on implicit closing at contour end).
-   - **Regression Test**: Unit test in `render/octara-render/tests/curves.rs` comparing `M ... Z L ... L ...` against explicit `M ... Z L ... L ... Z` for both `NonZero` and `EvenOdd`.
-
-6. **Freeze `0.2.1` Release Baseline**
-   - Record baseline metrics (Release build on Apple Silicon macOS + Vulkan `lavapipe` where applicable) in a reproducible benchmark command/log for:
-     - 1k / 6k / 60k visible primitives
-     - 100k logical virtual list fast scroll (preserving existing `hot_frame.rs` P99/P99.9 measurement harness)
-     - Single giant paragraph resize
-     - Cold CJK text burst
-     - Dual-window 60/120 Hz, 2 interleaved backdrop blurs, HDR video
-     - Real macOS ARM64 Release interactive scroll P50/P95/P99/P99.9 CPU prepare, GPU time, upload bytes, missed display targets, input→present→scanout latency.
-
-7. **Ship `0.2.1`**
-   - Bump workspace version to `0.2.1`, regenerate `tooling/octara-cli/skill/api.json.gz`, run full gate suite (Metal + Vulkan `lavapipe` + CLI + iOS + Wasm + `cargo publish --workspace --dry-run --locked`), commit & tag `0.2.1`, push `upstream main 0.2.1` & `origin main 0.2.1`, publish all 15/15 crates in one shot, and notify downstream thread `b6523c3f-1695-4079-aba2-6ed13c198dd0`.
+- Record reproducible Release baseline metrics on `0722ec0b` for:
+  - 1k / 6k / 60k visible primitives
+  - 100k logical virtual list fast scroll (preserving existing `hot_frame.rs` P99/P99.9 measurement harness)
+  - Single giant paragraph resize
+  - Cold CJK text burst
+  - Dual-window 60/120 Hz, 2 interleaved backdrop blurs, HDR video
+  - Real macOS ARM64 Release interactive scroll P50/P95/P99/P99.9 CPU prepare, GPU time, upload bytes, missed display targets, input→present→scanout latency.
+- **Carry-Forward Requirements into `0.3.0` M1/M2**:
+  - Fix `render/octara-render/src/curves.rs::close_contours` (mark `open = true` on `LineTo`/`QuadTo`/`CurveTo` after `ClosePath` so `M ... Z L ... L ...` closes implicitly; add NonZero/EvenOdd unit tests).
+  - Fix Wayland cold-glyph wake loss (`outlines.rs` + `wayland/presentation.rs`) & decouple `wp_presentation_feedback` from `wl_callback` next-tick admission (verified via fake-clock static-window test).
+  - Keep end-to-end semantic regressions in `0.3.0` M2 for font-table replacement, bounds/visibility invalidation, and `(Vertical | Horizontal) × (Idle | Hover/Engaged | Drag | Always)` scrollbar geometry + idle zero-submission checks.
 
 ---
 
