@@ -1,0 +1,16 @@
+[module]
+id = "octara.camera"
+schema = 1
+
+[ios.info_plist]
+NSCameraUsageDescription = "${camera_usage_description}"
+
+[macos.info_plist]
+NSCameraUsageDescription = "${camera_usage_description}"
+
+[macos.entitlements]
+"com.apple.security.device.camera" = true
+
+[apple.frameworks]
+ios = ["AVFoundation", "CoreMedia", "CoreVideo"]
+macos = ["AVFoundation", "CoreMedia", "CoreVideo"]

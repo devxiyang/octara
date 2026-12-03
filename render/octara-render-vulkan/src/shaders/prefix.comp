@@ -1,0 +1,117 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "scene.glsl"
+
+layout(local_size_x=PREFIX_SCAN_THREADS) in;
+layout(buffer_reference, std430, buffer_reference_align=16) readonly buffer Lists { PrefixListDesc item[]; };
+layout(buffer_reference, std430, buffer_reference_align=4) buffer Extents { float item[]; };
+
+shared uint subgroup_width[PREFIX_SCAN_THREADS];
+shared float subgroup_prefix[PREFIX_SCAN_THREADS];
+shared float workgroup_total;
+
+uint logical_lane() {
+    uvec4 populated = subgroupBallot(true);
+    if (subgroupElect()) {
+        subgroup_width[gl_SubgroupID] = subgroupBallotBitCount(populated);
+    }
+    barrier();
+    uint lane = subgroupBallotExclusiveBitCount(populated);
+    for (uint group = 0u; group < gl_SubgroupID; ++group) {
+        lane += subgroup_width[group];
+    }
+    return lane;
+}
+
+float exclusive_sum(float value) {
+    float prefix = subgroupExclusiveAdd(value);
+    float sum = subgroupAdd(value);
+    if (subgroupElect()) {
+        subgroup_prefix[gl_SubgroupID] = sum;
+    }
+    barrier();
+    if (gl_SubgroupID == 0u) {
+        uvec4 populated = subgroupBallot(true);
+        uint width = subgroupBallotBitCount(populated);
+        uint chunk = (gl_NumSubgroups + width - 1u) / width;
+        uint start = subgroupBallotExclusiveBitCount(populated) * chunk;
+        uint end = min(start + chunk,gl_NumSubgroups);
+        float partial = 0.0;
+        for (uint group = start; group < end; ++group) {
+            partial += subgroup_prefix[group];
+        }
+        float before = subgroupExclusiveAdd(partial);
+        float total = subgroupAdd(partial);
+        if (subgroupElect()) { workgroup_total = total; }
+        for (uint group = start; group < end; ++group) {
+            float next = subgroup_prefix[group];
+            subgroup_prefix[group] = before;
+            before += next;
+        }
+    }
+    barrier();
+    return prefix + subgroup_prefix[gl_SubgroupID];
+}
+
+void scan_rows(PrefixListDesc list, uint block, uint lane) {
+    uint start = block * PREFIX_SCAN_BLOCK_ROWS + lane * 4u;
+    Extents input_rows = Extents(list.extents_ptr);
+    Extents offsets = Extents(list.offsets_ptr);
+    vec4 extents = vec4(0);
+    for (uint i = 0u; i < 4u && start + i < list.row_count; ++i) {
+        extents[i] = input_rows.item[start + i];
+    }
+    float sum = dot(extents, vec4(1));
+    float total = exclusive_sum(sum);
+    for (uint i = 0u; i < 4u && start + i < list.row_count; ++i) {
+        offsets.item[start+i] = total;
+        total += extents[i];
+    }
+    if (lane == PREFIX_SCAN_THREADS - 1u) {
+        Extents(list.block_totals_ptr).item[block] = workgroup_total;
+    }
+}
+
+void scan_blocks(PrefixListDesc list, uint lane) {
+    Extents totals = Extents(list.block_totals_ptr);
+    uint width = (list.block_count + PREFIX_SCAN_THREADS - 1u) / PREFIX_SCAN_THREADS;
+    uint start = lane * width;
+    uint end = min(start + width, list.block_count);
+    float sum = 0.0;
+    for (uint i = start; i < end; ++i) { sum += totals.item[i]; }
+    float prefix = exclusive_sum(sum);
+    for (uint i = start; i < end; ++i) {
+        float extent = totals.item[i];
+        totals.item[i] = prefix;
+        prefix += extent;
+    }
+    if (lane == PREFIX_SCAN_THREADS - 1u) {
+        Extents(list.offsets_ptr).item[list.row_count] = list.origin + workgroup_total;
+    }
+}
+
+void add_block(PrefixListDesc list, uint block, uint lane) {
+    float offset = list.origin + Extents(list.block_totals_ptr).item[block];
+    Extents rows = Extents(list.offsets_ptr);
+    uint start = block * PREFIX_SCAN_BLOCK_ROWS + lane * 4u;
+    for (uint i = 0u; i < 4u && start + i < list.row_count; ++i) {
+        rows.item[start + i] += offset;
+    }
+}
+
+void main() {
+    SceneRoot root = Root(push.scene_root_ptr).scene;
+    if (gl_WorkGroupID.y >= root.prefix_list_count) { return; }
+    PrefixListDesc list = Lists(root.prefix_lists_ptr).item[gl_WorkGroupID.y];
+    uint block = gl_WorkGroupID.x;
+    uint lane = logical_lane();
+    if (gl_WorkGroupID.z == 1u) {
+        scan_blocks(list,lane);
+    } else if (block < list.block_count) {
+        if (gl_WorkGroupID.z == 0u) { scan_rows(list,block,lane); }
+        else { add_block(list,block,lane); }
+    }
+}

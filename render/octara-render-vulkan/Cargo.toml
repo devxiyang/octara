@@ -1,0 +1,19 @@
+[package]
+name = "octara-render-vulkan"
+description = "Native Vulkan 1.3 rendering for Octara."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = true
+
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))'.dependencies]
+ash = "0.38.0"
+bytemuck.workspace = true
+octara-model.workspace = true
+octara-render.workspace = true
+raw-window-handle = "0.6.2"

@@ -1,0 +1,74 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "glyphs.glsl"
+
+layout(local_size_x=1) in;
+
+void unlink_slot(AtlasEntries entries,Words control,uint slot) {
+    AtlasEntry entry=entries.item[slot];
+    if(entry.previous==NO_TEXTURE) { control.item[1]=entry.next; }
+    else { entries.item[entry.previous].next=entry.next; }
+    if(entry.next==NO_TEXTURE) { control.item[2]=entry.previous; }
+    else { entries.item[entry.next].previous=entry.previous; }
+}
+void prepend_slot(AtlasEntries entries,Words control,uint slot,uint key,uvec2 epoch) {
+    uint head=control.item[1];
+    entries.item[slot]=AtlasEntry(key,NO_TEXTURE,head,0u,epoch,uvec2(0));
+    if (head==NO_TEXTURE) { control.item[2]=slot; }
+    else { entries.item[head].previous=slot; }
+    control.item[1]=slot;
+}
+bool retired(uvec2 a,uvec2 completed) {
+    return a.y<completed.y || (a.y==completed.y && a.x<=completed.x);
+}
+void main() {
+    SceneRoot root=Root(push.scene_root_ptr).scene;
+    GlyphFrameData frame=glyph_frame(root);
+    Words requests=Words(frame.requests), mapping=Words(frame.mapping);
+    Words control=Words(frame.allocator), draws=Words(frame.draws), jobs=Words(frame.jobs);
+    AtlasEntries entries=AtlasEntries(frame.entries);
+    uint count=requests.item[0];
+    uint max_slots=atlas_slots_per_layer*frame.layer_count;
+    uint allowed=max_slots*9u/10u;
+    for(uint layer=0u;layer<frame.layer_count;++layer) {
+        uint base=layer*5u;
+        draws.item[base]=6u;
+        draws.item[base+1u]=0u;
+        draws.item[base+2u]=0u;
+        draws.item[base+3u]=0u;
+        draws.item[base+4u]=0u;
+    }
+    // Protect all currently visible resident glyphs before considering any eviction.
+    for(uint index=1u;index<=count;++index) {
+        uint key=requests.item[index];
+        uint slot=mapping.item[key];
+        if(slot==NO_TEXTURE || slot>=max_slots) { continue; }
+        unlink_slot(entries,control,slot);
+        prepend_slot(entries,control,slot,key,frame.epoch);
+    }
+    uint misses=0u;
+    for(uint index=1u;index<=count;++index) {
+        uint key=requests.item[index];
+        if(mapping.item[key]!=NO_TEXTURE) { continue; }
+        uint slot=NO_TEXTURE;
+        uint oldest=control.item[2];
+        if(control.item[0]>=allowed && oldest<max_slots && retired(entries.item[oldest].epoch,frame.completed_epoch)) {
+            slot=oldest;
+            mapping.item[entries.item[oldest].key]=NO_TEXTURE;
+            unlink_slot(entries,control,oldest);
+        } else if(control.item[0]<max_slots) {
+            slot=control.item[0]++;
+        }
+        if(slot==NO_TEXTURE) { continue; }
+        prepend_slot(entries,control,slot,key,frame.epoch);
+        mapping.item[key]=slot;
+        uint layer=slot/atlas_slots_per_layer;
+        uint base=layer*5u;
+        uint job=draws.item[base+1u]++;
+        draws.item[base+4u]=1u;
+        jobs.item[layer*atlas_slots_per_layer+job]=slot;
+        ++misses;
+    }
+    Feedback(root.frame_feedback_ptr).state.glyph_miss_count=misses;
+}

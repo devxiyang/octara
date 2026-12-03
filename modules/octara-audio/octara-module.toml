@@ -1,0 +1,16 @@
+[module]
+id = "octara.audio"
+schema = 1
+
+[ios.info_plist]
+NSMicrophoneUsageDescription = "${microphone_usage_description}"
+
+[macos.info_plist]
+NSMicrophoneUsageDescription = "${microphone_usage_description}"
+
+[macos.entitlements]
+"com.apple.security.device.audio-input" = true
+
+[apple.frameworks]
+ios = ["AVFoundation", "AVFAudio"]
+macos = ["AVFoundation", "AVFAudio", "AudioToolbox", "CoreAudio"]

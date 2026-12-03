@@ -1,0 +1,34 @@
+[package]
+name = "octara-icons"
+description = "The Phosphor icon set for Octara: every icon as filled path data, tinted by the text color."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = true
+# The icons themselves are under the MIT license: LICENSE-PHOSPHOR.
+
+[dependencies]
+octara-kernel.workspace = true
+octara-model.workspace = true
+
+[build-dependencies]
+octara-kernel.workspace = true
+
+[dev-dependencies]
+octara.workspace = true
+octara-pipeline = { workspace = true, features = ["paint"] }
+octara-render.workspace = true
+octara-svg.workspace = true
+png.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
+octara-render-metal.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))'.dev-dependencies]
+octara-render-vulkan.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "octara-shader-compiler"
+description = "Shared WGSL compiler for Octara author shaders."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = true
+
+[dependencies]
+naga = { workspace = true, features = ["wgsl-in", "msl-out", "spv-out", "hlsl-out"] }

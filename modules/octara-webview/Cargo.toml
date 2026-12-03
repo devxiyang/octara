@@ -1,0 +1,70 @@
+[package]
+name = "octara-webview"
+description = "Typed WebKit and browser views for Octara"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["platform"]
+platform = [
+    "dep:block2", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-graphics", "dep:objc2-foundation",
+    "dep:objc2-quartz-core", "dep:objc2-ui-kit", "dep:objc2-web-kit", "dep:sha2", "dep:wasm-bindgen", "dep:web-sys",
+    "dep:gdkx11", "dep:getrandom", "dep:gtk", "dep:javascriptcore", "dep:soup", "dep:webkit2gtk", "dep:libloading",
+]
+
+[dependencies]
+octara.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url = "2.5.9"
+
+[dev-dependencies]
+octara-inspect.workspace = true
+
+[[test]]
+name = "linux_native"
+harness = false
+required-features = ["platform"]
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+block2 = { workspace = true, optional = true }
+objc2 = { workspace = true, optional = true }
+objc2-core-graphics = { workspace = true, optional = true }
+objc2-foundation = { workspace = true, optional = true }
+objc2-quartz-core = { workspace = true, optional = true, features = ["CALayer", "CAShapeLayer", "objc2-core-graphics"] }
+objc2-web-kit = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { workspace = true, optional = true, features = [
+    "std", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
+    "UIEvent", "UIGeometry", "UIResponder", "UIView",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gdkx11 = { version = "0.19.0", optional = true }
+getrandom = { version = "0.4.3", optional = true }
+gtk = { version = "0.19.0", optional = true }
+javascriptcore = { package = "javascriptcore-rs", version = "2.0.0", optional = true }
+libloading = { version = "0.8.9", optional = true }
+sha2 = { workspace = true, optional = true }
+soup = { package = "soup3", version = "0.9.0", optional = true }
+webkit2gtk = { version = "3.0.0", optional = true, features = ["v2_40"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+octara-host-native.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wasm-bindgen = { version = "0.2.130", optional = true }
+web-sys = { version = "0.3.107", optional = true, features = [
+    "CssStyleDeclaration", "Document", "Element", "Event", "EventTarget", "HtmlElement", "HtmlIFrameElement", "Node",
+] }

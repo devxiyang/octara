@@ -1,0 +1,60 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+
+layout(local_size_x = 64) in;
+
+struct DrawRecord {
+    uvec4 primitive;
+    uvec4 groups;
+    uvec4 alpha;
+    uvec4 draw;
+    uvec4 counts;
+};
+
+layout(set=0,binding=0,std430) buffer ExtensionRanges {
+    uvec4 header;
+    DrawRecord records[];
+} ranges;
+
+uint painter_order(SceneRoot root, uint reference) {
+    return Pages(root.page_descs_ptr).item[reference / 64u].z_base + (reference & 63u);
+}
+
+uint lower_alpha(SceneRoot root, uint order, uint count) {
+    uint begin = 0u, end = count;
+    while (begin < end) {
+        uint middle = begin + (end - begin) / 2u;
+        uint ref = Words(root.visible_alpha_ptr).item[middle];
+        if (painter_order(root, ref) < order) { begin = middle + 1u; }
+        else { end = middle; }
+    }
+    return begin;
+}
+
+void main() {
+    SceneRoot root = Root(push.scene_root_ptr).scene;
+    uint id = gl_GlobalInvocationID.x;
+    uint count = ranges.header.x;
+    if (id > count) { return; }
+    uint alpha = Feedback(root.frame_feedback_ptr).state.visible_alpha_count;
+    uint first = id == 0u ? 0u : lower_alpha(root, painter_order(root, ranges.records[id - 1u].primitive.x) + 1u, alpha);
+    uint stop = id == count ? alpha : lower_alpha(root, painter_order(root, ranges.records[id].primitive.x), alpha);
+    // firstVertex carries the compact stream offset. firstInstance stays 0 on every Vulkan 1.3 device.
+    ranges.records[id].alpha = uvec4(54u, stop - first, first * 54u, 0u);
+    ranges.records[id].counts.x = uint(stop > first);
+    if (id == count) { return; }
+
+    uvec4 entry = ranges.records[id].primitive;
+    uint ref = entry.x;
+    Page page = primitive_page(root, ref);
+    PrimHeader header = header_at(page, ref);
+    PrimPayload payload = payload_at(page, header);
+    WorldSpatial world = world_at(root, header.spatial_id);
+    vec4 clip = intersect_rect(viewport(root), v4(world.world_clip));
+    bool visible = (world.flags & WORLD_VISIBLE) != 0u && nonempty_rect(intersect_rect(clip, world_rect(world, primitive_rect(payload))));
+    ranges.records[id].counts.y = uint(visible);
+    ranges.records[id].draw = (entry.z & EXTENSION_MESH) != 0u
+        ? (visible ? ranges.records[id].groups : uvec4(0u))
+        : uvec4(54u, visible ? 1u : 0u, ref * 54u, 0u);
+}

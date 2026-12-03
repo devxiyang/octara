@@ -1,0 +1,9 @@
+[module]
+id = "octara.desktop_shell"
+schema = 1
+
+[apple.frameworks]
+macos = ["AppKit", "Carbon", "ServiceManagement"]
+
+[linux]
+portals = ["org.freedesktop.portal.GlobalShortcuts"]

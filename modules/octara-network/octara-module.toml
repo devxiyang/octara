@@ -1,0 +1,7 @@
+[module]
+id = "octara.network"
+schema = 1
+
+[apple.frameworks]
+ios = ["Network"]
+macos = ["Network"]

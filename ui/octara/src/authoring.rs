@@ -1,0 +1,95 @@
+//! Values and capabilities used to author views.
+
+pub use octara_model::ask::{
+    Answer, Ask, ClipboardItem, ClipboardKinds, Menu, MenuItem, PrintDocument, PrintOutcome, PromptLevel, ServiceError, ServiceOutcome,
+    ServiceRequest,
+};
+pub use octara_model::backdrop::{BackdropBlendMode, BackdropFilter};
+pub use octara_model::custom::{
+    BackdropEffect, CustomComputePass, CustomPass, CustomPassMode, IndirectDrawKind, IndirectDrawSpec, ShaderArtifact, ShaderMaterial,
+    SpirVEntry, SpirVModule, TransitionEffect,
+};
+pub use octara_model::geometry::{
+    Align, Edges, LayoutBox, Placement, Point, Rect, Side, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport, point,
+};
+pub use octara_model::identity::LogicalGroupKey;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use octara_model::image::CoreVideoFrame;
+pub use octara_model::image::{
+    AssetHandle, CachePolicy, ExternalTextureHandle, ExternalTextureKind, HttpMediaEntry, ImageSource, ImageState, VideoSource,
+};
+pub use octara_model::input::{
+    Button, Chord, ContextMenuEvent, ContextMenuItem, CopyFormat, CursorStyle, DragItem, DragPayload, DragPointer, DragPreview, DropAxis,
+    DropEvent, DropHover, DropPosition, DroppedFile, EditorCommand, Key, KeyEvent, LinkEvent, LinkEventKind, Modifiers, PasteEvent,
+};
+pub use octara_model::input::{OverscrollEvent, ScrollDismissesKeyboard};
+pub use octara_model::motion::{Curve, FlipMode, Motion, PropClass, Spring, TextReveal, TextRevealKind, Track, TranslationTrack};
+pub use octara_model::native::{NativeSlot, TypedNativeCommand, TypedNativeEvent, TypedNativeProps};
+pub use octara_model::overlay::AnchorTarget;
+pub use octara_model::paint::{
+    Canvas, CanvasOp, CanvasText, FillRule, Icon, Image, LineCap, LineJoin, NodeIcon, ObjectFit, PaintInput, PaintProgram, Path, PathCmd,
+    PathStyle, Stroke, Transform,
+};
+pub use octara_model::scroll::{
+    OverscrollBehavior, ScrollActivity, ScrollAnchorPolicy, ScrollAxes, ScrollChaining, ScrollPolicy, ScrollSnap, ScrollState, ScrollWindow,
+};
+pub use octara_model::semantics::{A11yAction, Checked, Live, Orientation, Role, SortDirection, TextPosition};
+pub use octara_model::style::{
+    AlignItems, ColorTarget, Contain, Direction, Display, FlexDirection, FlexWrap, GridPos, JustifyContent, LayoutLength, Overflow,
+    Position, ScrollbarVisibility, StyleProp, Transform3D, TransformOrigin, UserSelect,
+};
+pub use octara_model::system::{SystemEvent, UrlPayload, UrlSource};
+pub use octara_model::text::{
+    AutoCapitalize, Autocorrect, ClauseStyle, FontStyle, FontWeight, InlineAlign, InlineAttachment, InlineContent, InlinePill, InputTraits,
+    KeyboardType, MarkedClause, PillStyle, ReturnKeyType, RichSpan, TextAlign, TextContentType, TextPreShaper, TextShapeRequest, TextStyle,
+    Wrap as TextWrap,
+};
+pub use octara_model::theme::{
+    BoxShadow, Breakpoint, Color, ColorScheme, ColorToken, ColorValue, ContainerWidthToken, Density, Family as FontFamilyToken, Fill,
+    FontSizeToken, FontWeightToken, Gradient, HapticToken, LeadingToken, LinearGradient, MaterialStyle, MaterialToken, MotionToken,
+    OklchColor, RadiusToken, ResponsiveBreakpoint, ShadowToken, TextScale, Theme, ThemePack, ThemePatch, ThemeTokenOverlay, contrast,
+    linear_color_stop, linear_gradient, oklch, over, palette, rgb,
+};
+pub use octara_model::window::{
+    StatusBarStyle, SystemPreferences, TitlebarStyle, UserAttention, VibrancyMaterial, WindowChrome, WindowColorSpace, WindowGeometry,
+    WindowGeometryRequest, WindowLevel, WindowMaterial, WindowPresentation,
+};
+#[doc(hidden)]
+pub use octara_runtime::ScopedState;
+pub use octara_runtime::graph::{
+    delta::{Changes, Cursor},
+    list::{FlatItem, FlatKey, GroupInfo, Groups, IntoReadList, ListDelta, ReadList, RowSignal, StateList},
+    text_buf::TextEdit as TextBufferEdit,
+    text_stream::{TextStreamError, TextStreamOp, TextStreamSink},
+    value::Memo,
+};
+pub use octara_runtime::media::{MediaCacheBackend, MediaResolver};
+pub use octara_runtime::task::{Receiver, Sender, TaskId, WorkPriority, bounded_channel, channel};
+pub use octara_runtime::{
+    Binding, BuildCx, CleanupCx, CloseHandle, Field, HandlerEvent, HandlerOutcome, HoveredTooltip, Navigator, ReadCx, ReadSignal, Readable,
+    RestartState, ScopeId, Signal, Store, TaskCx, TextBuffer, Trigger, Watch, WindowId, WindowOptions, Writable, WriteCx,
+};
+pub use octara_runtime::{Resource, ResourceState, StreamChanges, StreamCursor, StreamSignal};
+pub use octara_tree::{
+    arbiter::{Drag as DragEvent, DragPhase, InteractionPayload, TouchScrollStage},
+    external::{ExtentAxis, ExternalExtentSource, ExternalTextSource, InvalidExternalText, external_extent_range, external_text_chunks},
+    focus::FocusGroup,
+    overlay::{FocusTrapFeatures, LayerGroupId, LayerPolicy},
+    tables::HandlerKind,
+};
+
+/// Paint a single line at its full width or ellipsize it at its available width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextOverflow {
+    Visible,
+    Ellipsis,
+}
+
+impl From<TextOverflow> for TextWrap {
+    fn from(value: TextOverflow) -> Self {
+        match value {
+            TextOverflow::Visible => Self::None,
+            TextOverflow::Ellipsis => Self::Truncate,
+        }
+    }
+}

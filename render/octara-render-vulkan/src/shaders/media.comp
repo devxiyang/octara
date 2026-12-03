@@ -1,0 +1,16 @@
+#version 460
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x=8, local_size_y=8) in;
+layout(set=0,binding=0) uniform texture2D source;
+layout(set=0,binding=1,rgba16f) writeonly uniform image2D result;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, imageSize(result)))) {
+        return;
+    }
+    vec4 rgba = texelFetch(source, pixel, 0);
+    imageStore(result, pixel, vec4(rgba.rgb * rgba.a, rgba.a));
+}

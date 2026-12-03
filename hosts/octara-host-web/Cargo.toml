@@ -1,0 +1,54 @@
+[package]
+name = "octara-host-web"
+description = "DOM host for Octara, with optional WebGPU rendering."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = true
+
+[features]
+webgpu = [
+    "dep:bytemuck",
+    "web-sys/Gpu", "web-sys/GpuAdapter", "web-sys/GpuAutoLayoutMode",
+    "web-sys/GpuBindGroup", "web-sys/GpuBindGroupDescriptor", "web-sys/GpuBindGroupEntry", "web-sys/GpuBindGroupLayout",
+    "web-sys/GpuBuffer", "web-sys/GpuBufferBinding", "web-sys/GpuBufferDescriptor", "web-sys/gpu_buffer_usage",
+    "web-sys/GpuCanvasAlphaMode", "web-sys/GpuCanvasConfiguration", "web-sys/GpuCanvasContext",
+    "web-sys/GpuColorDict", "web-sys/GpuColorTargetState", "web-sys/GpuCommandBuffer",
+    "web-sys/GpuCommandEncoder", "web-sys/GpuCommandEncoderDescriptor",
+    "web-sys/GpuComputePassEncoder", "web-sys/GpuComputePipeline", "web-sys/GpuComputePipelineDescriptor",
+    "web-sys/GpuDevice", "web-sys/GpuDeviceDescriptor", "web-sys/GpuDeviceLostInfo",
+    "web-sys/GpuError", "web-sys/GpuErrorFilter", "web-sys/GpuExtent3dDict", "web-sys/GpuFragmentState", "web-sys/GpuLoadOp",
+    "web-sys/GpuProgrammableStage",
+    "web-sys/GpuQueue", "web-sys/GpuRenderPassColorAttachment", "web-sys/GpuRenderPassDescriptor", "web-sys/GpuRenderPassEncoder",
+    "web-sys/GpuRenderPipeline", "web-sys/GpuRenderPipelineDescriptor", "web-sys/GpuShaderModule", "web-sys/GpuShaderModuleDescriptor",
+    "web-sys/GpuStoreOp", "web-sys/GpuSupportedLimits", "web-sys/GpuTexture", "web-sys/GpuTextureDescriptor",
+    "web-sys/GpuTextureFormat", "web-sys/GpuTextureView", "web-sys/GpuVertexState", "web-sys/gpu_texture_usage",
+]
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+octara-headless.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+octara = { workspace = true, features = ["preset-web-lite"] }
+octara-model.workspace = true
+bytemuck = { workspace = true, optional = true }
+js-sys = "0.3.107"
+rustc-hash.workspace = true
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3.107", features = [
+    "AbortController", "AbortSignal", "AddEventListenerOptions", "BeforeUnloadEvent", "Blob", "BlobPropertyBag", "CanvasGradient", "CanvasRenderingContext2d", "CanvasWindingRule", "CharacterData", "Clipboard", "ClipboardEvent", "ClipboardItem", "CompositionEvent",
+    "css", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DragEvent",
+    "DocumentFragment", "DomException", "DomRect", "DomRectList", "Element", "Event", "EventTarget", "File", "FileList", "FilePropertyBag", "FocusEvent", "FocusOptions",
+    "History", "HtmlCanvasElement", "HtmlDialogElement", "HtmlElement", "HtmlHeadElement", "HtmlIFrameElement", "HtmlImageElement", "HtmlInputElement", "HtmlTextAreaElement", "ImageBitmap", "ImageData", "InputEvent",
+    "KeyboardEvent", "Location", "MediaQueryList", "MessageChannel", "MessageEvent", "MessagePort", "MouseEvent", "MutationObserver", "MutationObserverInit", "Navigator", "Node", "NodeList", "PageTransitionEvent", "PointerEvent", "PopStateEvent", "Range", "ResizeObserver", "Selection",
+    "ResizeObserverBoxOptions", "ResizeObserverEntry", "ResizeObserverOptions", "ScrollBehavior", "ScrollToOptions", "Text",
+    "TextMetrics", "Url", "VisualViewport", "WheelEvent", "Window", "Performance", "console",
+] }

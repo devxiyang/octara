@@ -1,0 +1,1 @@
+{"protocol":"octara.inspect/1","ok":true,"delivery":"delivered","progress":{"observation_rev":0,"tree_rev":0,"settled":false,"committed_frame":null,"presented_frame":null},"events":{"kind":"reset","current_seq":0}}

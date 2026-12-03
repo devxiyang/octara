@@ -1,0 +1,63 @@
+[package]
+name = "octara-examples-desktop"
+description = "Native launchers and GPU validation for the Octara example apps."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[features]
+default = []
+devtools = ["dep:octara-devtools"]
+
+[[test]]
+name = "native_webview"
+harness = false
+
+[dependencies]
+octara.workspace = true
+octara-examples = { path = ".." }
+octara-host-native.workspace = true
+octara-icons.workspace = true
+octara-inspect.workspace = true
+octara-kit.workspace = true
+octara-picker = { workspace = true, features = ["platform"] }
+octara-pipeline = { workspace = true, features = ["paint"] }
+octara-render.workspace = true
+octara-video = { workspace = true, features = ["platform"] }
+octara-webview = { workspace = true, features = ["platform"] }
+
+[dev-dependencies]
+octara-fonts.workspace = true
+octara-markdown = { workspace = true, features = ["composer", "math", "media"] }
+
+[target.'cfg(unix)'.dependencies]
+octara-devtools = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation.workspace = true
+octara-release = { workspace = true, features = ["http"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-web-kit.workspace = true
+objc2-metal = { workspace = true, features = [
+    "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLEvent",
+    "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-core-foundation",
+] }
+octara-render-metal.workspace = true
+octara-shader-macros.workspace = true
