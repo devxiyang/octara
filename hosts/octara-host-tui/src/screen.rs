@@ -143,6 +143,18 @@ impl Screen {
         Ok(true)
     }
 
+    pub(crate) fn reset_after_handoff(&mut self, cursor: Option<usize>) {
+        self.terminal = (0, 0);
+        self.cursor_row = 0;
+        self.caret = None;
+        self.anchor = cursor;
+        self.resize_cursor = None;
+        #[cfg(feature = "inline-images")]
+        {
+            self.graphics = Default::default();
+        }
+    }
+
     pub(crate) fn exit(&self, options: TuiOptions) -> Vec<u8> {
         if self.grid.rows == 0 {
             return Vec::new();

@@ -1,4 +1,5 @@
 mod chrome;
+mod image;
 
 use crate::cell::{self, Cell, Grid};
 use crate::compositor::{HitGrid, OpacityStack, ScissorStack};
@@ -64,6 +65,8 @@ pub(crate) struct Raster<'a> {
     pub mapping: Mapping,
     pub canvas: Color,
     pub monochrome: bool,
+    #[cfg(feature = "inline-images")]
+    pub kitty_images: bool,
     pub hits: Option<&'a mut HitGrid>,
     pub effects: Option<&'a Effects>,
     pub selection: &'a [(NodeId, std::ops::Range<usize>)],
@@ -193,6 +196,14 @@ impl Raster<'_> {
                     }
                 } else if let Some(source) = CellTextMeasure::source(self.tree, node) {
                     self.text(node, &source, clip.intersect(inner_border(bounds, border)), opacity);
+                } else if let Some(image) = self.tree.image(node) {
+                    #[cfg(feature = "inline-images")]
+                    let fallback = !self.kitty_images;
+                    #[cfg(not(feature = "inline-images"))]
+                    let fallback = true;
+                    if fallback && let Some(content) = self.layout.content_bounds(node) {
+                        self.draw_image(image, self.mapping.area(content), visible, opacity);
+                    }
                 } else if self.tree.node(node).is_some_and(|core| matches!(core.kind, NodeKind::Icon | NodeKind::Image | NodeKind::Media)) {
                     let label = self.tree.semantics(node).and_then(|semantics| semantics.label.as_deref()).unwrap_or("◇");
                     if let Some(glyph) = label.get(..label.char_indices().nth(1).map_or(label.len(), |(index, _)| index))

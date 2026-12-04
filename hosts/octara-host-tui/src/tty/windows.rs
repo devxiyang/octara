@@ -103,6 +103,30 @@ impl Raw {
         }
     }
 
+    pub fn park(&self) -> io::Result<()> {
+        // Restore console modes on the borrowed standard handles.
+        unsafe {
+            check(SetConsoleMode(self.input as HANDLE, self.input_mode))?;
+            check(SetConsoleMode(self.output as HANDLE, self.output_mode))?;
+            check(SetConsoleCP(self.input_cp))?;
+            check(SetConsoleOutputCP(self.output_cp))
+        }
+    }
+
+    pub fn resume(&self) -> io::Result<()> {
+        CONTROL.fetch_and(!1, Ordering::AcqRel);
+        // Re-enable VT input/output and UTF-8 on the same console.
+        unsafe {
+            check(SetConsoleMode(
+                self.input as HANDLE,
+                ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS,
+            ))?;
+            check(SetConsoleMode(self.output as HANDLE, self.output_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING))?;
+            check(SetConsoleCP(65001))?;
+            check(SetConsoleOutputCP(65001))
+        }
+    }
+
     pub fn restore(&self) {
         WAKE.store(0, Ordering::Release);
         // Restore the modes and code pages saved during open.

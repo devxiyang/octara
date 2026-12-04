@@ -3,6 +3,7 @@ mod allocations;
 mod compositor;
 #[cfg(feature = "inline-images")]
 mod graphics;
+mod handoff;
 mod mock;
 mod review;
 mod selection;

@@ -144,6 +144,8 @@ impl History {
                         grid: &mut self.band,
                         mapping: Mapping { scale: options.units, top: self.row },
                         canvas: capabilities.background.unwrap_or(theme.palette.canvas),
+                        #[cfg(feature = "inline-images")]
+                        kitty_images: false,
                         monochrome: capabilities.color == crate::ColorTier::NoColor,
                         hits: None,
                         effects: None,

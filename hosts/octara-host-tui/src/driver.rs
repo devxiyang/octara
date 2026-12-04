@@ -1,13 +1,14 @@
 use crate::clipboard::ClipboardFormat;
+use crate::integration::{Handoff, Integration};
 use crate::tty::{Startup, Terminal};
 use crate::{InputDecoder, TerminalEvent, TuiOptions, TuiSession};
-use octara::tui::ClipboardOutcome;
+use octara::tui::{ClipboardOutcome, TuiNotificationKey, TuiProcessHandoffKey, TuiUrlOpener, TuiUrlOpenerKey, TuiWindowKey};
 use octara::{BuildCx, IntoView, WindowId};
 use octara_core::model::ask::{Answer, ClipboardItem, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
 use octara_core::model::input::HostReply;
 use octara_core::runtime::{HostCommand, Input};
-use std::io;
 use std::time::{Duration, Instant};
+use std::{io, sync::Arc};
 
 const ESCAPE_DELAY: Duration = Duration::from_millis(25);
 const CLIPBOARD_DELAY: Duration = Duration::from_millis(150);
@@ -18,9 +19,22 @@ pub fn run<V: IntoView>(options: TuiOptions, build: impl FnOnce(&mut BuildCx<'_>
     if pending.closed {
         return Ok(());
     }
+    let handoff = Arc::new(Handoff::new(terminal.wake()));
+    let integration = Arc::new(Integration::new(terminal.output()));
+    let terminal_services = integration.clone();
+    let process = handoff.clone();
     let mut driver = Driver {
-        session: TuiSession::start(options, capabilities, terminal.size()?, cursor_row, terminal.output(), build)
-            .map_err(io::Error::other)?,
+        session: TuiSession::start(options, capabilities, terminal.size()?, cursor_row, terminal.output(), move |cx| {
+            cx.provide_env::<TuiProcessHandoffKey>(process);
+            cx.provide_env::<TuiWindowKey>(terminal_services.clone());
+            cx.provide_env::<TuiNotificationKey>(terminal_services.clone());
+            cx.provide_env::<TuiUrlOpenerKey>(terminal_services);
+            build(cx)
+        })
+        .map_err(io::Error::other)?,
+        handoff,
+        integration,
+        stop_requested: pending.suspend,
         terminal,
         decoder: InputDecoder::default(),
         events: Vec::new(),
@@ -42,6 +56,9 @@ pub fn run<V: IntoView>(options: TuiOptions, build: impl FnOnce(&mut BuildCx<'_>
 struct Driver {
     session: TuiSession,
     terminal: Terminal,
+    handoff: Arc<Handoff>,
+    integration: Arc<Integration>,
+    stop_requested: bool,
     decoder: InputDecoder,
     events: Vec<TerminalEvent>,
     clipboard: Option<(WindowId, ServiceId, Instant)>,
@@ -57,6 +74,7 @@ impl Driver {
         self.deliver()?;
         while self.session.is_open() {
             self.commands()?;
+            self.foreground_work(&mut bytes)?;
             if let Some(error) = self.session.take_output_error() {
                 return Err(error);
             }
@@ -83,7 +101,10 @@ impl Driver {
             if ready.count > 0 {
                 self.decoder.feed(&bytes[..ready.count], &mut self.events);
             }
-            if ready.resize && !ready.closed {
+            self.stop_requested |= ready.suspend;
+            if ready.resumed && !ready.closed {
+                self.resume(&mut bytes)?;
+            } else if ready.resize && !ready.closed {
                 let cursor = self.resized_cursor(&mut bytes)?;
                 let (cols, rows) = self.terminal.size()?;
                 self.session.resize_at(cols, rows, cursor).map_err(io::Error::other)?;
@@ -129,6 +150,30 @@ impl Driver {
         Ok(())
     }
 
+    fn foreground_work(&mut self, bytes: &mut [u8]) -> io::Result<()> {
+        #[cfg(unix)]
+        if std::mem::take(&mut self.stop_requested) {
+            self.session.prepare_handoff()?;
+            self.terminal.send(&self.session.exit_sequence())?;
+            self.terminal.stop()?;
+            self.resume(bytes)?;
+        }
+        if let Some(work) = self.handoff.take() {
+            self.session.prepare_handoff()?;
+            self.terminal.send(&self.session.exit_sequence())?;
+            self.terminal.suspend_for(work)?;
+            self.resume(bytes)?;
+        }
+        Ok(())
+    }
+
+    fn resume(&mut self, bytes: &mut [u8]) -> io::Result<()> {
+        self.integration.resumed();
+        let size = self.terminal.size()?;
+        let cursor = self.resized_cursor(bytes)?;
+        self.session.after_handoff(Some(size), cursor).map_err(io::Error::other)
+    }
+
     fn resized_cursor(&mut self, bytes: &mut [u8]) -> io::Result<Option<usize>> {
         if !self.cursor_supported || !self.decoder.request_cursor() {
             return Ok(None);
@@ -170,6 +215,14 @@ impl Driver {
     fn deliver(&mut self) -> io::Result<()> {
         let mut events = std::mem::take(&mut self.events);
         for event in events.drain(..) {
+            #[cfg(unix)]
+            if let TerminalEvent::Key { event, phase: crate::KeyPhase::Press, .. } = &event
+                && event.key == octara::Key::Char('z')
+                && event.modifiers == octara::Modifiers::CTRL
+            {
+                self.stop_requested = true;
+                continue;
+            }
             if let TerminalEvent::Clipboard(text) = event {
                 if let Some((window, id, _)) = self.clipboard.take() {
                     let outcome = ServiceOutcome::Clipboard(vec![ClipboardItem::Text(text)]);
@@ -195,6 +248,9 @@ impl Driver {
                     HostCommand::Service { window, id, request } => self.service(window, id, request)?,
                     HostCommand::Ask { window, id, ask } => {
                         self.reply(window, HostReply::AskAnswer { id, answer: Answer::dismissed(&ask) })?
+                    }
+                    HostCommand::OpenUrl { url } => {
+                        self.integration.open_url(&url);
                     }
                     _ => {}
                 }

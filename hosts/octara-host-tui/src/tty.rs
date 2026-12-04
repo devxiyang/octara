@@ -27,6 +27,8 @@ pub(crate) struct Ready {
     pub resize: bool,
     pub interrupt: bool,
     pub closed: bool,
+    pub suspend: bool,
+    pub resumed: bool,
 }
 
 pub(crate) struct Terminal {
@@ -36,6 +38,8 @@ pub(crate) struct Terminal {
 struct Restoration {
     raw: Raw,
     reset: Mutex<Vec<u8>>,
+    enable: Mutex<Vec<u8>>,
+    parked: AtomicBool,
     #[cfg(feature = "inline-images")]
     graphics_cleanup: Mutex<Vec<u8>>,
     restored: AtomicBool,
@@ -44,6 +48,10 @@ struct Restoration {
 impl Restoration {
     fn finish(&self, abort: bool) {
         if !self.restored.swap(true, Ordering::AcqRel) {
+            if self.parked.load(Ordering::Acquire) {
+                self.raw.restore();
+                return;
+            }
             // Cancel an unfinished CSI/APC and end synchronized output even
             // when a transport failure interrupted the write mid-sequence.
             if abort {
@@ -63,15 +71,60 @@ impl Restoration {
     }
 }
 
+struct Resume<'a>(&'a Restoration);
+
+impl Resume<'_> {
+    fn finish(&self) -> io::Result<()> {
+        let restoration = self.0;
+        if !restoration.parked.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let result = restoration
+            .raw
+            .resume()
+            .and_then(|()| restoration.raw.write(&restoration.enable.lock().unwrap_or_else(|error| error.into_inner())));
+        if result.is_err() {
+            restoration.finish(true);
+        }
+        result
+    }
+}
+
+impl Drop for Resume<'_> {
+    fn drop(&mut self) {
+        let _ = self.finish();
+    }
+}
+
+impl Restoration {
+    fn suspend_for<T>(&self, work: impl FnOnce() -> T) -> io::Result<T> {
+        if self.restored.load(Ordering::Acquire) || self.parked.swap(true, Ordering::AcqRel) {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "terminal is already parked or closed"));
+        }
+        let resume = Resume(self);
+        self.raw.write(&self.reset.lock().unwrap_or_else(|error| error.into_inner()))?;
+        self.raw.park()?;
+        let result = work();
+        resume.finish()?;
+        Ok(result)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Output(Arc<Restoration>);
 
 impl crate::FrameWriter for Output {
     fn write_control(&mut self, command: &[u8]) -> io::Result<bool> {
-        if self.0.restored.load(Ordering::Acquire) {
+        if self.0.restored.load(Ordering::Acquire) || self.0.parked.load(Ordering::Acquire) {
             return Ok(false);
         }
         self.0.raw.write(command).map(|()| true)
+    }
+
+    fn suspend(&mut self, cleanup: &[u8], work: &mut dyn FnMut()) -> io::Result<Option<(u16, u16)>> {
+        self.0.raw.write(cleanup)?;
+        self.0.suspend_for(work)?;
+        self.0.raw.size().map(Some)
     }
 
     fn local_clipboard(&self) -> bool {
@@ -79,7 +132,7 @@ impl crate::FrameWriter for Output {
     }
 
     fn write_frame(&mut self, frame: &[u8]) -> io::Result<()> {
-        if self.0.restored.load(Ordering::Acquire) {
+        if self.0.restored.load(Ordering::Acquire) || self.0.parked.load(Ordering::Acquire) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "terminal mode has been restored"));
         }
         let result = self.0.raw.write(frame);
@@ -98,7 +151,7 @@ impl crate::FrameWriter for Output {
     }
 
     fn close(&mut self, cleanup: &[u8]) {
-        if self.0.restored.load(Ordering::Acquire) {
+        if self.0.restored.load(Ordering::Acquire) || self.0.parked.load(Ordering::Acquire) {
             return;
         }
         let written = self.0.raw.write(cleanup).is_ok();
@@ -136,6 +189,8 @@ impl Terminal {
             restoration: Arc::new(Restoration {
                 raw,
                 reset: Mutex::new(Vec::new()),
+                enable: Mutex::new(Vec::new()),
+                parked: AtomicBool::new(false),
                 #[cfg(feature = "inline-images")]
                 graphics_cleanup: Mutex::new(Vec::new()),
                 restored: AtomicBool::new(false),
@@ -145,7 +200,9 @@ impl Terminal {
             let previous = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
                 let active = ACTIVE.lock().ok().and_then(|slot| slot.as_ref()?.upgrade());
-                if let Some(restoration) = active {
+                if let Some(restoration) = active
+                    && !restoration.parked.load(Ordering::Acquire)
+                {
                     restoration.finish(true);
                 }
                 previous(info);
@@ -171,6 +228,8 @@ impl Terminal {
             pending.interrupt |= ready.interrupt;
             pending.resize |= ready.resize;
             pending.closed |= ready.closed;
+            pending.suspend |= ready.suspend;
+            pending.resumed |= ready.resumed;
             if ready.closed || ready.interrupt {
                 break;
             }
@@ -179,10 +238,25 @@ impl Terminal {
 
         let capabilities = probe.capabilities;
         let cursor_row = probe.cursor_row;
-        let (enable, reset) = mode_sequences(options, capabilities, probe.mode_2027_enabled);
+        let (mut enable, mut reset) = mode_sequences(options, capabilities, probe.mode_2027_enabled);
+        if std::env::var("TERM").as_deref() != Ok("dumb") {
+            let transport = crate::clipboard::ClipboardFormat::detect();
+            enable.extend(transport.passthrough(b"\x1b[22;0t".to_vec()));
+            reset.extend(transport.passthrough(b"\x1b]9;4;0;0\x1b\\\x1b[23;0t".to_vec()));
+        }
         *terminal.restoration.reset.lock().unwrap_or_else(|poison| poison.into_inner()) = reset;
         terminal.send(&enable)?;
+        *terminal.restoration.enable.lock().unwrap_or_else(|poison| poison.into_inner()) = enable;
         Ok(Startup { terminal, capabilities, input: probe.into_input(), cursor_row, pending })
+    }
+
+    pub fn suspend_for<T>(&self, work: impl FnOnce() -> T) -> io::Result<T> {
+        self.restoration.suspend_for(work)
+    }
+
+    #[cfg(unix)]
+    pub fn stop(&self) -> io::Result<()> {
+        self.suspend_for(|| self.restoration.raw.stop())?
     }
 
     pub fn output(&self) -> Output {

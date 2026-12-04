@@ -20,6 +20,11 @@ pub trait FrameWriter {
         false
     }
 
+    /// Temporarily restores the terminal around foreground work.
+    fn suspend(&mut self, _cleanup: &[u8], _work: &mut dyn FnMut()) -> io::Result<Option<(u16, u16)>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     /// Extends the restoration sequence with the graphics session's live IDs.
     #[cfg(feature = "inline-images")]
     fn graphics_cleanup(&mut self, _commands: &[u8]) {}

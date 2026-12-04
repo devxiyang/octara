@@ -27,6 +27,8 @@ pub use scrollback::ScrollbackSink;
 
 mod encoding;
 mod input;
+#[cfg(any(unix, windows))]
+mod integration;
 
 pub use input::{InputDecoder, KeyPhase, MouseEvent, TerminalEvent};
 

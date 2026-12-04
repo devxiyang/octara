@@ -29,7 +29,7 @@ impl ClipboardFormat {
         self.passthrough(b"\x1b]52;c;?\x07".to_vec())
     }
 
-    fn write_request(self, text: &str) -> Vec<u8> {
+    pub(crate) fn write_request(self, text: &str) -> Vec<u8> {
         let mut command = Vec::with_capacity(8 + text.len().div_ceil(3) * 4);
         command.extend_from_slice(b"\x1b]52;c;");
         crate::encoding::encode(text.as_bytes(), &mut command);
@@ -37,7 +37,7 @@ impl ClipboardFormat {
         self.passthrough(command)
     }
 
-    fn passthrough(self, command: Vec<u8>) -> Vec<u8> {
+    pub(crate) fn passthrough(self, command: Vec<u8>) -> Vec<u8> {
         match self {
             Self::Direct => command,
             Self::Tmux => {

@@ -10,10 +10,12 @@ use std::time::{Duration, Instant};
 
 const INPUT: RawFd = libc::STDIN_FILENO;
 const OUTPUT: RawFd = libc::STDOUT_FILENO;
-const SIGNALS: [libc::c_int; 3] = [libc::SIGWINCH, libc::SIGINT, libc::SIGTERM];
+const SIGNALS: [libc::c_int; 5] = [libc::SIGWINCH, libc::SIGINT, libc::SIGTERM, libc::SIGTSTP, libc::SIGCONT];
 const RESIZE: u8 = 1;
 const INTERRUPT: u8 = 2;
 const CLOSE: u8 = 4;
+const STOP: u8 = 8;
+const CONTINUE: u8 = 16;
 static SIGNAL_FD: AtomicI32 = AtomicI32::new(-1);
 static PENDING: AtomicU8 = AtomicU8::new(0);
 
@@ -21,6 +23,8 @@ extern "C" fn signal(sig: libc::c_int) {
     let bit = match sig {
         libc::SIGWINCH => RESIZE,
         libc::SIGINT => INTERRUPT,
+        libc::SIGTSTP => STOP,
+        libc::SIGCONT => CONTINUE,
         _ => CLOSE,
     };
     PENDING.fetch_or(bit, Ordering::Release);
@@ -45,7 +49,7 @@ extern "C" fn signal(sig: libc::c_int) {
 
 pub(super) struct Raw {
     original: libc::termios,
-    handlers: [libc::sigaction; 3],
+    handlers: [libc::sigaction; SIGNALS.len()],
     reader: OwnedFd,
     writer: Arc<OwnedFd>,
 }
@@ -69,16 +73,9 @@ impl Raw {
                 check(libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK))?;
                 check(libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC))?;
             }
-            let mut raw = original;
-            libc::cfmakeraw(&mut raw);
-            raw.c_cc[libc::VMIN] = 1;
-            raw.c_cc[libc::VTIME] = 0;
-            check(libc::tcsetattr(INPUT, libc::TCSANOW, &raw))?;
-
-            let mut handlers: [libc::sigaction; 3] = std::mem::zeroed();
-            let mut action: libc::sigaction = std::mem::zeroed();
-            action.sa_sigaction = signal as *const () as usize;
-            libc::sigemptyset(&mut action.sa_mask);
+            enter_raw(original)?;
+            let mut handlers = [std::mem::zeroed(); SIGNALS.len()];
+            let action = signal_action();
             PENDING.store(0, Ordering::Release);
             SIGNAL_FD.store(writer.as_raw_fd(), Ordering::Release);
             for (i, sig) in SIGNALS.into_iter().enumerate() {
@@ -92,6 +89,29 @@ impl Raw {
                 }
             }
             Ok(Self { original, handlers, reader, writer })
+        }
+    }
+
+    pub fn park(&self) -> io::Result<()> {
+        // Keep the parent's signal handlers installed while a foreground child runs.
+        check(unsafe { libc::tcsetattr(INPUT, libc::TCSANOW, &self.original) })
+    }
+
+    pub fn resume(&self) -> io::Result<()> {
+        PENDING.fetch_and(!(INTERRUPT | CONTINUE), Ordering::AcqRel);
+        enter_raw(self.original)
+    }
+
+    pub fn stop(&self) -> io::Result<()> {
+        // Re-raise the ordinary job-control signal after the outer guard parks the terminal.
+        unsafe {
+            let mut default: libc::sigaction = std::mem::zeroed();
+            default.sa_sigaction = libc::SIG_DFL;
+            libc::sigemptyset(&mut default.sa_mask);
+            check(libc::sigaction(libc::SIGTSTP, &default, std::ptr::null_mut()))?;
+            let stopped = check(libc::raise(libc::SIGTSTP));
+            let restored = check(libc::sigaction(libc::SIGTSTP, &signal_action(), std::ptr::null_mut()));
+            stopped.and(restored)
         }
     }
 
@@ -174,8 +194,10 @@ impl Raw {
             let mut ready = Ready {
                 resize: signals & RESIZE != 0,
                 interrupt: signals & INTERRUPT != 0,
+                suspend: signals & STOP != 0,
+                resumed: signals & CONTINUE != 0,
                 closed: signals & CLOSE != 0 || fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0,
-                ..Ready::default()
+                count: 0,
             };
             if fds[0].revents & libc::POLLIN != 0 {
                 let count = libc::read(INPUT, bytes.as_mut_ptr().cast(), bytes.len());
@@ -192,6 +214,26 @@ impl Raw {
             }
             Ok(ready)
         }
+    }
+}
+
+fn signal_action() -> libc::sigaction {
+    // POSIX signal actions contain a platform-defined mask and handler.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = signal as *const () as usize;
+        libc::sigemptyset(&mut action.sa_mask);
+        action
+    }
+}
+
+fn enter_raw(mut mode: libc::termios) -> io::Result<()> {
+    // Work on a copy of the original terminal settings.
+    unsafe {
+        libc::cfmakeraw(&mut mode);
+        mode.c_cc[libc::VMIN] = 1;
+        mode.c_cc[libc::VTIME] = 0;
+        check(libc::tcsetattr(INPUT, libc::TCSANOW, &mode))
     }
 }
 

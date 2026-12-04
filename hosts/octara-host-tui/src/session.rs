@@ -136,6 +136,46 @@ impl TuiSession {
         self.app.runtime_mut().with_host_engine_mut::<TuiHostEngine, _>(self.window, |_, engine| engine.take_error()).flatten()
     }
 
+    /// Runs foreground work with an embedding transport's terminal modes restored.
+    pub fn suspend_for<T>(&mut self, work: impl FnOnce() -> T) -> io::Result<T> {
+        self.prepare_handoff()?;
+        let mut work = Some(work);
+        let mut result = None;
+        let mut run = || {
+            if let Some(work) = work.take() {
+                result = Some(work());
+            }
+        };
+        let size = self
+            .app
+            .runtime_mut()
+            .with_host_engine_mut::<TuiHostEngine, _>(self.window, |_, engine| engine.suspend(&mut run))
+            .ok_or(io::ErrorKind::NotConnected)??;
+        self.after_handoff(size, None).map_err(io::Error::other)?;
+        result.ok_or_else(|| io::Error::other("foreground work was not called by the terminal transport"))
+    }
+
+    pub(crate) fn prepare_handoff(&mut self) -> io::Result<()> {
+        self.flush_history().map_err(io::Error::other)?;
+        self.app.runtime_mut().settle().map_err(io::Error::other)?;
+        if let Some(error) = self.take_output_error() {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn after_handoff(&mut self, size: Option<(u16, u16)>, cursor: Option<usize>) -> Result<(), AppError> {
+        if self.is_open() {
+            self.app.runtime_mut().with_host_engine_mut::<TuiHostEngine, _>(self.window, |_, engine| engine.after_handoff(cursor));
+            self.app.runtime_mut().invalidate_projection(self.window)?;
+            if let Some((columns, rows)) = size {
+                self.event(TerminalEvent::Resize(columns, rows))?;
+            }
+            self.app.runtime_mut().settle()?;
+        }
+        Ok(())
+    }
+
     pub fn exit_sequence(&self) -> Vec<u8> {
         self.app
             .runtime()

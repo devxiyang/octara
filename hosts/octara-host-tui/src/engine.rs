@@ -96,6 +96,17 @@ impl TuiHostEngine {
         self.console = Some(console);
     }
 
+    pub(crate) fn suspend(&mut self, work: &mut dyn FnMut()) -> io::Result<Option<(u16, u16)>> {
+        let cleanup = self.exit_sequence();
+        let writer = self.writer.as_mut().ok_or(io::ErrorKind::Unsupported)?;
+        writer.suspend(&cleanup, work)
+    }
+
+    pub(crate) fn after_handoff(&mut self, cursor: Option<usize>) {
+        self.all_dirty = true;
+        self.screen.reset_after_handoff(cursor);
+    }
+
     pub(crate) fn set_initial_cursor_row(&mut self, row: Option<usize>) {
         self.screen.anchor = row;
     }
@@ -187,6 +198,8 @@ impl TuiHostEngine {
             mapping: self.mapping,
             canvas,
             monochrome: self.capabilities.color == crate::ColorTier::NoColor,
+            #[cfg(feature = "inline-images")]
+            kitty_images: self.capabilities.kitty_graphics,
             hits: self.options.mouse().then_some(&mut self.hits),
             effects: Some(&self.effects),
             selection: &selection,

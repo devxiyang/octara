@@ -71,3 +71,63 @@ pub struct TuiConsoleLogKey;
 impl EnvKey for TuiConsoleLogKey {
     type Value = ConsoleLogSink;
 }
+
+/// Queues work to run with the terminal restored, between runtime cycles.
+pub trait ProcessHandoffSink: Send + Sync {
+    fn request(&self, work: Box<dyn FnOnce() + Send>) -> bool;
+}
+
+pub struct TuiProcessHandoffKey;
+
+impl EnvKey for TuiProcessHandoffKey {
+    type Value = Arc<dyn ProcessHandoffSink>;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProgressState {
+    #[default]
+    Hidden,
+    Indeterminate,
+    Normal(u8),
+    Error(u8),
+    Paused(u8),
+}
+
+pub trait TuiWindow: Send + Sync {
+    fn set_title(&self, title: &str);
+    fn set_progress(&self, progress: ProgressState);
+}
+
+pub struct TuiWindowKey;
+
+impl EnvKey for TuiWindowKey {
+    type Value = Arc<dyn TuiWindow>;
+}
+
+pub trait TuiNotification: Send + Sync {
+    fn notify(&self, title: Option<&str>, body: &str);
+}
+
+pub struct TuiNotificationKey;
+
+impl EnvKey for TuiNotificationKey {
+    type Value = Arc<dyn TuiNotification>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UrlOutcome {
+    Launched,
+    SentOsc52,
+    Invalid,
+    Unsupported,
+}
+
+pub trait TuiUrlOpener: Send + Sync {
+    fn open_url(&self, url: &str) -> UrlOutcome;
+}
+
+pub struct TuiUrlOpenerKey;
+
+impl EnvKey for TuiUrlOpenerKey {
+    type Value = Arc<dyn TuiUrlOpener>;
+}
