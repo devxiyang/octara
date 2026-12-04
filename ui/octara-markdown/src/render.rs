@@ -349,7 +349,7 @@ fn inline_text(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
 }
 
 pub fn default_paragraph(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
-    inline_text(build, block).role(Role::Paragraph)
+    inline::paragraph(build, block)
 }
 
 pub fn default_heading(build: &mut BuildCx<'_>, block: &RenderBlock, level: u8) -> El {

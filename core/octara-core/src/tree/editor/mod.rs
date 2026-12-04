@@ -71,6 +71,15 @@ impl<'a> EditorSession<'a> {
 
     /// Routes visual commands against the displayed document's current layout when available.
     pub fn route_with_geometry(&self, event: EditorEvent, geometry: Option<&TextGeometry>) -> Result<EditorAction, EditorRejection> {
+        self.route_input(event, geometry, crate::model::text::CommitKind::Typing)
+    }
+
+    pub(crate) fn route_input(
+        &self,
+        event: EditorEvent,
+        geometry: Option<&TextGeometry>,
+        insert_kind: crate::model::text::CommitKind,
+    ) -> Result<EditorAction, EditorRejection> {
         let event = EventText(event);
         let event = &event.0;
         if event.session() != self.id {
@@ -80,7 +89,7 @@ impl<'a> EditorSession<'a> {
             return Err(EditorRejection::StaleRevision);
         }
         match event {
-            EditorEvent::Edit { edit, .. } => self.route_edit(edit),
+            EditorEvent::Edit { edit, .. } => self.route_edit(edit, insert_kind),
             EditorEvent::Select { selection, .. } => self.select(*selection, None),
             EditorEvent::Command { command, .. } => self.route_command(*command, geometry),
             EditorEvent::KeyIntercept { key, .. } if self.slot.composition().is_none() => Ok(EditorAction::KeyIntercept(*key)),

@@ -3,7 +3,7 @@
 mod presentation;
 
 use octara::prelude::*;
-use octara_kit::PopoverState;
+use octara_kit::headless::PopoverState;
 use std::{fmt, ops::Range, sync::Arc};
 
 /// A character that opens completion at a word boundary.

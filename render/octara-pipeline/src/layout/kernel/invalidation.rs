@@ -2,9 +2,81 @@
 
 use super::*;
 use crate::layout::slots::virtual_axes;
+use octara_core::tree::{DirtyMask, GeometryDemand};
 
 impl LayoutKernel {
-    pub(super) fn invalidate_inputs(&mut self, tree: &Tree, delta: &TreeDelta, initial: bool, projection: &mut Projection) {
+    /// Reuse the current text leaf frames when the host's cached size queries
+    /// still match. Any change requiring scroll or anchor feedback uses project.
+    pub fn reuse_text_frames(&mut self, tree: &Tree, delta: &TreeDelta, viewport: WindowViewport, text: &mut impl TextMeasure) -> bool {
+        let focus = tree.focus().filter(|&node| tree.node(node).is_some_and(|core| core.state.contains(State::FOCUS_VISIBLE)));
+        if delta.layout_dirty.is_empty()
+            || self.viewport != Some(viewport)
+            || self.resize_budget != 0
+            || !self.pending_boundaries.is_empty()
+            || self.text_revision != text.revision()
+            || self.keyboard_focus != focus
+            || !self.anchors.targets.is_empty()
+            || !self.deferred_resize.is_empty()
+            || !self.rollback_dirty.is_empty()
+            || !self.dirty_roots.is_empty()
+            || !self.native_dirty.is_empty()
+            || !delta.created.is_empty()
+            || !delta.retired.is_empty()
+            || delta.dirty_mask().contains(DirtyMask::SPATIAL_ONLY)
+            || !delta.topology_dirty.iter().all(|node| delta.layout_dirty.contains(&node))
+            || !delta.virtual_extents.is_empty()
+            || !delta.virtual_origins.is_empty()
+            || !delta.semantics_dirty.iter().all(|node| delta.layout_dirty.contains(&node))
+            || !delta.geometry_demands.iter().all(|demand| matches!(demand, GeometryDemand::Editor(_)))
+        {
+            return false;
+        }
+        for node in delta.layout_dirty.iter() {
+            let Some(core) = tree.node(node) else { return false };
+            let Some(previous) = self.meta.get(node).and_then(|meta| meta.inputs) else { return false };
+            if !matches!(core.kind, NodeKind::Text | NodeKind::TextInput)
+                || previous.virtual_port
+                || previous.style != core.style_rev
+                || previous.parent != tree.physical_parent(node)
+                || previous.flow != tree.layout_children_revision(node)
+                || !tree.is_shown(node)
+                || tree.text(node).is_some_and(|slot| !slot.links.is_empty())
+                || !text.measurements_unchanged(tree, node)
+            {
+                return false;
+            }
+        }
+        for node in delta.editor_dirty.iter() {
+            let Some(content) = self.local_content(node) else { return false };
+            if tree.scroll(node).is_some_and(|scroll| scroll.requested.is_some() || scroll.offset != Vec2::default())
+                || self.scroll_range(node).is_some_and(|range| range.max != Vec2::default())
+                || text.editor_scroll_range(tree, node, content.w, content.h) > 0.0
+            {
+                return false;
+            }
+        }
+        for node in delta.layout_dirty.iter() {
+            self.sync_measurement(tree, node);
+            if let Some(revision) = tree.node(node).map(|core| core.layout_rev)
+                && let Some(inputs) = &mut self.meta[node].inputs
+            {
+                inputs.layout = revision;
+            }
+        }
+        self.changed.clear();
+        self.local_changed.clear();
+        self.scroll_changed.clear();
+        true
+    }
+
+    pub(super) fn invalidate_inputs(
+        &mut self,
+        tree: &Tree,
+        delta: &TreeDelta,
+        initial: bool,
+        text: &mut impl LayoutText,
+        projection: &mut Projection,
+    ) {
         for retired in &delta.retired {
             let node = retired.node();
             self.queue_anchor_watchers(tree, node, projection);
@@ -126,7 +198,12 @@ impl LayoutKernel {
                 self.boundary_probes.remove(node);
             }
             let measured = is_measure_leaf(core.kind);
-            let measurement_changed = measured && self.sync_measurement(tree, node);
+            let measurement_changed = measured
+                && self.sync_measurement(tree, node)
+                && (style_changed
+                    || children_changed
+                    || !matches!(core.kind, NodeKind::Text | NodeKind::TextInput)
+                    || !text.measurements_unchanged(tree, node));
             let placement_echo = delta.overlay_dirty.contains(&node) && previous.is_some() && !style_changed && !children_changed;
             let slot_topology_only = current.virtual_port && delta.topology_dirty.contains(&node) && !children_changed;
             if style_changed || children_changed || measurement_changed || (!measured && !placement_echo && !slot_topology_only) {

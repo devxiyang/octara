@@ -41,6 +41,10 @@ jobs:
           cargo test --locked -p octara-pipeline --no-default-features --features layout --test host_measurement
           cargo tree --locked -p octara-pipeline --no-default-features --features layout -e normal,build --prefix none --format '{p}' |
             awk '$1 ~ /^(parley|swash|fontique|harfrust|accesskit)([-_]|$)/ { print; forbidden = 1 } END { exit forbidden }'
+      - name: Check the isolated terminal host and its optional graphics protocol
+        run: |
+          cargo clippy --locked -p octara-host-tui --all-targets --features inline-images -- -D warnings
+          cargo test --locked -p octara-host-tui --features inline-images
       - name: Check the browser host and its Wasm startup example
         shell: bash
         run: |

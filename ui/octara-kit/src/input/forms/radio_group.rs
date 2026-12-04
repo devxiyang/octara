@@ -91,7 +91,15 @@ fn row_part<K: Clone + Eq + Hash + KeyDisplay + 'static>(
     let value = state.value();
     let selected_key = key.clone();
     let selected = b.memo(move |r| r.with(value, |selected| selected.as_ref() == Some(&selected_key)));
-    let mark = radio_mark(selected);
+    let terminal = b.env().theme;
+    let mark = if b.read(|read| read.with(terminal, |theme| theme.terminal_cell_size().is_some())) {
+        text(move |read: &mut ReadCx<'_>| if read.get(selected) { "(●)" } else { "( )" })
+            .foreground(ColorToken::Accent)
+            .shrink(0.0)
+            .a11y_hidden()
+    } else {
+        radio_mark(selected)
+    };
     let tag = format!("option-{key}");
     radio_row(test_part(state.radio(hstack(), key.clone()), id, &tag), item, mark, style_row)
 }

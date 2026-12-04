@@ -148,15 +148,67 @@ pub(crate) fn prefetch_rich(inline: &Inline, theme: &MarkdownTheme) -> Option<Ri
     if inline.styles.iter().any(|(_, style)| matches!(style, Style::Image { .. } | Style::Spoiler) || style.is_math()) {
         return None;
     }
-    let locale = MarkdownLocale::default();
-    let style = InlineStyle {
-        renderer: &crate::renderer::DocumentRenderer,
-        theme,
-        locale,
-        #[cfg(feature = "math")]
-        math: None,
-    };
-    Some(InlinePlan::new(inline.clone(), &[], Vec::new(), &[], style).draw(locale, "", |_| None))
+    let styles = || inline.styles.iter().filter(|(range, _)| !range.is_empty() && inline.text.get(range.clone()).is_some());
+    if inline.styles.len() > 16
+        || styles().any(|(a, style)| {
+            matches!(style, Style::Link(_))
+                && styles().filter(|(b, style)| matches!(style, Style::Link(_)) && ranges_overlap(a, b)).count() > 1
+        })
+    {
+        let locale = MarkdownLocale::default();
+        let style = InlineStyle {
+            renderer: &crate::renderer::DocumentRenderer,
+            theme,
+            locale,
+            #[cfg(feature = "math")]
+            math: None,
+        };
+        return Some(InlinePlan::new(inline.clone(), &[], Vec::new(), &[], style).draw(locale, "", |_| None));
+    }
+    let mut out = Rich::from(inline.text.as_str());
+    let mut start = 0;
+    while start < inline.text.len() {
+        let mut end = inline.text.len();
+        let mut span = Span::default();
+        let mut link = None;
+        for (range, style) in styles() {
+            if range.start > start {
+                end = end.min(range.start);
+            } else if range.end > start {
+                end = end.min(range.end);
+                if matches!(style, Style::Link(_)) {
+                    link = Some((range, style));
+                } else {
+                    super::default_style_inline(theme, style, &inline.text[range.clone()], &mut span);
+                }
+            }
+        }
+        if let Some((range, style)) = link {
+            super::default_style_inline(theme, style, &inline.text[range.clone()], &mut span);
+        }
+        if link.is_some() || span != Span::default() {
+            out = out.style_range(start..end, span);
+        }
+        start = end;
+    }
+    let mut after = 0;
+    while let Some((range, Style::Link(url))) =
+        styles().filter(|(range, style)| range.start >= after && matches!(style, Style::Link(_))).min_by_key(|(range, _)| range.start)
+    {
+        out = out.link_range(range.clone(), url.as_str());
+        after = range.end;
+    }
+    Some(out)
+}
+
+pub(super) fn paragraph(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
+    let paragraph = super::inline_text(build, block).role(Role::Paragraph);
+    let theme = build.env().theme;
+    if build.read(|read| read.with(theme, |theme| theme.terminal_cell_size().is_some())) {
+        paragraph.fill_width().min_width(0)
+    } else {
+        paragraph
+    }
 }
 
 struct InlineStyle<'a> {
@@ -467,5 +519,35 @@ fn pill_style(span: Span) -> PillStyle {
         padding_x: span.padding_x.unwrap_or(default.padding_x),
         padding_y: span.padding_y.unwrap_or(default.padding_y),
         ..default
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_preview_matches_the_default_inline_plan() {
+        for source in [
+            "plain text",
+            "**bold _nested_** and `code`",
+            "[label **inside**](https://example.test) and [other](https://example.org)",
+            "a [reference][id]\n\n[id]: https://example.test",
+        ] {
+            let mut store = crate::DocumentStore::default();
+            store.update(source);
+            let crate::Kind::Paragraph(inline) = &store.blocks()[0].kind else { panic!("expected paragraph") };
+            let locale = MarkdownLocale::default();
+            let theme = MarkdownTheme::compact();
+            let style = InlineStyle {
+                renderer: &crate::renderer::DocumentRenderer,
+                theme: &theme,
+                locale,
+                #[cfg(feature = "math")]
+                math: None,
+            };
+            let baseline = InlinePlan::new(inline.clone(), &[], Vec::new(), &[], style).draw(locale, "", |_| None);
+            assert_eq!(prefetch_rich(inline, &theme), Some(baseline), "{source}");
+        }
     }
 }

@@ -25,8 +25,8 @@ pub enum SizeClass {
 }
 
 impl SizeClass {
-    pub(crate) fn for_width(width: f32) -> Self {
-        if width < 600.0 { Self::Compact } else { Self::Regular }
+    pub(crate) fn for_width(width: f32, theme: &Theme) -> Self {
+        if width < theme.metrics.size_class_width.unwrap_or(600.0) { Self::Compact } else { Self::Regular }
     }
 }
 
@@ -208,7 +208,7 @@ impl EnvSignals {
             theme: build.signal(theme.clone()),
             density: build.signal(theme.density()),
             tint: build.signal(theme.get(ColorToken::Accent)),
-            size_class: build.signal(SizeClass::for_width(width)),
+            size_class: build.signal(SizeClass::for_width(width, theme)),
             appears_active: build.signal(true),
             input_mode: build.signal(if touch { InputMode::Touch } else { InputMode::Pointer }),
             ..self

@@ -77,6 +77,13 @@ impl<T> DenseProjected<T> {
         self.undo_log.iter().map(|&(node, _)| node)
     }
 
+    pub(crate) fn before_stage(&self, node: NodeId) -> Option<&T> {
+        if self.undo_recorded.contains(&node) {
+            return self.undo_log.iter().find(|(candidate, _)| *candidate == node)?.1.as_ref();
+        }
+        self.entries.get(node)
+    }
+
     pub(crate) fn stage_changes(&self) -> impl Iterator<Item = (NodeId, Option<&T>)> {
         self.stage_log.iter().map(|(node, old)| (*node, old.as_ref()))
     }

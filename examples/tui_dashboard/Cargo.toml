@@ -1,0 +1,12 @@
+[package]
+name = "tui_dashboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+octara.workspace = true
+octara-host-tui.workspace = true
+octara-kit = { workspace = true, default-features = false, features = ["themed"] }

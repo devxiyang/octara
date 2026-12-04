@@ -81,11 +81,12 @@ impl<'a, T: LayoutText> Compute<'a, T> {
     pub(super) fn root(&mut self, node: NodeId, extent: Size) {
         self.eager_root = Some(node);
         self.kernel.work.computes += 1;
-        taffy::compute_root_layout(
-            self,
-            native_id(node),
-            taffy::Size { width: AvailableSpace::Definite(extent.width), height: AvailableSpace::Definite(extent.height) },
-        );
+        let height = if self.kernel.intrinsic_height && node == self.tree.root() {
+            AvailableSpace::MaxContent
+        } else {
+            AvailableSpace::Definite(extent.height)
+        };
+        taffy::compute_root_layout(self, native_id(node), taffy::Size { width: AvailableSpace::Definite(extent.width), height });
     }
 
     pub(super) fn boundary(&mut self, node: NodeId, input: taffy::LayoutInput) -> (taffy::LayoutOutput, bool) {
@@ -134,12 +135,12 @@ impl<'a, T: LayoutText> Compute<'a, T> {
         known: taffy::Size<Option<f32>>,
         available: taffy::Size<AvailableSpace>,
     ) -> taffy::Size<f32> {
-        let width = known.width.or(match available.width {
+        let width = match available.width {
             AvailableSpace::Definite(width) => Some(width),
             AvailableSpace::MinContent => Some(0.0),
             AvailableSpace::MaxContent => None,
-        });
-        let size = if let Some(size) = text.measure(tree, node, known.width, width) {
+        };
+        let size = if let Some(size) = text.measure_content(tree, node, known.width, width) {
             size
         } else if let Some(&size) = native_sizes.get(node) {
             size

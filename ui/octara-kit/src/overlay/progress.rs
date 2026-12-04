@@ -75,9 +75,19 @@ impl<S: Readable<Option<f64>>> IntoView for Progress<S> {
         scoped(move |build| {
             let Self { root, value, max, motion, track_style, indicator_style } = self;
             let state = ProgressState::new(value, max);
+            let theme = build.env().theme;
+            let cell = build.read(|read| read.with(theme, Theme::terminal_cell_size));
             let known = show(
                 move |read| state.value(read).is_some(),
                 move |_| {
+                    if cell.is_some() {
+                        return text(move |read: &mut ReadCx<'_>| {
+                            let filled = (state.value(read).unwrap_or_default() / max * 12.0).round() as usize;
+                            format!("{}{}", "━".repeat(filled.min(12)), "─".repeat(12_usize.saturating_sub(filled)))
+                        })
+                        .foreground(ColorToken::Accent)
+                        .a11y_hidden();
+                    }
                     hstack()
                         .fill_width()
                         .height(spacing_steps(1.5))
@@ -101,7 +111,7 @@ impl<S: Readable<Option<f64>>> IntoView for Progress<S> {
                 state.progress(
                     vstack()
                         .fill_width()
-                        .min_height(spacing_steps(4.0))
+                        .min_height(cell.map_or_else(|| spacing_steps(4.0), |cell| cell.height.into()))
                         .distribute(octara::Distribute::Center)
                         .align(octara::Align::Center)
                         .label(KitLocale::get(build).progress)

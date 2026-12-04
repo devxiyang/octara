@@ -37,8 +37,21 @@ impl Rich {
     pub fn span(mut self, text: impl AsRef<str>, style: Span) -> Self {
         let start = self.text.len();
         self.text.push_str(text.as_ref());
-        if self.text.len() > start {
-            self.spans.push((start..self.text.len(), style));
+        let end = self.text.len();
+        self.push_style(start..end, style)
+    }
+
+    /// Styles an existing UTF-8 range without copying the text.
+    ///
+    /// Panics when the range is not valid UTF-8 within the text.
+    pub fn style_range(self, range: std::ops::Range<usize>, style: Span) -> Self {
+        assert!(self.text.get(range.clone()).is_some(), "style range must be valid UTF-8");
+        self.push_style(range, style)
+    }
+
+    fn push_style(mut self, range: std::ops::Range<usize>, style: Span) -> Self {
+        if !range.is_empty() {
+            self.spans.push((range, style));
         }
         self
     }
@@ -75,6 +88,11 @@ impl Rich {
 
     pub fn spans(&self) -> &[(std::ops::Range<usize>, Span)] {
         &self.spans
+    }
+
+    /// Link ranges and original targets supported for default navigation.
+    pub fn navigation_links(&self) -> impl Iterator<Item = (&std::ops::Range<usize>, &Arc<str>)> {
+        self.links.iter().filter(|link| link.navigation_href().is_some()).map(|link| (&link.range, &link.href))
     }
 
     pub fn attachments(&self) -> &[InlineAttachment] {

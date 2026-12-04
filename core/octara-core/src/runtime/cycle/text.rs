@@ -102,9 +102,10 @@ impl AppRuntime {
             text.retain(|ch| !matches!(ch, '\r' | '\n'));
         }
         !text.is_empty()
-            && self.route_editor(
+            && self.route_editor_with_insert_kind(
                 id,
                 EditorEvent::Edit { session, expected_rev, edit: TextEdit::Insert { text, replacement: None } },
+                self.windows[&id].engine.paste_commit_kind(),
                 routed,
             )
     }

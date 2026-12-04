@@ -239,6 +239,21 @@ impl LayoutKernel {
         Some(translated(self.projected_frame(node)?.bounds, self.scroll_translation(node)))
     }
 
+    /// Viewport bounds before the open stage, including its previous scroll offsets.
+    pub fn previous_bounds(&self, node: NodeId) -> Option<Rect> {
+        let frame = self.frames.before_stage(node)?;
+        let mut bounds = frame.bounds;
+        let mut parent = frame.scroll_parent;
+        while let Some(node) = parent {
+            let ancestor = self.frames.before_stage(node)?;
+            let offset = ancestor.visual_scroll_offset();
+            bounds.x -= offset.x;
+            bounds.y -= offset.y;
+            parent = ancestor.scroll_parent;
+        }
+        Some(bounds)
+    }
+
     pub fn content_bounds(&self, node: NodeId) -> Option<Rect> {
         let frame = self.projected_frame(node)?;
         let bounds = self.bounds(node)?;
@@ -267,6 +282,18 @@ impl LayoutKernel {
     pub fn clip(&self, node: NodeId) -> Option<Rect> {
         self.projected_frame(node)?;
         self.clip_through(self.clip_ancestor(node))
+    }
+
+    /// Intersect a host-selected view band with the node's local clipping ancestors.
+    pub fn clip_in(&self, node: NodeId, mut band: Rect) -> Option<Rect> {
+        let mut parent = self.projected_frame(node)?.clip_parent;
+        while let Some(node) = parent {
+            let frame = self.frames.get(node)?;
+            let [x, y] = frame.clip_axes;
+            band = clip_axes(band, self.world_client(node)?, x, y);
+            parent = frame.clip_parent;
+        }
+        Some(band)
     }
 
     pub(super) fn clip_through(&self, parent: Option<NodeId>) -> Option<Rect> {

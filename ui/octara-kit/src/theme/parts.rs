@@ -51,7 +51,13 @@ pub(crate) fn button_part<C>(element: El<C>, size: ControlSize, variant: ButtonV
         .shape(Shape::Capsule)
         .font_size(font)
         .font_weight(500)
-        .foreground(ColorToken::Label);
+        .foreground(ColorToken::Label)
+        .style_in_env(|read, env, style| {
+            read.with(env.theme, |theme| match theme.terminal_cell_size() {
+                Some(cell) => style.padding(octara::Edges::xy(cell.width, 0.0)).min_height(cell.height),
+                None => style,
+            })
+        });
     match variant {
         ButtonVariant::Primary => element
             .style_in_env(|read, env, style| {
@@ -124,6 +130,12 @@ pub(crate) fn editor_content(editor: TextInput) -> TextInput {
         .font(Font::Subheadline)
         .foreground(ColorToken::Label)
         .background(Color::TRANSPARENT)
+        .style_in_env(|read, env, style| {
+            read.with(env.theme, |theme| match theme.terminal_cell_size() {
+                Some(cell) => style.padding(octara::Edges::xy(cell.width, 0.0)),
+                None => style,
+            })
+        })
 }
 
 /// Styles the scrolling container that holds a picker's options.

@@ -60,7 +60,10 @@ impl AppRuntime {
                     let breakpoint = window.tree.theme().breakpoint_of(viewport.size.width);
                     let mut write = self.world.write(window.scope, Some(id));
                     write.set_if_changed(window.viewport_source, viewport);
-                    write.set_if_changed(window.env.size_class, crate::runtime::SizeClass::for_width(viewport.size.width));
+                    write.set_if_changed(
+                        window.env.size_class,
+                        crate::runtime::SizeClass::for_width(viewport.size.width, window.tree.theme()),
+                    );
                     let touch = window.options.touch;
                     self.apply_operation(id, RuntimeOp::SetViewportContext { breakpoint, width: viewport.size.width, touch }, routed);
                 }

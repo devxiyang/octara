@@ -38,6 +38,43 @@ impl Theme {
         Self::base(if dark { "dark" } else { "light" }, scheme, palette)
     }
 
+    /// Theme for one-column by one-row viewport units.
+    pub fn terminal(scheme: ColorScheme) -> Self {
+        Self::system(scheme).override_with(|theme| {
+            use super::{Font, TextScale};
+            theme.name = "terminal";
+            theme.metrics.spacing = 1.0;
+            theme.metrics.line_height = 1.0;
+            theme.metrics.radii = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+            theme.metrics.breakpoints = [80.0, 105.0, 150.0, 200.0];
+            theme.metrics.size_class_width = Some(80.0);
+            theme.motion.duration_scale = 0.0;
+            for font in
+                [Font::Caption, Font::Subheadline, Font::Body, Font::Headline, Font::Title3, Font::Title2, Font::Title1, Font::LargeTitle]
+            {
+                *theme.typography.metric_mut(font) = TextScale::new(1.0, 1.0);
+            }
+        })
+    }
+
+    /// Terminal theme for shared views authored in logical pixels.
+    pub fn terminal_logical_pixels(scheme: ColorScheme) -> Self {
+        let mut theme = Self::system(scheme);
+        theme.name = "terminal";
+        theme.metrics.spacing = 8.0;
+        theme.metrics.breakpoints = [640.0, 840.0, 1200.0, 1600.0];
+        theme.metrics.size_class_width = Some(640.0);
+        theme.motion.duration_scale = 0.0;
+        theme
+    }
+
+    /// Layout extent of one terminal cell, when this is a terminal theme.
+    pub fn terminal_cell_size(&self) -> Option<crate::model::geometry::Size> {
+        self.metrics.size_class_width.map(|width| {
+            if width == 80.0 { crate::model::geometry::Size::new(1.0, 1.0) } else { crate::model::geometry::Size::new(8.0, 16.0) }
+        })
+    }
+
     /// A high-contrast preview of the dark system theme.
     pub fn high_contrast() -> Self {
         Self::system(ColorScheme::Dark).override_with(|theme| {

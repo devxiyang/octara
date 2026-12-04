@@ -1,5 +1,7 @@
 //! Incremental parsing and document-order metadata kept outside the parsed AST.
 
+mod update;
+
 use crate::MarkdownTheme;
 use crate::ast::{Block, Inline, Kind, ParseOptions, Style, parse};
 use crate::cache::{CachedAst, DocumentCache, ThemeKey};
@@ -9,7 +11,7 @@ use crate::stream::{StreamingFilter, finished_blocks_end, may_define_link_refere
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// An immutable, independently owned document snapshot.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,10 +51,11 @@ pub struct DocumentStore {
     shared: usize,
     full_parses: u64,
     parsed_bytes: u64,
-    overlay: OverlayBuilder,
+    overlay: Mutex<OverlayBuilder>,
     snapshot: OnceLock<ParsedDocument>,
     cache: Option<(DocumentCache, ThemeKey)>,
     preview_needs_retaining: bool,
+    literal_verified: bool,
 }
 
 impl Default for DocumentStore {
@@ -76,10 +79,11 @@ impl DocumentStore {
             shared: 0,
             full_parses: 0,
             parsed_bytes: 0,
-            overlay: OverlayBuilder::default(),
+            overlay: Mutex::default(),
             snapshot: OnceLock::new(),
             cache: None,
             preview_needs_retaining: false,
+            literal_verified: false,
         }
     }
 
@@ -87,12 +91,6 @@ impl DocumentStore {
     pub fn with_cache(mut self, cache: DocumentCache, theme: MarkdownTheme) -> Self {
         self.cache = Some((cache, theme.into()));
         self
-    }
-
-    pub(crate) fn set_cache_theme(&mut self, theme: ThemeKey) {
-        if let Some((_, current)) = &mut self.cache {
-            *current = theme;
-        }
     }
 
     pub(crate) fn retain_preview(&self) {
@@ -125,13 +123,7 @@ impl DocumentStore {
     }
 
     pub fn with_text_recognizer(mut self, recognizer: TextRecognizer) -> Self {
-        self.overlay = OverlayBuilder { recognizer, ..OverlayBuilder::default() };
-        self.overlay.extend(
-            &self.blocks,
-            0,
-            #[cfg(feature = "math")]
-            &self.source,
-        );
+        self.overlay = Mutex::new(OverlayBuilder { recognizer, dirty_from: Some(0), ..OverlayBuilder::default() });
         self.snapshot.take();
         self
     }
@@ -170,14 +162,28 @@ impl DocumentStore {
         self.snapshot.get_or_init(|| ParsedDocument {
             blocks: Arc::from(self.blocks.as_slice()),
             starts: Arc::from(self.starts.as_slice()),
-            collected: self.overlay.collected(),
+            collected: self.overlay_builder().collected(),
         })
     }
 
+    fn overlay_builder(&self) -> MutexGuard<'_, OverlayBuilder> {
+        let mut overlay = self.overlay.lock().expect("Markdown overlay lock poisoned");
+        if let Some(kept) = overlay.dirty_from.take() {
+            overlay.extend(
+                &self.blocks,
+                kept,
+                #[cfg(feature = "math")]
+                &self.source,
+            );
+        }
+        overlay
+    }
+
     pub fn overlay(&self) -> AstOverlay {
+        let overlay = self.overlay_builder();
         AstOverlay(Arc::new(OverlayData {
-            blocks: Arc::from(self.overlay.blocks.as_slice()),
-            recognizer: self.overlay.recognizer.clone(),
+            blocks: Arc::from(overlay.blocks.as_slice()),
+            recognizer: overlay.recognizer.clone(),
             finished_end: if self.finished || !self.streaming {
                 self.source.len()
             } else {
@@ -237,15 +243,18 @@ impl DocumentStore {
     }
 
     fn reparse(&mut self, cut: usize) {
+        self.literal_verified = false;
         let kept = self.starts.partition_point(|&at| at < cut);
         self.shared = kept;
         let tail = &self.source[cut..];
         let preview = (self.streaming && !self.finished).then_some(self.filter);
-        let (blocks, starts) = if let Some((cache, theme)) = self.cache.as_ref().filter(|_| cut == 0) {
+        self.starts.truncate(kept);
+        if let Some((cache, theme)) = self.cache.as_ref().filter(|_| cut == 0) {
             let (ast, hit) = cache.ast(tail, theme.clone(), self.options, preview);
             self.full_parses += u64::from(!hit);
             self.parsed_bytes += if hit { 0 } else { tail.len() as u64 };
-            (ast.blocks.clone(), ast.starts.clone())
+            Self::replace_tail(&mut self.blocks, kept, ast.blocks.iter().cloned());
+            self.starts.extend(ast.starts.iter().copied());
         } else {
             self.full_parses += u64::from(cut == 0);
             self.parsed_bytes += tail.len() as u64;
@@ -256,26 +265,11 @@ impl DocumentStore {
                 Some(filter) => parse_stream(tail, cut, self.options, filter),
                 None => parse(tail, cut, self.options),
             };
-            (parsed.blocks.into_iter().map(Arc::new).collect(), Arc::from(parsed.starts))
-        };
-        // Reuse an equal block even when a reference definition forces a full parse.
-        for (offset, block) in blocks.iter().enumerate() {
-            let index = kept + offset;
-            match self.blocks.get_mut(index) {
-                Some(old) if Arc::ptr_eq(old, block) || old == block => {}
-                Some(old) => *old = block.clone(),
-                None => self.blocks.push(block.clone()),
-            }
+            Self::replace_tail(&mut self.blocks, kept, parsed.blocks.into_iter().map(Arc::new));
+            self.starts.extend(parsed.starts);
         }
-        self.blocks.truncate(kept + blocks.len());
-        self.starts.truncate(kept);
-        self.starts.extend(starts.iter().copied());
-        self.overlay.extend(
-            &self.blocks,
-            kept,
-            #[cfg(feature = "math")]
-            &self.source,
-        );
+        let overlay = self.overlay.get_mut().expect("Markdown overlay lock poisoned");
+        overlay.dirty_from = Some(overlay.dirty_from.map_or(kept, |pending| pending.min(kept)));
         self.boundary = finished_blocks_end(&self.source, &self.blocks, &self.starts);
         self.snapshot.take();
         self.preview_needs_retaining = cut != 0 && preview.is_some();
@@ -417,6 +411,7 @@ fn auto_links(recognizer: &TextRecognizer, inline: &Inline) -> Vec<RecognizedLin
 
 #[derive(Default)]
 struct OverlayBuilder {
+    dirty_from: Option<usize>,
     recognizer: TextRecognizer,
     blocks: Vec<Arc<BlockEntries>>,
     counts: HashMap<Counter, usize>,

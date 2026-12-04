@@ -28,12 +28,6 @@ impl TextMeasure for TextEngine {
     fn revision(&self) -> u64 {
         self.font_generation()
     }
-}
-
-impl LayoutText for TextEngine {
-    fn project(&mut self, tree: &Tree, delta: &TreeDelta, layout: &LayoutKernel) {
-        self.time_layout_work(|text| text.project(tree, delta, layout));
-    }
 
     fn editor_scroll_range(&mut self, tree: &Tree, node: NodeId, width: f32, height: f32) -> f32 {
         self.time_layout_work(|text| text.editor_scroll_range(tree, node, width, height))
@@ -43,16 +37,22 @@ impl LayoutText for TextEngine {
         self.time_layout_work(|text| text.editor_caret_in_content(tree, node, width))
     }
 
+    fn link_bounds(&mut self, tree: &Tree, node: NodeId, range: &Range<usize>, content: Rect) -> Option<Rect> {
+        self.time_layout_work(|text| text.link_bounds_in(tree, node, range, content))
+    }
+}
+
+impl LayoutText for TextEngine {
+    fn project(&mut self, tree: &Tree, delta: &TreeDelta, layout: &LayoutKernel) {
+        self.time_layout_work(|text| text.project(tree, delta, layout));
+    }
+
     fn caret_anchor(&mut self, tree: &Tree, layout: &LayoutKernel, node: NodeId) -> Option<Rect> {
         self.time_layout_work(|text| text.caret_in(tree, layout, node))
     }
 
     fn selection_anchor(&mut self, tree: &Tree, layout: &LayoutKernel, node: NodeId) -> Option<Rect> {
         self.time_layout_work(|text| text.selection_rect_in(tree, layout, node))
-    }
-
-    fn link_bounds(&mut self, tree: &Tree, node: NodeId, range: &Range<usize>, content: Rect) -> Option<Rect> {
-        self.time_layout_work(|text| text.link_bounds_in(tree, node, range, content))
     }
 
     fn changed_links(&self) -> Option<&DirtyBitmap> {

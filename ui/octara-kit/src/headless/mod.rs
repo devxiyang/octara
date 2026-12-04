@@ -15,3 +15,5 @@ pub use core::collection::SelectionModel;
 pub use data::tree_view::TreeViewState;
 pub use gesture::{Resizable, Sortable, Swipeable};
 pub use nav::disclosure::DisclosureState;
+
+pub use overlay::popover::PopoverState;

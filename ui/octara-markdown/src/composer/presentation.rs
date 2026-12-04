@@ -1,11 +1,23 @@
 use octara::prelude::*;
 use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
-use std::{ops::Range, sync::Arc};
+use std::{
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 pub(super) struct MarkdownBackend;
 
 impl EditorBackend for MarkdownBackend {
     fn rich_text(&self, source: &str) -> Option<EditorRichText> {
+        // Plain text cannot produce a decoration. Tabs and four spaces
+        // still need the parser because they can introduce a code block.
+        if !source.as_bytes().iter().any(|byte| matches!(byte, b'*' | b'_' | b'`' | b'~' | b'[' | b'<' | b'\t' | b'\\'))
+            && !source.contains("http")
+            && !source.contains("    ")
+        {
+            static PLAIN: OnceLock<EditorRichText> = OnceLock::new();
+            return Some(PLAIN.get_or_init(EditorRichText::default).clone());
+        }
         Some(presentation(source))
     }
 }

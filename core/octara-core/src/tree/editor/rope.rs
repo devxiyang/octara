@@ -8,6 +8,8 @@ use std::{
 
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 
+mod splice;
+
 const CHUNK_BYTES: usize = 1024;
 type Link = Option<Arc<Node>>;
 
@@ -452,21 +454,6 @@ impl EditorRope {
             });
         }
         equal
-    }
-
-    pub(super) fn replaced(&self, range: Range<usize>, insert: &str) -> Option<Self> {
-        if range.start > range.end || !self.is_char_boundary(range.start) || !self.is_char_boundary(range.end) {
-            return None;
-        }
-        if self.range_eq(range.clone(), insert) {
-            return Some(self.clone());
-        }
-        let (before, rest) = split(self.buffer.root.clone(), range.start);
-        let (_, after) = split(rest, range.len());
-        let middle = (!insert.is_empty()).then(|| build(insert));
-        let root = concat(concat(before, middle), after);
-        let edit = RopeEdit { previous: Arc::downgrade(&self.buffer), removed: range, inserted: insert.len() };
-        Some(Self { buffer: Arc::new(Buffer { root, edit: Some(edit), ..Buffer::default() }) })
     }
 
     pub(super) fn without_flattened(&self) -> Self {

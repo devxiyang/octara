@@ -24,6 +24,7 @@ pub const CRATES: &[&str] = &[
     "octara-markdown",
     "octara-inspect",
     "octara-host-native",
+    "octara-host-tui",
     "octara-host-web",
     "octara-pipeline",
     "octara-render",

@@ -20,7 +20,9 @@ mod stream;
 mod theme;
 
 pub use ast::{Align, Block, CalloutKind, Inline, Item, Kind, ParseOptions, Style};
-pub use cache::{CachedBlock, CachedDocument, DocumentCache, DocumentCacheStats, DocumentPrefetch, StreamingDocumentStore};
+pub use cache::{
+    CachedBlock, CachedDocument, DocumentCache, DocumentCacheStats, DocumentPrefetch, StreamingDocumentStore, terminal_history,
+};
 #[cfg(feature = "composer")]
 pub use composer::{Completion, MarkdownComposer, TriggerConfig, TriggerQuery};
 #[cfg(feature = "highlight")]

@@ -54,6 +54,41 @@ impl_styled!(Spinner);
 impl IntoView for Spinner {
     fn into_view(self) -> View {
         scoped(move |build| {
+            let theme = build.env().theme;
+            if let Some(cell) = build.read(|read| read.with(theme, Theme::terminal_cell_size)) {
+                let phase = build.signal(0_usize);
+                let active = build.env().appears_active;
+                let mut running = None;
+                build.watch(
+                    move |read| read.get(active),
+                    move |write, &active, _| {
+                        if let Some(task) = running.take() {
+                            write.cancel_task(task);
+                        }
+                        if active {
+                            running = Some(write.spawn("terminal spinner", move |task| async move {
+                                let mut interval = task.interval(Duration::from_millis(100));
+                                let mut step = 0;
+                                loop {
+                                    interval.tick().await;
+                                    step = (step + 1) % 10;
+                                    task.write(|write| write.set(phase, step));
+                                }
+                            }));
+                        }
+                    },
+                );
+                const BRAILLE: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+                return self.root.apply(
+                    hstack()
+                        .width(cell.width)
+                        .height(cell.height)
+                        .shrink(0.0)
+                        .role(Role::ProgressIndicator)
+                        .label(KitLocale::get(build).loading)
+                        .child(text(move |read: &mut ReadCx<'_>| BRAILLE[read.get(phase)]).foreground(self.indicator)),
+                );
+            }
             self.root.apply(hstack().size(16).shrink(0.0).role(Role::ProgressIndicator).label(KitLocale::get(build).loading).child(
                 canvas(move |_, canvas| draw(canvas, self.track, self.indicator)).fill().spin(Duration::from_millis(850)).a11y_hidden(),
             ))

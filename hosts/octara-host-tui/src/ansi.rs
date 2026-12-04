@@ -1,0 +1,300 @@
+use crate::cell::{self, Cell, ColorTier, Grid};
+use std::io::{self, Write};
+
+pub(crate) const BEGIN: &[u8] = b"\x1b[?2026h\x1b[?25l\x1b[?7l";
+pub(crate) const END: &[u8] = b"\x1b[0m\x1b[?7h\x1b[?2026l";
+pub(crate) const CLEAR_DOWN: &[u8] = b"\x1b[J";
+
+/// Submits an entire synchronized terminal frame.
+/// A transport can resume a short write before submitting another frame.
+pub trait FrameWriter {
+    fn write_frame(&mut self, frame: &[u8]) -> io::Result<()>;
+
+    /// Extends the restoration sequence with the graphics session's live IDs.
+    #[cfg(feature = "inline-images")]
+    fn graphics_cleanup(&mut self, _commands: &[u8]) {}
+
+    /// Receives terminal cleanup when a window closes or its engine drops.
+    fn close(&mut self, _cleanup: &[u8]) {}
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CursorShape {
+    #[default]
+    Bar,
+    Block,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Style {
+    fg: u32,
+    bg: u32,
+    attrs: u16,
+}
+
+#[derive(Default)]
+pub(crate) struct Ansi {
+    pub bytes: Vec<u8>,
+    pub row: usize,
+    col: usize,
+    style: Style,
+    tier: ColorTier,
+    repeat: bool,
+}
+
+impl Ansi {
+    pub(crate) fn begin(&mut self, tier: ColorTier, repeat: bool) {
+        self.bytes.clear();
+        self.bytes.extend_from_slice(BEGIN);
+        self.tier = tier;
+        self.repeat = repeat;
+        self.style = Style::default();
+    }
+
+    pub(crate) fn anchor(&mut self, row: usize) {
+        if row != 0 {
+            let _ = write!(self.bytes, "\x1b[{row}A");
+        }
+        self.bytes.push(b'\r');
+        self.row = 0;
+        self.col = 0;
+    }
+
+    pub(crate) fn absolute_anchor(&mut self, row: usize) {
+        let _ = write!(self.bytes, "\x1b[{};1H", row + 1);
+        self.row = 0;
+        self.col = 0;
+    }
+
+    pub(crate) fn position(&mut self, x: usize, y: usize) {
+        let rows = self.row.abs_diff(y);
+        if rows != 0 {
+            let direction = if y > self.row { 'B' } else { 'A' };
+            let _ = write!(self.bytes, "\x1b[{rows}{direction}");
+            self.row = y;
+        }
+        if self.col != x {
+            let _ = write!(self.bytes, "\x1b[{}G", x + 1);
+            self.col = x;
+        }
+    }
+
+    pub(crate) fn erase_down(&mut self) {
+        self.set_style(Style::default());
+        self.bytes.extend_from_slice(CLEAR_DOWN);
+    }
+
+    pub(crate) fn linefeed(&mut self, count: usize) {
+        for _ in 0..count {
+            self.bytes.extend_from_slice(b"\r\n");
+        }
+        self.col = 0;
+    }
+
+    pub(crate) fn history_row(&mut self, grid: &Grid, y: usize) {
+        let row = grid.row(y);
+        let end = row.iter().rposition(|&cell| cell != Cell::default()).map_or(0, |x| x + 1);
+        self.span(grid, row, 0, end, false);
+        self.bytes.extend_from_slice(b"\x1b[0m\r\n");
+        self.style = Style::default();
+        self.col = 0;
+    }
+
+    pub(crate) fn history_row_in(&mut self, grid: &Grid, y: usize, cols: usize) -> usize {
+        if grid.cols <= cols {
+            self.history_row(grid, y);
+            return 1;
+        }
+        let row = grid.row(y);
+        let end = row.iter().rposition(|&cell| cell != Cell::default()).map_or(0, |x| x + 1);
+        let mut start = 0;
+        let mut lines = 0;
+        loop {
+            let mut next = (start + cols).min(end);
+            if row.get(next).is_some_and(|cell| cell.attrs & cell::CONTINUATION != 0) {
+                next -= 1;
+            }
+            if next == start && start < end {
+                // A one-column terminal cannot display this two-column cluster.
+                self.bytes.push(b' ');
+                next += 2;
+            } else {
+                self.span(grid, row, start, next, false);
+            }
+            self.bytes.extend_from_slice(b"\x1b[0m\r\n");
+            self.style = Style::default();
+            self.col = 0;
+            lines += 1;
+            if next >= end {
+                return lines;
+            }
+            start = next;
+        }
+    }
+
+    pub(crate) fn diff(&mut self, previous: Option<&Grid>, current: &Grid, unchanged: bool) {
+        for y in 0..current.rows {
+            let row = current.row(y);
+            let old = previous.filter(|p| p.cols == current.cols && y < p.rows);
+            if unchanged && old.is_some_and(|p| p.row_versions[y] == current.row_versions[y]) {
+                continue;
+            }
+            let mut x = 0;
+            while x < row.len() {
+                let equal = |x: usize| old.map_or(row[x] == Cell::default(), |old| equal_cell(old, current, old.row(y)[x], row[x]));
+                if equal(x) {
+                    x += 1;
+                    continue;
+                }
+                let start = if row[x].attrs & cell::CONTINUATION != 0 { x - 1 } else { x };
+                x += 1;
+                while x < row.len() && (!equal(x) || row[x].attrs & cell::CONTINUATION != 0) {
+                    x += 1;
+                }
+                self.position(start, y);
+                self.span(current, row, start, x, true);
+            }
+        }
+    }
+
+    fn set_style(&mut self, new: Style) {
+        let old = self.style;
+        if old == new {
+            return;
+        }
+        if old.attrs != new.attrs {
+            self.bytes.extend_from_slice(b"\x1b[0");
+            for (flag, sgr) in [
+                (cell::BOLD, ";1"),
+                (cell::DIM, ";2"),
+                (cell::ITALIC, ";3"),
+                (cell::UNDERLINE, ";4"),
+                (cell::CURLY_UNDERLINE, ";4:3"),
+                (cell::REVERSE, ";7"),
+                (cell::STRIKE, ";9"),
+            ] {
+                if new.attrs & flag != 0 {
+                    self.bytes.extend_from_slice(sgr.as_bytes());
+                }
+            }
+            self.bytes.push(b'm');
+        }
+        for (old_color, color, code) in [(old.fg, new.fg, 38), (old.bg, new.bg, 48)] {
+            if (old.attrs != new.attrs && color != 0) || (old.attrs == new.attrs && old_color != color) {
+                if color == 0 {
+                    let _ = write!(self.bytes, "\x1b[{}m", code + 1);
+                } else if self.tier == ColorTier::TrueColor {
+                    let [r, g, b] = cell::channels(color);
+                    let _ = write!(self.bytes, "\x1b[{code};2;{r};{g};{b}m");
+                } else if self.tier == ColorTier::Ansi256 {
+                    let _ = write!(self.bytes, "\x1b[{code};5;{color}m");
+                }
+            }
+        }
+        self.style = new;
+    }
+
+    fn span(&mut self, grid: &Grid, row: &[Cell], start: usize, end: usize, erase: bool) {
+        let mut active_link = 0;
+        let mut x = start;
+        while x < end {
+            let candidate = row[x];
+            if candidate.attrs & cell::CONTINUATION != 0 {
+                x += 1;
+                continue;
+            }
+            let link = candidate.link();
+            if link != active_link {
+                self.set_link(grid.url(candidate).map(AsRef::as_ref));
+                active_link = link;
+            }
+            let color = |packed| match self.tier {
+                ColorTier::NoColor => 0,
+                ColorTier::Ansi256 if packed != 0 => u32::from(cell::indexed(packed)),
+                _ => packed,
+            };
+            self.set_style(Style { fg: color(candidate.fg), bg: color(candidate.bg), attrs: candidate.attrs & cell::STYLE_MASK });
+
+            let run = &row[x..end];
+            if erase && candidate == Cell::default() && run.len() >= 4 && run.iter().all(|&c| c == candidate) {
+                let _ = write!(self.bytes, "\x1b[{}X", run.len());
+                break;
+            }
+            if let Some(grapheme) = grid.graphemes.get(candidate.grapheme) {
+                self.bytes.extend_from_slice(grapheme.as_bytes());
+            } else if let Some(ch) = char::from_u32(candidate.grapheme) {
+                self.bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
+            }
+            let width = if candidate.attrs & cell::WIDE == 0 { 1 } else { 2 };
+            let mut advance = width;
+            if self.repeat && width == 1 && candidate.flags & 15 != 0 {
+                let repeats = run[1..].iter().take_while(|&&next| next == candidate).count();
+                if repeats >= 5 {
+                    let _ = write!(self.bytes, "\x1b[{repeats}b");
+                    advance += repeats;
+                }
+            }
+            x += advance;
+            // Autowrap is disabled. At the margin the physical cursor stays
+            // in the final column, including after printing a wide cluster.
+            self.col = (self.col + advance).min(grid.cols - 1);
+        }
+        if active_link != 0 {
+            self.set_link(None);
+        }
+    }
+
+    fn set_link(&mut self, link: Option<&str>) {
+        self.bytes.extend_from_slice(b"\x1b]8;;");
+        if let Some(link) = link {
+            self.bytes.extend_from_slice(link.as_bytes());
+        }
+        self.bytes.extend_from_slice(b"\x1b\\");
+    }
+
+    pub(crate) fn finish(&mut self, caret: Option<(usize, usize, CursorShape)>) {
+        if let Some((x, y, shape)) = caret {
+            self.position(x, y);
+            self.bytes.extend_from_slice(match shape {
+                CursorShape::Bar => b"\x1b[6 q\x1b[?25h",
+                CursorShape::Block => b"\x1b[2 q\x1b[?25h",
+            });
+        }
+        self.bytes.extend_from_slice(END);
+    }
+}
+
+fn equal_cell(previous: &Grid, current: &Grid, a: Cell, b: Cell) -> bool {
+    if !equal_bits(&a, &b) {
+        return false;
+    }
+    !a.is_complex() || (previous.graphemes.get(a.grapheme) == current.graphemes.get(b.grapheme) && previous.url(a) == current.url(b))
+}
+
+#[inline]
+pub(crate) fn equal_bits(a: &Cell, b: &Cell) -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::arch::aarch64::*;
+        // Cell has 16 initialized bytes with no padding. Loads need no alignment.
+        unsafe {
+            let a = vld1q_u8(std::ptr::from_ref(a).cast());
+            let b = vld1q_u8(std::ptr::from_ref(b).cast());
+            vminvq_u8(vceqq_u8(a, b)) == u8::MAX
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::*;
+        // SSE2 is baseline on x86_64. Both inputs reference 16 initialized bytes.
+        unsafe {
+            let a = _mm_loadu_si128(std::ptr::from_ref(a).cast());
+            let b = _mm_loadu_si128(std::ptr::from_ref(b).cast());
+            _mm_movemask_epi8(_mm_cmpeq_epi8(a, b)) == 0xffff
+        }
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        a == b
+    }
+}

@@ -34,6 +34,7 @@ pub struct Metrics {
     pub spacing: f32,
     pub density: Density,
     pub line_height: f32,
+    pub(crate) size_class_width: Option<f32>,
     concentric_radius: Option<f32>,
     radii: [f32; 9],
     breakpoints: [f32; 4],
@@ -45,6 +46,7 @@ impl Default for Metrics {
             spacing: 4.0,
             density: Density::Default,
             line_height: 1.25,
+            size_class_width: None,
             concentric_radius: None,
             radii: [0.0, 2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0],
             breakpoints: [600.0, 840.0, 1200.0, 1600.0],
@@ -148,8 +150,9 @@ impl Theme {
         if self.scheme == scheme {
             return;
         }
-        let previous = Self::system(self.scheme);
-        let mut next = Self::system(scheme);
+        let base = if self.metrics.size_class_width.is_some() { Self::terminal } else { Self::system };
+        let previous = base(self.scheme);
+        let mut next = base(scheme);
         for (index, token) in ColorToken::BUILTIN.into_iter().enumerate() {
             let color = self.get(token);
             if self.palette_overrides & (1 << index) != 0 || color != previous.get(token) {

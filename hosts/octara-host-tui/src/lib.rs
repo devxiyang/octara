@@ -1,0 +1,43 @@
+//! Octara's layout-only terminal host.
+
+mod ansi;
+mod cell;
+mod measure;
+
+pub use cell::{Cell, ColorTier};
+pub use measure::{CellTextMeasure, UnitScale, WidthPolicy};
+
+pub use ansi::{CursorShape, FrameWriter};
+
+mod config;
+mod engine;
+mod history;
+mod raster;
+mod screen;
+mod scrollback;
+
+pub use config::{Capabilities, InlineExitPolicy, TuiOptions, TuiViewport};
+pub use engine::TuiHostEngine;
+pub use scrollback::{ScrollbackKey, ScrollbackSink};
+
+mod encoding;
+mod input;
+
+pub use input::{InputDecoder, KeyPhase, MouseEvent, TerminalEvent};
+
+mod session;
+#[cfg(any(unix, windows))]
+mod tty;
+
+pub use session::TuiSession;
+
+#[cfg(any(unix, windows))]
+mod driver;
+#[cfg(any(unix, windows))]
+pub use driver::run;
+
+#[cfg(feature = "inline-images")]
+mod graphics;
+
+#[cfg(all(test, any(unix, windows)))]
+mod tests;

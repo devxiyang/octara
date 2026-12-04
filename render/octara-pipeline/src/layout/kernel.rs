@@ -104,6 +104,7 @@ pub struct LayoutKernel {
     pub(super) window: Rect,
     committed_window: Rect,
     text_revision: u64,
+    pub(super) intrinsic_height: bool,
     pub(super) work: LayoutWork,
     pub(super) pending_boundaries: EntityMap<taffy::LayoutInput>,
     pub(super) deferred_resize: BTreeSet<NodeId>,
@@ -143,6 +144,30 @@ impl LayoutKernel {
     /// Call `commit_stage` after accepting the result, or `rollback_stage` if the
     /// frame is discarded.
     pub fn project(&mut self, tree: &Tree, delta: &TreeDelta, viewport: WindowViewport, mut text: &mut impl TextMeasure) -> Vec<RuntimeOp> {
+        if self.intrinsic_height {
+            self.intrinsic_height = false;
+            self.invalidate(tree, tree.root(), false);
+        }
+        self.project_with_text(tree, delta, viewport, &mut text)
+    }
+
+    /// Project at the supplied width with max-content vertical space.
+    ///
+    /// The viewport height still bounds clipping and overlays. Use a dedicated
+    /// kernel for offscreen measurement so live constraints keep their caches.
+    pub fn project_intrinsic_height(
+        &mut self,
+        tree: &Tree,
+        delta: &TreeDelta,
+        viewport: WindowViewport,
+        mut text: &mut impl TextMeasure,
+    ) -> Vec<RuntimeOp> {
+        if !self.intrinsic_height {
+            self.intrinsic_height = true;
+            if self.viewport.is_some() {
+                self.invalidate(tree, tree.root(), false);
+            }
+        }
         self.project_with_text(tree, delta, viewport, &mut text)
     }
 
@@ -221,7 +246,7 @@ impl LayoutKernel {
             }),
             reveal: tree.focus().is_some_and(|node| delta.editor_dirty.contains(&node)),
         };
-        self.invalidate_inputs(tree, delta, previous_viewport.is_none(), &mut projection);
+        self.invalidate_inputs(tree, delta, previous_viewport.is_none(), text, &mut projection);
         if previous_viewport.is_none_or(|previous| previous.size != viewport.size) {
             self.invalidate(tree, tree.root(), false);
             for node in self.anchors.targets.keys().filter(|&node| isolated_anchor(tree, node)) {

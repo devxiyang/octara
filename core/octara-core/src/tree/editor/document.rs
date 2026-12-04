@@ -253,7 +253,7 @@ impl EditorSlot {
         let selection = map_selection(&value.0, self.selection, start, old_end, new_end);
         self.rich = self.rich.after_replace(start..old_end, new_end - start);
         self.selection = if self.secure { selection } else { self.rich.snap_selection(selection) };
-        let rope = self.value.replaced(start..old_end, &value.0[start..new_end]).expect("diff uses valid UTF-8 ranges");
+        let rope = self.value.replace_authored(value, start..old_end, new_end);
         self.set_value(rope);
         self.composition = None;
         self.undo = Arc::default();
@@ -368,13 +368,13 @@ impl EditorSession<'_> {
         self.slot.undo.proposal(self.stamp(), undo)
     }
 
-    pub(super) fn route_edit(&self, edit: &TextEdit) -> Result<EditorAction, EditorRejection> {
+    pub(super) fn route_edit(&self, edit: &TextEdit, insert_kind: CommitKind) -> Result<EditorAction, EditorRejection> {
         match edit {
             TextEdit::Mark { text, selection, replacement, clauses } => {
                 self.compose(text, selection.as_ref().map(|range| (range.start, range.end)), replacement.clone(), clauses)
             }
             TextEdit::Insert { text, replacement } => {
-                let kind = if text.is_empty() { CommitKind::Deleting } else { CommitKind::Typing };
+                let kind = if text.is_empty() { CommitKind::Deleting } else { insert_kind };
                 self.insert(text, replacement.clone(), kind)
             }
             TextEdit::DeleteSurrounding { before_bytes, after_bytes } => self.delete_surrounding(*before_bytes, *after_bytes),

@@ -20,7 +20,7 @@ CRATE_DOMAINS = {
     "render": {
         "octara-pipeline", "octara-render", "octara-render-metal", "octara-render-vulkan",
     },
-    "hosts": {"octara-host-native", "octara-host-web"},
+    "hosts": {"octara-host-native", "octara-host-web", "octara-host-tui"},
     "tooling": {"octara-inspect", "octara-cli"},
 }
 
@@ -28,6 +28,8 @@ APP_DIRS = {
     "octara-chat": "apps/chat",
     "octara-chat-desktop": "apps/chat/desktop",
     "octara-examples": "examples",
+    "tui_agent": "examples/tui_agent",
+    "tui_dashboard": "examples/tui_dashboard",
     "octara-examples-desktop": "examples/desktop",
 }
 
@@ -54,6 +56,9 @@ ALLOWED = {
         "octara", "octara-core", "octara-pipeline", "octara-render", "octara-render-metal", "octara-render-vulkan",
     },
     "octara-host-web": {"octara", "octara-core"},
+    "octara-host-tui": {"octara", "octara-core", "octara-pipeline"},
+    "tui_agent": {"octara", "octara-host-tui", "octara-kit", "octara-markdown"},
+    "tui_dashboard": {"octara", "octara-host-tui", "octara-kit"},
     "octara-inspect": {"octara", "octara-core", "octara-pipeline", "octara-render", "octara-shader-compiler"},
     "octara-cli": {"octara", "octara-core", "octara-inspect", "octara-modules"},
     "octara-chat": {"octara", "octara-kit", "octara-markdown"},
@@ -67,6 +72,8 @@ ALLOWED = {
         "octara-pipeline", "octara-render",
     },
 }
+
+TUI_EXTERNAL = {"unicode-width", "unicode-segmentation", "libc", "windows-sys"}
 
 MODULE_ALLOWED = {"octara", "octara-kit"}
 MODULE_CROSS_PLATFORM_DEPS = {"reqwest", "ring", "serde", "serde_json", "sha2", "tempfile", "url"}
@@ -120,7 +127,6 @@ TEMPORARY_RUST_LIMITS = {
     "core/octara-core/src/runtime/graph/list/seq.rs": (842, "U2"),
     "core/octara-core/src/runtime/window.rs": (1437, "U2"),
     "core/octara-core/src/tree/editor/document.rs": (656, "U2"),
-    "core/octara-core/src/tree/editor/rope.rs": (611, "U2"),
     "tooling/octara-cli/src/api/source.rs": (1013, "U2"),
     "ui/octara-markdown/src/ast.rs": (742, "U2"),
     "ui/octara-markdown/src/cache.rs": (650, "U2"),
@@ -273,6 +279,13 @@ def violations(metadata):
             in_repo = path is not None and (
                 path.is_relative_to(root) or resolved_path.is_relative_to(root)
             )
+            if name == "octara-host-tui":
+                if dependency["kind"] == "build" or target not in allowed | TUI_EXTERNAL:
+                    errors.append(f"forbidden terminal host dependency: {target}")
+                if target == "octara-pipeline" and (
+                    dependency["uses_default_features"] or dependency["features"] != ["layout"]
+                ):
+                    errors.append("octara-host-tui requires octara-pipeline with only the layout feature")
             if target not in directories and not in_repo:
                 if is_module and dependency["target"] is None and target not in MODULE_CROSS_PLATFORM_DEPS:
                     errors.append(f"production dependency {name} -> {target}: expected a target-specific dependency")

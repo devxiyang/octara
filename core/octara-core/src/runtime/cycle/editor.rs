@@ -2,7 +2,7 @@
 
 use super::{AppRuntime, Routed};
 use crate::model::identity::WindowId;
-use crate::model::input::{EditorEvent, InteractionEvent, Key};
+use crate::model::input::{CommitKind, EditorEvent, InteractionEvent, Key};
 use crate::runtime::window::HandlerEvent;
 use crate::tree::arbiter::InteractionContext;
 use crate::tree::editor::{EditorAction, EditorProposal, EditorSession};
@@ -12,11 +12,21 @@ use std::collections::VecDeque;
 
 impl AppRuntime {
     pub(super) fn route_editor(&mut self, id: WindowId, event: EditorEvent, routed: &mut VecDeque<Routed>) -> bool {
+        self.route_editor_with_insert_kind(id, event, CommitKind::Typing, routed)
+    }
+
+    pub(super) fn route_editor_with_insert_kind(
+        &mut self,
+        id: WindowId,
+        event: EditorEvent,
+        insert_kind: CommitKind,
+        routed: &mut VecDeque<Routed>,
+    ) -> bool {
         let node = event.session().node;
         let window = &self.windows[&id];
         let geometry = if matches!(event, EditorEvent::Command { .. }) { window.engine.text_geometry(&window.tree, node) } else { None };
         let Some(action) =
-            EditorSession::active(&window.tree).and_then(|session| session.route_with_geometry(event, geometry.as_ref()).ok())
+            EditorSession::active(&window.tree).and_then(|session| session.route_input(event, geometry.as_ref(), insert_kind).ok())
         else {
             return false;
         };

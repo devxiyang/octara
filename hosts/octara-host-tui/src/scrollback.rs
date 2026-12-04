@@ -1,0 +1,75 @@
+use octara::Styled;
+use octara::{EnvKey, IntoView, Rich, View, text};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+enum Entry {
+    View(View),
+    Paragraph(Rich),
+}
+
+#[derive(Clone, Default)]
+pub struct ScrollbackSink(Rc<RefCell<VecDeque<Entry>>>);
+
+impl ScrollbackSink {
+    /// Queues a snapshot for the next frame. Capture current values in the
+    /// submitted view so it can mount in an independent history layout.
+    /// Returns false when 512 snapshots are already waiting.
+    pub fn commit(&self, view: impl IntoView) -> bool {
+        self.push(Entry::View(view.into_view()))
+    }
+
+    /// Queues already parsed paragraph runs for terminal history.
+    /// Inline attachments use the standard offscreen view path.
+    pub fn commit_paragraph(&self, paragraph: Rich) -> bool {
+        if paragraph.attachments().is_empty() { self.push(Entry::Paragraph(paragraph)) } else { self.commit(text(paragraph).fill_width()) }
+    }
+
+    fn push(&self, entry: Entry) -> bool {
+        let mut queue = self.0.borrow_mut();
+        if queue.len() >= 512 {
+            return false;
+        }
+        queue.push_back(entry);
+        true
+    }
+
+    pub(crate) fn take_views(&self, limit: usize, views: &mut Vec<View>) {
+        let mut queue = self.0.borrow_mut();
+        for _ in 0..limit {
+            if !matches!(queue.front(), Some(Entry::View(_))) {
+                break;
+            }
+            let Some(Entry::View(view)) = queue.pop_front() else { unreachable!() };
+            views.push(view);
+        }
+    }
+
+    pub(crate) fn paragraph_pending(&self) -> bool {
+        matches!(self.0.borrow().front(), Some(Entry::Paragraph(_)))
+    }
+
+    pub(crate) fn take_paragraph(&self) -> Option<Rich> {
+        let mut queue = self.0.borrow_mut();
+        if !matches!(queue.front(), Some(Entry::Paragraph(_))) {
+            return None;
+        }
+        let Some(Entry::Paragraph(paragraph)) = queue.pop_front() else { unreachable!() };
+        Some(paragraph)
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        !self.0.borrow().is_empty()
+    }
+}
+
+pub struct ScrollbackKey;
+
+impl EnvKey for ScrollbackKey {
+    type Value = Option<ScrollbackSink>;
+
+    fn default_value() -> Option<Self::Value> {
+        Some(None)
+    }
+}

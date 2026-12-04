@@ -1,6 +1,9 @@
 //! Content-addressed Markdown data shared by mounted views and background tasks.
 
 mod lru;
+mod streaming;
+
+pub use streaming::{StreamingDocumentStore, terminal_history};
 
 #[cfg(feature = "highlight")]
 use crate::ast::Kind;
@@ -392,38 +395,6 @@ impl DocumentPrefetch {
             Kind::List { items, .. } => items.iter().flat_map(|item| &item.blocks).for_each(|block| self.warm_highlights(block)),
             _ => {}
         }
-    }
-}
-
-/// Incremental source state for one active Markdown document or part.
-///
-/// Immutable row snapshots can outlive this store and are safe to use on workers.
-pub struct StreamingDocumentStore {
-    profile: DocumentPrefetch,
-    store: DocumentStore,
-    snapshot: Option<CachedDocument>,
-}
-
-impl StreamingDocumentStore {
-    /// Updates the source and returns the current projection. Appends preserve the stable
-    /// prefix. Set `finished` to true to apply the final parse and share it with future mounts.
-    pub fn update(&mut self, source: &str, finished: bool) -> CachedDocument {
-        if self.store.update_with_completion(source, false, finished) {
-            self.snapshot = None;
-        }
-        self.snapshot
-            .get_or_insert_with(|| CachedDocument {
-                ast: Arc::new(self.store.cached_ast()),
-                profile: self.profile.clone(),
-                custom_overlay: Some(Arc::new(OnceLock::from(Arc::new(self.store.overlay())))),
-            })
-            .clone()
-    }
-}
-
-impl Drop for StreamingDocumentStore {
-    fn drop(&mut self) {
-        self.store.retain_preview();
     }
 }
 

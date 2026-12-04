@@ -170,6 +170,11 @@ pub trait HostEngine: std::any::Any {
         false
     }
 
+    /// Undo grouping for the host's paste gesture.
+    fn paste_commit_kind(&self) -> crate::model::text::CommitKind {
+        crate::model::text::CommitKind::Typing
+    }
+
     /// Whether drag-out begins in a platform drag event instead of pointer tracking.
     fn platform_drag_out(&self) -> bool {
         false

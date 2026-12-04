@@ -252,6 +252,7 @@ fn mount_element(
             match (value, rich) {
                 (Some(mut value), mut rich) if scoped.is_some() || backend.is_some() => {
                     let mut secure = secure.take();
+                    let mut was_plain = false;
                     cx.bind_changes(node, move |read| {
                         let text = match &mut value {
                             Prop::Static(value) => value.clone(),
@@ -276,11 +277,17 @@ fn mount_element(
                                 None => None,
                             })
                             .unwrap_or_default();
-                        secure
-                            .into_iter()
-                            .map(NodeChange::EditorSecure)
-                            .chain([NodeChange::EditorValue(text), NodeChange::EditorRichText(Box::new(presentation))])
-                            .collect()
+                        let is_plain =
+                            presentation.decorations.is_empty() && presentation.attachments.is_empty() && presentation.atoms.is_empty();
+                        let was_plain = std::mem::replace(&mut was_plain, is_plain);
+                        let changed_presentation = !is_plain || !was_plain;
+                        let mut changes = Vec::with_capacity(1 + usize::from(secure.is_some()) + usize::from(changed_presentation));
+                        changes.extend(secure.map(NodeChange::EditorSecure));
+                        changes.push(NodeChange::EditorValue(text));
+                        if changed_presentation {
+                            changes.push(NodeChange::EditorRichText(Box::new(presentation)));
+                        }
+                        changes
                     });
                 }
                 (Some(Prop::Dyn(mut value)), Some(Prop::Static(rich))) => {
