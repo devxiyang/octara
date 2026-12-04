@@ -25,8 +25,10 @@ impl Probe {
             ColorTier::NoColor
         } else if true_color {
             ColorTier::TrueColor
-        } else {
+        } else if term.is_empty() || term.contains("256color") {
             ColorTier::Ansi256
+        } else {
+            ColorTier::Ansi16
         };
         Self { capabilities: Capabilities { color, repeat: true_color, ..Capabilities::default() }, ..Self::default() }
     }

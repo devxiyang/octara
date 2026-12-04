@@ -145,6 +145,8 @@ impl History {
                         mapping: Mapping { scale: options.units, top: self.row },
                         canvas: capabilities.background.unwrap_or(theme.palette.canvas),
                         monochrome: capabilities.color == crate::ColorTier::NoColor,
+                        hits: None,
+                        effects: None,
                     }
                     .paint();
                     for row in 0..rows {

@@ -9,12 +9,12 @@ use super::kernel::{LayoutFlags, LayoutKernel, Projection};
 use super::slots::PaintSpace;
 use super::text::LayoutText;
 use super::work::{SubtreeInput, SubtreeWork};
-use crate::projected::DenseProjected;
-use octara_core::model::geometry::{Edges, LayoutBox, Point, Rect, Size, Vec2};
-use octara_core::model::scroll::ScrollActivity;
-use octara_core::model::style::{Contain, Display};
-use octara_core::runtime::engine::ScrollRange;
-use octara_core::tree::{DirtyBitmap, NodeFlags, NodeId, RuntimeOp, ScrollUpdate, Tree};
+use crate::model::geometry::{Edges, LayoutBox, Point, Rect, Size, Vec2};
+use crate::model::scroll::ScrollActivity;
+use crate::model::style::{Contain, Display};
+use crate::runtime::engine::ScrollRange;
+use crate::runtime::layout::projected::DenseProjected;
+use crate::tree::{DirtyBitmap, NodeFlags, NodeId, RuntimeOp, ScrollUpdate, Tree};
 use taffy::{CoreStyle, MaybeResolve, ResolveOrZero};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -33,8 +33,7 @@ pub(super) struct Frame {
     scroll_clamped: bool,
 }
 
-#[cfg(feature = "paint")]
-pub(crate) struct PaintChange {
+pub struct PaintChange {
     pub local: bool,
 }
 
@@ -175,7 +174,7 @@ impl LayoutKernel {
     }
 
     fn resize_offscreen(&self, tree: &Tree, node: NodeId, parent: FrameContext, input: SubtreeInput) -> bool {
-        use octara_core::model::style::{Overflow, Shadows};
+        use crate::model::style::{Overflow, Shadows};
 
         let visual = tree.visual(node);
         if visual.ring.is_some()
@@ -187,7 +186,7 @@ impl LayoutKernel {
                 let visual = tree.visual(at);
                 visual.transform.is_some()
                     || visual.translation.is_some()
-                    || visual.layout_animation != octara_core::model::motion::Animation::None
+                    || visual.layout_animation != crate::model::motion::Animation::None
                     || tree.scroll(at).is_some_and(|scroll| scroll.track.is_some())
             })
         {

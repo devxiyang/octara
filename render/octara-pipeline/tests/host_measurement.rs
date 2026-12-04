@@ -2,9 +2,9 @@
 
 use octara_core::model::geometry::{Size, WindowViewport};
 use octara_core::model::style::{AlignItems, StyleProp};
+use octara_core::runtime::layout::{LayoutKernel, TextMeasure};
 use octara_core::tree::tables::AuthoredStyle;
 use octara_core::tree::{NodeChange, NodeContent, NodeId, NodeSpec, Tree, TreeDelta, TreeId};
-use octara_pipeline::layout::{LayoutKernel, TextMeasure};
 
 struct CellMeasure {
     columns: f32,

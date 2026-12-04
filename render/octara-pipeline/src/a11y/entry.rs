@@ -1,13 +1,14 @@
 //! An entity's platform semantic entry and its projected geometry and text runs.
 
 use super::{Scope, TEXT_RUN_TAG, node_identity};
-use crate::{layout::LayoutKernel, text::TextEngine};
+use crate::text::TextEngine;
 use accesskit as ak;
 use octara_core::model::geometry::{Rect, Vec2};
 use octara_core::model::semantics::{Checked, Live, Orientation, Relations, Role, SortDirection};
 use octara_core::model::style::{State, UserSelect};
 use octara_core::model::text::TextGeometry;
 use octara_core::runtime::engine::ScrollRange;
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::selection::DocSelection;
 use octara_core::tree::tables::HandlerKind;
 use octara_core::tree::{NodeFlags, NodeId, NodeKind, Tree};

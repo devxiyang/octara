@@ -1,7 +1,7 @@
 //! Placement of ordinary and pinned scroll content.
 
 use super::{NodeGeometry, offset};
-use crate::layout::LayoutKernel;
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::{
     model::{
         geometry::{Point, Rect, Vec2},

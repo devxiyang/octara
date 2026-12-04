@@ -56,7 +56,7 @@ ALLOWED = {
         "octara", "octara-core", "octara-pipeline", "octara-render", "octara-render-metal", "octara-render-vulkan",
     },
     "octara-host-web": {"octara", "octara-core"},
-    "octara-host-tui": {"octara", "octara-core", "octara-pipeline"},
+    "octara-host-tui": {"octara", "octara-core"},
     "tui_agent": {"octara", "octara-host-tui", "octara-kit", "octara-markdown"},
     "tui_dashboard": {"octara", "octara-host-tui", "octara-kit"},
     "octara-inspect": {"octara", "octara-core", "octara-pipeline", "octara-render", "octara-shader-compiler"},
@@ -282,10 +282,6 @@ def violations(metadata):
             if name == "octara-host-tui":
                 if dependency["kind"] == "build" or target not in allowed | TUI_EXTERNAL:
                     errors.append(f"forbidden terminal host dependency: {target}")
-                if target == "octara-pipeline" and (
-                    dependency["uses_default_features"] or dependency["features"] != ["layout"]
-                ):
-                    errors.append("octara-host-tui requires octara-pipeline with only the layout feature")
             if target not in directories and not in_repo:
                 if is_module and dependency["target"] is None and target not in MODULE_CROSS_PLATFORM_DEPS:
                     errors.append(f"production dependency {name} -> {target}: expected a target-specific dependency")

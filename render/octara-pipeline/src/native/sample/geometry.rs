@@ -1,7 +1,6 @@
 //! Sampled logical transforms and clip chains shared by paint and input.
 use super::scrollbar::{self, Bar, BarActivity};
 use crate::interaction::{InteractionGeometry, receives_pointer};
-use crate::layout::LayoutKernel;
 use crate::text::TextEngine;
 use octara_core::model::geometry::{Point, Rect, Size, Vec2, WindowViewport};
 use octara_core::model::identity::EntityMap;
@@ -9,6 +8,7 @@ use octara_core::model::input::ContactTarget;
 use octara_core::model::motion::{PropClass, TextRevealSample, TextRevealTrack, Track};
 use octara_core::model::overlay::AnchorTarget;
 use octara_core::model::style::{Display, Mat4};
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::arbiter::ScrollbarHit;
 use octara_core::tree::{NodeId, NodeKind, Tree};
 use octara_render::frame::abi::{CLIP_ROOT, CLIP_X_ONLY, CLIP_Y_ONLY, ClipShape, Transform2D};

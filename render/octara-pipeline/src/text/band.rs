@@ -8,7 +8,7 @@ use octara_core::model::geometry::Rect;
 use std::ops::Range;
 
 #[cfg(feature = "paint")]
-use crate::layout::LayoutKernel;
+use octara_core::runtime::layout::LayoutKernel;
 #[cfg(feature = "paint")]
 use octara_core::tree::{NodeId, Tree};
 

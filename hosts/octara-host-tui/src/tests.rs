@@ -1,4 +1,6 @@
+use crate::ScreenMode;
 mod allocations;
+mod compositor;
 #[cfg(feature = "inline-images")]
 mod graphics;
 mod mock;
@@ -10,6 +12,15 @@ use octara::prelude::*;
 use octara_kit::{DialogState, SplitPaneOptions, SplitPaneState, SplitPaneValue, button, dialog, list, list_item, split_pane};
 use octara_markdown::{MarkdownComposer, MarkdownConfig, markdown_with};
 use std::{cell::Cell as Slot, rc::Rc};
+
+fn split_options() -> TuiOptions {
+    TuiOptions {
+        screen: ScreenMode::SplitFooter { max_live_rows: 24, exit: Default::default() },
+        target_fps: 120,
+        reduce_motion: true,
+        ..TuiOptions::default()
+    }
+}
 
 fn init<V: IntoView + 'static>(
     mock: &Mock,
@@ -45,7 +56,7 @@ fn deliver(s: &mut TuiSession, d: &mut InputDecoder, bytes: &[u8]) {
 #[test]
 fn scrollback_500_markdown_blocks_are_committed_once_with_live_footer() {
     let mock = Mock::new(64, 12);
-    let opt = TuiOptions::default();
+    let opt = split_options();
     let cap = Capabilities::default();
     let signal = Rc::new(Slot::new(None));
     let save = signal.clone();
@@ -54,7 +65,7 @@ fn scrollback_500_markdown_blocks_are_committed_once_with_live_footer() {
     let mut session = init(&mock, opt, cap, move |build| {
         let n = build.signal(0_usize);
         save.set(Some(n));
-        *save_sink.borrow_mut() = build.env_key::<ScrollbackKey>().flatten();
+        *save_sink.borrow_mut() = build.env_key::<octara::tui::TuiScrollbackKey>();
         vstack().child(text(move |read: &mut ReadCx<'_>| format!("Live {}", read.get(n))))
     });
     let sink = sink_slot.borrow_mut().take().unwrap();
@@ -78,7 +89,7 @@ fn live_grows_and_shrinks_without_ghost_rows() {
     let mock = Mock::new(25, 12);
     let rows = Rc::new(Slot::new(None));
     let save = rows.clone();
-    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), move |build| {
+    let mut session = init(&mock, split_options(), Capabilities::default(), move |build| {
         let size = build.signal(1);
         save.set(Some(size));
         text(move |read: &mut ReadCx<'_>| (1..=read.get(size)).map(|i| format!("Live row {i}")).collect::<Vec<_>>().join("\n"))
@@ -96,8 +107,8 @@ fn live_grows_and_shrinks_without_ghost_rows() {
 #[test]
 fn resize_during_stream_with_wrapped_composer_never_replays_history() {
     let mock = Mock::new(42, 12);
-    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), |build| {
-        let sink = build.env_key::<ScrollbackKey>().flatten().unwrap();
+    let mut session = init(&mock, split_options(), Capabilities::default(), |build| {
+        let sink = build.env_key::<octara::tui::TuiScrollbackKey>().unwrap();
         sink.commit(text("Completed tool"));
         let input = build.signal(String::new());
         vstack()
@@ -124,7 +135,7 @@ fn resize_during_stream_with_wrapped_composer_never_replays_history() {
 fn unicode_cluster_width_borders_and_caret_share_geometry() {
     let mock = Mock::new(13, 9);
     let cap = Capabilities { grapheme_clusters: true, color: ColorTier::TrueColor, ..Capabilities::default() };
-    let mut session = init(&mock, TuiOptions::default(), cap, |build| {
+    let mut session = init(&mock, split_options(), cap, |build| {
         let value = build.signal(String::new());
         textarea().bind_value(value).autofocus().rows(1, 3).width(13).border(1).corner_radius(1).border_color(ColorToken::Outline)
     });
@@ -143,7 +154,7 @@ fn unicode_cluster_width_borders_and_caret_share_geometry() {
 #[test]
 fn kitty_keys_legacy_paste_focus_interrupt_and_restore() {
     let mock = Mock::new(50, 12);
-    let options = TuiOptions::default();
+    let options = split_options();
     let cap = Capabilities { kitty_keyboard: true, grapheme_clusters: true, ..Capabilities::default() };
     let saved = Rc::new(Slot::new(None));
     let slot = saved.clone();
@@ -177,7 +188,7 @@ fn kitty_keys_legacy_paste_focus_interrupt_and_restore() {
 fn alt_screen_routes_sgr_mouse_to_list_and_dialog_then_restores() {
     let mock = Mock::new(80, 24);
     mock.0.borrow_mut().apply(b"shell history");
-    let opt = TuiOptions { viewport: TuiViewport::AltScreen, units: UnitScale::LogicalPx, ..TuiOptions::default() };
+    let opt = TuiOptions { screen: ScreenMode::AlternateScreen, units: UnitScale::LogicalPx, ..split_options() };
     let cap = Capabilities::default();
     let mut session = init(&mock, opt, cap, |build| {
         let modal = DialogState::new(build, false);
@@ -217,7 +228,7 @@ fn composer_completion_and_newline_are_retained_edits() {
     let mock = Mock::new(85, 24);
     let saved = Rc::new(Slot::new(None));
     let slot = saved.clone();
-    let opt = TuiOptions { units: UnitScale::LogicalPx, ..TuiOptions::default() };
+    let opt = TuiOptions { units: UnitScale::LogicalPx, ..split_options() };
     let mut session = init(&mock, opt, Capabilities::default(), move |build| {
         let value = build.signal(String::new());
         slot.set(Some(value));
@@ -258,7 +269,7 @@ fn simd_equality_matches_scalar_for_all_cell_fields() {
 #[test]
 fn oversized_streaming_block_keeps_only_the_live_tail_visible() {
     let mock = Mock::new(32, 12);
-    let options = TuiOptions { max_live_rows: 6, ..TuiOptions::default() };
+    let options = TuiOptions { screen: ScreenMode::SplitFooter { max_live_rows: 6, exit: Default::default() }, ..split_options() };
     let cap = Capabilities::default();
     let _session = init(&mock, options, cap, |_| text((0..200).map(|i| format!("Streaming line {i:03}")).collect::<Vec<_>>().join("\n")));
     let terminal = mock.0.borrow();
@@ -283,7 +294,7 @@ fn kitty_image_upload_and_removal_are_inside_frame_writes() {
     }
 
     let trace = Trace::default();
-    let options = TuiOptions { viewport: TuiViewport::AltScreen, ..TuiOptions::default() };
+    let options = TuiOptions { screen: ScreenMode::AlternateScreen, ..split_options() };
     let cap = Capabilities { kitty_graphics: true, ..Capabilities::default() };
     let handle = Rc::new(Slot::new(None));
     let set = handle.clone();
@@ -310,10 +321,10 @@ fn retained_grapheme_survives_adjacent_update_and_history() {
     let save = state.clone();
     let history = Rc::new(std::cell::RefCell::new(None));
     let save_history = history.clone();
-    let mut session = init(&mock, TuiOptions::default(), Capabilities { grapheme_clusters: true, ..Default::default() }, move |build| {
+    let mut session = init(&mock, split_options(), Capabilities { grapheme_clusters: true, ..Default::default() }, move |build| {
         let value = build.signal(false);
         save.set(Some(value));
-        *save_history.borrow_mut() = build.env_key::<ScrollbackKey>().flatten();
+        *save_history.borrow_mut() = build.env_key::<octara::tui::TuiScrollbackKey>();
         vstack()
             .child(text(rich().link("👩‍💻", "https://example.test")))
             .child(text(move |read: &mut ReadCx<'_>| if read.get(value) { "new" } else { "old" }))
@@ -334,7 +345,7 @@ fn shorter_reactive_placeholder_refreshes_grapheme_ranges() {
     let mock = Mock::new(24, 8);
     let state = Rc::new(Slot::new(None));
     let save = state.clone();
-    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), move |build| {
+    let mut session = init(&mock, split_options(), Capabilities::default(), move |build| {
         let short = build.signal(false);
         save.set(Some(short));
         textarea().rows(1, 1).placeholder(move |read: &mut ReadCx<'_>| if read.get(short) { "短" } else { "long placeholder" }).width(18)
@@ -354,8 +365,8 @@ fn kitty_csi_arrow_release_is_release() {
 #[test]
 fn height_shrink_does_not_promote_uncommitted_live_rows() {
     let mock = Mock::new(24, 12);
-    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), |build| {
-        let sink = build.env_key::<ScrollbackKey>().flatten().unwrap();
+    let mut session = init(&mock, split_options(), Capabilities::default(), |build| {
+        let sink = build.env_key::<octara::tui::TuiScrollbackKey>().unwrap();
         sink.commit(text("Finalized"));
         text("draft one\ndraft two\ndraft three\ndraft four\ndraft five\ndraft six\ndraft seven\ndraft eight")
     });
@@ -388,7 +399,7 @@ fn grid_retains_grapheme_and_link_in_clean_row() {
 
 #[test]
 fn kitty_flags_pop_before_leaving_altscreen() {
-    let opts = TuiOptions { viewport: TuiViewport::AltScreen, ..TuiOptions::default() };
+    let opts = TuiOptions { screen: ScreenMode::AlternateScreen, ..split_options() };
     let caps = Capabilities { kitty_keyboard: true, ..Default::default() };
     let reset = crate::tty::mode_sequences(opts, caps, false).1;
     let at = |seq: &[u8]| reset.windows(seq.len()).position(|p| p == seq).unwrap();

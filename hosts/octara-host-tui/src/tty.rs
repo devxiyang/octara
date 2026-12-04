@@ -6,7 +6,7 @@ mod platform;
 mod platform;
 mod probe;
 
-use crate::{Capabilities, TuiOptions, TuiViewport};
+use crate::{Capabilities, TuiOptions};
 use std::io;
 use std::sync::{
     Arc, Mutex, Once, Weak,
@@ -210,7 +210,7 @@ impl Drop for Terminal {
 pub(crate) fn mode_sequences(options: TuiOptions, capabilities: Capabilities, mode_2027_enabled: bool) -> (Vec<u8>, Vec<u8>) {
     let mut enable = Vec::new();
     let mut reset = Vec::new();
-    if options.viewport == TuiViewport::AltScreen {
+    if options.alternate() {
         enable.extend_from_slice(b"\x1b[?1049h");
     }
     enable.extend_from_slice(b"\x1b[?2004h\x1b[?1004h");
@@ -230,7 +230,7 @@ pub(crate) fn mode_sequences(options: TuiOptions, capabilities: Capabilities, mo
         enable.extend_from_slice(b"\x1b[>4;2m");
         reset.extend_from_slice(b"\x1b[>4m");
     }
-    if options.viewport == TuiViewport::AltScreen {
+    if options.alternate() {
         reset.extend_from_slice(b"\x1b[?1049l");
     }
     (enable, reset)

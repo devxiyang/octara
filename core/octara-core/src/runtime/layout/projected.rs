@@ -1,10 +1,10 @@
 //! Retained projection tables with separate cycle undo and per-round diff journals.
 
-use octara_core::model::identity::EntityMap;
-use octara_core::tree::{DirtyBitmap, NodeId};
+use crate::model::identity::EntityMap;
+use crate::tree::{DirtyBitmap, NodeId};
 
 /// Each slot has one active generation, with all displaced values retained for rollback.
-pub(crate) struct DenseProjected<T> {
+pub struct DenseProjected<T> {
     entries: EntityMap<T>,
     undo_log: Vec<(NodeId, Option<T>)>,
     undo_recorded: DirtyBitmap,
@@ -29,62 +29,57 @@ impl<T> Default for DenseProjected<T> {
 }
 
 impl<T> DenseProjected<T> {
-    pub(crate) fn begin(&mut self) {
+    pub fn begin(&mut self) {
         self.recording = true;
     }
 
-    pub(crate) fn begin_stage(&mut self) {
+    pub fn begin_stage(&mut self) {
         self.begin();
         self.recording_stage = true;
         self.stage_log.clear();
         self.stage_recorded.clear();
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn is_recording(&self) -> bool {
+    pub fn is_recording(&self) -> bool {
         self.recording
     }
 
-    pub(crate) fn get(&self, node: NodeId) -> Option<&T> {
+    pub fn get(&self, node: NodeId) -> Option<&T> {
         self.entries.get(node)
     }
 
-    pub(crate) fn contains_key(&self, node: NodeId) -> bool {
+    pub fn contains_key(&self, node: NodeId) -> bool {
         self.entries.contains_key(node)
     }
 
-    #[cfg(feature = "a11y")]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    #[cfg(any(feature = "a11y", all(test, feature = "text")))]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    #[cfg(any(feature = "text", test))]
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (NodeId, &T)> {
+    pub fn iter(&self) -> impl Iterator<Item = (NodeId, &T)> {
         self.entries.iter()
     }
 
-    #[cfg(feature = "text")]
-    pub(crate) fn keys(&self) -> impl Iterator<Item = NodeId> + '_ {
+    pub fn keys(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.entries.keys()
     }
 
-    pub(crate) fn undo_keys(&self) -> impl Iterator<Item = NodeId> + '_ {
+    pub fn undo_keys(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.undo_log.iter().map(|&(node, _)| node)
     }
 
-    pub(crate) fn before_stage(&self, node: NodeId) -> Option<&T> {
+    pub fn before_stage(&self, node: NodeId) -> Option<&T> {
         if self.undo_recorded.contains(&node) {
             return self.undo_log.iter().find(|(candidate, _)| *candidate == node)?.1.as_ref();
         }
         self.entries.get(node)
     }
 
-    pub(crate) fn stage_changes(&self) -> impl Iterator<Item = (NodeId, Option<&T>)> {
+    pub fn stage_changes(&self) -> impl Iterator<Item = (NodeId, Option<&T>)> {
         self.stage_log.iter().map(|(node, old)| (*node, old.as_ref()))
     }
 
@@ -96,7 +91,7 @@ impl<T> DenseProjected<T> {
         self.entries.remove(node)
     }
 
-    pub(crate) fn commit(&mut self) {
+    pub fn commit(&mut self) {
         self.undo_log.clear();
         self.undo_recorded.clear();
         self.stage_log.clear();
@@ -105,7 +100,7 @@ impl<T> DenseProjected<T> {
         self.recording_stage = false;
     }
 
-    pub(crate) fn rollback(&mut self) {
+    pub fn rollback(&mut self) {
         while let Some((node, old)) = self.undo_log.pop() {
             match old {
                 Some(value) => self.insert_unlogged(node, value),
@@ -117,7 +112,7 @@ impl<T> DenseProjected<T> {
 }
 
 impl<T: Clone> DenseProjected<T> {
-    pub(crate) fn insert(&mut self, node: NodeId, value: T) {
+    pub fn insert(&mut self, node: NodeId, value: T) {
         if node.is_synthetic() {
             return;
         }
@@ -133,14 +128,13 @@ impl<T: Clone> DenseProjected<T> {
         self.record(node, old);
     }
 
-    pub(crate) fn remove(&mut self, node: NodeId) -> bool {
+    pub fn remove(&mut self, node: NodeId) -> bool {
         let Some(old) = self.remove_unlogged(node) else { return false };
         self.record(node, Some(old));
         true
     }
 
-    #[cfg(any(feature = "text", test))]
-    pub(crate) fn get_mut(&mut self, node: NodeId) -> Option<&mut T> {
+    pub fn get_mut(&mut self, node: NodeId) -> Option<&mut T> {
         if (self.recording && !self.undo_recorded.contains(&node)) || (self.recording_stage && !self.stage_recorded.contains(&node)) {
             let old = self.entries.get(node)?.clone();
             self.record(node, Some(old));
@@ -164,7 +158,7 @@ impl<T: Clone> DenseProjected<T> {
 }
 
 impl<T: Clone + PartialEq> DenseProjected<T> {
-    pub(crate) fn set(&mut self, node: NodeId, value: Option<T>) -> bool {
+    pub fn set(&mut self, node: NodeId, value: Option<T>) -> bool {
         if self.entries.get(node) == value.as_ref() {
             return false;
         }

@@ -368,6 +368,9 @@ fn mount_element(
     mount_prop(cx, node, rare.test_id, |id| NodeChange::TestId(Some(id)));
     mount_prop(cx, node, rare.disabled, NodeChange::Disabled);
     mount_prop(cx, node, rare.native_props, NodeChange::NativeProps);
+    if let Some(metadata) = rare.terminal {
+        cx.change(node, NodeChange::Terminal(metadata));
+    }
     if let Some(signal) = rare.image_state {
         cx.observe_image_state(node, signal);
     }

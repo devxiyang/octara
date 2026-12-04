@@ -1,4 +1,5 @@
 use super::*;
+use crate::ScreenMode;
 use std::cell::RefCell;
 use std::io;
 
@@ -39,7 +40,7 @@ impl Output {
 }
 
 fn options() -> TuiOptions {
-    TuiOptions { viewport: TuiViewport::AltScreen, ..Default::default() }
+    TuiOptions { screen: ScreenMode::AlternateScreen, ..Default::default() }
 }
 
 fn capabilities() -> Capabilities {

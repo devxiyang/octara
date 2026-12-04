@@ -1,8 +1,8 @@
 //! Layout invalidation driven by the retained arena's dirty columns.
 
 use super::*;
-use crate::layout::slots::virtual_axes;
-use octara_core::tree::{DirtyMask, GeometryDemand};
+use crate::runtime::layout::slots::virtual_axes;
+use crate::tree::{DirtyMask, GeometryDemand};
 
 impl LayoutKernel {
     /// Reuse the current text leaf frames when the host's cached size queries
@@ -226,7 +226,7 @@ impl LayoutKernel {
         attachment_changed || meta.inputs.is_some_and(|inputs| inputs.parent != core.parent)
     }
 
-    pub(in crate::layout) fn invalidate(&mut self, tree: &Tree, node: NodeId, allow_self: bool) {
+    pub(in crate::runtime::layout) fn invalidate(&mut self, tree: &Tree, node: NodeId, allow_self: bool) {
         if tree.link(node).is_some() {
             return;
         }
@@ -267,7 +267,7 @@ impl LayoutKernel {
         }
     }
 
-    pub(in crate::layout) fn stamp(&mut self, node: NodeId) {
+    pub(in crate::runtime::layout) fn stamp(&mut self, node: NodeId) {
         if let Some(meta) = self.meta.get_mut(node) {
             meta.layout_epoch = self.epoch;
             self.layout_touched.insert(node);
@@ -331,8 +331,8 @@ impl LayoutKernel {
         }
     }
 
-    #[cfg(any(feature = "paint", all(test, feature = "text")))]
-    pub(crate) fn copy_measure_inputs_to(&self, tree: &Tree, cold: &mut Self) {
+    #[doc(hidden)]
+    pub fn copy_measure_inputs_to(&self, tree: &Tree, cold: &mut Self) {
         cold.eager_boundaries = true;
         cold.native_sizes = self.native_sizes.clone();
         cold.keyboard_focus = self.keyboard_focus;

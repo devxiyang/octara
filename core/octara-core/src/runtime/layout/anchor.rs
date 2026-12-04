@@ -4,10 +4,10 @@ use super::compute::Compute;
 use super::kernel::{LayoutKernel, Projection};
 use super::text::LayoutText;
 use super::viewport::rect_size;
-use octara_core::model::geometry::{Placed, Rect, Side, Size, WindowViewport};
-use octara_core::model::identity::EntityMap;
-use octara_core::model::overlay::AnchorTarget;
-use octara_core::tree::{NodeId, RuntimeOp, Tree};
+use crate::model::geometry::{Placed, Rect, Side, Size, WindowViewport};
+use crate::model::identity::EntityMap;
+use crate::model::overlay::AnchorTarget;
+use crate::tree::{NodeId, RuntimeOp, Tree};
 use smallvec::SmallVec;
 use std::collections::BTreeSet;
 

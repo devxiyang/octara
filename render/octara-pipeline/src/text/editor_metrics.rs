@@ -5,9 +5,9 @@ use super::{
     document::{BlockWindow, CachedPresentation},
     line_block::LineLayout,
 };
-use crate::layout::LayoutKernel;
 use octara_core::model::geometry::{Point, Rect, Size, Vec2};
 use octara_core::model::text::TextGeometry;
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::{NodeId, Tree};
 use std::{ops::Range, sync::Arc};
 

@@ -1,6 +1,5 @@
 //! Retained node-local paint data. Frame-specific bindings are resolved only during emission.
 use super::geometry::{ColorRole, offset, union};
-use crate::layout::LayoutKernel;
 use crate::text::{TextBand, TextEngine, TextSink};
 use octara_core::model::backdrop::BackdropFilter;
 use octara_core::model::custom::{CustomPass, CustomPassMode};
@@ -10,6 +9,7 @@ use octara_core::model::native::NativeSlot;
 use octara_core::model::paint::{CanvasOp, GlyphRun, PaintInput, PaintMount, PaintProgram, Path, PathStyle, Transform};
 use octara_core::model::text::InlineContent;
 use octara_core::model::theme::{Color, ColorToken, Fill, Gradient};
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::{NodeId, Tree};
 use octara_render::curves::CurveBuf;
 use octara_render::frame::assets::{CurveChunk, FontInstanceKey, ImageBindingSource};

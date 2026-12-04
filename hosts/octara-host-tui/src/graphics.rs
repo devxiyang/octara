@@ -3,8 +3,8 @@
 use crate::ansi::{Ansi, FrameWriter};
 use crate::raster::{Area, Mapping};
 use octara_core::model::image::ImageFrame;
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::{NodeId, Tree};
-use octara_pipeline::layout::LayoutKernel;
 use std::io::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
 

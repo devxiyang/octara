@@ -186,7 +186,6 @@ fn scanner_falls_back_for_features_fonts_and_controls() {
 
 #[test]
 fn large_editor_projects_scrolled_lines_and_keeps_offscreen_navigation_exact() {
-    use crate::layout::LayoutKernel;
     use octara_core::model::{
         geometry::{Vec2, WindowViewport},
         input::EditorEvent,
@@ -194,6 +193,7 @@ fn large_editor_projects_scrolled_lines_and_keeps_offscreen_navigation_exact() {
         style::{Overflow, StyleProp},
         text::TextEdit,
     };
+    use octara_core::runtime::layout::LayoutKernel;
     use octara_core::tree::{
         NodeChange, NodeContent, NodeFlags, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeId,
         editor::{EditorAction, EditorSession, EditorSlot},
@@ -285,11 +285,11 @@ fn large_editor_projects_scrolled_lines_and_keeps_offscreen_navigation_exact() {
 
 #[test]
 fn read_only_block_text_projects_on_ancestor_scroll() {
-    use crate::layout::LayoutKernel;
     use octara_core::model::{
         geometry::{Vec2, WindowViewport},
         style::{Overflow, StyleProp},
     };
+    use octara_core::runtime::layout::LayoutKernel;
     use octara_core::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeId, tables::AuthoredStyle};
 
     let mut tree = Tree::new(TreeId::new([3, 5], 28), Default::default());

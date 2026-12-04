@@ -1,8 +1,9 @@
 //! Logical layout motion shared by paint and input sampling.
 
-use crate::{layout::LayoutKernel, projected::DenseProjected};
+use crate::projected::DenseProjected;
 use octara_core::model::geometry::{Rect, Size, Vec2};
 use octara_core::model::motion::{Animation, FlipSample, FlipTrack, PropClass, Track};
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::{NodeId, Tree, TreeDelta};
 use rustc_hash::FxHashMap;
 use std::time::Duration;

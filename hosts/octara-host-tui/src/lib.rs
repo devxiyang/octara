@@ -9,16 +9,19 @@ pub use measure::{CellTextMeasure, UnitScale, WidthPolicy};
 
 pub use ansi::{CursorShape, FrameWriter};
 
+mod compositor;
 mod config;
+mod effects;
 mod engine;
 mod history;
 mod raster;
 mod screen;
 mod scrollback;
 
-pub use config::{Capabilities, InlineExitPolicy, TuiOptions, TuiViewport};
+pub use config::{Capabilities, TuiOptions};
 pub use engine::TuiHostEngine;
-pub use scrollback::{ScrollbackKey, ScrollbackSink};
+pub use octara::tui::{InlineExitPolicy, ScreenMode};
+pub use scrollback::ScrollbackSink;
 
 mod encoding;
 mod input;

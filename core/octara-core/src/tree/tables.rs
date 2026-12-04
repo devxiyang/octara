@@ -83,6 +83,7 @@ cold_tables! {
     inline_media: BTreeMap<usize, MediaSourceSlot> => INLINE_MEDIA = 20,
     virtual_extents: VirtualExtent => VIRTUAL_EXTENT = 21,
     slot_origins: SlotOrigin => SLOT_ORIGIN = 22,
+    terminal: crate::model::terminal::CellMetadata => TERMINAL = 23,
 }
 
 pub(crate) struct ThemeScope {

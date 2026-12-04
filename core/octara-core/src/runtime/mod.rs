@@ -11,6 +11,8 @@ pub mod devtools;
 pub mod engine;
 pub mod env;
 pub mod graph;
+#[cfg(feature = "retained-layout")]
+pub mod layout;
 pub mod media;
 pub mod memory;
 pub mod module;
@@ -18,6 +20,7 @@ pub mod navigation;
 pub mod scroll;
 pub mod task;
 mod telemetry;
+pub mod terminal;
 mod tooltip;
 pub mod window;
 

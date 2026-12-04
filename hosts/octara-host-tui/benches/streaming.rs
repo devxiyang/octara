@@ -12,9 +12,7 @@ fn main() -> std::io::Result<()> {
 #[cfg(unix)]
 mod posix {
     use octara::prelude::*;
-    use octara_host_tui::{
-        Capabilities, ColorTier, FrameWriter, InputDecoder, ScrollbackKey, ScrollbackSink, TuiOptions, TuiSession, UnitScale,
-    };
+    use octara_host_tui::{Capabilities, ColorTier, FrameWriter, InputDecoder, TuiOptions, TuiSession, UnitScale};
     use octara_markdown::{
         Completion, DocumentCache, DocumentPrefetch, MarkdownComposer, MarkdownTheme, ParseOptions, StreamingFilter, terminal_history,
     };
@@ -116,10 +114,16 @@ mod posix {
         let writes = Rc::new(Cell::new(0));
         let captured = Rc::new(Cell::new(None));
         let captured_build = captured.clone();
-        let history = Rc::new(std::cell::RefCell::new(None::<ScrollbackSink>));
+        let history = Rc::new(std::cell::RefCell::new(None::<octara::tui::ScrollbackCommit>));
         let history_build = history.clone();
         let mut session = TuiSession::new(
-            TuiOptions { units: UnitScale::LogicalPx, max_live_rows: 18, ..TuiOptions::default() },
+            TuiOptions {
+                units: UnitScale::LogicalPx,
+                screen: octara_host_tui::ScreenMode::SplitFooter { max_live_rows: 18, exit: Default::default() },
+                target_fps: 120,
+                reduce_motion: true,
+                ..TuiOptions::default()
+            },
             Capabilities { color: ColorTier::TrueColor, grapheme_clusters: true, repeat: true, ..Capabilities::default() },
             (200, 60),
             PtyWriter(Rc::new(slave), writes.clone()),
@@ -127,7 +131,7 @@ mod posix {
                 let tail = build.signal(Rich::default());
                 let input = build.signal(String::new());
                 captured_build.set(Some((tail, input)));
-                *history_build.borrow_mut() = build.env_key::<ScrollbackKey>().flatten();
+                *history_build.borrow_mut() = build.env_key::<octara::tui::TuiScrollbackKey>();
                 let composer = MarkdownComposer::bind(build, input);
                 let area = octara_kit::text_area(input.into()).rows(3, 5).build().fill_width().autofocus();
                 vstack()
@@ -257,7 +261,7 @@ mod posix {
 
     fn supplementary(
         session: &mut TuiSession,
-        sink: &ScrollbackSink,
+        sink: &octara::tui::ScrollbackCommit,
         tail: Signal<Rich>,
         input: Signal<String>,
         writes: &Cell<u64>,

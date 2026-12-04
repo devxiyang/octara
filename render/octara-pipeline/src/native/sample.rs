@@ -22,7 +22,7 @@ use self::geometry::{Geometry, GeometryInputs, Motion};
 #[cfg(feature = "a11y")]
 use self::publication::sample_accessibility;
 use super::{NativeEngine, WindowViewport};
-use crate::{layout::LayoutKernel, text::TextEngine};
+use crate::text::TextEngine;
 use octara_core::model::identity::{EntityMap, FencingEpoch, FrameStamp, NativeId, TreeId};
 use octara_core::model::input::ContactTarget;
 use octara_core::model::native::NativePlacement;
@@ -32,6 +32,7 @@ use octara_core::model::{
     diagnostics::{Diagnostic, codes},
     geometry::{LayoutBox, Point, Rect},
 };
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::arbiter::ScrollbarHit;
 use octara_core::tree::{DirtyBitmap, NodeId, Tree, TreeDelta};
 use octara_render::frame::assets::{AssetResolver, CpuAssetResolver};
@@ -275,7 +276,7 @@ impl NativeEngine {
             interval,
             reduced_motion: self.config.reduced_motion,
             allow_insertion: self.submitted.as_deref().is_some_and(|(stamp, _)| stamp.tree == tree.id()),
-            live_resize: self.layout.live_resize,
+            live_resize: self.layout.live_resize(),
             animations: &self.animations,
             scrollbar_focus: self.scrollbar_focus,
         };

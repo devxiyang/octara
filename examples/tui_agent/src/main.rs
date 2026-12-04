@@ -1,5 +1,5 @@
 use octara::prelude::*;
-use octara_host_tui::{ScrollbackKey, ScrollbackSink, TuiOptions, UnitScale};
+use octara_host_tui::{TuiOptions, UnitScale};
 use octara_kit::text_area;
 use octara_markdown::{
     Completion, DocumentPrefetch, MarkdownComposer, MarkdownConfig, MarkdownTheme, ParseOptions, StreamingFilter, markdown_with,
@@ -27,11 +27,20 @@ struct Tail {
 }
 
 fn main() -> io::Result<()> {
-    octara_host_tui::run(TuiOptions { units: UnitScale::LogicalPx, max_live_rows: 16, ..TuiOptions::default() }, agent)
+    octara_host_tui::run(
+        TuiOptions {
+            units: UnitScale::LogicalPx,
+            screen: octara_host_tui::ScreenMode::SplitFooter { max_live_rows: 16, exit: Default::default() },
+            target_fps: 120,
+            reduce_motion: true,
+            ..TuiOptions::default()
+        },
+        agent,
+    )
 }
 
 fn agent(build: &mut BuildCx<'_>) -> El {
-    let sink = build.env_key::<ScrollbackKey>().flatten().expect("inline scrollback");
+    let sink = build.env_key::<octara::tui::TuiScrollbackKey>().expect("inline scrollback");
     let value = build.signal(String::new());
     let tail = build.signal(Tail::default());
     let streaming = build.signal(false);
@@ -120,7 +129,7 @@ fn agent(build: &mut BuildCx<'_>) -> El {
 
 fn start_stream(
     write: &mut WriteCx<'_>,
-    sink: ScrollbackSink,
+    sink: octara::tui::ScrollbackCommit,
     profile: DocumentPrefetch,
     tail: Signal<Tail>,
     streaming: Signal<bool>,
@@ -165,7 +174,7 @@ fn start_stream(
     });
 }
 
-fn commit_block(sink: &ScrollbackSink, block: octara_markdown::CachedBlock) {
+fn commit_block(sink: &octara::tui::ScrollbackCommit, block: octara_markdown::CachedBlock) {
     let queued =
         if let Some(paragraph) = block.rich_paragraph() { sink.commit_paragraph(paragraph) } else { sink.commit(terminal_history(block)) };
     assert!(queued, "demo history queue filled");

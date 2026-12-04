@@ -1,12 +1,15 @@
 use octara::prelude::*;
-use octara_host_tui::{TuiOptions, TuiViewport, UnitScale};
+use octara_host_tui::{ScreenMode, TuiOptions, UnitScale};
 use octara_kit::{
     Choice, DialogState, SplitPaneOptions, SplitPaneState, SplitPaneValue, button, dialog, list, list_item, split_pane, tabs,
 };
 use std::io;
 
 fn main() -> io::Result<()> {
-    octara_host_tui::run(TuiOptions { viewport: TuiViewport::AltScreen, units: UnitScale::LogicalPx, ..TuiOptions::default() }, dashboard)
+    octara_host_tui::run(
+        TuiOptions { screen: ScreenMode::AlternateScreen, units: UnitScale::LogicalPx, ..TuiOptions::default() },
+        dashboard,
+    )
 }
 
 fn dashboard(build: &mut BuildCx<'_>) -> El {

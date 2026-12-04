@@ -4,8 +4,7 @@ use super::*;
 use smallvec::SmallVec;
 
 impl LayoutKernel {
-    #[cfg(feature = "paint")]
-    pub(in crate::layout) fn can_patch_scroll_frames(&self, tree: &Tree, nodes: &DirtyBitmap) -> bool {
+    pub(in crate::runtime::layout) fn can_patch_scroll_frames(&self, tree: &Tree, nodes: &DirtyBitmap) -> bool {
         nodes.is_empty()
             || (self.anchors.targets.is_empty()
                 && self.pending_boundaries.is_empty()
@@ -21,8 +20,7 @@ impl LayoutKernel {
                 }))
     }
 
-    #[cfg(feature = "paint")]
-    pub(in crate::layout) fn patch_scroll_frames(&mut self, tree: &Tree, nodes: &DirtyBitmap) {
+    pub(in crate::runtime::layout) fn patch_scroll_frames(&mut self, tree: &Tree, nodes: &DirtyBitmap) {
         self.frames.begin_stage();
         self.links.begin_stage();
         self.scroll_anchors.begin();
@@ -45,7 +43,7 @@ impl LayoutKernel {
         Some(layout.location.y - anchor.y)
     }
 
-    pub(in crate::layout) fn record_scroll_anchors(&mut self, tree: &Tree, scrollports: &DirtyBitmap) {
+    pub(in crate::runtime::layout) fn record_scroll_anchors(&mut self, tree: &Tree, scrollports: &DirtyBitmap) {
         for node in scrollports.iter() {
             let anchor = tree
                 .maintains_scroll_anchor(node)
@@ -61,7 +59,13 @@ impl LayoutKernel {
         }
     }
 
-    pub(in crate::layout) fn reveal_focus(&mut self, tree: &Tree, text: &mut impl LayoutText, focus: NodeId, projection: &mut Projection) {
+    pub(in crate::runtime::layout) fn reveal_focus(
+        &mut self,
+        tree: &Tree,
+        text: &mut impl LayoutText,
+        focus: NodeId,
+        projection: &mut Projection,
+    ) {
         let bounds = if let Some(link) = tree.link(focus) {
             tree.physical_parent(focus).and_then(|parent| text.link_bounds(tree, parent, &link.range, self.content_bounds(parent)?))
         } else {
@@ -98,7 +102,7 @@ impl LayoutKernel {
         }
     }
 
-    pub(in crate::layout) fn report_scroll(&self, tree: &Tree, candidates: &DirtyBitmap, updates: &mut Vec<RuntimeOp>) {
+    pub(in crate::runtime::layout) fn report_scroll(&self, tree: &Tree, candidates: &DirtyBitmap, updates: &mut Vec<RuntimeOp>) {
         for node in candidates.iter() {
             if let Some(frame) = self.frames.get(node)
                 && let Some(slot) = tree.scroll(node)
@@ -115,7 +119,7 @@ impl LayoutKernel {
         }
     }
 
-    pub(in crate::layout) fn frame_changes(
+    pub(in crate::runtime::layout) fn frame_changes(
         frames: &DenseProjected<Frame>,
         changed: &mut DirtyBitmap,
         local: &mut DirtyBitmap,
@@ -152,7 +156,7 @@ impl LayoutKernel {
         }
     }
 
-    pub(in crate::layout) fn project_links(&mut self, tree: &Tree, text: &impl LayoutText) {
+    pub(in crate::runtime::layout) fn project_links(&mut self, tree: &Tree, text: &impl LayoutText) {
         let Some(changed_links) = text.changed_links() else { return };
         let mut dirty = changed_links.clone();
         for node in self.changed.iter() {
@@ -193,15 +197,14 @@ impl LayoutKernel {
         self.frames.get(node).or_else(|| self.links.get(node))
     }
 
-    #[cfg(feature = "paint")]
-    pub(in crate::layout) fn accepted_node_geometry(
+    pub(in crate::runtime::layout) fn accepted_node_geometry(
         &self,
         node: NodeId,
-    ) -> Option<(octara_core::tree::NodeGeometry, octara_core::tree::NodeGeometryContext)> {
+    ) -> Option<(crate::tree::NodeGeometry, crate::tree::NodeGeometryContext)> {
         let frame = self.projected_frame(node)?;
         Some((
-            octara_core::tree::NodeGeometry { layout: self.geometry(node)?, bounds: frame.bounds },
-            octara_core::tree::NodeGeometryContext {
+            crate::tree::NodeGeometry { layout: self.geometry(node)?, bounds: frame.bounds },
+            crate::tree::NodeGeometryContext {
                 clip_parent: frame.clip_parent,
                 scroll_parent: frame.scroll_parent,
                 clip_axes: frame.clip_axes,
@@ -220,7 +223,8 @@ impl LayoutKernel {
         Some(layout)
     }
 
-    pub(crate) fn placed_geometry(&self, node: NodeId) -> Option<LayoutBox> {
+    #[doc(hidden)]
+    pub fn placed_geometry(&self, node: NodeId) -> Option<LayoutBox> {
         self.projected_frame(node).map(|frame| frame.layout)
     }
 
@@ -228,8 +232,8 @@ impl LayoutKernel {
         self.window
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn scroll_aligned_y(&self, translation: f32) -> f32 {
+    #[doc(hidden)]
+    pub fn scroll_aligned_y(&self, translation: f32) -> f32 {
         // Align the cumulative vertical translation to the viewport pixel grid.
         let scale = self.viewport.map_or(1.0, |viewport| viewport.scale);
         (translation * scale).round() / scale
@@ -260,12 +264,14 @@ impl LayoutKernel {
         Some(translated(frame.local_content, Vec2::new(bounds.x, bounds.y)))
     }
 
-    pub(crate) fn scroll_client(&self, node: NodeId) -> Option<Rect> {
+    #[doc(hidden)]
+    pub fn scroll_client(&self, node: NodeId) -> Option<Rect> {
         self.scroll_range(node)?;
         self.world_client(node)
     }
 
-    pub(crate) fn world_client(&self, node: NodeId) -> Option<Rect> {
+    #[doc(hidden)]
+    pub fn world_client(&self, node: NodeId) -> Option<Rect> {
         let local = self.local_client(node)?;
         let bounds = self.bounds(node)?;
         Some(translated(local, Vec2::new(bounds.x, bounds.y)))
@@ -275,7 +281,8 @@ impl LayoutKernel {
         self.scroll_anchors.get(node).map(|anchor| anchor.child)
     }
 
-    pub(crate) fn clip_ancestor(&self, node: NodeId) -> Option<NodeId> {
+    #[doc(hidden)]
+    pub fn clip_ancestor(&self, node: NodeId) -> Option<NodeId> {
         self.projected_frame(node)?.clip_parent
     }
 
@@ -312,30 +319,31 @@ impl LayoutKernel {
         Some(clip)
     }
 
-    pub(in crate::layout) fn invalidate_clip_cache(&mut self) {
+    pub(in crate::runtime::layout) fn invalidate_clip_cache(&mut self) {
         self.clip_revision = self.clip_revision.wrapping_add(1);
         if self.clip_revision == 0 {
             self.clip_cache.get_mut().expect("clip cache lock poisoned").clear();
         }
     }
 
-    pub(crate) fn child_clip(&self, node: NodeId) -> Option<Rect> {
+    #[doc(hidden)]
+    pub fn child_clip(&self, node: NodeId) -> Option<Rect> {
         let [x, y] = self.clip_axes(node);
         (x || y).then(|| self.clip_through(Some(node))).flatten()
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn paint_bounds(&self, node: NodeId) -> Option<Rect> {
+    #[doc(hidden)]
+    pub fn paint_bounds(&self, node: NodeId) -> Option<Rect> {
         self.projected_frame(node).map(|frame| frame.bounds)
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn previous_layouts(&self) -> impl Iterator<Item = (NodeId, Rect)> {
+    #[doc(hidden)]
+    pub fn previous_layouts(&self) -> impl Iterator<Item = (NodeId, Rect)> {
         self.frames.stage_changes().chain(self.links.stage_changes()).filter_map(|(node, old)| Some((node, old?.layout.rect)))
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn layout_motion_changes(&self) -> impl Iterator<Item = (NodeId, Rect, Rect)> {
+    #[doc(hidden)]
+    pub fn layout_motion_changes(&self) -> impl Iterator<Item = (NodeId, Rect, Rect)> {
         self.frames.stage_changes().chain(self.links.stage_changes()).filter_map(|(node, previous)| {
             let from = previous?.layout.rect;
             let target = self.projected_frame(node)?.layout.rect;
@@ -343,8 +351,8 @@ impl LayoutKernel {
         })
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn paint_changes(&self) -> impl Iterator<Item = (NodeId, PaintChange)> {
+    #[doc(hidden)]
+    pub fn paint_changes(&self) -> impl Iterator<Item = (NodeId, PaintChange)> {
         self.frames.stage_changes().chain(self.links.stage_changes()).map(|(node, previous)| {
             let current = self.projected_frame(node);
             let local = match (previous, current) {
@@ -363,19 +371,23 @@ impl LayoutKernel {
         })
     }
 
-    pub(crate) fn local_client(&self, node: NodeId) -> Option<Rect> {
+    #[doc(hidden)]
+    pub fn local_client(&self, node: NodeId) -> Option<Rect> {
         self.frames.get(node).map(|frame| frame.local_client)
     }
 
-    pub(crate) fn local_content(&self, node: NodeId) -> Option<Rect> {
+    #[doc(hidden)]
+    pub fn local_content(&self, node: NodeId) -> Option<Rect> {
         self.frames.get(node).map(|frame| frame.local_content)
     }
 
-    pub(crate) fn clip_axes(&self, node: NodeId) -> [bool; 2] {
+    #[doc(hidden)]
+    pub fn clip_axes(&self, node: NodeId) -> [bool; 2] {
         self.frames.get(node).map_or([false; 2], |frame| frame.clip_axes)
     }
 
-    pub(crate) fn scroll_ancestor(&self, node: NodeId) -> Option<NodeId> {
+    #[doc(hidden)]
+    pub fn scroll_ancestor(&self, node: NodeId) -> Option<NodeId> {
         self.projected_frame(node)?.scroll_parent
     }
 
@@ -390,7 +402,8 @@ impl LayoutKernel {
         })
     }
 
-    pub(crate) fn scroll_translation(&self, node: NodeId) -> Vec2 {
+    #[doc(hidden)]
+    pub fn scroll_translation(&self, node: NodeId) -> Vec2 {
         self.translation_from(self.scroll_ancestor(node))
     }
 
@@ -402,7 +415,8 @@ impl LayoutKernel {
         self.frames.get(node).map_or_else(Vec2::default, |frame| frame.offset)
     }
 
-    pub(crate) fn visual_scroll_offset(&self, node: NodeId) -> Vec2 {
+    #[doc(hidden)]
+    pub fn visual_scroll_offset(&self, node: NodeId) -> Vec2 {
         self.frames.get(node).map_or_else(Vec2::default, |frame| frame.visual_scroll_offset())
     }
 }

@@ -84,6 +84,15 @@ impl Ansi {
         self.bytes.extend_from_slice(CLEAR_DOWN);
     }
 
+    pub(crate) fn erase_rows(&mut self, columns: usize, rows: usize) {
+        self.set_style(Style::default());
+        for row in 0..rows {
+            self.position(0, row);
+            let _ = write!(self.bytes, "\x1b[{columns}X");
+        }
+        self.position(0, 0);
+    }
+
     pub(crate) fn linefeed(&mut self, count: usize) {
         for _ in 0..count {
             self.bytes.extend_from_slice(b"\r\n");
@@ -188,6 +197,11 @@ impl Ansi {
                     let _ = write!(self.bytes, "\x1b[{code};2;{r};{g};{b}m");
                 } else if self.tier == ColorTier::Ansi256 {
                     let _ = write!(self.bytes, "\x1b[{code};5;{color}m");
+                } else if self.tier == ColorTier::Ansi16 {
+                    let index = color - 1;
+                    let base = if code == 38 { 30 } else { 40 };
+                    let sgr = base + index % 8 + 60 * (index / 8);
+                    let _ = write!(self.bytes, "\x1b[{sgr}m");
                 }
             }
         }
@@ -211,6 +225,7 @@ impl Ansi {
             let color = |packed| match self.tier {
                 ColorTier::NoColor => 0,
                 ColorTier::Ansi256 if packed != 0 => u32::from(cell::indexed(packed)),
+                ColorTier::Ansi16 if packed != 0 => 1 + u32::from(cell::ansi16(packed)),
                 _ => packed,
             };
             self.set_style(Style { fg: color(candidate.fg), bg: color(candidate.bg), attrs: candidate.attrs & cell::STYLE_MASK });

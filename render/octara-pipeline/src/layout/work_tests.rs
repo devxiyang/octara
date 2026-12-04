@@ -1,9 +1,8 @@
-use super::LayoutKernel;
-use super::kernel::LayoutFlags;
 use crate::text::TextEngine;
 use octara_core::model::geometry::{Point, Rect, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport};
 use octara_core::model::style::{FlexDirection, Length, Overflow, StyleProp};
 use octara_core::model::text::Wrap;
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::tables::AuthoredStyle;
 use octara_core::tree::{NodeChange, NodeContent, NodeId, NodeSpec, RuntimeOp, ScrollUpdate, Tree, TreeDelta, TreeId};
 use std::time::{Duration, Instant};
@@ -115,7 +114,7 @@ fn native_subtree_workers_match_deterministic_layout_after_mount_resize_and_edit
         let mut case = fixture(8, ROWS_PER_ROOT, roots, 12);
         let mut inline = LayoutKernel::default();
         let mut native = LayoutKernel::default();
-        native.parallel = true;
+        native.set_parallel(true);
         let mut inline_text = TextEngine::new(false);
         let mut native_text = TextEngine::new(false);
         for (delta, width) in [(&case.delta, 200.0), (&TreeDelta::default(), 301.0)] {
@@ -123,9 +122,9 @@ fn native_subtree_workers_match_deterministic_layout_after_mount_resize_and_edit
             project(&mut native, &case.tree, delta, &mut native_text, width);
             settled_parity(&case, (&inline, &inline_text), (&native, &native_text));
         }
-        assert_eq!(inline.parallel_batches, 0);
+        assert_eq!(inline.parallel_batches(), 0);
         if cfg!(not(target_arch = "wasm32")) && std::thread::available_parallelism().is_ok_and(|cores| cores.get() >= 2) {
-            assert_eq!(native.parallel_batches, 2);
+            assert_eq!(native.parallel_batches(), 2);
         }
         let mut tx = case.tree.transaction();
         for &label in case.labels.iter().step_by(ROWS_PER_ROOT) {
@@ -135,8 +134,8 @@ fn native_subtree_workers_match_deterministic_layout_after_mount_resize_and_edit
         project(&mut inline, &case.tree, &delta, &mut inline_text, 301.0);
         project(&mut native, &case.tree, &delta, &mut native_text, 301.0);
         settled_parity(&case, (&inline, &inline_text), (&native, &native_text));
-        if native.parallel_batches != 0 {
-            assert_eq!(native.parallel_batches, 3);
+        if native.parallel_batches() != 0 {
+            assert_eq!(native.parallel_batches(), 3);
         }
         let mut cold = LayoutKernel::default();
         native.copy_measure_inputs_to(&case.tree, &mut cold);
@@ -156,11 +155,11 @@ fn resize_defers_offscreen_layout_and_catches_up_on_scroll_and_idle() {
         let before = text.work().line_breaks;
         layout.set_live_resize(true);
         project(&mut layout, &case.tree, &TreeDelta::default(), &mut text, 300.0);
-        assert_eq!(layout.deferred_resize.len(), 12);
+        assert_eq!(layout.deferred_resize_count(), 12);
         assert!(text.work().line_breaks - before < case.labels.len() as u64);
         assert_eq!(layout.local_content(case.labels[0]).unwrap().w, 300.0);
         assert_eq!(layout.local_content(case.labels[5]).unwrap().w, 200.0);
-        assert!(layout.meta[case.roots[5]].flags.contains(LayoutFlags::DEFERRED_RESIZE_DIRTY));
+        assert!(layout.resize_dirty(case.roots[5]));
 
         let before = text.work().line_breaks;
         let mut tx = case.tree.transaction();
@@ -175,7 +174,7 @@ fn resize_defers_offscreen_layout_and_catches_up_on_scroll_and_idle() {
         });
         project(&mut layout, &case.tree, &scroll, &mut text, 300.0);
         assert_eq!(layout.local_content(case.labels[5]).unwrap().w, 300.0);
-        assert!(!layout.meta[case.roots[5]].flags.contains(LayoutFlags::DEFERRED_RESIZE_DIRTY));
+        assert!(!layout.resize_dirty(case.roots[5]));
         assert_eq!(layout.local_content(case.labels[13]).unwrap().w, 200.0);
 
         layout.set_live_resize(false);
@@ -184,11 +183,11 @@ fn resize_defers_offscreen_layout_and_catches_up_on_scroll_and_idle() {
         let deadline = layout.resize_reconciliation_deadline(now, interval).unwrap();
         layout.begin_resize_reconciliation(now);
         project(&mut layout, &case.tree, &TreeDelta::default(), &mut text, 300.0);
-        let pending = layout.deferred_resize.len();
+        let pending = layout.deferred_resize_count();
         assert!(pending > 8);
         layout.begin_resize_reconciliation(deadline);
         project(&mut layout, &case.tree, &TreeDelta::default(), &mut text, 300.0);
-        assert_eq!(layout.deferred_resize.len(), pending - 8);
+        assert_eq!(layout.deferred_resize_count(), pending - 8);
         let deadline = layout.resize_reconciliation_deadline(deadline, interval).unwrap();
         layout.begin_resize_reconciliation(deadline);
         project(&mut layout, &case.tree, &TreeDelta::default(), &mut text, 300.0);
@@ -217,14 +216,14 @@ fn a_parked_slot_keeps_its_layout_until_reattach() {
 
     layout.set_live_resize(true);
     project(&mut layout, &case.tree, &TreeDelta::default(), &mut text, 300.0);
-    assert!(layout.meta[case.roots[1]].flags.contains(LayoutFlags::DEFERRED_RESIZE_DIRTY));
-    assert_eq!(layout.layouts[case.labels[1]].size.width, 200.0);
+    assert!(layout.resize_dirty(case.roots[1]));
+    assert_eq!(layout.cached_layout_size(case.labels[1]).unwrap().width, 200.0);
     let mut tx = case.tree.transaction();
     tx.place(case.tree.node_ref(case.port), 1, slot);
     tx.change(slot, NodeChange::SlotOrigin(Some(SlotOrigin(Point::new(0.0, 80.0)))));
     let (_, delta) = case.tree.apply(tx.finish()).unwrap();
     project(&mut layout, &case.tree, &delta, &mut text, 300.0);
-    assert!(!layout.meta[case.roots[1]].flags.contains(LayoutFlags::DEFERRED_RESIZE_DIRTY));
+    assert!(!layout.resize_dirty(case.roots[1]));
     assert_eq!(layout.local_content(case.labels[1]).unwrap().w, 300.0);
 }
 
@@ -234,7 +233,7 @@ fn measure_native_subtree_layout() {
     let case = fixture(8, 80, Roots::Slots, 50);
     let mut inline = LayoutKernel::default();
     let mut native = LayoutKernel::default();
-    native.parallel = true;
+    native.set_parallel(true);
     let mut inline_text = TextEngine::new(false);
     let mut native_text = TextEngine::new(false);
     project(&mut inline, &case.tree, &case.delta, &mut inline_text, 205.0);
@@ -258,6 +257,6 @@ fn measure_native_subtree_layout() {
     eprintln!(
         "Subtree resize median, 8 slots × 80 paragraphs, 12 widths: inline {inline_median:?}, native {native_median:?}, {:.2}x, {} worker batches",
         inline_median.as_secs_f64() / native_median.as_secs_f64(),
-        native.parallel_batches,
+        native.parallel_batches(),
     );
 }

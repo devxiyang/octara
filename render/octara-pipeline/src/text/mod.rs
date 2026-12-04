@@ -26,7 +26,6 @@ use self::document::nonnegative;
 use self::document::{Document, TextCache};
 use self::font_registry::FontRegistry;
 use self::shape_cache::{Shape, ShapeInput, ShapeWorker, Shaper, Span};
-use crate::layout::LayoutKernel;
 use crate::projected::DenseProjected;
 use octara_core::model::geometry::{Align, Point, Rect, Size};
 #[cfg(feature = "paint")]
@@ -43,6 +42,7 @@ use octara_core::model::text::{InlineContent, RichSpan, TextAlign, TextStyle, Wr
 use octara_core::model::text::{TextGeometry, TextLine, TextPreShaper};
 #[cfg(any(feature = "paint", test))]
 use octara_core::model::theme::{Color, ColorToken};
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::{DirtyBitmap, NodeId, RetiredNode, Tree, TreeDelta};
 use std::ops::Range;
 use std::sync::Arc;
@@ -205,13 +205,15 @@ impl TextEngine {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct LayoutTextSource<'a> {
+#[doc(hidden)]
+pub struct LayoutTextSource<'a> {
     worker: &'a ShapeWorker,
     measures: &'a DenseProjected<TextCache>,
     documents: &'a DenseProjected<TextCache>,
 }
 
-pub(crate) struct LayoutTextResult {
+#[doc(hidden)]
+pub struct LayoutTextResult {
     work: TextWork,
     measures: Vec<(NodeId, TextCache)>,
     documents: Vec<(NodeId, TextCache)>,

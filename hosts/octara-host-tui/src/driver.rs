@@ -24,7 +24,7 @@ pub fn run<V: IntoView>(options: TuiOptions, build: impl FnOnce(&mut BuildCx<'_>
         events: Vec::new(),
         clipboard: None,
         escape: None,
-        cursor_supported: cursor_row.is_some() && options.viewport == crate::TuiViewport::InlineScrollback,
+        cursor_supported: cursor_row.is_some() && !options.alternate(),
     };
     driver.session.app_mut().runtime_mut().set_wake(Some(driver.terminal.wake()));
     driver.decoder.feed(&input, &mut driver.events);
@@ -51,6 +51,7 @@ impl Driver {
     fn drive(&mut self) -> io::Result<()> {
         let epoch = Instant::now();
         let mut bytes = [0; 16 * 1024];
+        let mut burst = Burst::new(self.session.frame_interval());
         self.deliver()?;
         while self.session.is_open() {
             self.commands()?;
@@ -59,11 +60,17 @@ impl Driver {
             }
             let now = Instant::now();
             let deadline = self.session.app().runtime().next_deadline().and_then(|time| epoch.checked_add(time));
-            let timeout = [deadline, self.escape, self.clipboard.map(|(_, _, until)| until), self.session.pending_output().then_some(now)]
-                .into_iter()
-                .flatten()
-                .min()
-                .map(|when| when.saturating_duration_since(now));
+            let timeout = [
+                deadline,
+                self.escape,
+                burst.deadline(),
+                self.clipboard.map(|(_, _, until)| until),
+                self.session.pending_output().then_some(now),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|when| when.saturating_duration_since(now));
             let ready = self.terminal.read(timeout, &mut bytes)?;
             if ready.interrupt {
                 self.events.push(TerminalEvent::Interrupt);
@@ -100,7 +107,12 @@ impl Driver {
             for event in self.events.drain(..focus) {
                 self.session.event(event).map_err(io::Error::other)?;
             }
-            self.session.app_mut().runtime_mut().advance_host_to(now.duration_since(epoch)).map_err(io::Error::other)?;
+            let elapsed = now.duration_since(epoch);
+            let ready = self.session.app().runtime().has_host_work_at(elapsed);
+            let urgent = deadline.is_some_and(|deadline| now >= deadline) || !self.events.is_empty();
+            if burst.ready(now, ready, urgent) {
+                self.session.app_mut().runtime_mut().advance_host_to(elapsed).map_err(io::Error::other)?;
+            }
             self.deliver()?;
             self.session.flush_history().map_err(io::Error::other)?;
         }
@@ -218,5 +230,33 @@ impl Driver {
             self.session.app_mut().dispatch(window, Input::Host(reply)).map_err(io::Error::other)?;
         }
         Ok(())
+    }
+}
+
+/// The first asynchronous update after idle renders immediately. Wakes that
+/// arrive within the same frame share its next deadline.
+struct Burst {
+    interval: Duration,
+    next: Option<Instant>,
+    pending: bool,
+}
+
+impl Burst {
+    fn new(interval: Duration) -> Self {
+        Self { interval, next: None, pending: false }
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.next.filter(|_| self.pending)
+    }
+
+    fn ready(&mut self, now: Instant, work: bool, urgent: bool) -> bool {
+        self.pending = work;
+        if work && (urgent || self.next.is_none_or(|next| now >= next)) {
+            self.pending = false;
+            self.next = Some(now + self.interval);
+            return true;
+        }
+        false
     }
 }

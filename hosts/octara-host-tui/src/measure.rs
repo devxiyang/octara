@@ -4,8 +4,8 @@ use self::wrap::wrap_text;
 use octara_core::model::geometry::{Rect, Size};
 use octara_core::model::identity::EntityMap;
 use octara_core::model::text::{InlineAttachment, InlineContent, TextAlign};
+use octara_core::runtime::layout::TextMeasure;
 use octara_core::tree::{NodeId, Tree};
-use octara_pipeline::layout::TextMeasure;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -40,29 +40,7 @@ impl WidthPolicy {
     }
 }
 
-/// The viewport's layout units per terminal cell.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum UnitScale {
-    #[default]
-    Cell,
-    LogicalPx,
-}
-
-impl UnitScale {
-    pub(crate) fn x(self) -> f32 {
-        match self {
-            Self::Cell => 1.0,
-            Self::LogicalPx => 8.0,
-        }
-    }
-
-    pub(crate) fn y(self) -> f32 {
-        match self {
-            Self::Cell => 1.0,
-            Self::LogicalPx => 16.0,
-        }
-    }
-}
+pub use octara::tui::UnitScale;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Cluster {

@@ -14,8 +14,7 @@ inline-images = []
 
 [dependencies]
 octara = { workspace = true, features = ["preset-tui"] }
-octara-core.workspace = true
-octara-pipeline = { workspace = true, default-features = false, features = ["layout"] }
+octara-core = { workspace = true, features = ["retained-layout"] }
 unicode-segmentation.workspace = true
 unicode-width = "0.2.2"
 

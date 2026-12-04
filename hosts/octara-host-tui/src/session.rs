@@ -1,5 +1,6 @@
-use crate::{Capabilities, FrameWriter, KeyPhase, MouseEvent, ScrollbackKey, ScrollbackSink, TerminalEvent, TuiHostEngine, TuiOptions};
-use octara::{App, BuildCx, IntoView, WindowId, WindowOptions};
+use crate::{Capabilities, FrameWriter, KeyPhase, MouseEvent, ScrollbackSink, TerminalEvent, TuiHostEngine, TuiOptions};
+use octara::tui::{ConsoleLogSink, ScrollbackCommit, TuiCapabilities, TuiCapabilitiesKey, TuiConsoleLogKey, TuiScrollbackKey};
+use octara::{App, BuildCx, IntoView, Signal, WindowId, WindowOptions};
 use octara_core::model::ask::ClipboardItem;
 use octara_core::model::geometry::Vec2;
 use octara_core::model::input::{
@@ -8,12 +9,15 @@ use octara_core::model::input::{
 use octara_core::model::window::SystemPreferences;
 use octara_core::runtime::{HostEngine, Input, cycle::AppError};
 use octara_core::tree::editor::EditorSession;
+use std::{cell::Cell, rc::Rc};
 use std::{io, time::Duration};
 
 pub struct TuiSession {
     app: App,
     window: WindowId,
     options: TuiOptions,
+    capabilities: Signal<TuiCapabilities>,
+    log: ConsoleLogSink,
     interrupt: Option<Duration>,
     active: bool,
     closed: bool,
@@ -38,8 +42,13 @@ impl TuiSession {
         writer: impl FrameWriter + Clone + 'static,
         build: impl FnOnce(&mut BuildCx<'_>) -> V + 'static,
     ) -> Result<Self, AppError> {
-        let options_sink = (options.viewport == crate::TuiViewport::InlineScrollback).then(ScrollbackSink::default);
+        let options_sink = (options.split_footer()).then(ScrollbackSink::default);
         let sink = options_sink.clone().unwrap_or_default();
+        let console = ConsoleLogSink::default();
+        console.log("Terminal session started");
+        let log = console.clone();
+        let capability_slot = Rc::new(Cell::new(None));
+        let signal_slot = capability_slot.clone();
         let mut app = App::new(move |_, _| {
             let mut engine = TuiHostEngine::new(options, capabilities, sink.clone(), writer.clone());
             engine.set_initial_cursor_row(cursor_row);
@@ -48,7 +57,7 @@ impl TuiSession {
         let theme = options.theme(capabilities);
         let preferences = SystemPreferences {
             color_scheme: theme.scheme,
-            reduced_motion: true,
+            reduced_motion: options.reduce_motion || capabilities.color == crate::ColorTier::NoColor,
             reduced_transparency: true,
             locale: ["LC_ALL", "LC_CTYPE", "LANG"]
                 .into_iter()
@@ -57,14 +66,27 @@ impl TuiSession {
             ..SystemPreferences::default()
         };
         app.runtime_mut().set_system_preferences(preferences)?;
-        app.runtime_mut().set_frame_interval(Duration::from_nanos(1_000_000_000 / 120));
+        app.runtime_mut().set_frame_interval(options.frame_interval());
         let mut window_options = WindowOptions { viewport: options.window(size.0, size.1), ..WindowOptions::default() };
         window_options.presentation.theme = theme;
         let window = app.open_window(window_options, move |cx| {
-            cx.provide_env::<ScrollbackKey>(options_sink);
+            if let Some(sink) = options_sink {
+                cx.provide_env::<TuiScrollbackKey>(ScrollbackCommit::new(sink));
+            }
+            let caps = cx.signal(TuiCapabilities {
+                color: capabilities.color,
+                screen: options.screen,
+                columns: size.0,
+                rows: size.1,
+                icons: options.icons,
+            });
+            signal_slot.set(Some(caps));
+            cx.provide_env::<TuiCapabilitiesKey>(caps.read_only());
+            cx.provide_env::<TuiConsoleLogKey>(log);
             build(cx)
         })?;
-        Ok(Self { app, window, options, interrupt: None, active: true, closed: false })
+        let capabilities = capability_slot.get().expect("terminal window built");
+        Ok(Self { app, window, options, capabilities, log: console, interrupt: None, active: true, closed: false })
     }
 
     pub fn app(&self) -> &App {
@@ -95,6 +117,10 @@ impl TuiSession {
             .map_or_else(Vec::new, TuiHostEngine::exit_sequence)
     }
 
+    pub(crate) fn frame_interval(&self) -> Duration {
+        self.options.frame_interval()
+    }
+
     pub fn is_active(&self) -> bool {
         self.active
     }
@@ -108,9 +134,16 @@ impl TuiSession {
             TerminalEvent::Close => self.closed = true,
             TerminalEvent::Resize(cols, rows) => {
                 self.app.dispatch(self.window, Input::Host(HostReply::ViewportChanged(self.options.window(cols, rows))))?;
+                let signal = self.capabilities;
+                self.app.update_window(self.window, |write| {
+                    let caps = write.get(signal);
+                    write.set_if_changed(signal, TuiCapabilities { columns: cols, rows, ..caps });
+                })?;
+                self.log.log(format!("Terminal resized to {cols} × {rows}"));
             }
             TerminalEvent::Focus(active) => {
                 self.active = active;
+                self.log.log(if active { "Terminal focused" } else { "Terminal unfocused" });
                 if active {
                     self.app.runtime_mut().invalidate_projection(self.window)?;
                 }

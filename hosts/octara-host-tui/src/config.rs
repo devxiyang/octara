@@ -1,26 +1,14 @@
 use crate::{ColorTier, CursorShape, UnitScale, WidthPolicy};
+use octara::tui::{IconProfile, ScreenMode};
 use octara_core::model::geometry::{Size, WindowViewport};
 use octara_core::model::theme::{Color, ColorScheme, Theme};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum InlineExitPolicy {
-    #[default]
-    ClearLive,
-    PreserveLive,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TuiViewport {
-    #[default]
-    InlineScrollback,
-    AltScreen,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct TuiOptions {
-    pub viewport: TuiViewport,
-    pub max_live_rows: u16,
-    pub exit_policy: InlineExitPolicy,
+    pub screen: ScreenMode,
+    pub target_fps: u8,
+    pub reduce_motion: bool,
+    pub icons: IconProfile,
     pub mouse: Option<bool>,
     pub units: UnitScale,
     pub cursor: CursorShape,
@@ -30,9 +18,10 @@ pub struct TuiOptions {
 impl Default for TuiOptions {
     fn default() -> Self {
         Self {
-            viewport: TuiViewport::InlineScrollback,
-            max_live_rows: 24,
-            exit_policy: InlineExitPolicy::ClearLive,
+            screen: ScreenMode::AlternateScreen,
+            target_fps: 60,
+            reduce_motion: false,
+            icons: IconProfile::Unicode,
             mouse: None,
             units: UnitScale::Cell,
             cursor: CursorShape::Bar,
@@ -42,8 +31,20 @@ impl Default for TuiOptions {
 }
 
 impl TuiOptions {
+    pub(crate) fn frame_interval(self) -> std::time::Duration {
+        std::time::Duration::from_nanos(1_000_000_000 / u64::from(self.target_fps.clamp(1, 120)))
+    }
+
+    pub(crate) fn alternate(self) -> bool {
+        self.screen == ScreenMode::AlternateScreen
+    }
+
+    pub(crate) fn split_footer(self) -> bool {
+        matches!(self.screen, ScreenMode::SplitFooter { .. })
+    }
+
     pub(crate) fn mouse(self) -> bool {
-        self.mouse.unwrap_or(self.viewport == TuiViewport::AltScreen)
+        self.mouse.unwrap_or(self.alternate())
     }
 
     pub(crate) fn theme(self, capabilities: Capabilities) -> Theme {

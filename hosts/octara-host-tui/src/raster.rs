@@ -1,11 +1,16 @@
+mod chrome;
+
 use crate::cell::{self, Cell, Grid};
+use crate::compositor::{HitGrid, OpacityStack, ScissorStack};
+use crate::effects::Effects;
 use crate::measure::{CellTextMeasure, TextPlacement, UnitScale};
+use octara::tui::{BorderStyle, CellEffectHint};
 use octara_core::model::geometry::{Point, Rect};
 use octara_core::model::semantics::{Checked, Role};
 use octara_core::model::text::Wrap;
 use octara_core::model::theme::{Color, TerminalBorder};
+use octara_core::runtime::layout::{LayoutKernel, TextMeasure};
 use octara_core::tree::{NodeFlags, NodeId, NodeKind, Tree};
-use octara_pipeline::layout::{LayoutKernel, TextMeasure};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Mapping {
@@ -59,12 +64,18 @@ pub(crate) struct Raster<'a> {
     pub mapping: Mapping,
     pub canvas: Color,
     pub monochrome: bool,
+    pub hits: Option<&'a mut HitGrid>,
+    pub effects: Option<&'a Effects>,
 }
 
 impl Raster<'_> {
     pub(crate) fn paint(&mut self) {
+        let screen = Area { x: 0, y: 0, right: self.grid.cols as i32, bottom: self.grid.rows as i32 };
+        if let Some(hits) = &mut self.hits {
+            hits.begin(self.grid);
+        }
         for root in [self.tree.root(), self.tree.overlay_root()] {
-            self.visit(root, 1.0);
+            self.visit(root, ScissorStack::new(screen), OpacityStack::OPAQUE);
         }
     }
 
@@ -84,22 +95,32 @@ impl Raster<'_> {
         }
     }
 
-    fn visit(&mut self, node: NodeId, opacity: f32) {
+    fn visit(&mut self, node: NodeId, scissor: ScissorStack, opacity: OpacityStack) {
         if !self.tree.is_shown(node) {
             return;
         }
         let visual = self.tree.visual(node);
         let toggle = self.tree.semantics(node).and_then(toggle_glyphs);
-        let opacity = visual.opacity * opacity;
-        if opacity <= 0.0 {
-            return;
-        }
-        if let Some((rect, clip)) = self.layout.bounds(node).zip(self.clip(node)) {
-            let bounds = self.mapping.area(rect);
-            let screen = Area { x: 0, y: 0, right: self.grid.cols as i32, bottom: self.grid.rows as i32 };
-            let clip = screen.intersect(self.mapping.area(clip));
-            let visible = bounds.intersect(clip);
-            if (visible.y..visible.bottom).any(|y| self.grid.touched(y as usize)) {
+        let metadata = self.tree.cell_metadata(node);
+        let effect = metadata.and_then(|_| self.effects?.amount(node));
+        let fade = effect.filter(|(hint, _)| *hint == CellEffectHint::FadeOverlay).map_or(1.0, |(_, amount)| amount);
+        let opacity = opacity.push(visual.opacity * fade);
+        let (Some(rect), Some(clip)) = (self.layout.bounds(node), self.clip(node)) else { return };
+        let bounds = self.mapping.area(rect);
+        let scissor = scissor.push(self.mapping.area(clip));
+        let clip = scissor.current();
+        let visible = bounds.intersect(clip);
+        let damaged = visible.nonempty() && (visible.y..visible.bottom).any(|y| self.grid.touched(y as usize));
+        if damaged {
+            if let Some(hits) = &mut self.hits
+                && node != self.tree.overlay_root()
+                && !self.tree.node(node).is_some_and(|core| core.flags.contains(NodeFlags::POINTER_EVENTS_NONE))
+                && (visual.opacity > 0.0 || effect.is_some())
+            {
+                hits.cover(self.grid, visible, node);
+            }
+            let opacity = opacity.current();
+            if opacity > 0.0 {
                 let theme = self.tree.theme_at(node);
                 let material = visual.material.map(|material| octara::preset::tui::material(theme, material));
                 if let Some(color) =
@@ -109,7 +130,12 @@ impl Raster<'_> {
                     if visible.x < visible.right {
                         for y in visible.y..visible.bottom {
                             if self.grid.touched(y as usize) {
-                                self.grid.background(y as usize, visible.x as usize, visible.right as usize, color, self.canvas);
+                                let (y, left, right) = (y as usize, visible.x as usize, visible.right as usize);
+                                if color.components[3] < 1.0 {
+                                    self.grid.tint(y, left, right, color, self.canvas, theme.palette.label, fade < 1.0);
+                                } else {
+                                    self.grid.background(y, left, right, color, self.canvas);
+                                }
                             }
                         }
                     }
@@ -118,18 +144,30 @@ impl Raster<'_> {
                     .layout
                     .geometry(node)
                     .is_some_and(|layout| layout.border.left + layout.border.right + layout.border.top + layout.border.bottom > 0.0);
-                let border = material.and_then(|material| material.terminal_border).or_else(|| {
-                    explicit.then_some(if visual.radius.iter().any(|&radius| radius > 0.0) {
-                        TerminalBorder::Rounded
-                    } else {
-                        TerminalBorder::Single
-                    })
+                let border = metadata.and_then(|metadata| metadata.border).unwrap_or_else(|| {
+                    match material.and_then(|material| material.terminal_border) {
+                        Some(TerminalBorder::Rounded) => BorderStyle::Rounded,
+                        Some(TerminalBorder::Single) => BorderStyle::Single,
+                        None if explicit && visual.radius.iter().any(|&radius| radius > 0.0) => BorderStyle::Rounded,
+                        None if explicit => BorderStyle::Single,
+                        None => BorderStyle::None,
+                    }
                 });
-                if let Some(border) = border {
-                    let color = if visual.border.components[3] > 0.0 { visual.border } else { theme.palette.outline };
-                    self.outline(bounds, visible, alpha(color, opacity), border);
+                if border != BorderStyle::None {
+                    let color = alpha(if visual.border.components[3] > 0.0 { visual.border } else { theme.palette.outline }, opacity);
+                    self.outline(bounds, visible, color, border);
+                    if !matches!(border, BorderStyle::LeftBar)
+                        && let Some(title) = metadata.and_then(|metadata| metadata.title.as_ref())
+                    {
+                        self.title(bounds, visible, color, title);
+                    }
                 } else if self.tree.semantics(node).is_some_and(|semantics| semantics.role == Some(Role::Separator)) {
                     self.rule(bounds, visible, alpha(theme.palette.separator, opacity));
+                }
+
+                if let Some(frame) = metadata.and_then(|metadata| metadata.frame.as_deref()) {
+                    let content = self.layout.content_bounds(node).map_or(bounds, |rect| self.mapping.area(rect));
+                    self.frame_buffer(frame, content, visible.intersect(content), opacity);
                 }
 
                 if let Some(glyphs) = toggle {
@@ -146,7 +184,7 @@ impl Raster<'_> {
                         }
                     }
                 } else if let Some(source) = CellTextMeasure::source(self.tree, node) {
-                    self.text(node, &source, clip.intersect(inner_border(bounds, border.is_some())), opacity);
+                    self.text(node, &source, clip.intersect(inner_border(bounds, border)), opacity);
                 } else if self.tree.node(node).is_some_and(|core| matches!(core.kind, NodeKind::Icon | NodeKind::Image | NodeKind::Media)) {
                     let label = self.tree.semantics(node).and_then(|semantics| semantics.label.as_deref()).unwrap_or("◇");
                     if let Some(glyph) = label.get(..label.char_indices().nth(1).map_or(label.len(), |(index, _)| index))
@@ -161,19 +199,29 @@ impl Raster<'_> {
                 }
             }
         }
-        if toggle.is_none() {
+        if toggle.is_none() && opacity.current() > 0.0 {
             for child in self.tree.paint_children(node).filter(|&child| child != self.tree.overlay_root()) {
-                self.visit(child, opacity);
+                self.visit(child, scissor, opacity);
+            }
+        }
+        if damaged
+            && let Some((CellEffectHint::StatusPulse, amount)) = effect
+            && amount > 0.0
+        {
+            let theme = self.tree.theme_at(node);
+            let tint = theme.palette.accent.with_alpha(amount);
+            for y in visible.y as usize..visible.bottom as usize {
+                if self.grid.touched(y) {
+                    self.grid.tint(y, visible.x as usize, visible.right as usize, tint, self.canvas, theme.palette.label, true);
+                }
             }
         }
         // Children can overlap a material's one-cell outline when a shared
         // component authored only a fractional pixel inset.
         if let Some(ring) = self.tree.visual(node).ring.filter(|ring| ring.color.components[3] > 0.0)
-            && let Some((rect, clip)) = self.layout.bounds(node).zip(self.clip(node))
+            && damaged
+            && opacity.current() > 0.0
         {
-            let bounds = self.mapping.area(rect);
-            let screen = Area { x: 0, y: 0, right: self.grid.cols as i32, bottom: self.grid.rows as i32 };
-            let visible = bounds.intersect(screen).intersect(self.mapping.area(clip));
             if (toggle.is_some() || bounds.bottom == bounds.y + 1) && visible.nonempty() {
                 for y in visible.y..visible.bottom {
                     if self.grid.touched(y as usize) {
@@ -181,7 +229,7 @@ impl Raster<'_> {
                     }
                 }
             } else {
-                self.outline(bounds, visible, ring.color, TerminalBorder::Rounded);
+                self.outline(bounds, visible, alpha(ring.color, opacity.current()), BorderStyle::Rounded);
                 if self.monochrome && visible.nonempty() {
                     for y in visible.y..visible.bottom {
                         if self.grid.touched(y as usize) {
@@ -201,31 +249,6 @@ impl Raster<'_> {
         }
     }
 
-    fn outline(&mut self, rect: Area, visible: Area, color: Color, border: TerminalBorder) {
-        let right = rect.right - 1;
-        let bottom = rect.bottom - 1;
-        if right <= rect.x || bottom <= rect.y {
-            return;
-        }
-        for y in visible.y..visible.bottom {
-            if !self.grid.touched(y as usize) {
-                continue;
-            }
-            for x in visible.x..visible.right {
-                let h = y == rect.y || y == bottom;
-                let v = x == rect.x || x == right;
-                if h || v {
-                    let edges = u16::from(v && y > rect.y)
-                        | u16::from(h && x < right) << 1
-                        | u16::from(v && y < bottom) << 2
-                        | u16::from(h && x > rect.x) << 3;
-                    let fg = cell::composite(color, self.grid.cell(x as usize, y as usize).bg, self.canvas);
-                    self.grid.border(x as usize, y as usize, edges, border, fg);
-                }
-            }
-        }
-    }
-
     fn rule(&mut self, rect: Area, visible: Area, color: Color) {
         let vertical = rect.bottom - rect.y > rect.right - rect.x;
         let edges = if vertical { 5 } else { 10 };
@@ -235,7 +258,7 @@ impl Raster<'_> {
             }
             for x in visible.x..visible.right {
                 let fg = cell::composite(color, self.grid.cell(x as usize, y as usize).bg, self.canvas);
-                self.grid.border(x as usize, y as usize, edges, TerminalBorder::Single, fg);
+                self.grid.border(x as usize, y as usize, edges, BorderStyle::Single, fg);
             }
         }
     }
@@ -342,8 +365,10 @@ fn toggle_glyphs(semantics: &octara_core::tree::tables::SemanticsSlot) -> Option
     })
 }
 
-fn inner_border(rect: Area, border: bool) -> Area {
-    if border && rect.right - rect.x > 2 && rect.bottom - rect.y > 2 {
+fn inner_border(rect: Area, border: BorderStyle) -> Area {
+    if border == BorderStyle::LeftBar {
+        Area { x: rect.x + 1, ..rect }
+    } else if border != BorderStyle::None && rect.right - rect.x > 2 && rect.bottom - rect.y > 2 {
         Area { x: rect.x + 1, y: rect.y + 1, right: rect.right - 1, bottom: rect.bottom - 1 }
     } else {
         rect

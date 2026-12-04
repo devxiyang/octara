@@ -20,6 +20,7 @@ pub mod module {
     };
     pub use octara_core::runtime::module::*;
 }
+pub mod tui;
 pub mod view;
 
 pub use app::{App, AppDefinition, PreparedApp, Window, WindowActions, WindowDefinition};

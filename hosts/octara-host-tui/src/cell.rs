@@ -1,4 +1,5 @@
-use octara_core::model::theme::{Color, TerminalBorder};
+use octara::tui::BorderStyle;
+use octara_core::model::theme::Color;
 
 pub(crate) const BOLD: u16 = 1;
 pub(crate) const ITALIC: u16 = 2;
@@ -43,13 +44,7 @@ impl Cell {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ColorTier {
-    #[default]
-    TrueColor,
-    Ansi256,
-    NoColor,
-}
+pub use octara::tui::ColorTier;
 
 pub(crate) fn composite(color: Color, bg: u32, canvas: Color) -> u32 {
     let [r, g, b, a] = color.components;
@@ -83,6 +78,29 @@ pub(crate) fn indexed(color: u32) -> u8 {
     } else {
         16 + (36 * indices[0] + 6 * indices[1] + indices[2]) as u8
     }
+}
+
+pub(crate) fn ansi16(color: u32) -> u8 {
+    const PALETTE: [[i32; 3]; 16] = [
+        [0, 0, 0],
+        [128, 0, 0],
+        [0, 128, 0],
+        [128, 128, 0],
+        [0, 0, 128],
+        [128, 0, 128],
+        [0, 128, 128],
+        [192, 192, 192],
+        [128, 128, 128],
+        [255, 0, 0],
+        [0, 255, 0],
+        [255, 255, 0],
+        [0, 0, 255],
+        [255, 0, 255],
+        [0, 255, 255],
+        [255, 255, 255],
+    ];
+    let rgb = channels(color).map(i32::from);
+    (0..16).min_by_key(|&index| PALETTE[index].into_iter().zip(rgb).map(|(a, b)| (a - b).pow(2)).sum::<i32>()).unwrap_or(0) as u8
 }
 
 #[derive(Default)]
@@ -264,6 +282,38 @@ impl Grid {
         }
     }
 
+    pub(crate) fn tint(&mut self, y: usize, left: usize, right: usize, color: Color, canvas: Color, text: Color, oklab: bool) {
+        let row = &mut self.cells[y * self.cols..(y + 1) * self.cols];
+        let left = left - usize::from(row[left].attrs & CONTINUATION != 0);
+        let right = right + usize::from(row[right - 1].attrs & WIDE != 0);
+        let mix = |packed, fallback| {
+            if !oklab {
+                return composite(color, packed, fallback);
+            }
+            let under = if packed == 0 {
+                fallback
+            } else {
+                let [r, g, b] = channels(packed).map(|component| f32::from(component) / 255.0);
+                Color::new([r, g, b, 1.0])
+            };
+            composite(octara::tui::mix_oklab(under, color, color.components[3]), 0, fallback)
+        };
+        let mut previous = None;
+        for cell in &mut row[left..right] {
+            let key = (cell.fg, cell.bg);
+            let (fg, bg) = match previous {
+                Some((old, colors)) if old == key => colors,
+                _ => {
+                    let colors = (mix(cell.fg, text), mix(cell.bg, canvas));
+                    previous = Some((key, colors));
+                    colors
+                }
+            };
+            cell.fg = fg;
+            cell.bg = bg;
+        }
+    }
+
     pub(crate) fn emphasize(&mut self, y: usize, left: usize, right: usize) {
         for cell in &mut self.cells[y * self.cols + left..y * self.cols + right] {
             cell.attrs |= REVERSE;
@@ -284,15 +334,18 @@ impl Grid {
         self.cells[i] = cell;
     }
 
-    pub(crate) fn border(&mut self, x: usize, y: usize, edges: u16, border: TerminalBorder, fg: u32) {
+    pub(crate) fn border(&mut self, x: usize, y: usize, edges: u16, border: BorderStyle, fg: u32) {
         let i = y * self.cols + x;
         self.clear_wide(i);
         let cell = &mut self.cells[i];
         let edges = (cell.flags & BORDER_MASK) | edges;
         // N, E, S, W in that order.
-        let rounded = " ╵╶╰╷│╭├╴╯─┴╮┤┬┼";
-        let single = " ╵╶└╷│┌├╴┘─┴┐┤┬┼";
-        let glyphs = if border == TerminalBorder::Rounded { rounded } else { single };
+        let glyphs = match border {
+            BorderStyle::Rounded => " ╵╶╰╷│╭├╴╯─┴╮┤┬┼",
+            BorderStyle::Heavy => " ╹╺┗╻┃┏┣╸┛━┻┓┫┳╋",
+            BorderStyle::Double => " ╵╶╚╷║╔╠╴╝═╩╗╣╦╬",
+            _ => " ╵╶└╷│┌├╴┘─┴┐┤┬┼",
+        };
         cell.grapheme = glyphs.chars().nth(usize::from(edges)).unwrap_or(' ') as u32;
         cell.fg = fg;
         cell.attrs = 0;

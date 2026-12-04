@@ -1,7 +1,7 @@
 use crate::ansi::{Ansi, CursorShape, FrameWriter};
 use crate::cell::Grid;
 use crate::history::HistoryRows;
-use crate::{Capabilities, InlineExitPolicy, TuiOptions, TuiViewport};
+use crate::{Capabilities, InlineExitPolicy, ScreenMode, TuiOptions};
 use std::io;
 
 pub(crate) struct Frame<'a> {
@@ -26,11 +26,19 @@ pub(crate) struct Screen {
 }
 
 impl Screen {
+    pub(crate) fn main_anchor(&self, rows: usize, height: u16) -> usize {
+        self.resize_cursor
+            .map(|cursor| cursor.saturating_sub(self.cursor_row))
+            .or(self.anchor)
+            .unwrap_or_else(|| rows.saturating_sub(usize::from(height.max(1))))
+            .min(rows - 1)
+    }
+
     pub(crate) fn present(&mut self, grid: &mut Grid, frame: Frame<'_>, writer: &mut dyn FrameWriter) -> io::Result<bool> {
         let Frame { terminal, history, caret, options, capabilities } = frame;
         let (cols, rows) = terminal;
         let resized = self.terminal != terminal;
-        let inline = options.viewport == TuiViewport::InlineScrollback;
+        let inline = options.split_footer();
         let previous = self.grid.rows;
         let reset = resized || history.rows != 0;
         #[cfg(feature = "inline-images")]
@@ -64,12 +72,24 @@ impl Screen {
             } else {
                 ansi.anchor(self.cursor_row.min(rows - 1));
             }
+        } else if let ScreenMode::MainScreen { height } = options.screen {
+            let anchor = self
+                .resize_cursor
+                .take()
+                .map(|cursor| cursor.saturating_sub(self.cursor_row).min(rows - 1))
+                .or(self.anchor.map(|anchor| anchor.min(rows - 1)))
+                .unwrap_or_else(|| rows.saturating_sub(usize::from(height.max(1))));
+            ansi.absolute_anchor(anchor);
+            physical_anchor = Some(anchor);
         } else {
-            ansi.bytes.extend_from_slice(b"\x1b[H");
-            ansi.anchor(0);
+            ansi.absolute_anchor(0);
         }
         if reset {
-            ansi.erase_down();
+            if matches!(options.screen, ScreenMode::MainScreen { .. }) {
+                ansi.erase_rows(cols, grid.rows);
+            } else {
+                ansi.erase_down();
+            }
             ansi.bytes.extend_from_slice(history.bytes);
             physical_anchor = physical_anchor.map(|anchor| (anchor + history.rows).min(rows - 1));
         }
@@ -104,7 +124,7 @@ impl Screen {
             self.graphics.draw(ansi, reset, writer);
         }
         let caret = caret.filter(|&(_, row, _)| row < grid.rows);
-        if inline && caret.is_none() {
+        if !options.alternate() && caret.is_none() {
             // With no hardware caret, park at the first live row. Terminals
             // can then discard the rows below it when the screen shrinks.
             ansi.position(0, 0);
@@ -131,7 +151,7 @@ impl Screen {
         ansi.begin(crate::ColorTier::NoColor, false);
         #[cfg(feature = "inline-images")]
         self.graphics.clear(&mut ansi);
-        if options.viewport == TuiViewport::AltScreen {
+        if options.alternate() {
             #[cfg(feature = "inline-images")]
             if self.graphics.has_live_pictures() {
                 ansi.finish(None);
@@ -140,12 +160,14 @@ impl Screen {
             return Vec::new();
         }
         ansi.anchor(self.cursor_row);
-        match options.exit_policy {
-            InlineExitPolicy::ClearLive => ansi.erase_down(),
-            InlineExitPolicy::PreserveLive => {
+        match options.screen {
+            ScreenMode::SplitFooter { exit: InlineExitPolicy::ClearLive, .. } => ansi.erase_down(),
+            ScreenMode::SplitFooter { exit: InlineExitPolicy::PreserveLive, .. } => {
                 ansi.position(0, self.grid.rows - 1);
                 ansi.linefeed(1);
             }
+            ScreenMode::MainScreen { .. } => ansi.erase_rows(self.grid.cols, self.grid.rows),
+            ScreenMode::AlternateScreen => unreachable!(),
         }
         ansi.finish(None);
         ansi.bytes

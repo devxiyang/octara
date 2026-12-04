@@ -2,7 +2,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use octara_core::runtime::task::{WorkerJob, WorkerPool, WorkerQos};
+    use crate::runtime::task::{WorkerJob, WorkerPool, WorkerQos};
     use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
     use std::sync::mpsc;
 

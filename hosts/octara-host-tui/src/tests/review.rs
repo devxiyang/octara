@@ -1,4 +1,5 @@
 use super::*;
+use crate::ScreenMode;
 
 #[test]
 fn oversized_input_is_consumed_without_dispatching_a_partial_edit() {
@@ -41,10 +42,10 @@ fn unfocused_updates_coalesce_while_history_can_still_be_committed() {
     let save = state.clone();
     let history = Rc::new(std::cell::RefCell::new(None));
     let save_history = history.clone();
-    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), move |build| {
+    let mut session = init(&mock, split_options(), Capabilities::default(), move |build| {
         let state = build.signal(0);
         save.set(Some(state));
-        *save_history.borrow_mut() = build.env_key::<ScrollbackKey>().flatten();
+        *save_history.borrow_mut() = build.env_key::<octara::tui::TuiScrollbackKey>();
         text(move |read: &mut ReadCx<'_>| format!("Draft {}", read.get(state)))
     });
     session.event(TerminalEvent::Focus(false)).unwrap();
@@ -70,8 +71,8 @@ fn history_queue_and_frame_bands_have_separate_limits() {
     let mock = Mock::new(24, 8);
     let history = Rc::new(std::cell::RefCell::new(None));
     let save = history.clone();
-    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), move |build| {
-        *save.borrow_mut() = build.env_key::<ScrollbackKey>().flatten();
+    let mut session = init(&mock, split_options(), Capabilities::default(), move |build| {
+        *save.borrow_mut() = build.env_key::<octara::tui::TuiScrollbackKey>();
         text("Live")
     });
     let sink = history.borrow().clone().unwrap();
@@ -94,7 +95,7 @@ fn history_queue_and_frame_bands_have_separate_limits() {
 fn centered_multiline_caret_and_pointer_share_cell_origins() {
     use octara_core::runtime::HostEngine;
     let mock = Mock::new(16, 8);
-    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), |build| {
+    let mut session = init(&mock, split_options(), Capabilities::default(), |build| {
         let source = build.signal(String::new());
         textarea().bind_value(source).rows(2, 3).width(10).text_align(TextAlign::Center).autofocus()
     });
@@ -114,7 +115,7 @@ fn centered_multiline_caret_and_pointer_share_cell_origins() {
 fn single_line_scroll_shares_paint_caret_and_pointer_offsets() {
     use octara_core::runtime::HostEngine;
     let mock = Mock::new(16, 8);
-    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), |build| {
+    let mut session = init(&mock, split_options(), Capabilities::default(), |build| {
         let source = build.signal(String::new());
         input().bind_value(source).width(5).autofocus()
     });
@@ -132,7 +133,7 @@ fn single_line_scroll_shares_paint_caret_and_pointer_offsets() {
 fn cjk_wrap_and_completion_render_only_the_visible_token() {
     use octara_core::runtime::HostEngine;
     let mock = Mock::new(85, 16);
-    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), |build| {
+    let mut session = init(&mock, split_options(), Capabilities::default(), |build| {
         let value = build.signal(String::new());
         let composer = MarkdownComposer::bind(build, value);
         composer.editor(build, textarea().rows(2, 4).width(6).autofocus(), |_, query| {
@@ -162,7 +163,7 @@ fn sgr_link_press_selects_the_visible_link_geometry() {
     let seen = Rc::new(Slot::new(false));
     let clicked = seen.clone();
     let mut session =
-        init(&mock, TuiOptions { viewport: TuiViewport::AltScreen, ..TuiOptions::default() }, Capabilities::default(), move |_| {
+        init(&mock, TuiOptions { screen: ScreenMode::AlternateScreen, ..split_options() }, Capabilities::default(), move |_| {
             text(rich().text("Before ").link("中文", "https://example.test").text(" after")).on_link(move |_, event| {
                 if event.kind == LinkEventKind::Press {
                     assert_eq!(event.href.as_ref(), "https://example.test");
@@ -180,7 +181,7 @@ fn sgr_link_press_selects_the_visible_link_geometry() {
 #[test]
 fn monochrome_toggle_keeps_a_keyboard_focus_attribute() {
     let mock = Mock::new(30, 8);
-    let mut session = init(&mock, TuiOptions::default(), Capabilities { color: ColorTier::NoColor, ..Default::default() }, |build| {
+    let mut session = init(&mock, split_options(), Capabilities { color: ColorTier::NoColor, ..Default::default() }, |build| {
         let checked = build.signal(true);
         vstack().child(octara_kit::checkbox(checked.into()).label("Send"))
     });
@@ -194,8 +195,8 @@ fn monochrome_toggle_keeps_a_keyboard_focus_attribute() {
 fn parsed_history_matches_offscreen_text_rows() {
     let render = |parsed| {
         let mock = Mock::new(13, 8);
-        let _session = init(&mock, TuiOptions::default(), Capabilities { grapheme_clusters: true, ..Default::default() }, move |build| {
-            let sink = build.env_key::<ScrollbackKey>().flatten().unwrap();
+        let _session = init(&mock, split_options(), Capabilities { grapheme_clusters: true, ..Default::default() }, move |build| {
+            let sink = build.env_key::<octara::tui::TuiScrollbackKey>().unwrap();
             let paragraph = rich()
                 .span("Strong ", Span { weight: Some(700), ..Default::default() })
                 .link("中👩‍💻", "https://example.test")
@@ -220,8 +221,8 @@ fn parsed_history_matches_offscreen_text_rows() {
 fn pending_history_preserves_text_when_the_terminal_narrows() {
     for parsed in [false, true] {
         let mock = Mock::new(24, 8);
-        let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), move |build| {
-            let sink = build.env_key::<ScrollbackKey>().flatten().unwrap();
+        let mut session = init(&mock, split_options(), Capabilities::default(), move |build| {
+            let sink = build.env_key::<octara::tui::TuiScrollbackKey>().unwrap();
             let source = (0..300).map(|n| format!("Line{n:03}-abcdefghijkl\n")).collect::<String>();
             let queued = if parsed { sink.commit_paragraph(Rich::from(source)) } else { sink.commit(text(source)) };
             assert!(queued);

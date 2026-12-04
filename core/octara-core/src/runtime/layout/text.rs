@@ -1,9 +1,9 @@
 use super::LayoutKernel;
-use octara_core::model::geometry::{Rect, Size};
-use octara_core::tree::{DirtyBitmap, NodeId, Tree, TreeDelta};
+use crate::model::geometry::{Rect, Size};
+use crate::tree::{DirtyBitmap, NodeId, Tree, TreeDelta};
 use std::ops::Range;
 
-#[cfg(feature = "text")]
+#[cfg(feature = "layout-workers")]
 use super::work::SubtreeWork;
 
 /// Intrinsic text sizing supplied by a host, in the same units as its viewport.
@@ -49,7 +49,7 @@ pub trait TextMeasure {
     }
 }
 
-pub(crate) trait LayoutText: TextMeasure {
+pub trait LayoutText: TextMeasure {
     fn project(&mut self, _tree: &Tree, _delta: &TreeDelta, _layout: &LayoutKernel) {}
 
     fn caret_anchor(&mut self, _tree: &Tree, _layout: &LayoutKernel, _node: NodeId) -> Option<Rect> {
@@ -68,7 +68,7 @@ pub(crate) trait LayoutText: TextMeasure {
         None
     }
 
-    #[cfg(feature = "text")]
+    #[cfg(feature = "layout-workers")]
     fn compute_parallel_subtrees(&mut self, _kernel: &mut LayoutKernel, _tree: &Tree, _jobs: &[SubtreeWork]) -> bool {
         false
     }

@@ -18,6 +18,7 @@ mod overlay;
 mod scroll;
 mod semantics;
 mod style;
+mod terminal;
 mod text_content;
 
 pub use media::{canvas, icon, image, image_source, video};
@@ -146,6 +147,7 @@ struct RareProps {
     custom_paint: Option<(PaintProgram, Prop<PaintInput>)>,
     transition_paint: Option<(PaintProgram, Prop<u64>, Animation)>,
     native_props: Option<Prop<TypedNativeProps>>,
+    terminal: Option<Box<octara_core::model::terminal::CellMetadata>>,
     image_state: Option<Signal<ImageState>>,
 }
 

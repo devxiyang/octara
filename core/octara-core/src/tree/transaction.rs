@@ -139,6 +139,7 @@ pub enum NodeChange {
     Canvas(Arc<[CanvasOp]>),
     NativeProps(TypedNativeProps),
     Paint(Box<PaintSlot>),
+    Terminal(Box<crate::model::terminal::CellMetadata>),
     Semantics(Box<SemanticsSlot>),
     Handler {
         kind: HandlerKind,

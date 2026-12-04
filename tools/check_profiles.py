@@ -14,6 +14,7 @@ OS = r"libc|rustix|getrandom|web-time|wasm-bindgen|objc2|windows|js-sys|web-sys|
 WASM = "wasm32-unknown-unknown"
 AUTHORING_FORBIDDEN = f"{CORE}|{GPU}|{FONTS}"
 TUI_FORBIDDEN = f"{GPU}|{FONTS}|octara-render|accesskit|crossterm|ratatui|octara-host-native|octara-host-web"
+TUI_HOST_FORBIDDEN = f"{TUI_FORBIDDEN}|octara-pipeline|octara-kit|octara-tui-kit|octara-markdown|accesskit|cc|cmake|pkg-config|tree-sitter"
 GPU_BACKENDS = f"{GPU}|octara-host-native|octara-render-metal|octara-render-vulkan|octara-shader-compiler|objc2-metal"
 
 # None selects defaults. An empty feature string disables all default features.
@@ -36,9 +37,9 @@ PROFILES = [
     ("octara-host-native", "aarch64-apple-ios", None, 140, r"wgpu|naga"),
     ("octara-host-native", "aarch64-apple-ios-sim", None, 140, r"wgpu|naga"),
     ("octara-host-native", "aarch64-unknown-linux-gnu", None, 250, r"wgpu|naga"),
-    ("octara-host-tui", "aarch64-apple-darwin", None, 35, TUI_FORBIDDEN),
-    ("octara-host-tui", "aarch64-unknown-linux-gnu", "inline-images", 35, TUI_FORBIDDEN),
-    ("octara-host-tui", "x86_64-pc-windows-gnu", "inline-images", 40, TUI_FORBIDDEN),
+    ("octara-host-tui", "aarch64-apple-darwin", None, 35, TUI_HOST_FORBIDDEN),
+    ("octara-host-tui", "aarch64-unknown-linux-gnu", "inline-images", 35, TUI_HOST_FORBIDDEN),
+    ("octara-host-tui", "x86_64-pc-windows-gnu", "inline-images", 40, TUI_HOST_FORBIDDEN),
     ("tui_agent", "aarch64-apple-darwin", None, 55, TUI_FORBIDDEN),
     ("tui_dashboard", "aarch64-apple-darwin", None, 40, TUI_FORBIDDEN),
     ("octara-host-web", WASM, None, 50, f"{GPU}|{FONTS}"),

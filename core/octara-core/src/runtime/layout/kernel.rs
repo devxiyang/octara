@@ -9,15 +9,15 @@ use super::slots::{SlotConstraints, virtual_parent};
 use super::text::{LayoutText, TextMeasure};
 use super::viewport::{ContentAnchor, EditorProjection, Frame, rect_size};
 use super::work::SubtreeWork;
-use crate::projected::DenseProjected;
-use octara_core::model::geometry::{Rect, Size, Vec2, WindowViewport};
-use octara_core::model::identity::EntityMap;
-use octara_core::model::overlay::AnchorTarget;
-use octara_core::model::scroll::ScrollAxes;
-use octara_core::model::style::{Contain, State};
-use octara_core::model::telemetry::LayoutWork;
-use octara_core::model::text::TextStyle;
-use octara_core::tree::{DirtyBitmap, NodeId, NodeKind, RetiredNode, RuntimeOp, Tree, TreeDelta};
+use crate::model::geometry::{Rect, Size, Vec2, WindowViewport};
+use crate::model::identity::EntityMap;
+use crate::model::overlay::AnchorTarget;
+use crate::model::scroll::ScrollAxes;
+use crate::model::style::{Contain, State};
+use crate::model::telemetry::LayoutWork;
+use crate::model::text::TextStyle;
+use crate::runtime::layout::projected::DenseProjected;
+use crate::tree::{DirtyBitmap, NodeId, NodeKind, RetiredNode, RuntimeOp, Tree, TreeDelta};
 use smallvec::SmallVec;
 use std::{collections::BTreeSet, sync::RwLock, time::Duration};
 
@@ -110,19 +110,84 @@ pub struct LayoutKernel {
     pub(super) deferred_resize: BTreeSet<NodeId>,
     pub(super) split_boundaries: bool,
     eager_boundaries: bool,
-    #[cfg(feature = "text")]
-    pub(crate) parallel: bool,
-    #[cfg(feature = "text")]
+    #[cfg(feature = "layout-workers")]
+    pub(super) parallel: bool,
+    #[cfg(feature = "layout-workers")]
     pub(super) worker_journals: Vec<super::work::WorkerJournal>,
-    pub(crate) live_resize: bool,
+    pub(super) live_resize: bool,
     pub(super) resize_deadline: Option<Duration>,
     pub(super) resize_budget: usize,
-    #[cfg(all(test, feature = "text"))]
+    #[cfg(feature = "layout-workers")]
     pub(super) parallel_batches: usize,
 }
 
 impl LayoutKernel {
-    #[cfg(feature = "text")]
+    #[doc(hidden)]
+    #[cfg(feature = "layout-workers")]
+    pub fn project_with_shaping(
+        &mut self,
+        tree: &Tree,
+        delta: &TreeDelta,
+        viewport: WindowViewport,
+        text: &mut impl LayoutText,
+    ) -> Vec<RuntimeOp> {
+        self.project_with_text(tree, delta, viewport, text)
+    }
+
+    #[doc(hidden)]
+    #[cfg(feature = "layout-workers")]
+    pub fn set_parallel(&mut self, enabled: bool) {
+        self.parallel = enabled;
+    }
+
+    #[doc(hidden)]
+    #[cfg(feature = "layout-workers")]
+    pub fn parallel(&self) -> bool {
+        self.parallel
+    }
+
+    #[doc(hidden)]
+    #[cfg(feature = "layout-workers")]
+    pub fn parallel_batches(&self) -> usize {
+        self.parallel_batches
+    }
+
+    #[doc(hidden)]
+    #[cfg(feature = "layout-workers")]
+    pub fn retained_node_count(&self) -> usize {
+        self.meta.len()
+    }
+
+    #[doc(hidden)]
+    #[cfg(feature = "layout-workers")]
+    pub fn deferred_resize_count(&self) -> usize {
+        self.deferred_resize.len()
+    }
+
+    #[doc(hidden)]
+    #[cfg(feature = "layout-workers")]
+    pub fn layout_overflow(&self, node: NodeId) -> Option<taffy::tree::ScrollableOverflow> {
+        self.layouts.get(node).map(|layout| layout.scrollable_overflow_rect)
+    }
+
+    #[doc(hidden)]
+    #[cfg(feature = "layout-workers")]
+    pub fn resize_dirty(&self, node: NodeId) -> bool {
+        self.meta.get(node).is_some_and(|meta| meta.flags.contains(LayoutFlags::DEFERRED_RESIZE_DIRTY))
+    }
+
+    #[doc(hidden)]
+    #[cfg(feature = "layout-workers")]
+    pub fn cached_layout_size(&self, node: NodeId) -> Option<Size> {
+        self.layouts.get(node).map(|layout| Size::new(layout.size.width, layout.size.height))
+    }
+
+    #[doc(hidden)]
+    pub fn live_resize(&self) -> bool {
+        self.live_resize
+    }
+
+    #[cfg(feature = "layout-workers")]
     pub(super) fn reset_worker_scratch(&mut self, source: &Self) {
         self.window = source.window;
         self.epoch = source.epoch;
@@ -134,7 +199,7 @@ impl LayoutKernel {
         self.work = LayoutWork::default();
     }
 
-    #[cfg(feature = "text")]
+    #[cfg(feature = "layout-workers")]
     pub(super) fn layout_was_touched(&self, node: NodeId) -> bool {
         self.layout_touched.contains(&node)
     }
@@ -171,15 +236,15 @@ impl LayoutKernel {
         self.project_with_text(tree, delta, viewport, &mut text)
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn patch_retained_geometry(
+    #[doc(hidden)]
+    pub fn patch_retained_geometry(
         &mut self,
         tree: &Tree,
         delta: &TreeDelta,
         viewport: WindowViewport,
         text: &mut impl LayoutText,
     ) -> bool {
-        use octara_core::tree::DirtyMask;
+        use crate::tree::DirtyMask;
         let supported = !delta.dirty_mask().intersects(DirtyMask::STRUCTURE | DirtyMask::LAYOUT)
             && delta.paint_dirty.iter().all(|node| delta.paint_color.contains(&node) || delta.spatial_only.contains(&node))
             && delta.overlay_dirty.is_empty()
@@ -369,13 +434,13 @@ impl LayoutKernel {
         self.stage_layout_touched.clear();
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn geometry_is_staged(&self) -> bool {
+    #[doc(hidden)]
+    pub fn geometry_is_staged(&self) -> bool {
         self.frames.is_recording() || self.links.is_recording()
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn publish_geometry(&self, tree: &mut Tree) {
+    #[doc(hidden)]
+    pub fn publish_geometry(&self, tree: &mut Tree) {
         for node in self.frames.undo_keys().chain(self.links.undo_keys()) {
             tree.publish_node_geometry(node, self.accepted_node_geometry(node));
         }

@@ -1,14 +1,16 @@
 use crate::cell::Grid;
+use crate::compositor::HitGrid;
+use crate::effects::Effects;
 use crate::history::{History, HistoryRows};
 use crate::measure::TextPlacement;
 use crate::raster::{self, Mapping, Raster};
 use crate::screen::{Frame, Screen};
-use crate::{Capabilities, CellTextMeasure, FrameWriter, ScrollbackSink, TuiOptions, TuiViewport};
+use crate::{Capabilities, CellTextMeasure, FrameWriter, ScreenMode, ScrollbackSink, TuiOptions};
 use octara_core::model::geometry::{LayoutBox, Point, Rect, WindowViewport};
 use octara_core::model::input::{ContactTarget, HostReply, Modifiers};
 use octara_core::runtime::engine::{CommitOutput, HostEngine, ProjectError, ProjectFeedback, ScrollRange};
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::{DirtyBitmap, NodeFlags, NodeId, RetiredNode, Tree, TreeDelta};
-use octara_pipeline::layout::LayoutKernel;
 use std::{io, time::Duration};
 
 pub struct TuiHostEngine {
@@ -16,6 +18,8 @@ pub struct TuiHostEngine {
     measure: CellTextMeasure,
     screen: Screen,
     grid: Grid,
+    hits: HitGrid,
+    effects: Effects,
     dirty: DirtyBitmap,
     damage: Vec<u64>,
     previous_damage: Vec<Rect>,
@@ -45,6 +49,8 @@ impl TuiHostEngine {
             measure: CellTextMeasure::new(capabilities.width(), options.units),
             screen: Screen::default(),
             grid: Grid::default(),
+            hits: HitGrid::default(),
+            effects: Effects::default(),
             dirty: DirtyBitmap::default(),
             damage: Vec::new(),
             previous_damage: Vec::new(),
@@ -94,8 +100,7 @@ impl TuiHostEngine {
     }
 
     pub(crate) fn wants_history(&self) -> bool {
-        self.options.viewport == TuiViewport::InlineScrollback
-            && (self.sink.pending() || self.history.as_deref().is_some_and(History::pending))
+        self.options.split_footer() && (self.sink.pending() || self.history.as_deref().is_some_and(History::pending))
     }
 
     pub(crate) fn wants_output(&self) -> bool {
@@ -119,20 +124,24 @@ impl TuiHostEngine {
     }
 
     fn live_limit(&self) -> usize {
-        self.terminal.1.saturating_sub(1).max(1).min(usize::from(self.options.max_live_rows.max(1)))
+        let rows = self.terminal.1;
+        match self.options.screen {
+            ScreenMode::AlternateScreen => rows,
+            ScreenMode::SplitFooter { max_live_rows, .. } => rows.saturating_sub(1).max(1).min(usize::from(max_live_rows.max(1))),
+            ScreenMode::MainScreen { height } => rows.saturating_sub(self.screen.main_anchor(rows, height)).min(usize::from(height.max(1))),
+        }
     }
 
     fn paint(&mut self, tree: &Tree) {
         let desired = self.extent(tree);
         let rows = if self.writer.is_none() {
             desired
-        } else if self.options.viewport == TuiViewport::AltScreen {
-            self.terminal.1
-        } else {
+        } else if self.options.split_footer() {
             desired.min(self.live_limit())
+        } else {
+            self.live_limit()
         };
-        let top =
-            if self.writer.is_some() && self.options.viewport == TuiViewport::InlineScrollback { desired.saturating_sub(rows) } else { 0 };
+        let top = if self.writer.is_some() && self.options.split_footer() { desired.saturating_sub(rows) } else { 0 };
         let (cols, _) = self.terminal;
         if self.all_dirty || self.screen.grid.cols != cols || self.screen.grid.rows != rows || self.mapping.top != top {
             self.grid.reset(cols, rows, self.frame + 1);
@@ -163,6 +172,8 @@ impl TuiHostEngine {
             mapping: self.mapping,
             canvas,
             monochrome: self.capabilities.color == crate::ColorTier::NoColor,
+            hits: self.options.mouse().then_some(&mut self.hits),
+            effects: Some(&self.effects),
         };
         raster.paint();
         self.caret = tree.focus().and_then(|node| Some((node, raster::caret(tree, &self.layout, &mut self.measure, node)?)));
@@ -250,7 +261,7 @@ impl Drop for TuiHostEngine {
 }
 
 impl HostEngine for TuiHostEngine {
-    fn project(&mut self, tree: &Tree, delta: &TreeDelta, viewport: WindowViewport, _now: f64) -> Result<ProjectFeedback, ProjectError> {
+    fn project(&mut self, tree: &Tree, delta: &TreeDelta, viewport: WindowViewport, now: f64) -> Result<ProjectFeedback, ProjectError> {
         let scale = self.options.units;
         let terminal = (
             (viewport.size.width / scale.x()).round().clamp(1.0, f32::from(u16::MAX)) as usize,
@@ -259,7 +270,7 @@ impl HostEngine for TuiHostEngine {
         let terminal_changed = self.terminal != terminal;
         self.terminal = terminal;
         let mut layout_viewport = viewport;
-        if self.writer.is_some() && self.options.viewport == TuiViewport::InlineScrollback {
+        if self.writer.is_some() && !self.options.alternate() {
             layout_viewport.size.height = self.live_limit() as f32 * scale.y();
         }
 
@@ -306,7 +317,14 @@ impl HostEngine for TuiHostEngine {
                 RetiredNode::Destroyed(_) => None,
             })
             .collect();
-        Ok(ProjectFeedback { updates, replies, next_deadline: None })
+        let next_deadline = self.effects.sample(
+            tree,
+            now,
+            self.active && !tree.system_preferences().reduced_motion && self.capabilities.color != crate::ColorTier::NoColor,
+            self.options.frame_interval(),
+            &mut self.dirty,
+        );
+        Ok(ProjectFeedback { updates, replies, next_deadline })
     }
 
     fn commit(&mut self, tree: &mut Tree, viewport: WindowViewport, _now: Duration) -> CommitOutput {
@@ -335,8 +353,12 @@ impl HostEngine for TuiHostEngine {
 
     fn hit_test(&self, tree: &Tree, pos: Point) -> Option<ContactTarget> {
         use octara_core::tree::tables::HandlerKind;
-        let overlay = tree.paint_children(tree.overlay_root()).rev().find_map(|node| raster::hit(tree, &self.layout, node, pos));
-        let node = overlay.or_else(|| raster::hit(tree, &self.layout, tree.root(), pos))?;
+        let node = if self.options.mouse() && self.frame > 0 {
+            self.hits.hit(pos, self.mapping).filter(|&node| tree.is_shown(node))
+        } else {
+            let overlay = tree.paint_children(tree.overlay_root()).rev().find_map(|node| raster::hit(tree, &self.layout, node, pos));
+            overlay.or_else(|| raster::hit(tree, &self.layout, tree.root(), pos))
+        }?;
         let node = self.link_at(tree, node, pos).unwrap_or(node);
         let action = std::iter::successors(Some(node), |&node| tree.logical_parent(node)).find(|&node| {
             tree.is_interactive(node)

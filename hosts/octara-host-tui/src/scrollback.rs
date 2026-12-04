@@ -1,5 +1,6 @@
 use octara::Styled;
-use octara::{EnvKey, IntoView, Rich, View, text};
+use octara::tui::ScrollbackCommitSink;
+use octara::{IntoView, Rich, View, text};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -64,12 +65,12 @@ impl ScrollbackSink {
     }
 }
 
-pub struct ScrollbackKey;
+impl ScrollbackCommitSink for ScrollbackSink {
+    fn commit(&self, view: View) -> bool {
+        self.push(Entry::View(view))
+    }
 
-impl EnvKey for ScrollbackKey {
-    type Value = Option<ScrollbackSink>;
-
-    fn default_value() -> Option<Self::Value> {
-        Some(None)
+    fn commit_paragraph(&self, paragraph: Rich) -> bool {
+        ScrollbackSink::commit_paragraph(self, paragraph)
     }
 }

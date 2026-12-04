@@ -13,8 +13,8 @@ publish = true
 
 [features]
 default = ["layout", "text", "paint", "a11y"]
-layout = ["dep:bitflags", "dep:octara-core", "dep:rustc-hash", "dep:smallvec", "dep:taffy"]
-text = ["layout", "dep:color", "dep:icu_segmenter", "dep:linebender_resource_handle", "dep:parley", "dep:unicode-segmentation"]
+layout = ["dep:bitflags", "dep:octara-core", "dep:rustc-hash", "dep:smallvec", "octara-core/retained-layout"]
+text = ["layout", "octara-core/layout-workers", "dep:color", "dep:icu_segmenter", "dep:linebender_resource_handle", "dep:parley", "dep:unicode-segmentation"]
 paint = ["text", "dep:memmap2", "dep:octara-render"]
 a11y = ["paint", "dep:accesskit"]
 system-fonts = ["text", "parley/system"]
@@ -30,7 +30,6 @@ linebender_resource_handle = { workspace = true, optional = true }
 parley = { workspace = true, optional = true }
 rustc-hash = { workspace = true, optional = true }
 smallvec = { workspace = true, optional = true }
-taffy = { workspace = true, optional = true }
 unicode-segmentation = { workspace = true, optional = true }
 
 [target.'cfg(any(unix, windows))'.dependencies]

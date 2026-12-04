@@ -84,6 +84,14 @@ impl Tree {
         self.native(node)?.frame.as_ref()
     }
 
+    pub fn cell_effects(&self) -> impl Iterator<Item = (NodeId, crate::model::terminal::CellEffectHint)> + '_ {
+        self.tables.terminal.iter().filter_map(|(node, metadata)| Some((node, metadata.effect?)))
+    }
+
+    pub fn cell_metadata(&self, node: NodeId) -> Option<&crate::model::terminal::CellMetadata> {
+        self.tables.terminal.get(node)
+    }
+
     pub fn paint(&self, node: NodeId) -> Option<&PaintSlot> {
         self.has_table(node, TableMask::PAINTS).then_some(())?;
         self.tables.paints.get(node)

@@ -1,15 +1,16 @@
 //! Stateless layout trait implementations for Taffy.
 
 use super::{Compute, LayoutFlags, LayoutText, OctaraStyleRef, is_measure_leaf, native_id, octara_id};
-use crate::layout::slots::virtual_overflow;
-use octara_core::model::style::{Contain, Display};
-use octara_core::tree::NodeId;
+use crate::model::style::{Contain, Display};
+use crate::runtime::layout::slots::virtual_overflow;
+use crate::tree::NodeId;
 use taffy::{
     CacheTree, DetailedGridInfo, DetailedLayoutInfo, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutPartialTree,
     TraversePartialTree,
 };
 
-pub(in crate::layout) type Children<'a> = std::iter::Map<std::iter::Copied<std::slice::Iter<'a, NodeId>>, fn(NodeId) -> taffy::NodeId>;
+pub(in crate::runtime::layout) type Children<'a> =
+    std::iter::Map<std::iter::Copied<std::slice::Iter<'a, NodeId>>, fn(NodeId) -> taffy::NodeId>;
 
 impl<T: LayoutText> TraversePartialTree for Compute<'_, T> {
     type ChildIter<'a>

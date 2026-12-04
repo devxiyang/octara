@@ -2,16 +2,16 @@
 
 use super::compute::Compute;
 use super::kernel::{LayoutFlags, LayoutKernel, Projection};
-#[cfg(feature = "text")]
+#[cfg(feature = "layout-workers")]
 use super::parallel;
 use super::slots::SlotConstraints;
 use super::text::LayoutText;
-#[cfg(feature = "text")]
-use crate::text::{LayoutTextResult, LayoutTextSource, TextEngine};
-use octara_core::tree::{NodeId, Tree};
+#[cfg(feature = "layout-workers")]
+use super::text::TextMeasure;
+use crate::tree::{NodeId, Tree};
 use std::time::Duration;
 
-#[cfg(feature = "text")]
+#[cfg(feature = "layout-workers")]
 const PARALLEL_MIN: usize = 4;
 const IDLE_RESIZE_BUDGET: usize = 8;
 
@@ -21,12 +21,12 @@ pub(super) enum SubtreeInput {
     Boundary(taffy::LayoutInput),
 }
 
-pub(crate) struct SubtreeWork {
+pub struct SubtreeWork {
     pub(super) node: NodeId,
     pub(super) input: SubtreeInput,
 }
 
-#[cfg(feature = "text")]
+#[cfg(feature = "layout-workers")]
 #[derive(Clone, Copy)]
 struct WorkRow {
     node: NodeId,
@@ -35,21 +35,45 @@ struct WorkRow {
     touched: bool,
 }
 
-#[cfg(feature = "text")]
+#[cfg(feature = "layout-workers")]
 #[derive(Default)]
 pub(super) struct WorkerJournal {
     rows: Vec<WorkRow>,
     scratch: LayoutKernel,
 }
 
-#[cfg(feature = "text")]
-struct SubtreeBatch {
+#[cfg(feature = "layout-workers")]
+struct SubtreeBatch<T> {
     journal: WorkerJournal,
-    text: LayoutTextResult,
+    text: T,
+}
+
+#[doc(hidden)]
+#[cfg(feature = "layout-workers")]
+pub trait ParallelLayoutText: LayoutText + Sized {
+    type Worker<'a>: LayoutWorker<Text = Self, Result = Self::Result> + 'a
+    where
+        Self: 'a;
+    type Result: Send + 'static;
+
+    fn layout_source(&self) -> Self::Worker<'_>;
+    fn merge_layout_result(&mut self, result: Self::Result);
+    fn warm_layout_presentation(&mut self, tree: &Tree, node: NodeId, content_width: f32);
+}
+
+#[doc(hidden)]
+#[cfg(feature = "layout-workers")]
+pub trait LayoutWorker: Copy + Sync {
+    type Text: TextMeasure;
+    type Result;
+
+    fn fork(self) -> Self::Text;
+    fn copy_node(self, node: NodeId, target: &mut Self::Text);
+    fn collect(self, fork: &Self::Text) -> Self::Result;
 }
 
 // Each worker owns an output journal keyed by the retained node ID.
-#[cfg(feature = "text")]
+#[cfg(feature = "layout-workers")]
 macro_rules! layout_tables {
     ($action:ident) => {
         $action!(meta, caches, boundary_states, boundary_probes, hoisted_oof, hoisted_by, grid_info);
@@ -78,13 +102,14 @@ impl LayoutKernel {
         self.resize_deadline
     }
 
-    #[cfg(feature = "paint")]
-    pub(crate) fn allows_cold_layout_check(&self) -> bool {
+    #[doc(hidden)]
+    pub fn allows_cold_layout_check(&self) -> bool {
         !self.live_resize && self.deferred_resize.is_empty()
     }
 
-    #[cfg(feature = "text")]
-    pub(crate) fn text_resize_deferred(&self, tree: &Tree, node: NodeId) -> bool {
+    #[cfg(feature = "layout-workers")]
+    #[doc(hidden)]
+    pub fn text_resize_deferred(&self, tree: &Tree, node: NodeId) -> bool {
         !self.deferred_resize.is_empty()
             && std::iter::successors(Some(node), |&at| tree.physical_parent(at)).any(|at| self.deferred_resize.contains(&at))
     }
@@ -109,9 +134,9 @@ impl LayoutKernel {
                     self.caches.remove(work.node);
                 }
             }
-            #[cfg(feature = "text")]
+            #[cfg(feature = "layout-workers")]
             let projected = text.compute_parallel_subtrees(self, tree, &jobs);
-            #[cfg(not(feature = "text"))]
+            #[cfg(not(feature = "layout-workers"))]
             let projected = false;
             if !projected {
                 let split_boundaries = std::mem::replace(&mut self.split_boundaries, false);
@@ -130,8 +155,9 @@ impl LayoutKernel {
         projection.active_subtrees = jobs;
     }
 
-    #[cfg(feature = "text")]
-    pub(crate) fn compute_parallel_subtrees(&mut self, tree: &Tree, text: &mut TextEngine, jobs: &[SubtreeWork]) -> bool {
+    #[cfg(feature = "layout-workers")]
+    #[doc(hidden)]
+    pub fn compute_parallel_subtrees<T: ParallelLayoutText>(&mut self, tree: &Tree, text: &mut T, jobs: &[SubtreeWork]) -> bool {
         if !self.parallel || jobs.len() < PARALLEL_MIN {
             return false;
         }
@@ -150,11 +176,9 @@ impl LayoutKernel {
         let source = text.layout_source();
         let mut journals = std::mem::take(&mut self.worker_journals);
         journals.resize_with(journals.len().max(parts), WorkerJournal::default);
-        let results = parallel::map(work.zip(journals.drain(..parts)), |(work, journal)| self.compute_batch(tree, source, work, journal));
-        #[cfg(test)]
-        {
-            self.parallel_batches += 1;
-        }
+        let results =
+            parallel::map(work.zip(journals.drain(..parts)), |(work, journal)| self.compute_batch::<T>(tree, source, work, journal));
+        self.parallel_batches += 1;
         for result in results {
             journals.push(self.merge_batch(text, result));
         }
@@ -162,8 +186,14 @@ impl LayoutKernel {
         true
     }
 
-    #[cfg(feature = "text")]
-    fn compute_batch(&self, tree: &Tree, source: LayoutTextSource<'_>, work: &[SubtreeWork], mut journal: WorkerJournal) -> SubtreeBatch {
+    #[cfg(feature = "layout-workers")]
+    fn compute_batch<T: ParallelLayoutText>(
+        &self,
+        tree: &Tree,
+        source: T::Worker<'_>,
+        work: &[SubtreeWork],
+        mut journal: WorkerJournal,
+    ) -> SubtreeBatch<T::Result> {
         let WorkerJournal { rows, scratch } = &mut journal;
         scratch.reset_worker_scratch(self);
         let mut text = source.fork();
@@ -204,8 +234,8 @@ impl LayoutKernel {
         SubtreeBatch { journal, text: source.collect(&text) }
     }
 
-    #[cfg(feature = "text")]
-    fn merge_batch(&mut self, text: &mut TextEngine, batch: SubtreeBatch) -> WorkerJournal {
+    #[cfg(feature = "layout-workers")]
+    fn merge_batch<T: ParallelLayoutText>(&mut self, text: &mut T, batch: SubtreeBatch<T::Result>) -> WorkerJournal {
         let SubtreeBatch { mut journal, text: result } = batch;
         let WorkerJournal { rows, scratch } = &mut journal;
         for row in rows.drain(..) {

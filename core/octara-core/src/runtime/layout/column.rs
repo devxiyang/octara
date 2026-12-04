@@ -1,6 +1,6 @@
 //! Hot layout outputs addressed directly by their retained arena slot.
 
-use octara_core::tree::NodeId;
+use crate::tree::NodeId;
 use std::ops::{Index, IndexMut};
 
 struct Slot<T> {
@@ -53,7 +53,7 @@ impl<T> NodeColumn<T> {
         self.slots.iter_mut().filter_map(|slot| slot.value.as_mut())
     }
 
-    #[cfg(all(test, feature = "text"))]
+    #[cfg(feature = "layout-workers")]
     pub(super) fn len(&self) -> usize {
         self.slots.iter().filter(|slot| slot.value.is_some()).count()
     }

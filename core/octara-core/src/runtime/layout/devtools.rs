@@ -1,11 +1,12 @@
 use super::LayoutKernel;
-use octara_core::model::devtools::LayoutDetails;
-use octara_core::model::geometry::Rect;
-use octara_core::model::style::{Display, FlexDirection, Position};
-use octara_core::tree::{NodeId, Tree};
+use crate::model::devtools::LayoutDetails;
+use crate::model::geometry::Rect;
+use crate::model::style::{Display, FlexDirection, Position};
+use crate::tree::{NodeId, Tree};
 
 impl LayoutKernel {
-    pub(crate) fn devtools_details(&self, tree: &Tree, node: NodeId) -> LayoutDetails {
+    #[doc(hidden)]
+    pub fn devtools_details(&self, tree: &Tree, node: NodeId) -> LayoutDetails {
         let Some(border) = self.bounds(node) else { return LayoutDetails::default() };
         let style = tree.layout_style(node);
         let content = self.content_bounds(node).unwrap_or(border);

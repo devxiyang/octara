@@ -1,24 +1,8 @@
-use super::TextEngine;
-use crate::layout::{LayoutKernel, LayoutText, SubtreeWork, TextMeasure};
-use octara_core::model::geometry::{Rect, Size, WindowViewport};
-use octara_core::tree::{DirtyBitmap, NodeId, RuntimeOp, Tree, TreeDelta};
+use super::{LayoutTextResult, LayoutTextSource, TextEngine};
+use octara_core::model::geometry::{Rect, Size};
+use octara_core::runtime::layout::{LayoutKernel, LayoutText, LayoutWorker, ParallelLayoutText, SubtreeWork, TextMeasure};
+use octara_core::tree::{DirtyBitmap, NodeId, Tree, TreeDelta};
 use std::ops::Range;
-
-impl LayoutKernel {
-    /// Stage geometry and shape text with the native shaping engine.
-    ///
-    /// Begin a text stage before calling this and commit or roll back both
-    /// stages together.
-    pub fn project_with_shaping(
-        &mut self,
-        tree: &Tree,
-        delta: &TreeDelta,
-        viewport: WindowViewport,
-        text: &mut TextEngine,
-    ) -> Vec<RuntimeOp> {
-        self.project_with_text(tree, delta, viewport, text)
-    }
-}
 
 impl TextMeasure for TextEngine {
     fn measure(&mut self, tree: &Tree, node: NodeId, known_width: Option<f32>, available_width: Option<f32>) -> Option<Size> {
@@ -65,5 +49,39 @@ impl LayoutText for TextEngine {
 
     fn compute_parallel_subtrees(&mut self, kernel: &mut LayoutKernel, tree: &Tree, jobs: &[SubtreeWork]) -> bool {
         kernel.compute_parallel_subtrees(tree, self, jobs)
+    }
+}
+
+impl ParallelLayoutText for TextEngine {
+    type Worker<'a> = LayoutTextSource<'a>;
+    type Result = LayoutTextResult;
+
+    fn layout_source(&self) -> Self::Worker<'_> {
+        TextEngine::layout_source(self)
+    }
+
+    fn merge_layout_result(&mut self, result: Self::Result) {
+        TextEngine::merge_layout_result(self, result);
+    }
+
+    fn warm_layout_presentation(&mut self, tree: &Tree, node: NodeId, content_width: f32) {
+        TextEngine::warm_layout_presentation(self, tree, node, content_width);
+    }
+}
+
+impl LayoutWorker for LayoutTextSource<'_> {
+    type Text = TextEngine;
+    type Result = LayoutTextResult;
+
+    fn fork(self) -> Self::Text {
+        LayoutTextSource::fork(self)
+    }
+
+    fn copy_node(self, node: NodeId, target: &mut Self::Text) {
+        LayoutTextSource::copy_node(self, node, target);
+    }
+
+    fn collect(self, fork: &Self::Text) -> Self::Result {
+        LayoutTextSource::collect(self, fork)
     }
 }

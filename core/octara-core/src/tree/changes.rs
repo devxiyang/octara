@@ -174,6 +174,12 @@ impl Tree {
                     self.content_changed(node, delta);
                 }
             }
+            NodeChange::Terminal(metadata) => {
+                if self.tables.terminal.get(node) != Some(metadata.as_ref()) {
+                    self.tables.terminal.insert(node, *metadata);
+                    delta.paint_dirty.insert(node);
+                }
+            }
             NodeChange::Paint(paint) => {
                 let has_custom = paint.custom.is_some() || paint.transition.is_some();
                 self.nodes[node].flags.set(NodeFlags::HAS_CUSTOM_PAINT, has_custom);

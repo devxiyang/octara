@@ -11,7 +11,6 @@ pub use sample::{
 #[cfg(feature = "a11y")]
 use crate::a11y::{AccessKitProjector, AccessPublication, AccessibilityCommit, AccessibilityContext, AccessibilityWork};
 use crate::interaction::InteractionGeometry;
-use crate::layout::LayoutKernel;
 use crate::telemetry::{ProjectionProfile, WorkCounters};
 use crate::text::TextEngine;
 use octara_core::model::geometry::{LayoutBox, Point, Rect, WindowViewport};
@@ -30,6 +29,7 @@ use octara_core::model::window::WindowMaterial;
 #[cfg(feature = "a11y")]
 use octara_core::runtime::engine::AccessibilityConsumer;
 use octara_core::runtime::engine::ScrollRange;
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::runtime::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
 use octara_core::tree::arbiter::{ScrollbarHit, ScrollbarKey};
 use octara_core::tree::{NodeId, Tree, TreeDelta};
@@ -147,7 +147,7 @@ impl NativeEngine {
     fn semantic_workers(&self) -> octara_core::runtime::task::WorkerPool {
         use octara_core::runtime::task::WorkerPool;
         #[cfg(not(target_family = "wasm"))]
-        if self.layout.parallel {
+        if self.layout.parallel() {
             return WorkerPool::native();
         }
         WorkerPool::inline()
@@ -160,7 +160,7 @@ impl NativeEngine {
 
     /// Use persistent native layout workers for independent subtree batches.
     pub fn with_parallel_layout(mut self) -> Self {
-        self.layout.parallel = true;
+        self.layout.set_parallel(true);
         self
     }
 

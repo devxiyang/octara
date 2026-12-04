@@ -86,7 +86,7 @@ impl HostEngine for NativeEngine {
         let sampled_at = Duration::from_secs_f64(now);
         self.query_cache.stage(tree.id(), viewport, sampled_at);
         self.layout.begin_resize_reconciliation(sampled_at);
-        let oracle = (self.config.check_layout_cache && !self.layout.live_resize).then(|| {
+        let oracle = (self.config.check_layout_cache && !self.layout.live_resize()).then(|| {
             let mut cold = LayoutKernel::default();
             self.layout.copy_measure_inputs_to(tree, &mut cold);
             (cold, self.text.fork_for_layout_check())
@@ -110,7 +110,7 @@ impl HostEngine for NativeEngine {
         for (&node, &visual) in &delta.animation_origins {
             self.pending_animations.origins.entry(node).or_insert(visual);
         }
-        let semantic_time = (!self.config.reduced_motion && !self.layout.live_resize).then_some(now);
+        let semantic_time = (!self.config.reduced_motion && !self.layout.live_resize()).then_some(now);
         let submitted = self.submitted.as_deref().map(|(_, frame)| frame).filter(|frame| frame.stamp.tree == tree.id());
         let motion_deadline = self
             .interaction

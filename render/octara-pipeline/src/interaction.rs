@@ -2,11 +2,11 @@
 
 mod motion;
 
-use crate::layout::LayoutKernel;
 use motion::LayoutMotions;
 pub(crate) use motion::{MatchSample, PresentedGeometry};
 use octara_core::model::geometry::Rect;
 use octara_core::model::motion::FlipSample;
+use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::{NodeFlags, NodeId, Tree, TreeDelta};
 use std::time::Duration;
 

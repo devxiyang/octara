@@ -6,8 +6,8 @@
 
 #[cfg(feature = "a11y")]
 pub mod a11y;
-#[cfg(feature = "layout")]
-pub mod layout;
+#[cfg(all(test, feature = "text"))]
+mod layout;
 #[cfg(feature = "text")]
 pub mod text;
 
@@ -18,7 +18,7 @@ mod interaction;
 #[cfg(feature = "paint")]
 mod native;
 #[cfg(feature = "layout")]
-mod projected;
+use octara_core::runtime::layout::projected;
 #[cfg(feature = "paint")]
 mod telemetry;
 

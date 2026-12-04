@@ -24,6 +24,7 @@ pub mod semantics;
 pub mod style;
 pub mod system;
 pub mod telemetry;
+pub mod terminal;
 pub mod text;
 pub mod theme;
 pub mod window;

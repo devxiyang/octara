@@ -3,9 +3,9 @@
 use octara_core::model::geometry::{Rect, Size, WindowViewport};
 use octara_core::model::identity::{NodeId, TreeId};
 use octara_core::model::style::{Length, Position, StyleProp};
+use octara_core::runtime::layout::{LayoutKernel, TextMeasure};
 use octara_core::tree::tables::AuthoredStyle;
 use octara_core::tree::{NodeChange, NodeContent, NodeSpec, Tree};
-use octara_pipeline::layout::{LayoutKernel, TextMeasure};
 
 #[test]
 fn resolves_mixed_lengths_against_each_axis_with_direct_taffy_traversal() {
