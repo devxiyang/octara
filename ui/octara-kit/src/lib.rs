@@ -14,7 +14,9 @@ use octara::prelude::{ReadCx, RowSignal};
 
 #[cfg(all(unix, feature = "devtools"))]
 pub mod devtools;
+// Private helpers used by the themed widgets can be dormant in a headless build.
 #[cfg(feature = "headless")]
+#[cfg_attr(not(feature = "themed"), allow(dead_code))]
 pub mod headless;
 #[cfg(feature = "icons")]
 pub mod icons;

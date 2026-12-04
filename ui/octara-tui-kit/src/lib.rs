@@ -27,6 +27,6 @@ pub use octara::tui::{BorderStyle, BorderTitle, FrameBuffer, FrameCell, IconProf
 pub use octara_kit::headless::{DialogState, SelectionModel, ToastOptions, ToastQueue, TreeViewState};
 
 #[cfg(feature = "markdown")]
-pub use markdown::{markdown_view, terminal_markdown_renderer};
+pub use markdown::{completion_menu, markdown_view, terminal_markdown_renderer};
 #[cfg(all(feature = "syntax-highlight", not(target_arch = "wasm32")))]
 pub use syntax::TreeSitterHighlighter;

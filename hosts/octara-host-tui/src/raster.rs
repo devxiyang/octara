@@ -342,13 +342,17 @@ impl Raster<'_> {
                 bg = cell::composite(bg_color, bg, self.canvas);
                 attrs |= cell::REVERSE;
             }
-            let flags = links
-                .iter()
-                .find_map(|&link| {
-                    let link = self.tree.link(link)?;
-                    (link.range.contains(&cluster.byte) && link.navigation_href().is_some()).then(|| self.grid.add_link(&link.href))
-                })
-                .unwrap_or(0);
+            let link = links.iter().find_map(|&id| {
+                let link = self.tree.link(id)?;
+                (link.range.contains(&cluster.byte) && link.navigation_href().is_some()).then_some((id, link))
+            });
+            let flags = link.map_or(0, |(_, link)| self.grid.add_link(&link.href));
+            if let Some((id, _)) = link
+                && let Some(hits) = &mut self.hits
+                && !self.tree.node(node).is_some_and(|core| core.flags.contains(NodeFlags::POINTER_EVENTS_NONE))
+            {
+                hits.cover(self.grid, Area { x, y, right: x + width as i32, bottom: y + 1 }, id);
+            }
             let fg = if let Some((color, background, packed)) = foreground
                 && color == fg
                 && background == bg

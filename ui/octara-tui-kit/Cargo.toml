@@ -23,7 +23,7 @@ syntax-highlight = [
 octara.workspace = true
 octara-core.workspace = true
 octara-kit = { workspace = true, default-features = false, features = ["headless"] }
-octara-markdown = { workspace = true, optional = true, features = ["highlight"] }
+octara-markdown = { workspace = true, optional = true, features = ["composer", "highlight"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tree-sitter = { version = "0.27", optional = true }

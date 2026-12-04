@@ -227,15 +227,27 @@ pub fn console_overlay<C>(build: &mut BuildCx<'_>, owner: El<C>) -> El<C> {
         let epoch = build.signal(0_usize);
         let active = build.env().appears_active;
         tick_while(build, move |read| read.get(active), epoch);
+        let mut previous = Vec::new();
+        let contents = build.memo_with(String::new(), move |read, contents| {
+            read.get(epoch);
+            let entries = console.snapshot();
+            if entries == previous {
+                return false;
+            }
+            previous = entries;
+            let mut output = previous.iter().map(AsRef::as_ref).collect::<Vec<_>>().join("\n");
+            if let Some(duration) = console.last_frame_time() {
+                output.push_str(&format!("\nLast frame paint and output {:.3} ms", duration.as_secs_f64() * 1000.0));
+            }
+            *contents = output;
+            true
+        });
         vstack()
             .height(10)
             .overflow_y(Overflow::Scroll)
             .follow_tail()
             .selectable(true)
-            .child(text(move |read: &mut ReadCx<'_>| {
-                read.get(epoch);
-                console.snapshot().iter().map(AsRef::as_ref).collect::<Vec<_>>().join("\n")
-            }))
+            .child(text(contents))
             .child(button("Close", move |write| state.set_open(write, false)).autofocus())
     })
 }

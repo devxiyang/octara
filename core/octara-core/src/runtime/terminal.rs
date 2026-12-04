@@ -3,7 +3,11 @@
 use crate::model::terminal::TuiCapabilities;
 use crate::runtime::{EnvKey, ReadSignal};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::Duration;
 
 pub struct TuiCapabilitiesKey;
 
@@ -23,25 +27,42 @@ pub trait ClipboardSink {
 }
 
 #[derive(Clone)]
-pub struct ConsoleLogSink(Arc<Mutex<VecDeque<Arc<str>>>>);
+pub struct ConsoleLogSink(Arc<ConsoleLog>);
+
+struct ConsoleLog {
+    entries: Mutex<VecDeque<Arc<str>>>,
+    paint_micros: AtomicU64,
+}
 
 impl Default for ConsoleLogSink {
     fn default() -> Self {
-        Self(Arc::new(Mutex::new(VecDeque::with_capacity(256))))
+        Self(Arc::new(ConsoleLog { entries: Mutex::new(VecDeque::with_capacity(256)), paint_micros: AtomicU64::new(0) }))
     }
 }
 
 impl ConsoleLogSink {
     pub fn log(&self, message: impl Into<Arc<str>>) {
-        let mut entries = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let mut entries = self.0.entries.lock().unwrap_or_else(|error| error.into_inner());
         if entries.len() == entries.capacity() {
             entries.pop_front();
         }
         entries.push_back(message.into());
     }
 
+    /// The elapsed paint and transport time for the last emitted frame.
+    pub fn last_frame_time(&self) -> Option<Duration> {
+        let micros = self.0.paint_micros.load(Ordering::Relaxed);
+        micros.checked_sub(1).map(Duration::from_micros)
+    }
+
+    /// Records the latest frame sample without adding a log entry.
+    pub fn record_frame_time(&self, duration: Duration) {
+        let micros = duration.as_micros().min(u128::from(u64::MAX - 1)) as u64;
+        self.0.paint_micros.store(micros + 1, Ordering::Relaxed);
+    }
+
     pub fn snapshot(&self) -> Vec<Arc<str>> {
-        self.0.lock().unwrap_or_else(|error| error.into_inner()).iter().cloned().collect()
+        self.0.entries.lock().unwrap_or_else(|error| error.into_inner()).iter().cloned().collect()
     }
 }
 

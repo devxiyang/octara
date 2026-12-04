@@ -1,202 +1,278 @@
 use octara::prelude::*;
-use octara_host_tui::{TuiOptions, UnitScale};
-use octara_kit::text_area;
-use octara_markdown::{
-    Completion, DocumentPrefetch, MarkdownComposer, MarkdownConfig, MarkdownTheme, ParseOptions, StreamingFilter, markdown_with,
-    terminal_history,
+use octara::tui::{CellEffectHint, ConsoleLogSink, TuiCapabilitiesKey, TuiConsoleLogKey};
+use octara_host_tui::TuiOptions;
+use octara_markdown::{Completion, MarkdownComposer, TriggerQuery};
+use octara_tui_kit::{
+    BorderStyle, Command, DiffLayout, DiffOptions, DiffSource, SelectionModel, ToolStatus, TreeItem, TreeViewState, TuiTheme,
+    command_palette, console_overlay, diff_view, keybind_bar, markdown_view, panel, scroll_box, split_pane, status_bar, text_area,
+    tool_card, tree_view,
 };
 use std::{io, time::Duration};
 
 const RESPONSE: &[&str] = &[
     "### Workspace summary\n\n",
-    "The terminal host shares Octara’s **retained layout** ",
-    "and routes editing through EditorSession.\n\n",
-    "~~~text\n",
-    "stream → completed Markdown → native scrollback\n",
-    "       → active block + composer → live viewport\n",
-    "~~~\n\n",
-    "CJK and combining marks stay aligned: 終端, cafe\u{301}.\n\n",
-    "Try resizing while a block is streaming, or use ",
-    "[@README](https://github.com/octoii-works/octara) to explore the project.\n",
+    "The demo loaded the retained layout and terminal host modules. ",
+    "The composer uses the same editor session as Octara’s other hosts.\n\n",
+    "~~~rust\nfn describe(width: u16) -> &'static str {\n",
+    "    if width >= 100 { \"split\" } else { \"unified\" }\n}\n~~~\n\n",
+    "The wide layout can display the changed files in a sidebar. ",
+    "Visit [the Octara workspace](https://github.com/octoii-works/octara) for the project source.",
 ];
 
-#[derive(Clone, Default, PartialEq)]
-struct Tail {
-    source: String,
-    preview: Option<Rich>,
+const PATCH: &str = "@@ -12,3 +12,3 @@\n fn layout(width: u16) {\n-    let mode = \"compact\";\n+    let mode = if width >= 100 { \"split\" } else { \"unified\" };\n }";
+
+#[derive(Clone, PartialEq)]
+enum Turn {
+    User(String),
+    Reply(String),
 }
 
-fn main() -> io::Result<()> {
-    octara_host_tui::run(
-        TuiOptions {
-            units: UnitScale::LogicalPx,
-            screen: octara_host_tui::ScreenMode::SplitFooter { max_live_rows: 16, exit: Default::default() },
-            target_fps: 120,
-            reduce_motion: true,
-            ..TuiOptions::default()
-        },
-        agent,
-    )
-}
-
-fn agent(build: &mut BuildCx<'_>) -> El {
-    let sink = build.env_key::<octara::tui::TuiScrollbackKey>().expect("inline scrollback");
-    let value = build.signal(String::new());
-    let tail = build.signal(Tail::default());
-    let streaming = build.signal(false);
-    let generation = build.signal(0_u64);
-    let composer = MarkdownComposer::bind(build, value);
-    let profile = DocumentPrefetch::for_build(build, MarkdownTheme::compact(), ParseOptions::default());
-    let (submit_sink, command_sink) = (sink.clone(), sink.clone());
-    let editor = text_area(value.into()).rows(2, 4).build().autofocus().test_id("composer").placeholder("Message the demo agent").on_key(
-        move |write, event| {
-            if event.key == Key::Char('c') && event.modifiers == Modifiers::CTRL {
-                if write.get(streaming) {
-                    let next = write.get(generation) + 1;
-                    write.set(generation, next);
-                    write.set(streaming, false);
-                    let remaining = write.get(tail).source;
-                    if !remaining.is_empty() {
-                        submit_sink.commit(document(remaining));
-                    }
-                    submit_sink.commit(tool_card("Stopped", "Streaming cancelled"));
-                    write.set(tail, Tail::default());
-                    return true;
-                }
-                if !write.with(value, String::is_empty) {
-                    composer.set_markdown(write, "");
-                    return true;
-                }
-                return false;
-            }
-            if event.key != Key::Enter || (!matches!(event.modifiers, Modifiers::CTRL | Modifiers::META) && !event.modifiers.is_empty()) {
-                return false;
-            }
-            let prompt = write.get(value);
-            if prompt.trim().is_empty() || write.get(streaming) {
-                return true;
-            }
-            composer.set_markdown(write, "");
-            submit_sink.commit(vstack().child(text("You").font_weight(700)).child(text(prompt)));
-            let token = write.get(generation) + 1;
-            write.set(generation, token);
-            write.set(streaming, true);
-            start_stream(write, submit_sink.clone(), profile.clone(), tail, streaming, generation, token);
-            true
-        },
-    );
-    let editor = composer.editor_with_completion(
-        build,
-        editor,
-        |_, query| suggestions(query),
-        move |write, completion| match completion.action_key() {
-            Some("help") => {
-                command_sink.commit(tool_card("Help", "Enter submits · Shift+Enter or Ctrl+J adds a line · Ctrl+C cancels"));
-            }
-            Some("quit") => write.close_window(write.window_id().expect("agent window")),
-            _ => {}
-        },
-    );
-
-    sink.commit(tool_card("Octara", "Local streaming demo  ·  @ files  ·  / commands"));
-    vstack()
-        .fill_width()
-        .min_width(0)
-        .child(show(
-            move |read| read.with(tail, |tail| !tail.source.is_empty()),
-            move |_| {
-                vstack().min_height(0).max_height(144).scroll(Axis::Vertical).follow_tail().child(keyed(
-                    move |read| read.with(tail, |tail| tail.preview.is_some()),
-                    move |build, &plain| {
-                        if plain {
-                            text(move |read: &mut ReadCx<'_>| read.with(tail, |tail| tail.preview.clone().unwrap_or_default()))
-                                .fill_width()
-                                .min_width(0)
-                        } else {
-                            markdown_with(
-                                build,
-                                move |read: &mut ReadCx<'_>| read.with(tail, |tail| tail.source.clone()),
-                                MarkdownConfig::compact(),
-                            )
-                        }
-                    },
-                ))
-            },
-        ))
-        .child(show(move |read| read.get(streaming), |_| hstack().spacing(8).child(octara_kit::spinner()).child(text("Streaming"))))
-        .child(editor.fill_width())
-}
-
-fn start_stream(
-    write: &mut WriteCx<'_>,
-    sink: octara::tui::ScrollbackCommit,
-    profile: DocumentPrefetch,
-    tail: Signal<Tail>,
+#[derive(Clone, Copy)]
+struct Conversation {
+    history: Signal<Vec<Turn>>,
+    live: Signal<String>,
     streaming: Signal<bool>,
     generation: Signal<u64>,
-    token: u64,
-) {
-    write.spawn("local Markdown stream", move |task| async move {
-        let mut store = profile.streaming_store(StreamingFilter::default());
-        let mut pending = String::new();
-        for chunk in RESPONSE {
-            task.sleep(Duration::from_millis(75)).await;
-            if task.write(|write| write.get(generation) != token).unwrap_or(true) {
-                return;
-            }
-            pending.push_str(chunk);
-            let (seam, preview) = store.update_preview(&pending);
-            if seam > 0 {
-                for block in store.completed_blocks() {
-                    commit_block(&sink, block);
-                }
-                pending.drain(..seam);
-            }
-            task.write(|write| write.set_if_changed(tail, Tail { source: pending.clone(), preview }));
+}
+
+impl Conversation {
+    fn new(build: &mut BuildCx<'_>) -> Self {
+        Self {
+            history: build.signal(Vec::new()),
+            live: build.signal(String::new()),
+            streaming: build.signal(false),
+            generation: build.signal(0),
         }
-        if !pending.is_empty() {
-            if let Some(paragraph) = store.finish_paragraph(&pending) {
-                assert!(sink.commit_paragraph(paragraph), "demo history queue filled");
-            } else {
-                let final_document = store.update(&pending, true);
-                for index in 0..final_document.blocks().len() {
-                    if let Some(block) = final_document.block(index) {
-                        commit_block(&sink, block);
-                    }
+    }
+
+    fn start(self, write: &mut WriteCx<'_>, prompt: String, log: ConsoleLogSink) {
+        push_turn(write, self.history, Turn::User(prompt));
+        let token = write.get(self.generation) + 1;
+        write.set(self.generation, token);
+        write.set(self.streaming, true);
+        log.log("Started local response");
+        write.spawn("scripted terminal response", move |task| async move {
+            let mut response = String::new();
+            for chunk in RESPONSE {
+                task.sleep(Duration::from_millis(90)).await;
+                response.push_str(chunk);
+                if !task
+                    .write(|write| {
+                        if write.get(self.generation) != token {
+                            return false;
+                        }
+                        write.set(self.live, response.clone());
+                        true
+                    })
+                    .unwrap_or(false)
+                {
+                    return;
                 }
             }
-        }
-        sink.commit(tool_card("Tool complete", "Workspace summary generated from the local demo fixture"));
-        task.write(|write| {
-            write.set(tail, Tail::default());
-            write.set(streaming, false);
+            task.write(|write| {
+                push_turn(write, self.history, Turn::Reply(response));
+                write.set(self.live, String::new());
+                write.set(self.streaming, false);
+            });
+            log.log("Completed local response");
         });
+    }
+
+    fn cancel(self, write: &mut WriteCx<'_>, log: &ConsoleLogSink) {
+        let next = write.get(self.generation) + 1;
+        write.set(self.generation, next);
+        let partial = write.get(self.live);
+        if !partial.is_empty() {
+            push_turn(write, self.history, Turn::Reply(partial));
+        }
+        write.set(self.live, String::new());
+        write.set(self.streaming, false);
+        log.log("Response cancelled");
+    }
+}
+
+fn push_turn(write: &mut WriteCx<'_>, history: Signal<Vec<Turn>>, turn: Turn) {
+    write.mutate(history, |history| {
+        history.push(turn);
+        true
     });
 }
 
-fn commit_block(sink: &octara::tui::ScrollbackCommit, block: octara_markdown::CachedBlock) {
-    let queued =
-        if let Some(paragraph) = block.rich_paragraph() { sink.commit_paragraph(paragraph) } else { sink.commit(terminal_history(block)) };
-    assert!(queued, "demo history queue filled");
+fn main() -> io::Result<()> {
+    octara_host_tui::run(TuiOptions { target_fps: 120, ..TuiOptions::default() }, agent)
 }
 
-fn document(markdown: String) -> View {
-    scoped(move |build| markdown_with(build, markdown.clone(), MarkdownConfig::compact()))
+fn agent(build: &mut BuildCx<'_>) -> El {
+    let env = build.env();
+    let initial_scheme = build.read(|read| read.get(env.color_scheme));
+    let scheme = build.signal(initial_scheme);
+    let sidebar = build.signal(true);
+    let split_diff = build.signal(true);
+    let caps = build.env_key::<TuiCapabilitiesKey>();
+    let conversation = Conversation::new(build);
+    let scroll = scroll_box(build, "transcript", true);
+    let pinned = scroll.is_pinned_bottom();
+    let jump = scroll.clone();
+    let transcript = transcript(build, conversation, split_diff);
+    let transcript = scroll.view(build, transcript);
+    let files = changed_files(build);
+    let workspace = split_pane(transcript, files, move |read: &mut ReadCx<'_>| {
+        if read.get(sidebar) && caps.is_some_and(|caps| read.get(caps).columns >= 100) { 29.0_f32 } else { 0.0 }
+    });
+    let editor = composer(build, conversation);
+    let header = status_bar((
+        text("Octara").font_weight(Weight::Semibold),
+        text("Workspace").grow(1.0),
+        show(move |read| read.get(conversation.streaming), |_| text("Streaming").cell_effect(CellEffectHint::StatusPulse)),
+        text("Local fixture"),
+    ));
+    let root = vstack()
+        .fill()
+        .min_height(0)
+        .theme_with(move |read, theme| theme.set_color_scheme(read.get(scheme)))
+        .style_in_env(|read, env, patch| {
+            let theme = TuiTheme::read(read, env);
+            patch.background(theme.canvas).foreground(theme.primary)
+        })
+        .child(header)
+        .child(workspace.grow(1.0).min_height(0))
+        .child(editor)
+        .child(status_bar((
+            keybind_bar(&[("Ctrl+P", "Commands"), ("F12", "Console"), ("Shift+Enter", "New line")]).grow(1.0),
+            text(move |read: &mut ReadCx<'_>| if read.get(pinned) { "" } else { "End to follow" }),
+        )))
+        .on_command("theme", move |write| {
+            let next = if write.get(scheme) == ColorScheme::Dark { ColorScheme::Light } else { ColorScheme::Dark };
+            write.set(scheme, next);
+        })
+        .on_command("diff", move |write| {
+            let next = !write.get(split_diff);
+            write.set(split_diff, next);
+        })
+        .on_command("sidebar", move |write| {
+            let next = !write.get(sidebar);
+            write.set(sidebar, next);
+        })
+        .on_command("bottom", move |write| jump.jump_to_bottom(write))
+        .on_command("clear", move |write| write.set(conversation.history, Vec::new()))
+        .on_command("quit", |write| {
+            if let Some(window) = write.window_id() {
+                write.close_window(window);
+            }
+        });
+    let root = command_palette(
+        build,
+        root,
+        [
+            Command::new("Toggle light or dark theme", "theme").group("Appearance"),
+            Command::new("Toggle split or unified diff", "diff").group("Appearance"),
+            Command::new("Toggle files sidebar", "sidebar").group("Appearance"),
+            Command::new("Jump to bottom", "bottom").group("Session").shortcut("End"),
+            Command::new("Clear transcript", "clear").group("Session"),
+            Command::new("Quit agent", "quit").group("Session").shortcut("Ctrl+C"),
+        ],
+    );
+    console_overlay(build, root)
 }
 
-fn tool_card(title: &'static str, message: &'static str) -> El {
+fn transcript(build: &mut BuildCx<'_>, conversation: Conversation, split_diff: Signal<bool>) -> El {
+    let rows = build.derive_list(move |read| read.with(conversation.history, |history| history.iter().cloned().enumerate().collect()));
     vstack()
         .fill_width()
-        .padding(Edges::xy(8, 0))
-        .background(ColorToken::Fill)
-        .child(text(title).font_weight(700))
-        .child(text(message).foreground(ColorToken::LabelSecondary))
+        .spacing(1)
+        .child(markdown_view(build, "### Workspace\n\nAsk about the local demo or type @ to reference a file."))
+        .child(tool_card(build, "Inspect workspace", ToolStatus::Succeeded, |_| text("Loaded the local demo fixture.")))
+        .child(keyed(
+            move |read| read.get(split_diff),
+            |build, &split| {
+                let layout = if split { DiffLayout::Split } else { DiffLayout::Unified };
+                diff_view(build, DiffSource::Patch(PATCH.into()), DiffOptions { title: "layout.rs".into(), layout })
+            },
+        ))
+        .child(each(rows, |build, _, turn| {
+            if build.read(|read| read.with(turn, |turn| matches!(turn, Turn::User(_)))) {
+                panel(BorderStyle::LeftBar, None).child(text(move |read: &mut ReadCx<'_>| read.with(turn, turn_text)))
+            } else {
+                markdown_view(build, move |read: &mut ReadCx<'_>| read.with(turn, turn_text))
+            }
+        }))
+        .child(show(
+            move |read| !read.with(conversation.live, String::is_empty),
+            move |build| markdown_view(build, move |read: &mut ReadCx<'_>| read.get(conversation.live)),
+        ))
 }
 
-fn suggestions(query: &octara_markdown::TriggerQuery) -> Vec<Completion> {
+fn turn_text(turn: &Turn) -> String {
+    match turn {
+        Turn::User(text) | Turn::Reply(text) => text.clone(),
+    }
+}
+
+fn composer(build: &mut BuildCx<'_>, conversation: Conversation) -> TextInput {
+    let log = build.env_key::<TuiConsoleLogKey>().unwrap_or_default();
+    let draft = build.signal(String::new());
+    let composer = MarkdownComposer::bind(build, draft);
+    let editor = text_area(draft).rows(2, 5).autofocus().placeholder("Message the local agent").on_key(move |write, event| {
+        if event.key == Key::Char('c') && event.modifiers == Modifiers::CTRL && write.get(conversation.streaming) {
+            conversation.cancel(write, &log);
+            return true;
+        }
+        if event.key != Key::Enter || !event.modifiers.is_empty() {
+            return false;
+        }
+        let prompt = write.get(draft);
+        if !prompt.trim().is_empty() && !write.get(conversation.streaming) {
+            composer.set_markdown(write, "");
+            conversation.start(write, prompt, log.clone());
+        }
+        true
+    });
+    composer.editor_with_completion_menu(
+        build,
+        editor,
+        |_, query| suggestions(query),
+        move |write, completion| {
+            if let Some(command) = completion.action_key() {
+                write.request_command_after_commit(command);
+            }
+        },
+        |_, item, selected| {
+            text(move |read: &mut ReadCx<'_>| read.with(item, |item| item.label.clone()))
+                .fill_width()
+                .height(1)
+                .padding_start(1)
+                .selectable(false)
+                .style_in_env(move |read, env, patch| {
+                    let theme = TuiTheme::read(read, env);
+                    if read.get(selected) { patch.background(theme.selection).foreground(theme.primary).underline(true) } else { patch }
+                })
+        },
+        octara_tui_kit::completion_menu(),
+    )
+}
+
+fn changed_files(build: &mut BuildCx<'_>) -> El {
+    let files = build.derive_list(|_| {
+        vec![
+            ("workspace", TreeItem::new("Workspace")),
+            ("hosts", TreeItem::new("hosts").under("workspace")),
+            ("layout", TreeItem::new("layout.rs").under("hosts")),
+            ("readme", TreeItem::new("README.md").under("workspace")),
+        ]
+    });
+    let selection = SelectionModel::single(build, Some("layout"));
+    let tree = TreeViewState::new(build, files, vec!["workspace", "hosts"], selection);
+    panel(BorderStyle::LeftBar, None)
+        .fill_height()
+        .padding(Edges::horizontal(Length::Px(1.0)))
+        .child(text("Changed files").height(1).font_weight(Weight::Semibold).selectable(false))
+        .child(tree_view(tree).grow(1.0).min_height(0))
+}
+
+fn suggestions(query: &TriggerQuery) -> Vec<Completion> {
     let choices = match query.trigger {
-        '@' => [Completion::new("README.md", "octara-file://README.md"), Completion::new("Cargo.toml", "octara-file://Cargo.toml")],
-        '/' => [Completion::action("/help", "help"), Completion::action("/quit", "quit")],
+        '@' => [Completion::new("README.md", "octara-file://README.md"), Completion::new("layout.rs", "octara-file://layout.rs")],
+        '/' => [Completion::action("/bottom", "bottom"), Completion::action("/quit", "quit")],
         _ => return Vec::new(),
     };
     choices.into_iter().filter(|item| item.label.trim_start_matches('/').starts_with(&query.query)).collect()

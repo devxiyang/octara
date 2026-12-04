@@ -19,12 +19,21 @@ pub fn panel(border: BorderStyle, title: Option<BorderTitle>) -> El {
     panel
 }
 
-pub fn split_pane(primary: impl IntoView, secondary: impl IntoView, secondary_width: f32) -> El {
-    hstack()
-        .fill()
-        .min_height(0)
-        .child(vstack().grow(1.0).min_width(0).fill_height().child(primary))
-        .child(vstack().width(secondary_width.max(1.0)).fill_height().shrink(0.0).child(secondary))
+pub fn split_pane(primary: impl IntoView, secondary: impl IntoView, width: impl IntoProp<f32>) -> El {
+    let mut width = width.into_prop();
+    hstack().fill().min_height(0).child(vstack().grow(1.0).min_width(0).fill_height().child(primary)).child(
+        vstack()
+            .fill_height()
+            .shrink(0.0)
+            .style_with(move |read, patch| {
+                let width = match &mut width {
+                    Prop::Static(width) => *width,
+                    Prop::Dyn(width) => width(read),
+                };
+                patch.width(width.max(0.0)).display(if width > 0.0 { Display::Flex } else { Display::None })
+            })
+            .child(secondary),
+    )
 }
 
 pub fn status_bar(content: impl IntoView) -> El {

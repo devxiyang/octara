@@ -6,8 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+syntax-highlight = ["octara-tui-kit/syntax-highlight"]
+
 [dependencies]
 octara.workspace = true
 octara-host-tui.workspace = true
-octara-kit = { workspace = true, default-features = false, features = ["themed"] }
+octara-tui-kit = { workspace = true, features = ["markdown"] }
 octara-markdown = { workspace = true, features = ["composer"] }

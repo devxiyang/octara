@@ -288,3 +288,29 @@ fn terminal_kit_diff_switches_with_resize_and_markdown_preserves_semantics() {
     let wide = mock.0.borrow().screen();
     assert!(wide.iter().any(|row| row.contains("old value") && row.contains("new value")), "{wide:?}");
 }
+
+#[test]
+fn split_footer_completion_menu_uses_cell_geometry() {
+    use octara_tui_kit::{completion_menu, text_area};
+    let mock = Mock::new(48, 12);
+    let value = Rc::new(Slot::new(None));
+    let save = value.clone();
+    let mut session = init(&mock, split_options(), Capabilities::default(), move |build| {
+        let draft = build.signal(String::new());
+        save.set(Some(draft));
+        let composer = MarkdownComposer::bind(build, draft);
+        composer.editor_with_completion_menu(
+            build,
+            text_area(draft).rows(2, 4).autofocus(),
+            |_, query| if query.trigger == '/' { vec![octara_markdown::Completion::action("/help", "help")] } else { Vec::new() },
+            |_, _| {},
+            |_, item, _| text(move |read: &mut ReadCx<'_>| read.with(item, |item| item.label.clone())).height(1),
+            completion_menu(),
+        )
+    });
+    let mut decoder = InputDecoder::default();
+    deliver(&mut session, &mut decoder, b"/");
+    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("/help")));
+    deliver(&mut session, &mut decoder, b"\r");
+    assert!(session.app_mut().update(|write| write.get(value.get().unwrap())).unwrap().is_empty());
+}

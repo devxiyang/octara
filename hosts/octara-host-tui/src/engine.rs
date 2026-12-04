@@ -6,12 +6,16 @@ use crate::measure::TextPlacement;
 use crate::raster::{self, Mapping, Raster};
 use crate::screen::{Frame, Screen};
 use crate::{Capabilities, CellTextMeasure, FrameWriter, ScreenMode, ScrollbackSink, TuiOptions};
+use octara::tui::ConsoleLogSink;
 use octara_core::model::geometry::{LayoutBox, Point, Rect, WindowViewport};
 use octara_core::model::input::{ContactTarget, HostReply, Modifiers};
 use octara_core::runtime::engine::{CommitOutput, HostEngine, ProjectError, ProjectFeedback, ScrollRange};
 use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::{DirtyBitmap, NodeFlags, NodeId, RetiredNode, Tree, TreeDelta};
-use std::{io, time::Duration};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
 
 pub struct TuiHostEngine {
     layout: LayoutKernel,
@@ -31,6 +35,7 @@ pub struct TuiHostEngine {
     capabilities: Capabilities,
     sink: ScrollbackSink,
     history: Option<Box<History>>,
+    console: Option<ConsoleLogSink>,
     writer: Option<Box<dyn FrameWriter>>,
     active: bool,
     frame: u64,
@@ -62,6 +67,7 @@ impl TuiHostEngine {
             capabilities,
             sink,
             history: None,
+            console: None,
             writer,
             active: true,
             frame: 0,
@@ -84,6 +90,10 @@ impl TuiHostEngine {
 
     pub fn exit_sequence(&self) -> Vec<u8> {
         if self.failed_output { Vec::new() } else { self.screen.exit(self.options) }
+    }
+
+    pub(crate) fn set_console(&mut self, console: ConsoleLogSink) {
+        self.console = Some(console);
     }
 
     pub(crate) fn set_initial_cursor_row(&mut self, row: Option<usize>) {
@@ -338,8 +348,12 @@ impl HostEngine for TuiHostEngine {
         if self.failed_output || self.writer.is_none() {
             return CommitOutput::default();
         }
+        let start = self.console.as_ref().map(|_| Instant::now());
         match self.present(tree, viewport) {
             Ok(true) => {
+                if let Some((console, start)) = self.console.as_ref().zip(start) {
+                    console.record_frame_time(start.elapsed());
+                }
                 self.frame += 1;
                 CommitOutput { frame: Some(self.frame) }
             }
@@ -365,7 +379,7 @@ impl HostEngine for TuiHostEngine {
             let overlay = tree.paint_children(tree.overlay_root()).rev().find_map(|node| raster::hit(tree, &self.layout, node, pos));
             overlay.or_else(|| raster::hit(tree, &self.layout, tree.root(), pos))
         }?;
-        let node = self.link_at(tree, node, pos).unwrap_or(node);
+        let node = if self.options.mouse() && self.frame > 0 { node } else { self.link_at(tree, node, pos).unwrap_or(node) };
         let action = std::iter::successors(Some(node), |&node| tree.logical_parent(node)).find(|&node| {
             tree.is_interactive(node)
                 && (tree.link(node).is_some()

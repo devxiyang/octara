@@ -59,8 +59,8 @@ ALLOWED = {
     },
     "octara-host-web": {"octara", "octara-core"},
     "octara-host-tui": {"octara", "octara-core"},
-    "tui_agent": {"octara", "octara-host-tui", "octara-kit", "octara-markdown"},
-    "tui_dashboard": {"octara", "octara-host-tui", "octara-kit"},
+    "tui_agent": {"octara", "octara-host-tui", "octara-tui-kit", "octara-markdown"},
+    "tui_dashboard": {"octara", "octara-host-tui", "octara-tui-kit"},
     "tui_inline": {"octara", "octara-host-tui", "octara-tui-kit", "octara-markdown"},
     "octara-inspect": {"octara", "octara-core", "octara-pipeline", "octara-render", "octara-shader-compiler"},
     "octara-cli": {"octara", "octara-core", "octara-inspect", "octara-modules"},
@@ -335,14 +335,20 @@ def state_violations(root, directory, pattern):
 
 def rust_line_violations(root):
     oversized = set()
+    terminal_dirs = {
+        Path(CANONICAL_DIRS[name])
+        for name in ("octara-host-tui", "octara-tui-kit", "tui_agent", "tui_inline", "tui_dashboard")
+    }
     for domain in SOURCE_DOMAINS:
         for directory, subdirs, filenames in os.walk(root / domain):
-            subdirs[:] = sorted(set(subdirs) - IGNORED_RUST_DIRS)
+            relative_directory = Path(directory).relative_to(root)
+            terminal = Path(*relative_directory.parts[:2]) in terminal_dirs
+            ignored = {".git", "target"} if terminal else IGNORED_RUST_DIRS
+            subdirs[:] = sorted(set(subdirs) - ignored)
             for filename in sorted(filenames):
                 if not filename.endswith(".rs"):
                     continue
                 source = Path(directory) / filename
-                terminal = source.is_relative_to(root / "hosts/octara-host-tui") or source.is_relative_to(root / "ui/octara-tui-kit")
                 if not terminal and (filename == "tests.rs" or filename.endswith("_tests.rs")):
                     continue
                 relative = source.relative_to(root).as_posix()

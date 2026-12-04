@@ -9,4 +9,4 @@ publish = false
 [dependencies]
 octara.workspace = true
 octara-host-tui.workspace = true
-octara-kit = { workspace = true, default-features = false, features = ["themed"] }
+octara-tui-kit.workspace = true

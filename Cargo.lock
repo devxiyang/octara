@@ -4560,8 +4560,8 @@ version = "0.5.0"
 dependencies = [
  "octara",
  "octara-host-tui",
- "octara-kit",
  "octara-markdown",
+ "octara-tui-kit",
 ]
 
 [[package]]
@@ -4570,7 +4570,7 @@ version = "0.5.0"
 dependencies = [
  "octara",
  "octara-host-tui",
- "octara-kit",
+ "octara-tui-kit",
 ]
 
 [[package]]

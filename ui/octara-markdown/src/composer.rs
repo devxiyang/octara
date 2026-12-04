@@ -130,6 +130,37 @@ pub struct MarkdownComposer {
     active_trigger: ReadSignal<Option<TriggerQuery>>,
 }
 
+/// Geometry and styling for the suggestion popup.
+#[derive(Clone, Copy)]
+pub struct CompletionMenu {
+    pub placement: Placement,
+    pub row_height: Option<f32>,
+    pub panel: fn(El) -> El,
+    pub option: fn(El) -> El,
+}
+
+impl Default for CompletionMenu {
+    fn default() -> Self {
+        Self {
+            placement: Placement::BELOW.fit(true),
+            row_height: None,
+            panel: |panel| {
+                panel
+                    .min_width(spacing_steps(40.0))
+                    .padding(spacing_steps(1.0))
+                    .corner_radius(RadiusToken::Medium)
+                    .theme(|theme| theme.set_concentric_radius(RadiusToken::Medium, 1.0))
+                    .material(Material::GlassRegular)
+                    .border(1.0)
+                    .border_color(ColorToken::Border)
+            },
+            option: |option| {
+                option.padding(octara::Edges::horizontal(8.0)).padding(octara::Edges::vertical(5.0)).corner_radius(RadiusToken::Small)
+            },
+        }
+    }
+}
+
 impl MarkdownComposer {
     pub fn new(build: &mut BuildCx<'_>, markdown: impl Into<String>) -> Self {
         let model = build.signal(markdown.into());
@@ -217,9 +248,22 @@ impl MarkdownComposer {
         self,
         build: &mut BuildCx<'_>,
         editor: TextInput,
+        suggestions: impl FnMut(&mut ReadCx<'_>, &TriggerQuery) -> Vec<Completion> + 'static,
+        on_complete: impl Fn(&mut WriteCx<'_>, &Completion) + 'static,
+        render_row: impl Fn(&mut BuildCx<'_>, RowSignal<Completion>, ReadSignal<bool>) -> El + 'static,
+    ) -> TextInput {
+        self.editor_with_completion_menu(build, editor, suggestions, on_complete, render_row, CompletionMenu::default())
+    }
+
+    /// Attaches an editor with a caller-authored suggestion row and menu surface.
+    pub fn editor_with_completion_menu(
+        self,
+        build: &mut BuildCx<'_>,
+        editor: TextInput,
         mut suggestions: impl FnMut(&mut ReadCx<'_>, &TriggerQuery) -> Vec<Completion> + 'static,
         on_complete: impl Fn(&mut WriteCx<'_>, &Completion) + 'static,
         render_row: impl Fn(&mut BuildCx<'_>, RowSignal<Completion>, ReadSignal<bool>) -> El + 'static,
+        menu: CompletionMenu,
     ) -> TextInput {
         let render_row = Arc::new(render_row);
         let items = build.memo(move |read| read.get(self.active_trigger).map_or_else(Vec::new, |query| suggestions(read, &query)));
@@ -324,48 +368,43 @@ impl MarkdownComposer {
             });
         popup.overlay_with_target(
             editor,
-            Placement::BELOW.fit(true),
+            menu.placement,
             bind(move |read| read.get(self.editor).map(|state| AnchorTarget::EditorCaret(state.session.node))),
             move |_| {
                 let render_row = render_row.clone();
-                popup
+                let mut options = VirtualOptions::default();
+                if let Some(row_height) = menu.row_height {
+                    options.estimated_row_height = row_height;
+                }
+                let panel = popup
                     .panel(vstack())
                     .labelled_by(None::<String>)
                     .label("Suggestions")
                     .role(Role::ListBox)
-                    .min_width(spacing_steps(40.0))
                     .min_height(0)
                     .shrink(1.0)
                     .scroll(octara::Axis::Vertical)
-                    .padding(spacing_steps(1.0))
-                    .corner_radius(RadiusToken::Medium)
-                    .theme(|theme| theme.set_concentric_radius(RadiusToken::Medium, 1.0))
-                    .material(Material::GlassRegular)
-                    .border(1.0)
-                    .border_color(ColorToken::Border)
-                    .preserve_focus_on_press()
-                    .child(virtual_each(rows, VirtualOptions::default(), move |build, &index, item| {
-                        let active = build.memo(move |read| read.get(selected) == index);
-                        hstack()
-                            .id(option_id(index))
-                            .role(Role::ListBoxOption)
-                            .label(move |read: &mut ReadCx<'_>| read.try_with(item, |item| item.label.clone()).unwrap_or_default())
-                            .description(move |read: &mut ReadCx<'_>| read.try_with(item, completion_description).unwrap_or_default())
-                            .selected(active)
-                            .padding(octara::Edges::horizontal(8.0))
-                            .padding(octara::Edges::vertical(5.0))
-                            .corner_radius(RadiusToken::Small)
-                            .background(bind(move |read| -> ColorValue {
-                                if read.get(active) { ColorToken::FillPressed.into() } else { Color::TRANSPARENT.into() }
-                            }))
-                            .preserve_focus_on_press()
-                            .on_tap(move |write| {
-                                if let Some(item) = write.try_get(item) {
-                                    choose(write, item);
-                                }
-                            })
-                            .child(render_row(build, item, active).a11y_hidden())
-                    }))
+                    .preserve_focus_on_press();
+                (menu.panel)(panel).child(virtual_each(rows, options, move |build, &index, item| {
+                    let active = build.memo(move |read| read.get(selected) == index);
+                    let option = hstack()
+                        .id(option_id(index))
+                        .role(Role::ListBoxOption)
+                        .label(move |read: &mut ReadCx<'_>| read.try_with(item, |item| item.label.clone()).unwrap_or_default())
+                        .description(move |read: &mut ReadCx<'_>| read.try_with(item, completion_description).unwrap_or_default())
+                        .selected(active)
+                        .background(bind(move |read| -> ColorValue {
+                            if read.get(active) { ColorToken::FillPressed.into() } else { Color::TRANSPARENT.into() }
+                        }));
+                    (menu.option)(option)
+                        .preserve_focus_on_press()
+                        .on_tap(move |write| {
+                            if let Some(item) = write.try_get(item) {
+                                choose(write, item);
+                            }
+                        })
+                        .child(render_row(build, item, active).a11y_hidden())
+                }))
             },
         )
     }

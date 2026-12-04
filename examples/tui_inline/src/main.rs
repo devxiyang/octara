@@ -1,19 +1,18 @@
 use octara::prelude::*;
-use octara_host_tui::{TuiOptions, UnitScale};
+use octara_host_tui::{ScreenMode, TuiOptions};
 use octara_markdown::{
-    Completion, DocumentPrefetch, MarkdownComposer, MarkdownConfig, MarkdownTheme, ParseOptions, StreamingFilter, markdown_with,
-    terminal_history,
+    Completion, DocumentPrefetch, MarkdownComposer, MarkdownRendererKey, MarkdownTheme, ParseOptions, StreamingFilter, markdown_block,
 };
-use octara_tui_kit::text_area;
-use std::{io, time::Duration};
+use octara_tui_kit::{BorderStyle, TuiTheme, markdown_view, panel, terminal_markdown_renderer, text_area};
+use std::{io, sync::Arc, time::Duration};
 
 const RESPONSE: &[&str] = &[
     "### Workspace summary\n\n",
     "The terminal host shares Octara’s **retained layout** ",
     "and routes editing through EditorSession.\n\n",
-    "~~~text\n",
-    "stream → completed Markdown → native scrollback\n",
-    "       → active block + composer → live viewport\n",
+    "~~~rust\n",
+    "fn frame() {\n",
+    "    commit_completed_markdown();\n    paint_live_composer();\n}\n",
     "~~~\n\n",
     "CJK and combining marks stay aligned: 終端, cafe\u{301}.\n\n",
     "Try resizing while a block is streaming, or use ",
@@ -29,10 +28,8 @@ struct Tail {
 fn main() -> io::Result<()> {
     octara_host_tui::run(
         TuiOptions {
-            units: UnitScale::LogicalPx,
-            screen: octara_host_tui::ScreenMode::SplitFooter { max_live_rows: 16, exit: Default::default() },
+            screen: ScreenMode::SplitFooter { max_live_rows: 16, exit: Default::default() },
             target_fps: 120,
-            reduce_motion: true,
             ..TuiOptions::default()
         },
         agent,
@@ -59,7 +56,7 @@ fn agent(build: &mut BuildCx<'_>) -> El {
                     if !remaining.is_empty() {
                         submit_sink.commit(document(remaining));
                     }
-                    submit_sink.commit(tool_card("Stopped", "Streaming cancelled"));
+                    submit_sink.commit(history_card("Stopped", "Streaming cancelled"));
                     write.set(tail, Tail::default());
                     return true;
                 }
@@ -77,34 +74,46 @@ fn agent(build: &mut BuildCx<'_>) -> El {
                 return true;
             }
             composer.set_markdown(write, "");
-            submit_sink.commit(vstack().child(text("You").font_weight(700)).child(text(prompt)));
+            submit_sink.commit(panel(BorderStyle::LeftBar, None).child(text("You").font_weight(700)).child(text(prompt)));
             let token = write.get(generation) + 1;
             write.set(generation, token);
             write.set(streaming, true);
             start_stream(write, submit_sink.clone(), profile.clone(), tail, streaming, generation, token);
             true
         });
-    let editor = composer.editor_with_completion(
+    let editor = composer.editor_with_completion_menu(
         build,
         editor,
         |_, query| suggestions(query),
         move |write, completion| match completion.action_key() {
             Some("help") => {
-                command_sink.commit(tool_card("Help", "Enter submits · Shift+Enter or Ctrl+J adds a line · Ctrl+C cancels"));
+                command_sink.commit(history_card("Help", "Enter submits · Shift+Enter or Ctrl+J adds a line · Ctrl+C cancels"));
             }
             Some("quit") => write.close_window(write.window_id().expect("agent window")),
             _ => {}
         },
+        |_, item, selected| {
+            text(move |read: &mut ReadCx<'_>| read.with(item, |item| item.label.clone()))
+                .fill_width()
+                .height(1)
+                .padding_start(1)
+                .selectable(false)
+                .style_in_env(move |read, env, patch| {
+                    let theme = TuiTheme::read(read, env);
+                    if read.get(selected) { patch.background(theme.selection).underline(true) } else { patch }
+                })
+        },
+        octara_tui_kit::completion_menu(),
     );
 
-    sink.commit(tool_card("Octara", "Local streaming demo  ·  @ files  ·  / commands"));
+    sink.commit(history_card("Octara", "Local streaming demo  ·  @ files  ·  / commands"));
     vstack()
         .fill_width()
         .min_width(0)
         .child(show(
             move |read| read.with(tail, |tail| !tail.source.is_empty()),
             move |_| {
-                vstack().min_height(0).max_height(144).scroll(Axis::Vertical).follow_tail().child(keyed(
+                vstack().min_height(0).max_height(9).scroll(Axis::Vertical).follow_tail().child(keyed(
                     move |read| read.with(tail, |tail| tail.preview.is_some()),
                     move |build, &plain| {
                         if plain {
@@ -112,11 +121,7 @@ fn agent(build: &mut BuildCx<'_>) -> El {
                                 .fill_width()
                                 .min_width(0)
                         } else {
-                            markdown_with(
-                                build,
-                                move |read: &mut ReadCx<'_>| read.with(tail, |tail| tail.source.clone()),
-                                MarkdownConfig::compact(),
-                            )
+                            markdown_view(build, move |read: &mut ReadCx<'_>| read.with(tail, |tail| tail.source.clone()))
                         }
                     },
                 ))
@@ -124,7 +129,7 @@ fn agent(build: &mut BuildCx<'_>) -> El {
         ))
         .child(show(
             move |read| read.get(streaming),
-            |build| hstack().spacing(8).child(octara_tui_kit::spinner(build)).child(text("Streaming")),
+            |build| hstack().spacing(1).child(octara_tui_kit::spinner(build)).child(text("Streaming")),
         ))
         .child(editor.fill_width())
 }
@@ -168,7 +173,7 @@ fn start_stream(
                 }
             }
         }
-        sink.commit(tool_card("Tool complete", "Workspace summary generated from the local demo fixture"));
+        sink.commit(history_card("Tool complete", "Workspace summary generated from the local demo fixture"));
         task.write(|write| {
             write.set(tail, Tail::default());
             write.set(streaming, false);
@@ -177,22 +182,25 @@ fn start_stream(
 }
 
 fn commit_block(sink: &octara::tui::ScrollbackCommit, block: octara_markdown::CachedBlock) {
-    let queued =
-        if let Some(paragraph) = block.rich_paragraph() { sink.commit_paragraph(paragraph) } else { sink.commit(terminal_history(block)) };
+    let queued = if let Some(paragraph) = block.rich_paragraph() {
+        sink.commit_paragraph(paragraph)
+    } else {
+        sink.commit(scoped(move |build| {
+            #[allow(clippy::arc_with_non_send_sync)]
+            let renderer = Arc::new(terminal_markdown_renderer());
+            build.provide_env::<MarkdownRendererKey>(renderer);
+            markdown_block(build, move |_| Some(block.clone()))
+        }))
+    };
     assert!(queued, "demo history queue filled");
 }
 
 fn document(markdown: String) -> View {
-    scoped(move |build| markdown_with(build, markdown.clone(), MarkdownConfig::compact()))
+    scoped(move |build| markdown_view(build, markdown.clone()))
 }
 
-fn tool_card(title: &'static str, message: &'static str) -> El {
-    vstack()
-        .fill_width()
-        .padding(Edges::xy(8, 0))
-        .background(ColorToken::Fill)
-        .child(text(title).font_weight(700))
-        .child(text(message).foreground(ColorToken::LabelSecondary))
+fn history_card(title: &'static str, message: &'static str) -> View {
+    panel(BorderStyle::LeftBar, None).child(text(title).font_weight(Weight::Semibold)).child(text(message)).into_view()
 }
 
 fn suggestions(query: &octara_markdown::TriggerQuery) -> Vec<Completion> {

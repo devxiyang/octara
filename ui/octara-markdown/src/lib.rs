@@ -24,7 +24,7 @@ pub use cache::{
     CachedBlock, CachedDocument, DocumentCache, DocumentCacheStats, DocumentPrefetch, StreamingDocumentStore, terminal_history,
 };
 #[cfg(feature = "composer")]
-pub use composer::{Completion, MarkdownComposer, TriggerConfig, TriggerQuery};
+pub use composer::{Completion, CompletionMenu, MarkdownComposer, TriggerConfig, TriggerQuery};
 #[cfg(feature = "highlight")]
 pub use highlight::*;
 #[cfg(feature = "math")]

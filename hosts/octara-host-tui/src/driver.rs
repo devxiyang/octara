@@ -110,9 +110,14 @@ impl Driver {
                 self.session.event(event).map_err(io::Error::other)?;
             }
             let elapsed = now.duration_since(epoch);
-            let ready = self.session.app().runtime().has_host_work_at(elapsed);
-            let urgent = deadline.is_some_and(|deadline| now >= deadline) || !self.events.is_empty();
-            if burst.ready(now, ready, urgent) {
+            let has_work = self.session.app().runtime().has_host_work_at(elapsed);
+            let urgent = ready.count != 0
+                || ready.resize
+                || ready.interrupt
+                || ready.closed
+                || deadline.is_some_and(|deadline| now >= deadline)
+                || !self.events.is_empty();
+            if burst.ready(now, has_work, urgent) {
                 self.session.app_mut().runtime_mut().advance_host_to(elapsed).map_err(io::Error::other)?;
             }
             self.deliver()?;
@@ -254,11 +259,33 @@ impl Burst {
 
     fn ready(&mut self, now: Instant, work: bool, urgent: bool) -> bool {
         self.pending = work;
-        if work && (urgent || self.next.is_none_or(|next| now >= next)) {
+        if urgent || work && self.next.is_none_or(|next| now >= next) {
             self.pending = false;
-            self.next = Some(now + self.interval);
-            return true;
+            if work {
+                self.next = Some(now + self.interval);
+            }
+            true
+        } else {
+            false
         }
-        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asynchronous_bursts_wait_for_cadence_but_input_always_advances_the_clock() {
+        let start = Instant::now();
+        let interval = Duration::from_millis(8);
+        let mut burst = Burst::new(interval);
+        assert!(burst.ready(start, false, true));
+        assert_eq!(burst.deadline(), None);
+        assert!(burst.ready(start, true, false));
+        assert!(!burst.ready(start + Duration::from_millis(1), true, false));
+        assert_eq!(burst.deadline(), Some(start + interval));
+        assert!(burst.ready(start + interval, true, false));
+        assert_eq!(burst.deadline(), None);
     }
 }

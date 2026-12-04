@@ -56,6 +56,7 @@ impl TuiSession {
         let console = ConsoleLogSink::default();
         console.log("Terminal session started");
         let log = console.clone();
+        let frame_log = console.clone();
         let clipboard: Rc<dyn ClipboardSink> = Rc::new(TerminalClipboard::new(writer.clone()));
         let clipboard_env = clipboard.clone();
         let capability_slot = Rc::new(Cell::new(None));
@@ -63,6 +64,7 @@ impl TuiSession {
         let mut app = App::new(move |_, _| {
             let mut engine = TuiHostEngine::new(options, capabilities, sink.clone(), writer.clone());
             engine.set_initial_cursor_row(cursor_row);
+            engine.set_console(frame_log.clone());
             Box::new(engine)
         });
         let theme = options.theme(capabilities);
@@ -174,9 +176,6 @@ impl TuiSession {
                     self.wheel = WheelBurst::default();
                 }
                 self.log.log(if active { "Terminal focused" } else { "Terminal unfocused" });
-                if active {
-                    self.app.runtime_mut().invalidate_projection(self.window)?;
-                }
                 self.app.dispatch(self.window, Input::Interaction(InteractionEvent::WindowActive(active)))?;
             }
             TerminalEvent::Paste(text) => {

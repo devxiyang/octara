@@ -154,6 +154,9 @@ fn packet(bytes: &[u8], expire: bool, cursor_pending: bool) -> Option<(usize, Op
             if bytes.len() == 1 {
                 return expire.then(|| (1, Some(key(Key::Escape, Modifiers::empty()))));
             }
+            if bytes[1] == 0x1b {
+                return Some((1, Some(key(Key::Escape, Modifiers::empty()))));
+            }
             if bytes[1] == b'[' {
                 if let Some(end) = bytes[2..].iter().position(|byte| (0x40..=0x7e).contains(byte)) {
                     let tail = &bytes[2..=end + 2];
@@ -384,4 +387,17 @@ fn mouse_event(fields: &str, last: u8) -> Option<TerminalEvent> {
         return None;
     };
     Some(TerminalEvent::Mouse { col: col.checked_sub(1)?, row: row.checked_sub(1)?, kind, modifiers })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_followed_by_a_function_key_survives_a_single_input_burst() {
+        let mut decoder = InputDecoder::default();
+        let mut events = Vec::new();
+        decoder.feed(b"\x1b\x1b[24~", &mut events);
+        assert_eq!(events, [key(Key::Escape, Modifiers::empty()), key(Key::F(12), Modifiers::empty())]);
+    }
 }

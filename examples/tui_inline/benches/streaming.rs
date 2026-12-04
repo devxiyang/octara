@@ -104,6 +104,9 @@ mod posix {
             let result = unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
             assert_eq!(result, 0);
         }
+        let cell_profile = std::env::var_os("OCTARA_TUI_BENCH_CELL_PROFILE").is_some();
+        let quiescent = std::env::var_os("OCTARA_TUI_BENCH_QUIESCENT").is_some();
+        assert!(!quiescent || std::env::var_os("OCTARA_TUI_BENCH_INTERACTIVE").is_none());
         let (master, slave) = pty()?;
         let reader = thread::spawn(move || {
             let mut master = std::fs::File::from(master);
@@ -118,7 +121,8 @@ mod posix {
         let history_build = history.clone();
         let mut session = TuiSession::new(
             TuiOptions {
-                units: UnitScale::LogicalPx,
+                units: if cell_profile { UnitScale::Cell } else { UnitScale::LogicalPx },
+                mouse: Some(cell_profile),
                 screen: octara_host_tui::ScreenMode::SplitFooter { max_live_rows: 18, exit: Default::default() },
                 target_fps: 120,
                 reduce_motion: true,
@@ -133,24 +137,45 @@ mod posix {
                 captured_build.set(Some((tail, input)));
                 *history_build.borrow_mut() = build.env_key::<octara::tui::TuiScrollbackKey>();
                 let composer = MarkdownComposer::bind(build, input);
-                let area = octara_kit::text_area(input.into()).rows(3, 5).build().fill_width().autofocus();
+                let area = if cell_profile {
+                    octara_tui_kit::text_area(input).rows(3, 5)
+                } else {
+                    octara_kit::text_area(input.into()).rows(3, 5).build()
+                }
+                .fill_width()
+                .autofocus();
+                fn suggestions(_: &mut ReadCx<'_>, query: &octara_markdown::TriggerQuery) -> Vec<Completion> {
+                    match query.trigger {
+                        '@' => vec![Completion::new("README", "local://README")],
+                        '/' => vec![Completion::action("help", "help")],
+                        _ => Vec::new(),
+                    }
+                }
+                let editor = if cell_profile {
+                    composer.editor_with_completion_menu(
+                        build,
+                        area,
+                        suggestions,
+                        |_, _| {},
+                        |_, item, _| text(move |read: &mut ReadCx<'_>| read.with(item, |item| item.label.clone())).height(1),
+                        octara_tui_kit::completion_menu(),
+                    )
+                } else {
+                    composer.editor(build, area, suggestions)
+                };
                 vstack()
                     .fill_width()
                     .child(
                         vstack()
                             .fill_width()
-                            .height(96)
+                            .height(if cell_profile { 6 } else { 96 })
                             .min_height(0)
                             .contain_strict()
                             .scroll(Axis::Vertical)
                             .follow_tail()
                             .child(text(move |read: &mut ReadCx<'_>| read.get(tail)).fill_width().min_width(0)),
                     )
-                    .child(composer.editor(build, area, |_, query| match query.trigger {
-                        '@' => vec![Completion::new("README", "local://README")],
-                        '/' => vec![Completion::action("help", "help")],
-                        _ => Vec::new(),
-                    }))
+                    .child(editor)
             },
         )
         .map_err(io::Error::other)?;
@@ -220,6 +245,7 @@ mod posix {
         times.sort_unstable();
         allocations.sort_unstable();
         let percentile = |p: usize| rank(FRAMES, p);
+        println!("cell_profile={cell_profile}, quiescent={quiescent}");
         println!("frames={FRAMES}, warmup={WARM}, requested_hz=120, wall={wall:?}, deadline_misses={misses}");
         println!(
             "thread_cpu_us p50={:.2} p95={:.2} p99={:.2} max={:.2}",
@@ -251,7 +277,13 @@ mod posix {
         supplementary(&mut session, &sink, tail, input, &writes)?;
         drop(session);
         reader.join().expect("PTY reader");
-        assert!(times[percentile(95)] <= 200_000, "streaming frame exceeded 200 µs p95 CPU");
+        if quiescent {
+            assert_eq!(misses, 0, "quiescent workload missed a frame deadline");
+            assert!(times[percentile(50)] < 120_000, "quiescent streaming frame exceeded the P50 CPU threshold");
+            assert!(times[percentile(95)] <= 250_000, "quiescent streaming frame exceeded 250 µs P95 CPU");
+        } else {
+            assert!(times[percentile(95)] <= 200_000, "streaming frame exceeded 200 µs P95 CPU");
+        }
         Ok(())
     }
 

@@ -45,7 +45,9 @@ PROFILES = [
     ("octara-tui-kit", "aarch64-unknown-linux-gnu", "markdown", 45, TUI_KIT_FORBIDDEN),
     ("octara-tui-kit", WASM, "markdown", 45, TUI_KIT_FORBIDDEN),
     ("tui_inline", "aarch64-apple-darwin", None, 45, TUI_FORBIDDEN),
-    ("tui_agent", "aarch64-apple-darwin", None, 55, TUI_FORBIDDEN),
+    ("tui_inline", "aarch64-apple-darwin", "syntax-highlight", 60, TUI_FORBIDDEN),
+    ("tui_agent", "aarch64-apple-darwin", None, 45, TUI_FORBIDDEN),
+    ("tui_agent", "aarch64-apple-darwin", "syntax-highlight", 60, TUI_FORBIDDEN),
     ("tui_dashboard", "aarch64-apple-darwin", None, 40, TUI_FORBIDDEN),
     ("octara-host-web", WASM, None, 50, f"{GPU}|{FONTS}"),
 ]

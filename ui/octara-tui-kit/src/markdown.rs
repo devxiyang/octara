@@ -1,9 +1,10 @@
 //! Markdown rendering in cell coordinates with terminal chrome.
 
-use crate::{BorderStyle, CodeOptions, code::code_content, panel};
+use crate::{BorderStyle, CodeOptions, TuiTheme, code::code_content, panel};
 use octara::prelude::*;
 use octara_markdown::{
-    IntoMarkdown, Kind, MarkdownRenderer, MarkdownTheme, RenderBlock, default_list, default_quote, default_table, markdown_with,
+    CompletionMenu, IntoMarkdown, Kind, MarkdownRenderer, MarkdownTheme, RenderBlock, default_list, default_quote, default_table,
+    markdown_with,
 };
 use std::sync::Arc;
 
@@ -13,6 +14,21 @@ pub fn terminal_markdown_renderer() -> impl MarkdownRenderer {
 
 pub fn markdown_view(build: &mut BuildCx<'_>, source: impl IntoMarkdown) -> El {
     markdown_with(build, source, terminal_markdown_renderer())
+}
+
+/// Cell-height completion rows and a compact popup at the editor caret.
+pub fn completion_menu() -> CompletionMenu {
+    CompletionMenu {
+        placement: Placement::BELOW.gap(0.0).viewport_inset(0.0),
+        row_height: Some(1.0),
+        panel: |panel| {
+            panel.min_width(18).max_width(42).max_height(8).border(1).cell_border(BorderStyle::Rounded).style_in_env(|read, env, patch| {
+                let theme = TuiTheme::read(read, env);
+                patch.background(theme.elevated).border_color(theme.separator)
+            })
+        },
+        option: |option| option.height(1),
+    }
 }
 
 struct TerminalMarkdown;
