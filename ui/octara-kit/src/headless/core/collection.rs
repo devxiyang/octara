@@ -90,6 +90,28 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> Collection<K, T> {
         Self { rows, enabled, labels, active, activation, search }
     }
 
+    pub(crate) fn matching(self, build: &mut BuildCx<'_>, query: Binding<String>) -> Self {
+        let matched = build.memo(move |read| {
+            let query = read.with(query, |query| query.to_lowercase());
+            if query.is_empty() {
+                return None;
+            }
+            Some(
+                search::indexed_rows(read, self.labels)
+                    .into_iter()
+                    .filter_map(|(key, (_, label))| label.contains(&query).then_some(key))
+                    .collect::<std::collections::HashSet<_>>(),
+            )
+        });
+        let contains = |key: &K, matched: &Option<std::collections::HashSet<K>>| matched.as_ref().is_none_or(|keys| keys.contains(key));
+        Self {
+            rows: self.rows.filter_keys_with(build, matched, contains),
+            enabled: self.enabled.filter_keys_with(build, matched, contains),
+            labels: self.labels.filter_keys_with(build, matched, contains),
+            ..self
+        }
+    }
+
     pub fn rows(self) -> ReadList<K, T> {
         self.rows
     }

@@ -55,9 +55,13 @@ impl PixelGrid {
         Some(Self { origin: [tx * device_scale, ty * device_scale], scale, ppem, phases, mode })
     }
 
+    pub(super) fn physical_x(self, point: Point) -> f32 {
+        point.x * self.scale + self.origin[0]
+    }
+
     pub(super) fn spec(self, point: Point) -> HintSpec {
         let phases = f32::from(self.phases);
-        let x = point.x * self.scale + self.origin[0];
+        let x = self.physical_x(point);
         let phase = (x * phases).round().rem_euclid(phases) as u8;
         HintSpec { ppem_px: self.ppem, subpixel_x: phase * (4 / self.phases), mode: self.mode }
     }
@@ -65,9 +69,9 @@ impl PixelGrid {
     pub(super) fn rect(self, point: Point, pixel: GlyphPixels) -> Rect {
         let [ox, oy] = self.origin;
         let baseline = point.x * self.scale + ox;
-        // Phase zero may also be selected by atlas pressure. Anchor it at the
-        // nearest integer, including when quantization carried into the next cell.
-        let x = if pixel.subpixel_x == 0 { baseline.round() } else { baseline.floor() };
+        // Keep the resident phase as close as possible to the authored position,
+        // including when the phase belongs to the preceding or following cell.
+        let x = (baseline - f32::from(pixel.subpixel_x) * 0.25).round();
         let y = (point.y * self.scale + oy).round();
         Rect::new(
             (x + pixel.origin[0] as f32 - ox) / self.scale,

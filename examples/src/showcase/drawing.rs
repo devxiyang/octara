@@ -32,7 +32,7 @@ fn chart(cx: &mut BuildCx<'_>, picked: Signal<usize>) -> El {
         for (i, m) in MONTHS.iter().enumerate() {
             let label = c.text(*m, (slot * (i as f32 + 0.5), full)).align(Align::Center).valign(Align::End).size(10.0);
             if i == picked {
-                label.color(ColorToken::Text).weight(600);
+                label.color(ColorToken::Label).weight(600);
             }
         }
         let p = picked;
@@ -44,15 +44,15 @@ fn chart(cx: &mut BuildCx<'_>, picked: Signal<usize>) -> El {
             .weight(600)
             .color(ColorToken::Accent);
     })
-    .text_color(ColorToken::TextMuted)
+    .foreground(ColorToken::LabelSecondary)
     .test_id("chart")
     .observe_geometry(geometry)
     .label(move |r: &mut ReadCx<'_>| {
         let index = r.get(picked);
         format!("Monthly sales, {} selected: {}", MONTHS[index], SALES[index])
     })
-    .w(320)
-    .h(160)
+    .width(320)
+    .height(160)
     .on_drag(move |w, drag| {
         if let Some(LayoutBox { rect, .. }) = w.get(geometry)
             && rect.w > 0.0
@@ -73,24 +73,24 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
                 let index = r.get(picked);
                 format!("{}: {} — drag across the chart", MONTHS[index], SALES[index])
             })
-            .text_size(FontSizeToken::Xs)
-            .text_color(ColorToken::TextMuted),
+            .font(Font::Caption)
+            .foreground(ColorToken::LabelSecondary),
         )
         .child(
-            row()
-                .gap(sp(3.0))
-                .align(AlignItems::Center)
+            hstack()
+                .spacing(spacing_steps(3.0))
+                .align(octara::Align::Center)
                 .children(
                     [icons::HOUSE, icons::MAGNIFYING_GLASS, icons::BELL, icons::GEAR, icons::HEART, icons::STAR]
-                        .map(|i| icon(i.into()).size(sp(5.0))),
+                        .map(|i| icon(i.into()).size(spacing_steps(5.0))),
                 )
                 .child(
-                    row()
-                        .gap(sp(1.0))
-                        .align(AlignItems::Center)
-                        .text_color(ColorToken::Accent)
+                    hstack()
+                        .spacing(spacing_steps(1.0))
+                        .align(octara::Align::Center)
+                        .foreground(ColorToken::Accent)
                         .child(icon(icons::SPARKLE.into()))
-                        .child(text("Lucide, in the text color").text_size(FontSizeToken::Sm)),
+                        .child(text("Lucide, in the text color").font(Font::Subheadline)),
                 ),
         )
 }

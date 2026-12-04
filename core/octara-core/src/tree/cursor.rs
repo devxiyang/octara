@@ -58,7 +58,7 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::style::{StyleProp, When};
+    use crate::model::style::{StyleCondition, StyleProp};
     use crate::tree::editor::EditorSlot;
     use crate::tree::tables::{AuthoredStyle, HandlerId, LinkSlot, SemanticsSlot};
     use crate::tree::transaction::RichText;
@@ -134,7 +134,7 @@ mod tests {
             parent,
             NodeChange::Style(Box::new(AuthoredStyle {
                 base: [StyleProp::Cursor(ResizeColumn)].into_iter().collect(),
-                overrides: [(When::State(State::HOVER), vec![StyleProp::Cursor(OpenHand)])].into_iter().collect(),
+                overrides: [(StyleCondition::State(State::HOVER), vec![StyleProp::Cursor(OpenHand)])].into_iter().collect(),
                 ..Default::default()
             })),
         );

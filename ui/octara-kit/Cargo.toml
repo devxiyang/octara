@@ -10,6 +10,7 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 publish = true
+autotests = false
 # The Phosphor icons are under the MIT license: LICENSE-PHOSPHOR.
 
 [features]
@@ -54,3 +55,18 @@ required-features = ["icons"]
 [[example]]
 name = "generate"
 required-features = ["icons", "svg"]
+
+[[test]]
+name = "devtools_hud"
+
+[[test]]
+name = "icons"
+
+[[test]]
+name = "selection_indicator"
+
+[[test]]
+name = "slide_over"
+
+[[test]]
+name = "theme_pack"

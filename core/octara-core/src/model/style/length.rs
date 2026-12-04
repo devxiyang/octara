@@ -1,6 +1,6 @@
 //! Authored and resolved lengths with optional containing-size terms.
 
-use crate::model::theme::{ContainerWidthToken, Theme};
+use crate::model::{geometry::Edges, theme::Theme};
 
 /// A length with theme units resolved. A percentage is expressed as a fraction of its basis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,12 +39,8 @@ pub enum Length {
         px: f32,
     },
     Auto,
-    /// Steps of the theme's spacing unit, for example `p(sp(4.0))`.
+    /// Steps of the theme's spacing unit, for example `padding(spacing_steps(4.0))`.
     Spacing(f32),
-    /// A container width from the theme, for example `max_w(ContainerWidthToken::Md)`.
-    Container(ContainerWidthToken),
-    /// Multiples of the theme's `rem` (16 px by default).
-    Rems(f32),
 }
 
 /// A plain number is a length in logical pixels.
@@ -64,11 +60,56 @@ impl From<i32> for Length {
     }
 }
 
-impl From<ContainerWidthToken> for Length {
-    fn from(step: ContainerWidthToken) -> Self {
-        Self::Container(step)
+impl Edges<Option<Length>> {
+    pub fn all(value: impl Into<Length>) -> Self {
+        let value = Some(value.into());
+        Self { top: value, right: value, bottom: value, left: value }
+    }
+
+    pub fn xy(horizontal: impl Into<Length>, vertical: impl Into<Length>) -> Self {
+        let horizontal = Some(horizontal.into());
+        let vertical = Some(vertical.into());
+        Self { top: vertical, right: horizontal, bottom: vertical, left: horizontal }
+    }
+
+    pub fn horizontal(value: impl Into<Length>) -> Self {
+        let value = Some(value.into());
+        Self { left: value, right: value, ..Self::default() }
+    }
+
+    pub fn vertical(value: impl Into<Length>) -> Self {
+        let value = Some(value.into());
+        Self { top: value, bottom: value, ..Self::default() }
+    }
+
+    pub fn top(value: impl Into<Length>) -> Self {
+        Self { top: Some(value.into()), ..Self::default() }
+    }
+
+    pub fn right(value: impl Into<Length>) -> Self {
+        Self { right: Some(value.into()), ..Self::default() }
+    }
+
+    pub fn bottom(value: impl Into<Length>) -> Self {
+        Self { bottom: Some(value.into()), ..Self::default() }
+    }
+
+    pub fn left(value: impl Into<Length>) -> Self {
+        Self { left: Some(value.into()), ..Self::default() }
     }
 }
+
+macro_rules! uniform_edges {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl From<$ty> for Edges<Option<Length>> {
+            fn from(value: $ty) -> Self {
+                Self::all(value)
+            }
+        }
+    )+};
+}
+
+uniform_edges!(Length, i32, f32, f64);
 
 impl Length {
     /// A fraction of the containing dimension plus a signed logical-pixel offset.
@@ -78,16 +119,14 @@ impl Length {
 
     /// Resolves an offset expressed in theme units before adding a relative term.
     pub fn calc_with_theme(pct: f32, offset: impl Into<Self>, theme: &Theme) -> Option<Self> {
-        offset.into().px(theme).map(|px| Self::calc(pct, px))
+        offset.into().resolve_pixels(theme).map(|px| Self::calc(pct, px))
     }
 
     /// Pixels, or `None` for a fraction or `Auto`.
-    pub fn px(self, t: &Theme) -> Option<f32> {
+    pub fn resolve_pixels(self, t: &Theme) -> Option<f32> {
         match self {
             Length::Px(n) => Some(n),
             Length::Spacing(n) => Some(n * t.spacing_step()),
-            Length::Container(c) => Some(t.container_of(c)),
-            Length::Rems(n) => Some(n * t.rem),
             Length::Calc { pct: 0.0, px } => Some(px),
             Length::Pct(_) | Length::Calc { .. } | Length::Auto => None,
         }
@@ -96,7 +135,7 @@ impl Length {
         match self {
             Length::Pct(fraction) => Some(LayoutLength::Pct(fraction)),
             Length::Calc { pct, px } => Some(LayoutLength::Calc { pct, px }),
-            value => value.px(theme).map(LayoutLength::Px),
+            value => value.resolve_pixels(theme).map(LayoutLength::Px),
         }
     }
 }

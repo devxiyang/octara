@@ -321,15 +321,15 @@ impl Tree {
         self.tables.theme_scopes.get(node)
     }
 
-    fn theme_patch(&self, node: NodeId) -> Option<&crate::model::theme::ThemePatch> {
-        self.has_table(node, TableMask::THEME_PATCHES).then_some(())?;
-        self.tables.theme_patches.get(node)
+    fn authored_theme(&self, node: NodeId) -> Option<&crate::model::theme::Theme> {
+        self.has_table(node, TableMask::AUTHORED_THEMES).then_some(())?;
+        self.tables.authored_themes.get(node)
     }
 
     /// Whether this node establishes a theme scope for its descendants.
     #[doc(hidden)]
-    pub fn has_theme_patch(&self, node: NodeId) -> bool {
-        self.has_table(node, TableMask::THEME_PATCHES)
+    pub fn has_authored_theme(&self, node: NodeId) -> bool {
+        self.has_table(node, TableMask::AUTHORED_THEMES)
     }
 
     fn next_theme_revision(&mut self) -> u64 {
@@ -402,6 +402,15 @@ impl Tree {
             self.logical_portals.remove(owner);
         }
         self.refresh_style_bloom(owner);
+    }
+
+    pub(crate) fn menu_command_opener(&self) -> Option<NodeId> {
+        self.focus_restore.command_opener(self)
+    }
+
+    /// Resizes solid leaf shapes directly. Content keeps its settled scale and is clipped.
+    pub fn scales_layout_animation(&self, node: NodeId) -> bool {
+        self.node(node).is_some_and(|core| core.kind == NodeKind::Box) && self.children(node).is_empty()
     }
 
     pub fn children(&self, node: NodeId) -> &[NodeId] {

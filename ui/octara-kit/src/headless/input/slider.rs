@@ -1,7 +1,7 @@
 //! Numeric slider behavior using the caller’s track geometry.
 
 use crate::headless::{
-    Control,
+    core::control::Control,
     core::numeric::{Range, consumed},
 };
 use octara::prelude::*;
@@ -28,6 +28,7 @@ impl SliderState {
     }
 
     /// Attaches horizontal slider behavior to the actual track element.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn slider<C>(self, element: El<C>) -> El<C> {
         self.slider_with_thumb(element, 0.0)
     }

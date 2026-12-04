@@ -1,12 +1,8 @@
-//! Themed select and combobox components.
+//! Select controls with optional editable search.
 
-mod combobox;
 mod parts;
 mod select;
 
-pub use crate::headless::{ComboboxState, ListboxState};
-pub use combobox::{Combobox, combobox};
+pub use crate::headless::{input::listbox::ListboxState, input::select_search::SelectSearch};
 pub use parts::choice_row;
-pub use select::{Select, select};
-
-pub(crate) use parts::combobox_options;
+pub use select::{Select, SelectSource, select};

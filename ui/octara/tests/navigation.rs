@@ -75,7 +75,7 @@ fn launch_urls_drain_in_order_and_live_urls_follow_window_preference() {
             write.update(log, |log| log.push((window, url.path_query_fragment().to_owned())));
             true
         });
-        el()
+        hstack()
     };
     let first = app.open_window(WindowOptions::default(), mount).unwrap();
     let second = app.open_window(WindowOptions::default(), mount).unwrap();
@@ -129,7 +129,7 @@ fn prepared_app_delivers_cold_module_events_and_urls_to_the_first_window() {
             write.update(log, |log| log.push(url.path_query_fragment().into()));
             true
         });
-        el()
+        hstack()
     }));
     let prepared = definition.prepare(&mut app, None).unwrap();
     let dispatcher = app.runtime().module_dispatcher();
@@ -167,7 +167,7 @@ fn router_round_trips_browser_and_native_urls_through_guards_and_restart() {
                 let navigator = router.navigator();
                 *slot.lock().unwrap() = Some(navigator);
                 build.on_before_leave(navigator, move |read, _, _| !read.get(dirty));
-                route_stack(navigator, RouteMount::Unmount, |_, route| el().test_id(route.clone()))
+                route_stack(navigator, RouteMount::Unmount, |_, route| hstack().test_id(route.clone()))
             }
         })
         .unwrap();
@@ -197,7 +197,7 @@ fn router_round_trips_browser_and_native_urls_through_guards_and_restart() {
                 RouteCodec::new(|route| format!("/route/{route}"), |_| None),
             )
             .navigator();
-            route_stack(navigator, RouteMount::Unmount, |_, route| el().test_id(route.clone()))
+            route_stack(navigator, RouteMount::Unmount, |_, route| hstack().test_id(route.clone()))
         })
         .unwrap();
     node(&restored, window, "inbox");
@@ -221,12 +221,12 @@ fn close_uses_the_nearest_live_provider_even_inside_a_portal() {
                     move |r| r.get(outer),
                     move |b| {
                         b.provide_close(move |w| w.set(outer, false));
-                        col()
+                        vstack()
                             .child(scoped(move |b| {
                                 let close = b.close_handle().unwrap();
-                                el().test_id("close-outer").role(Role::Button).focusable().on_press(move |w| close.close(w))
+                                hstack().test_id("close-outer").role(Role::Button).focusable().on_tap(move |w| close.close(w))
                             }))
-                            .child(el().portal(move |r| r.get(inner), {
+                            .child(hstack().portal(move |r| r.get(inner), {
                                 let saved = saved.clone();
                                 move |b| {
                                     let owner = b.scope();
@@ -237,7 +237,7 @@ fn close_uses_the_nearest_live_provider_even_inside_a_portal() {
                                     *saved.lock().unwrap() = b.close_handle();
                                     scoped(move |b| {
                                         let close = b.close_handle().unwrap();
-                                        el().test_id("close-inner").role(Role::Button).focusable().on_press(move |w| close.close(w))
+                                        hstack().test_id("close-inner").role(Role::Button).focusable().on_tap(move |w| close.close(w))
                                     })
                                 }
                             }))
@@ -332,11 +332,11 @@ fn route_mount_modes_preserve_or_reset_page_identity_and_editor_state() {
                         b.on_cleanup(move |_| {
                             cleanups.fetch_add(1, Relaxed);
                         });
-                        col()
+                        vstack()
                             .overflow_y(Overflow::Scroll)
                             .test_id("scroll")
                             .child(input().test_id("draft").value(value))
-                            .child(el().portal(|_| true, |_| text("portal").test_id("portal")))
+                            .child(hstack().portal(|_| true, |_| text("portal").test_id("portal")))
                     })
                 }
             })

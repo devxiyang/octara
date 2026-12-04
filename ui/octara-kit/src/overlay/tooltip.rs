@@ -13,7 +13,7 @@ pub struct Tooltip {
 }
 
 pub fn tooltip(text: impl IntoProp<Arc<str>>) -> Tooltip {
-    Tooltip { root: Root::default(), trigger: el(), text: text.into_prop(), group: None }
+    Tooltip { root: Root::default(), trigger: hstack(), text: text.into_prop(), group: Some("kit-tooltip") }
 }
 
 impl Tooltip {

@@ -1,13 +1,14 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::fmt;
-
 use octara::{Input, InteractionEvent, NodeId, PointerId, PointerKind, Tree, WindowRuntime, prelude::*};
 use octara_inspect::HeadlessDriver;
 use octara_kit::headless::{
-    Control, Pane, SplitPaneOptions, SplitPaneState, SplitPaneValue,
     core::collection::SelectionModel,
-    data::data_table::{Column, ColumnWidth, DataTableState, Sort, SortDirection, SortMode},
+    core::control::Control,
+    data::split_pane::Pane,
+    data::split_pane::SplitPaneOptions,
+    data::split_pane::SplitPaneState,
+    data::split_pane::SplitPaneValue,
     data::tree_view::{TreeItem, TreeViewState},
 };
 
@@ -93,7 +94,7 @@ fn tree_projects_reactive_children_and_keeps_focus_by_key() {
     let window = driver
         .app_mut()
         .open_window(WindowOptions::default(), move |_| {
-            state.root(col().test_id("tree")).child(state.rows(|_, key, _| el().h(20).test_id(format!("item-{key}"))))
+            state.root(vstack().test_id("tree")).child(state.rows(|_, key, _| hstack().height(20).test_id(format!("item-{key}"))))
         })
         .unwrap();
 
@@ -161,8 +162,8 @@ fn virtual_tree_moves_real_focus_to_missing_rows_and_toggles_multi_selection() {
         .app_mut()
         .open_window(WindowOptions::default(), move |_| {
             state
-                .root(col().h(60).overflow_y(Overflow::Scroll))
-                .child(state.virtual_rows(virtual_options(), |_, key, _| el().h(20).test_id(format!("item-{key}"))))
+                .root(vstack().height(60).overflow_y(Overflow::Scroll))
+                .child(state.virtual_rows(virtual_options(), |_, key, _| hstack().height(20).test_id(format!("item-{key}"))))
         })
         .unwrap();
 
@@ -179,205 +180,6 @@ fn virtual_tree_moves_real_focus_to_missing_rows_and_toggles_multi_selection() {
     assert_eq!(tree(&driver, window).focus(), Some(node(&driver, window, "item-0")));
     key(&mut driver, window, Key::Space, Modifiers::empty());
     assert_eq!(driver.app_mut().update(|w| w.get(selected)).unwrap(), [99]);
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum C {
-    Category,
-    Score,
-}
-
-impl fmt::Display for C {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("column")
-    }
-}
-
-fn columns() -> [(C, Column); 2] {
-    [
-        (C::Category, Column::new("Duplicate").sortable().resizable(ColumnWidth::new(100.0, 60.0, 150.0))),
-        (C::Score, Column::new("Duplicate").sortable()),
-    ]
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Record {
-    category: u32,
-    score: u32,
-}
-
-#[test]
-fn table_sorts_keyed_virtual_rows_and_reorders_actual_headers_with_typed_keys() {
-    let mut driver = HeadlessDriver::default();
-    let (table, sorted, selected) = driver
-        .app_mut()
-        .build(|b| {
-            let rows = b.list_from((0..25).map(|key| (key, Record { category: key % 2, score: 25 - key / 2 })));
-            let selected = b.signal(None);
-            let table = DataTableState::new(
-                b,
-                columns(),
-                SortMode::Multiple,
-                Control::Uncontrolled(Vec::new()),
-                Some(SelectionModel::Single(selected.into())),
-            );
-            let sorted = table.sorted_rows(b, rows, |column, a, b| match column {
-                C::Category => a.category.cmp(&b.category),
-                C::Score => a.score.cmp(&b.score),
-            });
-            (table, sorted, selected)
-        })
-        .unwrap();
-
-    let window = driver
-        .app_mut()
-        .open_window(WindowOptions::default(), move |_| {
-            table
-                .root(col())
-                .child(row().child(each(table.columns(), move |b, column, _| {
-                    let resize = (*column == C::Category).then(|| table.resize_handle(b, el().w(30).h(20).test_id("resize"), column));
-                    let sort = table.sort_button(el().w(30).h(20).test_id(format!("sort-{column:?}")), column);
-                    let header = row().w(100).h(20).test_id(format!("header-{column:?}")).child(resize).child(sort);
-                    table.column_header(b, header, column)
-                })))
-                .child(table.body(col().h(40).overflow_y(Overflow::Scroll)).child(table.virtual_rows(
-                    sorted,
-                    virtual_options(),
-                    |_, key, _| el().h(20).test_id(format!("record-{key}")),
-                )))
-        })
-        .unwrap();
-
-    let category = node(&driver, window, "header-Category");
-    let score = node(&driver, window, "header-Score");
-    let header_position = window_point(&driver, window, category, Point::new(0.0, 0.0));
-    assert_eq!(tree(&driver, window).semantics(category).unwrap().role, Some(Role::ColumnHeader));
-    assert!(tree(&driver, window).test_ids("record-24").is_empty());
-    driver.app_mut().update_window(window, |w| table.reveal_row(w, &24)).unwrap();
-    assert_eq!(window_point(&driver, window, category, Point::new(0.0, 0.0)), header_position);
-    focus(&mut driver, window, "record-24");
-    key(&mut driver, window, Key::Space, Modifiers::empty());
-    assert_eq!(driver.app_mut().update(|w| w.get(selected)).unwrap(), Some(24));
-
-    focus(&mut driver, window, "sort-Category");
-    key(&mut driver, window, Key::Enter, Modifiers::empty());
-    assert_eq!(tree(&driver, window).semantics(category).unwrap().sort_direction, Some(SortDirection::Ascending));
-    let order = driver.app_mut().update(|w| w.keys(sorted)).unwrap();
-    assert_eq!(&order[..5], &[0, 2, 4, 6, 8]);
-    focus(&mut driver, window, "sort-Score");
-    key(&mut driver, window, Key::Enter, Modifiers::SHIFT);
-    assert_eq!(tree(&driver, window).semantics(score).unwrap().sort_direction, None);
-    let order = driver.app_mut().update(|w| w.keys(sorted)).unwrap();
-    assert_eq!(&order[..5], &[24, 22, 20, 18, 16]);
-    assert_eq!(driver.app_mut().update(|w| w.get(selected)).unwrap(), Some(24));
-
-    focus(&mut driver, window, "header-Category");
-    key(&mut driver, window, Key::Space, Modifiers::empty());
-    key(&mut driver, window, Key::Right, Modifiers::empty());
-    assert!(tree(&driver, window).node(score).unwrap().state.contains(State::DROP_HOVER));
-    key(&mut driver, window, Key::Enter, Modifiers::empty());
-    assert_eq!(driver.app_mut().update(|w| w.keys(table.columns())).unwrap(), [C::Score, C::Category]);
-    assert_eq!(node(&driver, window, "header-Category"), category);
-    assert_eq!(tree(&driver, window).focus(), Some(category));
-
-    let resize = node(&driver, window, "resize");
-    let from = window_point(&driver, window, resize, Point::new(5.0, 5.0));
-    assert_eq!(runtime(&driver, window).hit_test(from).and_then(|target| target.action).and_then(|target| target.node()), Some(resize));
-    let moved = Point::new(from.x - 28.0, from.y);
-    pointer_drag(&mut driver, window, from, moved, true);
-    let width = |driver: &mut HeadlessDriver| driver.app_mut().update(|w| w.read(|r| table.column_width(r, &C::Category))).unwrap();
-    assert_eq!(width(&mut driver), Some(100.0));
-    pointer_drag(&mut driver, window, from, moved, false);
-    assert_eq!(width(&mut driver), Some(72.0));
-    assert_eq!(driver.app_mut().update(|w| w.keys(table.columns())).unwrap(), [C::Score, C::Category]);
-    focus(&mut driver, window, "resize");
-    key(&mut driver, window, Key::End, Modifiers::empty());
-    assert_eq!(width(&mut driver), Some(150.0));
-    let handle = node(&driver, window, "resize");
-    let click = window_point(&driver, window, handle, Point::new(5.0, 5.0));
-    for _ in 0..2 {
-        pointer_drag(&mut driver, window, click, click, false);
-    }
-    assert_eq!(width(&mut driver), Some(100.0));
-
-    let from = window_point(&driver, window, category, Point::new(90.0, 5.0));
-    let to = window_point(&driver, window, score, Point::new(5.0, 5.0));
-    pointer_drag(&mut driver, window, from, to, false);
-    assert_eq!(driver.app_mut().update(|w| w.keys(table.columns())).unwrap(), [C::Category, C::Score]);
-}
-
-#[test]
-fn single_table_sort_takes_only_one_controlled_priority() {
-    let mut driver = HeadlessDriver::default();
-    let initial = vec![
-        Sort { column: C::Category, direction: SortDirection::Ascending },
-        Sort { column: C::Score, direction: SortDirection::Descending },
-    ];
-    let (table, sort) = driver
-        .app_mut()
-        .build(|b| {
-            let sort = b.signal(initial);
-            (DataTableState::<u32, _>::new(b, columns(), SortMode::Single, sort, None), sort)
-        })
-        .unwrap();
-    driver
-        .app_mut()
-        .update(|w| {
-            assert_eq!(w.read(|r| table.sort(r)), [Sort { column: C::Category, direction: SortDirection::Ascending }]);
-            table.cycle_sort(w, &C::Score, true);
-            assert_eq!(w.get(sort), [Sort { column: C::Score, direction: SortDirection::Ascending }]);
-            table.cycle_sort(w, &C::Score, false);
-            assert_eq!(w.get(sort), [Sort { column: C::Score, direction: SortDirection::Descending }]);
-            table.cycle_sort(w, &C::Score, false);
-            assert!(w.get(sort).is_empty());
-        })
-        .unwrap();
-}
-
-#[test]
-fn grid_keys_reveal_virtual_rows_and_keep_multiple_selection_by_key() {
-    let mut driver = HeadlessDriver::default();
-    let (table, selected, rows) = driver
-        .app_mut()
-        .build(|b| {
-            let selected = b.signal(Vec::new());
-            let table = DataTableState::new(
-                b,
-                columns(),
-                SortMode::Single,
-                Control::Uncontrolled(Vec::new()),
-                Some(SelectionModel::Multiple(selected.into())),
-            );
-            (table, selected, b.list_from((0..250).map(|key| (key, ()))))
-        })
-        .unwrap();
-    let window = driver
-        .app_mut()
-        .open_window(WindowOptions::default(), move |_| {
-            table.root(col().test_id("grid")).child(table.body(col().h(40.0).scroll_y()).child(table.virtual_rows(
-                rows,
-                virtual_options(),
-                |_, key, _| el().h(20.0).test_id(format!("row-{key}")),
-            )))
-        })
-        .unwrap();
-
-    let semantics = tree(&driver, window).semantics(node(&driver, window, "grid")).unwrap();
-    assert_eq!(semantics.role, Some(Role::Grid));
-    assert_eq!(semantics.multiselectable, Some(true));
-    focus(&mut driver, window, "row-0");
-    key(&mut driver, window, Key::Space, Modifiers::empty());
-    assert!(tree(&driver, window).test_ids("row-249").is_empty());
-    key(&mut driver, window, Key::End, Modifiers::empty());
-    assert_eq!(tree(&driver, window).focus(), Some(node(&driver, window, "row-249")));
-    key(&mut driver, window, Key::Space, Modifiers::empty());
-    assert_eq!(driver.app_mut().update(|w| w.get(selected)).unwrap(), [0, 249]);
-    key(&mut driver, window, Key::Up, Modifiers::empty());
-    assert_eq!(tree(&driver, window).focus(), Some(node(&driver, window, "row-248")));
-    key(&mut driver, window, Key::Home, Modifiers::empty());
-    assert_eq!(tree(&driver, window).focus(), Some(node(&driver, window, "row-0")));
-    key(&mut driver, window, Key::Space, Modifiers::empty());
-    assert_eq!(driver.app_mut().update(|w| w.get(selected)).unwrap(), [249]);
 }
 
 #[test]
@@ -397,10 +199,10 @@ fn vertical_split_drag_cancel_and_collapse_preserve_the_primary_extent() {
         .app_mut()
         .open_window(WindowOptions::default(), move |_| {
             state
-                .root(col().size(300.0))
-                .child(state.pane(el().shrink(0.0).style_with(move |r, s| s.h(state.primary_size(r))), Pane::Primary))
-                .child(state.divider(el().w(rel(1.0)).h(20.0).test_id("divider")))
-                .child(state.pane(el().grow(1.0).test_id("secondary"), Pane::Secondary))
+                .root(vstack().size(300.0))
+                .child(state.pane(hstack().shrink(0.0).style_with(move |r, s| s.height(state.primary_size(r))), Pane::Primary))
+                .child(state.divider(hstack().width(fraction(1.0)).height(20.0).test_id("divider")))
+                .child(state.pane(hstack().grow(1.0).test_id("secondary"), Pane::Secondary))
         })
         .unwrap();
     let divider = node(&driver, window, "divider");

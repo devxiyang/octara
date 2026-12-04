@@ -11,33 +11,36 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
     let expansion = cx.signal(0.0_f32);
     let activations = cx.signal(0_u32);
     let list_revision = cx.signal(0_u32);
-    col()
-        .size_full()
-        .bg_surface()
-        .text_color(ColorToken::Text)
+    vstack()
+        .fill()
+        .background(ColorToken::Surface)
+        .foreground(ColorToken::Label)
         .on_command("pan.replace", move |w| w.update(list_revision, |revision| *revision += 1))
         .child((
             map(expansion),
             keyed(move |r| r.get(list_revision), move |_, _| viewport(expansion, activations)),
-            text(move |r: &mut ReadCx<'_>| format!("Activations {}", r.get(activations))).test_id("pan-activations").p_3(),
+            text(move |r: &mut ReadCx<'_>| format!("Activations {}", r.get(activations)))
+                .test_id("pan-activations")
+                .padding(spacing_steps(3.0)),
         ))
 }
 
 #[ui]
 fn map(expansion: Signal<f32>) -> El {
-    el().test_id("pan-map")
-        .style_with(move |r, p| p.h(220.0 - r.get(expansion)))
-        .bg_surface_hover()
-        .items_center()
-        .justify_center()
-        .child(text("Map").text_size(FontSizeToken::Xl))
+    hstack()
+        .test_id("pan-map")
+        .style_with(move |r, p| p.height(220.0 - r.get(expansion)))
+        .background(ColorToken::FillHover)
+        .align(octara::Align::Center)
+        .distribute(octara::Distribute::Center)
+        .child(text("Map").font(Font::Title2))
 }
 
 #[ui]
 fn viewport(expansion: Signal<f32>, activations: Signal<u32>) -> El {
-    col()
+    vstack()
         .test_id(LIST)
-        .style_with(move |r, p| p.h(CLOSED_HEIGHT + r.get(expansion)))
+        .style_with(move |r, p| p.height(CLOSED_HEIGHT + r.get(expansion)))
         .overflow_y(Overflow::Scroll)
         .on_touch_scroll_pre(move |w, available| expand(w, expansion, available.y, true))
         .on_touch_scroll_post(move |w, available| expand(w, expansion, available.y, false))
@@ -46,17 +49,18 @@ fn viewport(expansion: Signal<f32>, activations: Signal<u32>) -> El {
 
 #[ui]
 fn place(index: usize, activations: Signal<u32>) -> El {
-    el().test_id(format!("pan-place-{index}"))
+    hstack()
+        .test_id(format!("pan-place-{index}"))
         .role(Role::Button)
         .label(format!("Place {}", index + 1))
         .focusable()
-        .h(40)
-        .shrink_0()
-        .px_3()
-        .justify_center()
-        .when(State::PRESSED, |p| p.bg(ColorToken::Accent))
+        .height(40)
+        .fixed()
+        .padding(octara::Edges::horizontal(spacing_steps(3.0)))
+        .distribute(octara::Distribute::Center)
+        .for_state(State::PRESSED, |p| p.background(ColorToken::Accent))
         .child(text(format!("Place {}", index + 1)))
-        .on_press(move |w| w.update(activations, |count| *count += 1))
+        .on_tap(move |w| w.update(activations, |count| *count += 1))
 }
 
 fn expand(w: &mut WriteCx<'_>, expansion: Signal<f32>, dy: f32, before: bool) -> HandlerOutcome {

@@ -29,7 +29,8 @@ impl AppRuntime {
                 let breakpoint = theme.breakpoint_of(width);
                 window.apply(op);
                 window.apply(RuntimeOp::SetViewportContext { breakpoint, width, touch: window.options.touch });
-                self.world.write(window.scope, Some(window.id)).set_if_changed(window.breakpoint_source, breakpoint);
+                let mut write = self.world.write(window.scope, Some(window.id));
+                window.env.update_theme(&mut write, window.tree.theme());
                 Self::note_focus(window, previous, routed);
                 window.force_project = true;
             }

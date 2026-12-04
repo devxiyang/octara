@@ -265,6 +265,22 @@ impl FrameReservation {
         atlas.reserve_glyph(self.batch, key)
     }
 
+    pub(super) fn sample_resident_glyph(&mut self, key: &GlyphKey) -> Result<Option<AtlasSlot>, AssetError> {
+        let mut atlas = self.policy.0.lock().unwrap();
+        if self.device_gen != atlas.device_gen {
+            return Err(AssetError::StaleDevice);
+        }
+        if atlas.pressure == MemoryPressure::Critical {
+            return Ok(None);
+        }
+        let Some(entry) = atlas.entries.get(key).copied() else { return Ok(None) };
+        if matches!(entry.state, Residency::Scheduled(producer) if producer != self.batch) {
+            return Ok(None);
+        }
+        atlas.pin(self.batch, entry.slot.page);
+        Ok(Some(entry.slot))
+    }
+
     pub fn lease_texture(&mut self, texture: &ExternalTextureHandle) -> ExternalConsumerToken {
         if let Some(token) = self.external.iter().find(|token| token.texture() == texture) {
             return token.clone();

@@ -196,7 +196,7 @@ fn draw_text(
     let color = text.color.map_or(default_color, |color| color.resolve(theme).0);
     context.set_fill_style_str(&crate::css::color(color));
     context.set_text_align(match text.align {
-        Align::Start => "start",
+        Align::Start | Align::Stretch => "start",
         Align::Center => "center",
         Align::End => "end",
     });
@@ -221,7 +221,7 @@ fn draw_text(
     let block = lines.len() as f32 * line_height;
     let top = text.at.y
         - match text.valign {
-            Align::Start => 0.0,
+            Align::Start | Align::Stretch => 0.0,
             Align::Center => block / 2.0,
             Align::End => block,
         };

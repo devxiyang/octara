@@ -35,12 +35,12 @@ use octara_core::model::{
     geometry::{LayoutBox, Vec2},
     image::{ImageSource, ImageState, VideoSource},
     input::CopyFormat,
-    motion::Curve,
+    motion::Animation,
     native::TypedNativeProps,
     paint::{Canvas, ObjectFit, PaintInput, PaintProgram},
     scroll::{ScrollState, ScrollWindow},
-    style::{CompiledStyle, FlexDirection, StyleProp, When},
-    theme::ThemePatch,
+    style::{CompiledStyle, FlexDirection, StyleCondition, StyleProp},
+    theme::Theme,
 };
 use octara_core::runtime::{ReadCx, ReadSignal, Signal, WriteCx, window::CopiedText};
 use octara_core::tree::{
@@ -86,9 +86,12 @@ struct EditorContent {
 /// A text field whose retained document can be controlled by a reactive string.
 pub type TextInput = El<Input>;
 
+type EnvStyle = Box<dyn FnMut(&mut octara_core::runtime::ReadCx<'_>, octara_core::runtime::Env) -> StylePatch>;
+
 enum StyleEntry {
     Static(StyleProp),
     Dynamic(ReadValue<StylePatch>),
+    Environment(EnvStyle),
 }
 
 #[derive(Default)]
@@ -112,11 +115,15 @@ struct HotProps {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<HotProps>() * 10 <= 1_592 * 3, "HotProps must be at least 70% smaller than ElementProps");
 
+type ThemeOverride = Box<dyn FnMut(&mut octara_core::runtime::ReadCx<'_>, &mut Theme)>;
+
 #[derive(Default)]
 struct RareProps {
     component: Option<Component>,
-    overrides: SmallVec<[(When, Vec<StyleProp>); 2]>,
-    theme_patch: Option<Box<Prop<ThemePatch>>>,
+    overrides: SmallVec<[(StyleCondition, Vec<StyleProp>); 2]>,
+    theme_override: Option<ThemeOverride>,
+    theme_source: Option<ReadSignal<Theme>>,
+    environment: Option<Box<octara_core::runtime::EnvOverrides>>,
     group: Option<&'static str>,
     disabled: Option<Prop<bool>>,
     geometry: SmallVec<[Signal<Option<LayoutBox>>; 1]>,
@@ -137,7 +144,7 @@ struct RareProps {
     layer_group: Option<LayerGroupId>,
     portals: SmallVec<[Portal; 1]>,
     custom_paint: Option<(PaintProgram, Prop<PaintInput>)>,
-    transition_paint: Option<(PaintProgram, Prop<u64>, Curve)>,
+    transition_paint: Option<(PaintProgram, Prop<u64>, Animation)>,
     native_props: Option<Prop<TypedNativeProps>>,
     image_state: Option<Signal<ImageState>>,
 }
@@ -193,7 +200,7 @@ impl RareProps {
 ///
 /// ```compile_fail
 /// use octara::prelude::*;
-/// let _ = el().value("text");
+/// let _ = hstack().value("text");
 /// ```
 #[must_use]
 pub struct El<C = ElementContent> {
@@ -207,23 +214,42 @@ fn element<C>(content: Content) -> El<C> {
 }
 
 #[track_caller]
-pub fn el() -> El {
+pub fn hstack() -> El {
     element(Content::Node(NodeContent::Box))
 }
 
 #[track_caller]
-pub fn row() -> El {
-    el().direction(FlexDirection::Row)
+pub fn vstack() -> El {
+    hstack().direction(FlexDirection::Column)
 }
 
 #[track_caller]
-pub fn col() -> El {
-    el().direction(FlexDirection::Column)
+pub fn zstack() -> El {
+    hstack().display(octara_core::model::style::Display::Overlay).grid_rows(1).grid_columns(1)
+}
+
+/// A hairline between adjacent stack children.
+#[track_caller]
+pub fn divider() -> El {
+    hstack()
+        .style(octara_core::model::style::StyleProp::Divider)
+        .align_self(octara_core::model::style::AlignItems::Stretch)
+        .fixed()
+        .background(octara_core::model::theme::ColorToken::Separator)
+        .role(octara_core::model::semantics::Role::Separator)
+}
+
+#[track_caller]
+pub fn scroll_view(axis: crate::Axis) -> El {
+    match axis {
+        crate::Axis::Vertical => vstack().scroll(axis),
+        crate::Axis::Horizontal => hstack().scroll(axis),
+    }
 }
 
 #[track_caller]
 pub fn spacer() -> El {
-    el().grow(1.0)
+    hstack().grow(1.0)
 }
 
 impl<C> IntoView for El<C> {
@@ -290,7 +316,7 @@ mod tests {
 
     #[test]
     fn ordinary_elements_do_not_allocate_rare_props() {
-        for element in [row(), col(), text("text"), spacer()] {
+        for element in [hstack(), vstack(), text("text"), spacer()] {
             assert!(element.props.rare.is_none());
         }
     }
@@ -298,7 +324,7 @@ mod tests {
     #[test]
     fn four_local_styles_stay_inline_with_a_preset() {
         static PRESET: CompiledStyle = CompiledStyle::new([0; 3], &[], &[], &[], &[]);
-        let element = row().grow(1.0).shrink(1.0).opacity(0.5).compiled_style(&PRESET);
+        let element = hstack().grow(1.0).shrink(1.0).opacity(0.5).width(10).compiled_style(&PRESET);
         assert_eq!(element.props.styles.len(), 4);
         assert!(!element.props.styles.spilled());
         assert!(element.props.rare.is_none());
@@ -306,7 +332,7 @@ mod tests {
 
     #[test]
     fn direct_tuples_use_inline_child_storage() {
-        let parent = el().child(((), Some((input(), "first")), (None::<El>, el(), ("second",))));
+        let parent = hstack().child(((), Some((input(), "first")), (None::<El>, hstack(), ("second",))));
         assert_eq!(parent.props.children.len(), 4);
         assert!(!parent.props.children.spilled());
         assert!(parent.props.children.iter().all(|child| matches!(&child.kind, super::super::Kind::Element(_))));

@@ -12,13 +12,12 @@ fn initial_presentation_resolves_custom_tokens_during_mount() {
     let mut driver = HeadlessDriver::new(Default::default());
     let app = driver.app_mut();
     let token = ColorToken::Custom("fixture-accent");
-    let theme = Theme::dark().color(token, rgb(0x26478c));
+    let theme = Theme::system(octara::ColorScheme::Dark).color(token, rgb(0x26478c));
     let window = AppDefinition::new()
-        .window(WindowDefinition::new(WindowOptions::default(), move |_| el().bg(token)).presentation_with(move |_| WindowPresentation {
-            title: "Custom".into(),
-            theme: theme.clone(),
-            ..Default::default()
-        }))
+        .window(
+            WindowDefinition::new(WindowOptions::default(), move |_| hstack().background(token))
+                .presentation_with(move |_| WindowPresentation { title: "Custom".into(), theme: theme.clone(), ..Default::default() }),
+        )
         .launch(app, None)
         .unwrap()[0];
     assert_eq!(app.runtime().window(window).unwrap().presentation().title.as_ref(), "Custom");
@@ -43,9 +42,11 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
     let material = WindowMaterial::Vibrancy(VibrancyMaterial::Sidebar);
     let window = AppDefinition::new()
         .window(
-            WindowDefinition::new(WindowOptions::default(), |_| el())
+            WindowDefinition::new(WindowOptions::default(), |_| hstack())
                 .title_with(move |read| read.get(title))
-                .theme_with(move |read| if read.get(dark) { Theme::dark() } else { Theme::light() })
+                .theme_with(move |read| {
+                    if read.get(dark) { Theme::system(octara::ColorScheme::Dark) } else { Theme::system(octara::ColorScheme::Light) }
+                })
                 .material_with(move |read| if read.get(vibrant) { material } else { WindowMaterial::Opaque })
                 .status_bar_with(move |read| read.get(status_bar))
                 .level_with(move |read| read.get(level)),
@@ -67,7 +68,7 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
     };
     let current = app.runtime().window(window).unwrap();
     assert_eq!(current.presentation().title.as_ref(), "Initial");
-    let initial_color = octara_render::frame::pack_color(current.tree().theme().get(ColorToken::Background));
+    let initial_color = octara_render::frame::pack_color(current.tree().theme().get(ColorToken::Canvas));
     assert_eq!(background(app), initial_color);
     assert!(matches!(app.runtime_mut().take_host_commands().as_slice(), [
         HostCommand::Opened(opened),
@@ -91,12 +92,12 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
         },
     ] if *updated == window && title.as_ref() == "Reactive" && *updated_material == material));
     let current = app.runtime().window(window).unwrap();
-    assert_eq!(current.presentation().theme, Theme::dark());
+    assert_eq!(current.presentation().theme, Theme::system(octara::ColorScheme::Dark));
     assert_eq!(current.tree().theme(), &current.presentation().theme);
     assert_eq!(background(app), [0; 2]);
 
     let custom_color = rgb(0x203757);
-    let theme = Theme::dark().color(ColorToken::Background, custom_color);
+    let theme = Theme::system(octara::ColorScheme::Dark).color(ColorToken::Canvas, custom_color);
     app.update_window(window, |write| {
         write.set_window_theme(theme.clone());
         write.set_window_material(WindowMaterial::Opaque);
@@ -134,7 +135,7 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
 fn headless_records_badge_and_attention_commands() {
     let mut driver = HeadlessDriver::new(Default::default());
     let app = driver.app_mut();
-    let window = app.open_window(WindowOptions::default(), |_| el()).unwrap();
+    let window = app.open_window(WindowOptions::default(), |_| hstack()).unwrap();
     app.runtime_mut().take_host_commands();
     app.update_window(window, |write| {
         write.set_app_badge(Some("1".into()));
@@ -163,17 +164,24 @@ fn titlebar_hit_testing_leaves_child_and_ancestor_controls_available() {
             let presses = presses.clone();
             let drags = drags.clone();
             move |_| {
-                col()
+                vstack()
                     .child(
-                        row()
+                        hstack()
                             .window_drag_region(true)
-                            .h(36)
-                            .child(el().test_id("blank").w(80).h(36))
-                            .child(el().w(80).h(36).on_press(move |_| presses.set(presses.get() + 1)).child(text("Tab")))
-                            .child(input().w(100).h(36).test_id("editor"))
-                            .child(el().w(60).h(36).on_drag(move |_, _| drags.set(drags.get() + 1))),
+                            .height(36)
+                            .child(hstack().test_id("blank").width(80).height(36))
+                            .child(hstack().width(80).height(36).on_tap(move |_| presses.set(presses.get() + 1)).child(text("Tab")))
+                            .child(input().width(100).height(36).test_id("editor"))
+                            .child(hstack().width(60).height(36).on_drag(move |_, _| drags.set(drags.get() + 1))),
                     )
-                    .child(row().w(100).h(36).focusable().test_id("ancestor").child(el().window_drag_region(true).w(80).h(36)))
+                    .child(
+                        hstack()
+                            .width(100)
+                            .height(36)
+                            .focusable()
+                            .test_id("ancestor")
+                            .child(hstack().window_drag_region(true).width(80).height(36)),
+                    )
             }
         })
         .unwrap();
@@ -262,14 +270,14 @@ fn window_feedback_and_restart_state_are_independent_by_key() {
                 metrics.set(Some((build.window_geometry(), build.window_chrome(), build.viewport())));
                 let geometry = build.window_geometry();
                 let viewport = build.viewport();
-                col()
+                vstack()
                     .child(text(move |read: &mut ReadCx<'_>| format!("{}", read.get(geometry).size.width)).test_id("width"))
                     .child(text(move |read: &mut ReadCx<'_>| format!("{}", read.get(viewport).keyboard_inset)).test_id("keyboard"))
             }
         })
         .unwrap();
-    let panel = app.open_window(options("panel"), |_| el()).unwrap();
-    let startup_max = app.open_window(WindowOptions { maximized: true, ..options("startup-max") }, |_| el()).unwrap();
+    let panel = app.open_window(options("panel"), |_| hstack()).unwrap();
+    let startup_max = app.open_window(WindowOptions { maximized: true, ..options("startup-max") }, |_| hstack()).unwrap();
     app.runtime_mut().take_host_commands();
     app.dispatch(main, Input::Host(HostReply::GeometryChanged(normal))).unwrap();
     app.dispatch(main, Input::Host(HostReply::ChromeChanged(chrome))).unwrap();
@@ -322,9 +330,9 @@ fn window_feedback_and_restart_state_are_independent_by_key() {
     assert!(!app.import_persisted(saved.clone()));
     app.runtime_mut().set_state_schema("windows");
     assert!(app.import_persisted(saved));
-    let reopened_panel = app.open_window(options("panel"), |_| el()).unwrap();
-    let reopened_main = app.open_window(options("main"), |_| el()).unwrap();
-    let reopened_max = app.open_window(options("startup-max"), |_| el()).unwrap();
+    let reopened_panel = app.open_window(options("panel"), |_| hstack()).unwrap();
+    let reopened_main = app.open_window(options("main"), |_| hstack()).unwrap();
+    let reopened_max = app.open_window(options("startup-max"), |_| hstack()).unwrap();
     assert_eq!(app.runtime().window(reopened_panel).unwrap().window_geometry(), inspector);
     let restored = app.runtime().window(reopened_main).unwrap();
     assert_eq!(restored.window_geometry(), full);
@@ -352,12 +360,13 @@ fn outbound_drag_uses_the_guarded_press_and_offers_private_payload_once() {
     let window = driver
         .app_mut()
         .open_window(WindowOptions::default(), move |_| {
-            el().size(80)
+            hstack()
+                .size(80)
                 .on_drag_start(move |_| {
                     invoked.set(invoked.get() + 1);
                     Some(payload.clone())
                 })
-                .child(el().size(40).test_id("drag-child"))
+                .child(hstack().size(40).test_id("drag-child"))
         })
         .unwrap();
 

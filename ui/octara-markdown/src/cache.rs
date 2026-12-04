@@ -79,7 +79,7 @@ impl DocumentCache {
     }
 
     pub fn for_build(build: &mut BuildCx<'_>) -> Self {
-        let cache: Self = build.window_resource();
+        let cache = build.env_key::<crate::DocumentCacheKey>().unwrap_or_else(|| build.window_resource());
         cache.register(build);
         cache
     }
@@ -248,7 +248,7 @@ pub(crate) struct HighlighterKey(Option<Arc<dyn crate::CodeHighlighter>>);
 #[cfg(feature = "highlight")]
 impl HighlighterKey {
     pub(crate) fn for_build(build: &BuildCx<'_>) -> Self {
-        Self(build.context())
+        Self(build.env_key::<crate::CodeHighlighterKey>())
     }
 }
 

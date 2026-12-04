@@ -20,6 +20,13 @@ pub struct ScopeId {
     generation: u64,
 }
 
+impl ScopeId {
+    #[doc(hidden)]
+    pub fn geometry_identity(self) -> [u64; 2] {
+        [(u64::from(self.runtime) << 32) | u64::from(self.index), self.generation]
+    }
+}
+
 /// The serialized state explicitly registered with `BuildCx::persisted`.
 pub type PersistedState = BTreeMap<String, Value>;
 
@@ -88,6 +95,10 @@ impl ReactiveWorld {
 
     pub fn is_scope_alive(&self, scope: ScopeId) -> bool {
         self.scope_data(scope).is_some_and(|data| data.state == ScopeState::Live)
+    }
+
+    pub(crate) fn scope_path(&self, scope: ScopeId) -> Option<&str> {
+        self.scope_data(scope).map(|data| data.path.as_str())
     }
 
     pub(crate) fn scope_is_within(&self, scope: ScopeId, ancestor: ScopeId) -> bool {
@@ -208,6 +219,13 @@ impl ReactiveWorld {
 
     pub(crate) fn context<T: Clone + 'static>(&self, scope: ScopeId) -> Option<T> {
         self.context_with_owner(scope).map(|(_, value)| value)
+    }
+
+    pub(crate) fn context_chain<T: 'static>(&self, scope: ScopeId) -> impl Iterator<Item = (ScopeId, &T)> {
+        std::iter::successors(Some(scope), |&id| self.scope_data(id)?.parent).filter_map(|id| {
+            let value = self.scope_data(id)?.context.get(&TypeId::of::<T>())?.downcast_ref::<T>()?;
+            Some((id, value))
+        })
     }
 
     pub(crate) fn context_with_owner<T: Clone + 'static>(&self, scope: ScopeId) -> Option<(ScopeId, T)> {

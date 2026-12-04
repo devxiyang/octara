@@ -1,7 +1,7 @@
 //! A bounded progress bar with an indeterminate fallback.
 
 use super::spinner::spinner;
-use crate::headless::ProgressState;
+use crate::headless::data::progress::ProgressState;
 use crate::{
     KitLocale,
     theme::builder::{Root, impl_styled},
@@ -15,7 +15,7 @@ pub struct Progress<S> {
     root: Root,
     value: S,
     max: f64,
-    motion: MotionToken,
+    motion: Animation,
     track_style: StylePatch,
     indicator_style: StylePatch,
 }
@@ -26,7 +26,7 @@ pub fn progress<S: Readable<Option<f64>>>(value: S) -> Progress<S> {
         root: Root::default(),
         value,
         max: 1.0,
-        motion: MotionToken::Smooth,
+        motion: Animation::smooth(),
         track_style: StylePatch::default(),
         indicator_style: StylePatch::default(),
     }
@@ -40,7 +40,7 @@ impl<S> Progress<S> {
     }
 
     /// Overrides the motion used when the progress bar changes.
-    pub fn motion(mut self, motion: MotionToken) -> Self {
+    pub fn animation(mut self, motion: Animation) -> Self {
         self.motion = motion;
         self
     }
@@ -78,25 +78,32 @@ impl<S: Readable<Option<f64>>> IntoView for Progress<S> {
             let known = show(
                 move |read| state.value(read).is_some(),
                 move |_| {
-                    el().w_full().h(sp(1.5)).rounded_full().bg(ColorToken::SurfacePressed).a11y_hidden().style_patch(&track_style).child(
-                        el().h(rel(1.0))
-                            .rounded_full()
-                            .bg_accent()
-                            .motion(motion)
-                            .flip_mode(FlipMode::Scale)
-                            .style_patch(&indicator_style)
-                            .style_with(move |read, style| style.w(rel((state.value(read).unwrap_or(0.0) / max) as f32))),
-                    )
+                    hstack()
+                        .fill_width()
+                        .height(spacing_steps(1.5))
+                        .shape(Shape::Capsule)
+                        .background(ColorToken::FillPressed)
+                        .a11y_hidden()
+                        .style_patch(&track_style)
+                        .child(
+                            hstack()
+                                .height(fraction(1.0))
+                                .shape(Shape::Capsule)
+                                .background(ColorToken::Accent)
+                                .layout_animation(motion)
+                                .style_patch(&indicator_style)
+                                .style_with(move |read, style| style.width(fraction((state.value(read).unwrap_or(0.0) / max) as f32))),
+                        )
                 },
             );
-            let pending = show(move |read| state.value(read).is_none(), |_| el().a11y_hidden().child(spinner()));
+            let pending = show(move |read| state.value(read).is_none(), |_| hstack().a11y_hidden().child(spinner()));
             root.apply(
                 state.progress(
-                    col()
-                        .w_full()
-                        .min_h(sp(4.0))
-                        .justify_center()
-                        .items_center()
+                    vstack()
+                        .fill_width()
+                        .min_height(spacing_steps(4.0))
+                        .distribute(octara::Distribute::Center)
+                        .align(octara::Align::Center)
                         .label(KitLocale::get(build).progress)
                         .child(known)
                         .child(pending),

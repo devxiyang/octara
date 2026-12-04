@@ -13,13 +13,13 @@ pub(super) fn text_editor(editor: TextInput, value: Binding<String>) -> TextInpu
 }
 
 pub(super) fn editor_group() -> El {
-    input_group_outline(row())
-        .items_center()
-        .min_w_0()
-        .when(When::Touch, |style| style.min_h(TOUCH_TARGET))
-        .px_1()
-        .rounded(RadiusToken::Md)
-        .bg(ColorToken::Background)
+    input_group_outline(hstack())
+        .align(octara::Align::Center)
+        .min_width(0)
+        .for_input_mode(InputMode::Touch, |style| style.min_height(TOUCH_TARGET))
+        .padding(octara::Edges::horizontal(spacing_steps(1.0)))
+        .corner_radius(RadiusToken::Medium)
+        .background(ColorToken::Canvas)
 }
 
 pub(super) struct GroupedEditor {
@@ -45,7 +45,7 @@ impl GroupedEditor {
     #[track_caller]
     pub(super) fn build(self, default_label: &'static str, defaults: &dyn Fn(TextInput) -> TextInput) -> TextInput {
         let label = self.label.unwrap_or_else(|| default_label.into_prop());
-        let editor = text_editor(editor_content(input()).min_w_0(), self.value).label(label).grow(1.0).basis(0.0);
+        let editor = text_editor(editor_content(input()).min_width(0), self.value).label(label).grow(1.0).basis(0.0);
         let editor = self.root.apply(defaults(editor));
         match self.id {
             Some(id) => editor.test_id(id),

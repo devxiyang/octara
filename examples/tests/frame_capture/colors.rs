@@ -65,7 +65,7 @@ pub(super) fn linear_p3(context: Arc<GpuContext>) {
     use octara_render::frame::assets::CpuAssetResolver;
     use std::time::Duration;
 
-    let theme = Theme::light().color(ColorToken::Accent, p3(0.0, 1.0, 0.0).with_edr_gain(1.25));
+    let theme = Theme::system(octara::ColorScheme::Light).color(ColorToken::Accent, p3(0.0, 1.0, 0.0).with_edr_gain(1.25));
     let mut tree = Tree::new(TreeId::new([42, 16], 1), theme);
     let mut tx = tree.transaction();
     let child = tx.create(NodeSpec::new(NodeContent::Box));

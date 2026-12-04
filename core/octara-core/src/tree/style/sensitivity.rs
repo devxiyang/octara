@@ -1,6 +1,6 @@
 use std::hash::BuildHasher;
 
-use crate::model::style::{CompiledStyle, State, StyleProp, When};
+use crate::model::style::{CompiledStyle, State, StyleCondition, StyleProp};
 use crate::model::theme::{Breakpoint, ColorToken, ColorValue, ResponsiveBreakpoint, Theme};
 
 use crate::tree::tables::AuthoredStyle;
@@ -12,11 +12,11 @@ pub(crate) const TOUCH: u64 = 1 << 13;
 pub(crate) const METRICS: u64 = 1 << 24;
 pub(crate) const PATCH: u64 = 1 << 25;
 pub(crate) const PROJECTION: u64 = 1 << 26;
-pub(crate) const MONO_FONT: u64 = 1 << 54;
-pub(crate) const PREFERENCES: u64 = 1 << 55;
-pub(crate) const GROUP_MASK: u64 = 0xff << 56;
-const BORDER_INDEX: usize = 9;
-const _: () = assert!(matches!(ColorToken::BUILTIN[BORDER_INDEX], ColorToken::Border) && ColorToken::BUILTIN.len() <= 24);
+pub(crate) const MONO_FONT: u64 = 1 << 56;
+pub(crate) const PREFERENCES: u64 = 1 << 57;
+pub(crate) const GROUP_MASK: u64 = 0x3f << 58;
+const BORDER_INDEX: usize = ColorToken::Border.builtin_index().unwrap() as usize;
+const _: () = assert!(matches!(ColorToken::BUILTIN[BORDER_INDEX], ColorToken::Border) && ColorToken::BUILTIN.len() <= 26);
 pub(crate) const DEFAULT: u64 = METRICS | (1 << (27 + BORDER_INDEX));
 
 pub(crate) fn state(state: State) -> u64 {
@@ -32,14 +32,14 @@ fn responsive(breakpoint: ResponsiveBreakpoint) -> u64 {
 }
 
 pub(crate) fn group(name: &str) -> u64 {
-    1 << (56 + (rustc_hash::FxBuildHasher.hash_one(name) & 7))
+    1 << (58 + rustc_hash::FxBuildHasher.hash_one(name) % 6)
 }
 
 pub(crate) fn token(token: ColorToken) -> u64 {
     if let ColorToken::Custom(name) = token {
-        return 1 << (51 + rustc_hash::FxBuildHasher.hash_one(name) % 3);
+        return 1 << (53 + rustc_hash::FxBuildHasher.hash_one(name) % 3);
     }
-    1 << (27 + ColorToken::BUILTIN.iter().position(|&builtin| builtin == token).expect("built-in color"))
+    1 << (27 + token.builtin_index().expect("built-in color"))
 }
 
 pub(crate) fn color(value: ColorValue) -> u64 {
@@ -58,11 +58,12 @@ fn props(props: &[StyleProp]) -> u64 {
             color(gradient.from.color) | color(gradient.to.color)
         } else {
             match prop {
-                StyleProp::OverflowX(overflow) | StyleProp::OverflowY(overflow) if overflow.scrolls() => token(ColorToken::TextSubtle),
-                StyleProp::ScrollPolicy(_) | StyleProp::StaticScrollPolicy(_) => token(ColorToken::TextSubtle),
-                StyleProp::MotionToken(_) => PREFERENCES,
+                StyleProp::OverflowX(overflow) | StyleProp::OverflowY(overflow) if overflow.scrolls() => token(ColorToken::LabelTertiary),
+                StyleProp::ScrollPolicy(_) | StyleProp::StaticScrollPolicy(_) => token(ColorToken::LabelTertiary),
+                StyleProp::Animation(_) | StyleProp::LayoutAnimation(_) | StyleProp::Transition(_) => METRICS,
+                StyleProp::PressScale(_) => METRICS | PREFERENCES,
                 StyleProp::Material(_) => {
-                    PREFERENCES | SCHEME | token(ColorToken::Background) | token(ColorToken::Surface) | token(ColorToken::SurfaceElevated)
+                    PREFERENCES | SCHEME | token(ColorToken::Canvas) | token(ColorToken::Surface) | token(ColorToken::Elevated)
                 }
                 _ => 0,
             }
@@ -70,15 +71,15 @@ fn props(props: &[StyleProp]) -> u64 {
     })
 }
 
-fn condition(when: When) -> u64 {
+fn condition(when: StyleCondition) -> u64 {
     match when {
-        When::Light | When::Dark => SCHEME,
-        When::GroupHover(name) => group(name),
-        When::State(flags) => state(flags),
-        When::Screen(breakpoint) => screen(breakpoint),
-        When::Responsive(breakpoint) => responsive(breakpoint),
-        When::Touch => TOUCH,
-        When::ReducedMotion | When::ReducedTransparency => PREFERENCES,
+        StyleCondition::Light | StyleCondition::Dark => SCHEME,
+        StyleCondition::GroupHover(name) => group(name),
+        StyleCondition::State(flags) => state(flags),
+        StyleCondition::Screen(breakpoint) => screen(breakpoint),
+        StyleCondition::Responsive(breakpoint) => responsive(breakpoint),
+        StyleCondition::Touch => TOUCH,
+        StyleCondition::ReducedMotion | StyleCondition::ReducedTransparency => PREFERENCES,
     }
 }
 
@@ -118,7 +119,7 @@ pub(crate) fn theme(old: &Theme, new: &Theme) -> u64 {
     if old.scheme != new.scheme {
         changed |= SCHEME;
     }
-    if old.font_mono != new.font_mono {
+    if old.typography.mono != new.typography.mono {
         changed |= MONO_FONT;
     }
     if !old.same_effect_tokens(new) {

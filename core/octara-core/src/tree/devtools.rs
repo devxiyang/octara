@@ -22,9 +22,6 @@ impl Tree {
         if let Some(padding) = probe.padding {
             layout.padding = edges(padding, LayoutLength::Px);
         }
-        if let Some(margin) = probe.margin {
-            layout.margin = edges(margin, |pixels| Some(LayoutLength::Px(pixels)));
-        }
         if let Some(border) = probe.border {
             layout.border = edges(border, LayoutLength::Px);
         }

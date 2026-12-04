@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use octara_core::model::geometry::{Size, Vec2, WindowViewport};
 use octara_core::model::input::HostReply;
 use octara_core::model::semantics::{A11yAction, Checked, Relations, Role, TextPosition};
-use octara_core::model::style::{FlexDirection, Length, Overflow, State, StyleProp, When};
+use octara_core::model::style::{FlexDirection, Length, Overflow, State, StyleCondition, StyleProp};
 use octara_core::runtime::engine::AccessibilityConsumer;
 use octara_core::tree::overlay::LayerPolicy;
 use octara_core::tree::tables::{AuthoredStyle, HandlerId, HandlerKind, SemanticsSlot};
@@ -34,7 +34,7 @@ fn a_z_only_update_changes_the_accessible_modal() {
             node,
             NodeChange::Style(Box::new(AuthoredStyle {
                 base: [StyleProp::Width(80.into()), StyleProp::Height(80.into())].into_iter().collect(),
-                overrides: [(When::State(State::SELECTED), vec![StyleProp::ZIndex(10)])].into_iter().collect(),
+                overrides: [(StyleCondition::State(State::SELECTED), vec![StyleProp::ZIndex(10)])].into_iter().collect(),
                 ..Default::default()
             })),
         );
@@ -70,7 +70,7 @@ fn a_z_only_update_changes_the_accessible_modal() {
     assert_eq!(publication.target(node_identity(second)), None);
     assert!(publication.take_platform_commits().is_empty());
     let submitted = super::AccessibilityCommit { version: 1, context, update: std::sync::Arc::new(publication.snapshot_full().unwrap()) };
-    publication.publish_sampled(&submitted, None);
+    publication.publish_sampled(&submitted);
     let commits = publication.take_platform_commits();
     assert_eq!(commits.len(), 1);
     assert_eq!(commits[0].context, context);

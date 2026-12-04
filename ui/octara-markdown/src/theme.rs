@@ -40,25 +40,25 @@ impl MarkdownTheme {
     /// Comfortable spacing and a clear heading hierarchy for long documents.
     pub fn document() -> Self {
         Self {
-            block_gap: sp(3.0),
-            text_size: FontSizeToken::Base.into(),
+            block_gap: spacing_steps(3.0),
+            text_size: Font::Body.into(),
             line_height: Some(LineHeight::Relative(1.55)),
-            text_color: ColorToken::Text.into(),
+            text_color: ColorToken::Label.into(),
             headings: [
-                heading(FontSizeToken::Xl3, 700, 4.0, 1.0, true),
-                heading(FontSizeToken::Xl2, 650, 3.0, 1.0, true),
-                heading(FontSizeToken::Xl, 650, 2.0, 0.5, false),
-                heading(FontSizeToken::Lg, 600, 1.5, 0.5, false),
-                heading(FontSizeToken::Base, 600, 1.0, 0.0, false),
-                HeadingStyle { color: Some(ColorToken::TextMuted.into()), ..heading(FontSizeToken::Base, 600, 1.0, 0.0, false) },
+                heading(Font::LargeTitle, 700, 4.0, 1.0, true),
+                heading(Font::Title1, 650, 3.0, 1.0, true),
+                heading(Font::Title2, 650, 2.0, 0.5, false),
+                heading(Font::Title3, 600, 1.5, 0.5, false),
+                heading(Font::Body, 600, 1.0, 0.0, false),
+                HeadingStyle { color: Some(ColorToken::LabelSecondary.into()), ..heading(Font::Body, 600, 1.0, 0.0, false) },
             ],
-            tight_list_gap: sp(1.0),
-            loose_list_gap: sp(2.5),
+            tight_list_gap: spacing_steps(1.0),
+            loose_list_gap: spacing_steps(2.5),
             list: ListStyle::default(),
             strong_weight: 700,
             strong_color: None,
             emphasis_color: None,
-            strike_color: Some(ColorToken::TextMuted.into()),
+            strike_color: Some(ColorToken::LabelSecondary.into()),
             quote: QuoteStyle::default(),
             rule: RuleStyle::default(),
             inline_code: InlineCodeStyle::default(),
@@ -72,38 +72,38 @@ impl MarkdownTheme {
     /// A shorter heading scale and spacing for conversational messages.
     pub fn chat() -> Self {
         let mut theme = Self::document();
-        theme.block_gap = sp(2.0);
+        theme.block_gap = spacing_steps(2.0);
         theme.line_height = Some(LineHeight::Relative(1.45));
-        theme.loose_list_gap = sp(1.5);
+        theme.loose_list_gap = spacing_steps(1.5);
         theme.headings = [
-            heading(FontSizeToken::Xl, 700, 1.0, 0.5, false),
-            heading(FontSizeToken::Lg, 650, 1.0, 0.5, false),
-            heading(FontSizeToken::Base, 650, 0.5, 0.0, false),
+            heading(Font::Title2, 700, 1.0, 0.5, false),
+            heading(Font::Title3, 650, 1.0, 0.5, false),
+            heading(Font::Body, 650, 0.5, 0.0, false),
             HeadingStyle::default(),
             HeadingStyle::default(),
             HeadingStyle::default(),
         ];
-        theme.code_block.padding = sp(2.0);
+        theme.code_block.padding = spacing_steps(2.0);
         theme
     }
 
     /// Reduced type and spacing for compact panels.
     pub fn compact() -> Self {
         let mut theme = Self::chat();
-        theme.block_gap = sp(1.5);
-        theme.text_size = FontSizeToken::Sm.into();
+        theme.block_gap = spacing_steps(1.5);
+        theme.text_size = Font::Subheadline.into();
         theme.line_height = Some(LineHeight::Relative(1.35));
-        theme.tight_list_gap = sp(0.5);
-        theme.loose_list_gap = sp(1.0);
+        theme.tight_list_gap = spacing_steps(0.5);
+        theme.loose_list_gap = spacing_steps(1.0);
         theme.headings = [
-            heading(FontSizeToken::Lg, 700, 1.0, 0.0, false),
-            heading(FontSizeToken::Base, 650, 0.5, 0.0, false),
-            heading(FontSizeToken::Sm, 650, 0.5, 0.0, false),
-            heading(FontSizeToken::Sm, 600, 0.0, 0.0, false),
-            heading(FontSizeToken::Sm, 600, 0.0, 0.0, false),
-            heading(FontSizeToken::Sm, 600, 0.0, 0.0, false),
+            heading(Font::Title3, 700, 1.0, 0.0, false),
+            heading(Font::Body, 650, 0.5, 0.0, false),
+            heading(Font::Subheadline, 650, 0.5, 0.0, false),
+            heading(Font::Subheadline, 600, 0.0, 0.0, false),
+            heading(Font::Subheadline, 600, 0.0, 0.0, false),
+            heading(Font::Subheadline, 600, 0.0, 0.0, false),
         ];
-        theme.table.cell_padding = [sp(1.0), sp(2.0), sp(1.0), sp(2.0)].into();
+        theme.table.cell_padding = [spacing_steps(1.0), spacing_steps(2.0), spacing_steps(1.0), spacing_steps(2.0)].into();
         theme
     }
 }
@@ -121,19 +121,19 @@ pub struct HeadingStyle {
 
 impl Default for HeadingStyle {
     fn default() -> Self {
-        heading(FontSizeToken::Base, 600, 0.0, 0.0, false)
+        heading(Font::Body, 600, 0.0, 0.0, false)
     }
 }
 
-fn heading(size: FontSizeToken, weight: FontWeight, top: f32, bottom: f32, border: bool) -> HeadingStyle {
+fn heading(size: Font, weight: FontWeight, top: f32, bottom: f32, border: bool) -> HeadingStyle {
     HeadingStyle {
         size: size.into(),
         weight,
         line_height: LineHeight::Relative(1.25),
         color: None,
-        top_spacing: sp(top),
-        bottom_spacing: sp(bottom),
-        border_bottom: border.then(|| ColorToken::BorderSubtle.into()),
+        top_spacing: spacing_steps(top),
+        bottom_spacing: spacing_steps(bottom),
+        border_bottom: border.then(|| ColorToken::Separator.into()),
     }
 }
 
@@ -188,7 +188,7 @@ pub struct ListStyle {
 
 impl Default for ListStyle {
     fn default() -> Self {
-        Self { bullet: "•", ordered_suffix: ".", marker_color: ColorToken::TextMuted.into(), marker_gap: sp(2.0) }
+        Self { bullet: "•", ordered_suffix: ".", marker_color: ColorToken::LabelSecondary.into(), marker_gap: spacing_steps(2.0) }
     }
 }
 
@@ -202,7 +202,7 @@ pub struct MathStyle {
 
 impl Default for MathStyle {
     fn default() -> Self {
-        Self { color: None, background: ColorToken::SurfacePressed.into(), padding: sp(2.0), radius: RadiusToken::Md.into() }
+        Self { color: None, background: ColorToken::FillPressed.into(), padding: spacing_steps(2.0), radius: RadiusToken::Medium.into() }
     }
 }
 
@@ -217,9 +217,9 @@ pub struct QuoteStyle {
 impl Default for QuoteStyle {
     fn default() -> Self {
         Self {
-            bar_width: px(3.0),
+            bar_width: logical_pixels(3.0),
             bar_color: ColorToken::Border.into(),
-            text_color: ColorToken::TextMuted.into(),
+            text_color: ColorToken::LabelSecondary.into(),
             callouts: CalloutStyles::default(),
         }
     }
@@ -233,7 +233,7 @@ pub struct RuleStyle {
 
 impl Default for RuleStyle {
     fn default() -> Self {
-        Self { height: px(1.0), color: ColorToken::Border.into() }
+        Self { height: logical_pixels(1.0), color: ColorToken::Border.into() }
     }
 }
 
@@ -252,7 +252,7 @@ pub struct InlineCodeStyle {
 impl Default for InlineCodeStyle {
     fn default() -> Self {
         Self {
-            background: Some(ColorToken::SurfacePressed.into()),
+            background: Some(ColorToken::FillPressed.into()),
             text_color: None,
             border_color: None,
             radius: 4.0,
@@ -296,11 +296,11 @@ impl Default for CodeBlockStyle {
     fn default() -> Self {
         Self {
             background: ColorToken::Surface.into(),
-            header_background: ColorToken::SurfaceElevated.into(),
+            header_background: ColorToken::Elevated.into(),
             border_color: ColorToken::Border.into(),
-            radius: RadiusToken::Md.into(),
-            padding: sp(3.0),
-            font_size: FontSizeToken::Sm.into(),
+            radius: RadiusToken::Medium.into(),
+            padding: spacing_steps(3.0),
+            font_size: Font::Subheadline.into(),
             wrap_lines: false,
             show_header: true,
             show_copy: true,
@@ -325,11 +325,11 @@ impl Default for TableStyle {
     fn default() -> Self {
         Self {
             border_color: ColorToken::Border.into(),
-            header_background: ColorToken::SurfaceElevated.into(),
-            row_background: ColorToken::Background.into(),
+            header_background: ColorToken::Elevated.into(),
+            row_background: ColorToken::Canvas.into(),
             striped_background: None,
-            cell_padding: [sp(2.0), sp(3.0), sp(2.0), sp(3.0)].into(),
-            radius: RadiusToken::Md.into(),
+            cell_padding: [spacing_steps(2.0), spacing_steps(3.0), spacing_steps(2.0), spacing_steps(3.0)].into(),
+            radius: RadiusToken::Medium.into(),
         }
     }
 }
@@ -375,7 +375,7 @@ impl MarkdownLocale {
     }
 
     pub(crate) fn get(build: &BuildCx<'_>) -> Self {
-        build.context().unwrap_or_default()
+        build.env_key::<crate::MarkdownLocaleKey>().unwrap_or_default()
     }
 }
 

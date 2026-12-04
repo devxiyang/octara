@@ -5,8 +5,8 @@ use std::hash::Hash;
 use octara::prelude::*;
 
 use crate::headless::{
-    Control,
     core::collection::{Choice, Collection, RovingFocus, SelectionModel},
+    core::control::Control,
 };
 
 /// Coordinates a group of radios whose values are business keys.
@@ -57,7 +57,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> RadioGroupState<K, T> {
             .focus_preferred(bind(move |r| selection.contains(r, &preferred)))
             .checked(bind(move |r| selection.contains(r, &checked)))
             .behavior_first(|behavior| {
-                behavior.on_press(move |w| {
+                behavior.on_tap(move |w| {
                     if w.read(|r| self.collection.is_enabled(r, &key)) {
                         selection.select(w, key.clone());
                     }

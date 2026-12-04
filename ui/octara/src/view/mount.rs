@@ -4,25 +4,21 @@ use super::super::{
     Component,
     control::OverlayBinding,
     mount_children,
-    prop::Prop,
+    prop::{Prop, bind},
     text::{TextContent, mount_buffer, resolve_image_source},
 };
 use super::{Content, EditorContent, El, HotProps, Semantics, StyleEntry};
 use octara_core::model::{
     geometry::LayoutBox,
     image::ImageSource,
-    motion::Curve,
+    motion::Animation,
     paint::{Canvas, ObjectFit, PaintInput, PaintMount, PaintProgram},
     semantics::Role,
-    style::{CompiledStyle, StyleProp, When},
+    style::{CompiledStyle, StyleCondition, StyleProp},
 };
-use octara_core::runtime::{
-    MountCx, ReadCx,
-    media::{MediaResolver, VideoAdapter},
-};
+use octara_core::runtime::{MountCx, ReadCx};
 use octara_core::tree::{
     NodeChange, NodeContent, NodeFlags, NodeRef, NodeSpec, RowKey,
-    editor::EditorBackend,
     overlay::{LayerGroupId, LayerPolicy},
     tables::{AuthoredStyle, CustomPaintBinding, PaintSlot, TransitionBinding},
 };
@@ -42,14 +38,14 @@ fn mount_style(
     node: NodeRef,
     compiled: Option<&'static CompiledStyle>,
     styles: SmallVec<[StyleEntry; 4]>,
-    overrides: SmallVec<[(When, Vec<StyleProp>); 2]>,
+    overrides: SmallVec<[(StyleCondition, Vec<StyleProp>); 2]>,
     group: Option<&'static str>,
 ) {
     let static_base = styles
         .iter()
         .filter_map(|entry| match entry {
             StyleEntry::Static(property) => Some(property.clone()),
-            StyleEntry::Dynamic(_) => None,
+            StyleEntry::Dynamic(_) | StyleEntry::Environment(_) => None,
         })
         .collect::<SmallVec<_>>();
     let is_dynamic = styles.len() != static_base.len();
@@ -58,6 +54,7 @@ fn mount_style(
         cx.change(node, NodeChange::Style(Box::new(authored)));
     }
     if is_dynamic {
+        let env = styles.iter().any(|entry| matches!(entry, StyleEntry::Environment(_))).then(|| cx.build(|build| build.env()));
         let mut styles = styles;
         cx.bind(node, move |r| {
             let mut base = SmallVec::new();
@@ -65,6 +62,7 @@ fn mount_style(
                 match entry {
                     StyleEntry::Static(property) => base.push(property.clone()),
                     StyleEntry::Dynamic(read) => base.extend(read(r).0),
+                    StyleEntry::Environment(read) => base.extend(read(r, env.expect("environment style")).0),
                 }
             }
             NodeChange::Style(Box::new(AuthoredStyle { compiled, base, overrides: overrides.clone(), group }))
@@ -90,7 +88,7 @@ fn mount_semantics(cx: &mut MountCx<'_>, node: NodeRef, semantics: Semantics) {
 
 type Paint<U> = Option<(PaintProgram, Prop<U>)>;
 
-fn mount_paint(cx: &mut MountCx<'_>, node: NodeRef, custom: Paint<PaintInput>, transition: Option<(PaintProgram, Prop<u64>, Curve)>) {
+fn mount_paint(cx: &mut MountCx<'_>, node: NodeRef, custom: Paint<PaintInput>, transition: Option<(PaintProgram, Prop<u64>, Animation)>) {
     fn value<T: Clone>(value: &mut Prop<T>, read: Option<&mut ReadCx<'_>>) -> Option<T> {
         match value {
             Prop::Static(value) => Some(value.clone()),
@@ -149,6 +147,49 @@ fn mount_overlay(
 
 pub(crate) fn build_el(
     cx: &mut MountCx<'_>,
+    mut element: El,
+    component: Option<Component>,
+    row_key: Option<RowKey>,
+    overlay: Option<OverlayBinding>,
+) -> NodeRef {
+    let Some(rare) = element.props.rare.as_mut() else {
+        return mount_element(cx, element, component, row_key, overlay);
+    };
+    let environment = rare.environment.take();
+    let disabled = rare.disabled.take();
+    let theme_override = rare.theme_override.take();
+    if environment.is_none() && disabled.is_none() && theme_override.is_none() {
+        return mount_element(cx, element, component, row_key, overlay);
+    }
+    cx.with_element_scope(|cx| {
+        if let Some(overrides) = environment {
+            let changes_theme = overrides.changes_theme();
+            let disables = overrides.is_enabled == Some(false);
+            let env = cx.configure_element_environment(*overrides);
+            if changes_theme {
+                element.props.rare_mut().theme_source = Some(env.theme);
+            }
+            if disables {
+                element = element.disabled(true);
+            }
+        }
+        if let Some(configure) = theme_override {
+            let env = cx.configure_element_theme(configure);
+            element.props.rare_mut().theme_source = Some(env.theme);
+        }
+        if let Some(disabled) = disabled {
+            let env = match disabled {
+                Prop::Static(value) => cx.configure_element_disabled(move |_| value),
+                Prop::Dyn(condition) => cx.configure_element_disabled(condition),
+            };
+            element = element.disabled_when(bind(move |read| !read.get(env.is_enabled)));
+        }
+        mount_element(cx, element, component, row_key, overlay)
+    })
+}
+
+fn mount_element(
+    cx: &mut MountCx<'_>,
     element: El,
     component: Option<Component>,
     row_key: Option<RowKey>,
@@ -170,7 +211,7 @@ pub(crate) fn build_el(
     let node = match content {
         Content::Node(content) => allocate(cx, content),
         Content::Media { source, fit } => {
-            let resolver = cx.build(|build| build.context::<Arc<dyn MediaResolver>>());
+            let resolver = cx.build(|build| build.env_key::<octara_core::runtime::MediaResolverKey>());
             let resolve = move |source| resolve_image_source(source, resolver.as_deref());
             match source {
                 Prop::Static(source) => allocate(cx, NodeContent::ImageSource { source: resolve(source), fit }),
@@ -182,12 +223,12 @@ pub(crate) fn build_el(
             }
         }
         Content::Video(source) => {
-            let adapter = cx.build(|build| build.context::<VideoAdapter>());
+            let adapter = cx.build(|build| build.env_key::<octara_core::runtime::VideoAdapterKey>());
             if let Some(adapter) = adapter {
                 rare.get_or_insert_with(Box::default).native_props = Some(Prop::Static((adapter.props)(source)));
                 allocate(cx, NodeContent::Native { kind: adapter.kind, slot: adapter.slot })
             } else if let Some(poster) = source.poster {
-                let resolver = cx.build(|build| build.context::<Arc<dyn MediaResolver>>());
+                let resolver = cx.build(|build| build.env_key::<octara_core::runtime::MediaResolverKey>());
                 let source = resolve_image_source(ImageSource::Uri(poster.into()), resolver.as_deref());
                 allocate(cx, NodeContent::ImageSource { source, fit: ObjectFit::Contain })
             } else {
@@ -198,7 +239,7 @@ pub(crate) fn build_el(
             let node = allocate(cx, NodeContent::Text(Arc::from("")));
             match text {
                 TextContent::Rich(value) => {
-                    let resolver = cx.build(|build| build.context::<Arc<dyn MediaResolver>>());
+                    let resolver = cx.build(|build| build.env_key::<octara_core::runtime::MediaResolverKey>());
                     mount_prop(cx, node, Some(value), move |text| text.change(resolver.as_deref()));
                 }
                 TextContent::Buffer(buffer) => mount_buffer(cx, node, buffer),
@@ -206,7 +247,7 @@ pub(crate) fn build_el(
             node
         }
         Content::Editor(EditorContent { slot, value, rich, backend, placeholder, mut secure, composing, editor_state }) => {
-            let scoped = cx.build(|build| build.context::<Arc<dyn EditorBackend>>());
+            let scoped = cx.build(|build| build.env_key::<octara_core::runtime::EditorBackendKey>());
             let node = allocate(cx, NodeContent::TextInput(slot));
             match (value, rich) {
                 (Some(mut value), mut rich) if scoped.is_some() || backend.is_some() => {
@@ -298,8 +339,8 @@ pub(crate) fn build_el(
         mount_children(cx, node, 0, children, component);
         return node;
     };
-    if let Some(patch) = rare.theme_patch {
-        mount_prop(cx, node, Some(*patch), |patch| NodeChange::ThemePatch(Some(Box::new(patch))));
+    if let Some(theme) = rare.theme_source {
+        cx.bind(node, move |read| NodeChange::Theme(Some(Box::new(read.get(theme)))));
     }
     for geometry in rare.geometry {
         cx.observe_geometry(node, geometry);

@@ -46,10 +46,13 @@ impl SearchField {
             move |read| read.get(has_query),
             move |_| {
                 let focus_id = focus_id.clone();
-                let button = icon_button(icons::X).label(locale.clear_search).preserve_focus_on_press().on_press(move |write| {
-                    write.set(value, String::new());
-                    write.focus(&focus_id);
-                });
+                let button =
+                    icon_button(icons::X).label(locale.clear_search).transition(Transition::scale(0.7)).preserve_focus_on_press().on_tap(
+                        move |write| {
+                            write.set(value, String::new());
+                            write.focus(&focus_id);
+                        },
+                    );
                 match clear_id.as_deref() {
                     Some(id) => button.test_id(id),
                     None => button,
@@ -58,12 +61,13 @@ impl SearchField {
         );
         self.root.apply(
             editor_group()
+                .shape(Shape::Capsule)
                 .child(
                     icon(icons::MAGNIFYING_GLASS.into())
-                        .ms(sp(1.0))
-                        .shrink_0()
-                        .text_color(ColorToken::TextMuted)
-                        .size(sp(4.0))
+                        .padding_start(spacing_steps(1.0))
+                        .fixed()
+                        .foreground(ColorToken::LabelSecondary)
+                        .size(spacing_steps(4.0))
                         .a11y_hidden(),
                 )
                 .child(editor)

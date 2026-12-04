@@ -36,31 +36,35 @@ pub const CARDS: &[Card] = &[
 ];
 
 pub fn page(cx: &mut BuildCx<'_>, name: &str) -> Option<El> {
-    CARDS.iter().find(|(card, _)| *card == name).map(|(_, build)| col().size(rel(1.0)).p(sp(4.0)).child(build(cx)))
+    CARDS.iter().find(|(card, _)| *card == name).map(|(_, build)| vstack().size(fraction(1.0)).padding(spacing_steps(4.0)).child(build(cx)))
 }
 
 #[ui]
 pub fn showcase(cx: &mut BuildCx<'_>) -> El {
     let current = cx.signal("forms");
-    col()
+    vstack()
         .test_id("showcase")
-        .size(rel(1.0))
-        .p(sp(4.0))
-        .gap(sp(3.0))
+        .size(fraction(1.0))
+        .padding(spacing_steps(4.0))
+        .spacing(spacing_steps(3.0))
         .child(text::heading("Octara Showcase"))
-        .child(row().wrap(FlexWrap::Wrap).gap(sp(2.0)).children(CARDS.iter().map(move |(name, _)| {
+        .child(hstack().wrap(FlexWrap::Wrap).spacing(spacing_steps(2.0)).children(CARDS.iter().map(move |(name, _)| {
             let name = *name;
-            button(name).test_id(format!("show-{name}")).on_press(move |w| w.set(current, name))
+            button(name).test_id(format!("show-{name}")).on_tap(move |w| w.set(current, name))
         })))
         .child(
-            col()
+            vstack()
                 .grow(1.0)
-                .min_h(0)
+                .min_height(0)
                 .overflow_y(Overflow::Scroll)
                 .child(keyed(move |r| r.get(current), |b, name| page(b, name).expect("a known showcase card"))),
         )
 }
 
 fn section(title: &str) -> El {
-    col().test_id(format!("showcase-{}", title.to_lowercase())).gap(sp(3.0)).p(sp(2.0)).child(text::heading(title))
+    vstack()
+        .test_id(format!("showcase-{}", title.to_lowercase()))
+        .spacing(spacing_steps(3.0))
+        .padding(spacing_steps(2.0))
+        .child(text::heading(title))
 }

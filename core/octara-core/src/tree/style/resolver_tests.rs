@@ -3,15 +3,15 @@ use crate::model::style::LayoutLength;
 
 #[test]
 fn resolves_override_order_and_passes_text_style_to_descendants() {
-    let theme = Theme::light();
+    let theme = Theme::system(crate::model::theme::ColorScheme::Light);
     let root = Inherited::root();
     let resolver = StyleResolver::new(&theme, Breakpoint::Expanded, None, true);
     let base = [StyleProp::Width(20.into()), StyleProp::TextAlign(TextAlign::Center)];
     let overrides = [
-        (When::GroupHover("row"), vec![StyleProp::Width(60.into())]),
-        (When::State(State::PRESSED), vec![StyleProp::Width(50.into())]),
-        (When::Touch, vec![StyleProp::Width(40.into())]),
-        (When::Screen(Breakpoint::Medium), vec![StyleProp::Width(30.into())]),
+        (StyleCondition::GroupHover("row"), vec![StyleProp::Width(60.into())]),
+        (StyleCondition::State(State::PRESSED), vec![StyleProp::Width(50.into())]),
+        (StyleCondition::Touch, vec![StyleProp::Width(40.into())]),
+        (StyleCondition::Screen(Breakpoint::Medium), vec![StyleProp::Width(30.into())]),
     ];
 
     let parent = resolver.resolve(LayoutStyle::default(), &root, &base, &overrides, State::PRESSED, |_| false);
@@ -28,11 +28,9 @@ fn logical_edges_follow_the_final_direction_and_cascade_order() {
     use crate::model::style::Direction::{Inherit, Ltr, Rtl};
     use StyleProp::*;
 
-    let theme = Theme::light();
+    let theme = Theme::system(crate::model::theme::ColorScheme::Light);
     let resolver = StyleResolver::new(&theme, Breakpoint::Expanded, None, false);
     let base = [
-        MarginLeft(1.into()),
-        MarginEnd(2.into()),
         PaddingStart(3.into()),
         PaddingRight(4.into()),
         InsetStart(Length::Pct(0.2)),
@@ -41,28 +39,26 @@ fn logical_edges_follow_the_final_direction_and_cascade_order() {
         BorderEnd(7.into()),
         TextDirection(Ltr),
     ];
-    let overrides = [(When::State(State::HOVER), vec![MarginStart(Length::Auto), BorderRight(8.into()), TextDirection(Inherit)])];
+    let overrides = [(StyleCondition::State(State::HOVER), vec![BorderRight(8.into()), TextDirection(Inherit)])];
     let root = Inherited { direction: Rtl, ..Inherited::root() };
     let resolve = |state| resolver.resolve(LayoutStyle::default(), &root, &base, &overrides, state, |_| false);
-    let px = LayoutLength::Px;
+    let logical_pixels = LayoutLength::Px;
     let ltr = resolve(State::empty());
     assert_eq!(ltr.text.direction, Ltr);
-    assert_eq!((ltr.layout.margin.left, ltr.layout.margin.right), (Some(px(1.0)), Some(px(2.0))));
-    assert_eq!((ltr.layout.padding.left, ltr.layout.padding.right), (px(3.0), px(4.0)));
-    assert_eq!((ltr.layout.inset.left, ltr.layout.inset.right), (Some(LayoutLength::Pct(0.2)), Some(px(5.0))));
-    assert_eq!((ltr.layout.border.left, ltr.layout.border.right), (px(6.0), px(7.0)));
+    assert_eq!((ltr.layout.padding.left, ltr.layout.padding.right), (logical_pixels(3.0), logical_pixels(4.0)));
+    assert_eq!((ltr.layout.inset.left, ltr.layout.inset.right), (Some(LayoutLength::Pct(0.2)), Some(logical_pixels(5.0))));
+    assert_eq!((ltr.layout.border.left, ltr.layout.border.right), (logical_pixels(6.0), logical_pixels(7.0)));
 
     let rtl = resolve(State::HOVER);
     assert_eq!(rtl.text.direction, Rtl);
-    assert_eq!((rtl.layout.margin.left, rtl.layout.margin.right), (Some(px(2.0)), None));
-    assert_eq!((rtl.layout.padding.left, rtl.layout.padding.right), (px(0.0), px(4.0)));
-    assert_eq!((rtl.layout.inset.left, rtl.layout.inset.right), (Some(px(5.0)), Some(LayoutLength::Pct(0.2))));
-    assert_eq!((rtl.layout.border.left, rtl.layout.border.right), (px(7.0), px(8.0)));
+    assert_eq!((rtl.layout.padding.left, rtl.layout.padding.right), (logical_pixels(0.0), logical_pixels(4.0)));
+    assert_eq!((rtl.layout.inset.left, rtl.layout.inset.right), (Some(logical_pixels(5.0)), Some(LayoutLength::Pct(0.2))));
+    assert_eq!((rtl.layout.border.left, rtl.layout.border.right), (logical_pixels(7.0), logical_pixels(8.0)));
 }
 
 #[test]
 fn resolves_ring_colors_and_metrics_in_the_effective_theme() {
-    let theme = Theme::dark().spacing(6.0);
+    let theme = Theme::system(crate::model::theme::ColorScheme::Dark).spacing(6.0);
     let resolver = StyleResolver::new(&theme, Breakpoint::Expanded, None, false);
     let root = Inherited::root();
     let width = StyleProp::RingWidth(Length::Spacing(0.5));

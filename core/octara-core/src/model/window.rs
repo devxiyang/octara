@@ -12,6 +12,9 @@ pub struct SystemPreferences {
     pub color_scheme: ColorScheme,
     pub reduced_motion: bool,
     pub reduced_transparency: bool,
+    /// Host baseline for glass opacity, from clear to opaque. Themes may override it.
+    #[serde(skip_serializing_if = "is_clear_glass")]
+    pub glass_opacity: f32,
     /// Preferred language as a BCP 47 tag.
     pub locale: Arc<str>,
     /// Preferred text size relative to the platform's default.
@@ -32,6 +35,7 @@ impl Default for SystemPreferences {
             color_scheme: ColorScheme::default(),
             reduced_motion: false,
             reduced_transparency: false,
+            glass_opacity: 0.0,
             locale: Arc::from("en-US"),
             text_scale: 1.0,
             high_contrast: false,
@@ -44,6 +48,10 @@ impl Default for SystemPreferences {
 
 fn is_default_font_contrast(value: &f32) -> bool {
     *value == 1.0
+}
+
+fn is_clear_glass(value: &f32) -> bool {
+    *value == 0.0
 }
 
 /// Host preference for grayscale font grid fitting.

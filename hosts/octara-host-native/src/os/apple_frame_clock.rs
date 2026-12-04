@@ -117,14 +117,8 @@ impl DisplayClock {
     }
 
     pub(super) fn take_drawable(&self, target: Instant) -> Option<Drawable> {
-        let update = self.target.ivars().drawable.take();
-        match update {
-            Some((timestamp, drawable)) if timestamp == target => Some(drawable),
-            remaining => {
-                self.target.ivars().drawable.set(remaining);
-                None
-            }
-        }
+        let clock = self.target.ivars();
+        take_visible_update(&clock.drawable, target, || visible(&clock.view))
     }
 
     pub(super) fn discard_drawable(&self) {
@@ -192,9 +186,50 @@ impl Drop for DisplayClock {
     }
 }
 
+fn take_visible_update<T>(queue: &Cell<Option<(Instant, T)>>, target: Instant, visible: impl FnOnce() -> bool) -> Option<T> {
+    let (timestamp, drawable) = queue.take()?;
+    if !visible() {
+        return None;
+    }
+    if timestamp == target {
+        return Some(drawable);
+    }
+    queue.set(Some((timestamp, drawable)));
+    None
+}
+
+#[test]
+fn becoming_invisible_after_a_tick_discards_the_queued_update() {
+    let target = Instant::now();
+    let visible = Cell::new(true);
+    let queue = Cell::new(Some((target, 1)));
+    assert_eq!(take_visible_update(&queue, target, || visible.get()), Some(1));
+    queue.set(Some((target, 2)));
+    visible.set(false);
+    assert_eq!(take_visible_update(&queue, target, || visible.get()), None);
+    visible.set(true);
+    assert_eq!(take_visible_update(&queue, target, || visible.get()), None);
+}
+
 #[cfg(target_os = "macos")]
 fn visible(view: &DisplayView) -> bool {
-    view.window().is_some_and(|window| window.occlusionState().contains(NSWindowOcclusionState::Visible))
+    view.window().is_some_and(|window| {
+        visible_window(window.isVisible(), window.isMiniaturized(), window.occlusionState().contains(NSWindowOcclusionState::Visible))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn visible_window(ordered_in: bool, minimized: bool, unoccluded: bool) -> bool {
+    ordered_in && !minimized && unoccluded
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn minimized_occluded_and_ordered_out_windows_pause_display_ticks() {
+    assert!(visible_window(true, false, true));
+    assert!(!visible_window(true, false, false));
+    assert!(!visible_window(true, true, true));
+    assert!(!visible_window(false, false, true));
 }
 
 #[cfg(target_os = "ios")]

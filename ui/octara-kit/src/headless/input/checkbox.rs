@@ -1,6 +1,7 @@
 //! Checkbox behavior with a scope-owned or external value.
 
-use crate::headless::Control;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use crate::headless::core::control::Control;
 use octara::prelude::*;
 
 /// The representation of a checkbox's binding.
@@ -39,6 +40,7 @@ pub struct CheckboxState<T: CheckValue = bool> {
 }
 
 impl<T: CheckValue> CheckboxState<T> {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn new(build: &mut BuildCx<'_>, value: impl Into<Control<T>>) -> Self {
         Self::controlled(value.into().bind(build))
     }
@@ -46,10 +48,6 @@ impl<T: CheckValue> CheckboxState<T> {
     /// Uses an existing binding directly.
     pub fn controlled(value: Binding<T>) -> Self {
         Self { value }
-    }
-
-    pub fn value(self) -> Binding<T> {
-        self.value
     }
 
     pub fn checkbox<C>(self, element: El<C>) -> El<C> {

@@ -218,13 +218,17 @@ fn rename_and_delete_conversation_through_nested_panels() {
     model.emit(answer, Event::Done);
     ui.settle();
     assert!(ui.press("thread-menu-1"));
-    assert!(ui.press("thread-rename-1"));
+    assert!(ui.press("thread-1-action-chat.thread.rename.1"));
+    let confirmed = ui.now() + std::time::Duration::from_millis(60);
+    ui.driver.borrow_mut().advance_to(confirmed).unwrap();
     assert_eq!(ui.snapshot().focus, Some(ui.node("rename-1").target));
     ui.text("New title");
     ui.key(Key::Enter, Modifiers::empty());
     assert!(ui.node("title").text.unwrap().contains("New title"));
     assert!(ui.press("thread-menu-1"));
-    assert!(ui.press("thread-delete-1"));
+    assert!(ui.press("thread-1-action-chat.thread.delete.1"));
+    let confirmed = ui.now() + std::time::Duration::from_millis(60);
+    ui.driver.borrow_mut().advance_to(confirmed).unwrap();
     assert_eq!(ui.node("delete-thread-1").role, Some(Role::AlertDialog));
     assert!(ui.press("confirm-delete-1"));
     assert!(!ui.exists("thread-1"));
@@ -242,18 +246,20 @@ fn conversation_context_menu_is_available_from_the_focused_row() {
     ui.update(|_, w| w.focus("thread-1"));
     let thread = ui.node("thread-1").target;
     ui.key(Key::F(10), Modifiers::SHIFT);
-    assert_eq!(ui.node("thread-menu-1-popover").role, Some(Role::Menu));
-    assert_eq!(ui.snapshot().focus, Some(ui.node("thread-rename-1").target));
+    assert_eq!(ui.node("thread-1-menu").role, Some(Role::Menu));
+    assert_eq!(ui.snapshot().focus, Some(ui.node("thread-1-action-chat.thread.rename.1").target));
     ui.key(Key::Down, Modifiers::empty());
-    assert_eq!(ui.snapshot().focus, Some(ui.node("thread-delete-1").target));
+    assert_eq!(ui.snapshot().focus, Some(ui.node("thread-1-action-chat.thread.delete.1").target));
     ui.key(Key::Escape, Modifiers::empty());
-    assert!(!ui.exists("thread-menu-1-popover"));
+    assert!(!ui.exists("thread-1-menu"));
     assert_eq!(ui.snapshot().focus, Some(thread));
 
     ui.act(thread, AgentAction::Accessibility { action: A11yAction::ShowContextMenu });
     ui.key(Key::Enter, Modifiers::empty());
+    let confirmed = ui.now() + std::time::Duration::from_millis(60);
+    ui.driver.borrow_mut().advance_to(confirmed).unwrap();
     assert_eq!(ui.snapshot().focus, Some(ui.node("rename-1").target));
-    assert!(!ui.exists("thread-menu-1-popover"));
+    assert!(!ui.exists("thread-1-menu"));
     ui.clean();
 }
 

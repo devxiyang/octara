@@ -13,7 +13,7 @@ use crate::model::input::{ContactTarget, DroppedFile, GestureEvent, KeyEvent, Mo
 use crate::model::native::TypedNativeEvent;
 use crate::model::scroll::ScrollState;
 use crate::model::semantics::{A11yAction, TextClip};
-use crate::model::theme::Breakpoint;
+use crate::model::theme::Theme;
 pub use crate::model::window::{
     StatusBarStyle, SystemPreferences, TitlebarStyle, UserAttention, VibrancyMaterial, WindowChrome, WindowColorSpace, WindowGeometry,
     WindowGeometryRequest, WindowMaterial, WindowPresentation,
@@ -250,6 +250,7 @@ pub(crate) struct MountWork {
     scroll_adjustments: Vec<ScopedState<Option<Vec2>>>,
     pub retire_scopes: Vec<ScopeId>,
     pub created: Vec<(ScopeId, PendingNode)>,
+    element_scopes: Vec<(ScopeId, PendingNode)>,
     pub retire_nodes: FxHashSet<NodeRef>,
     retirement_cache: RefCell<RetirementCache>,
     pub parents: FxHashMap<NodeRef, NodeRef>,
@@ -266,7 +267,6 @@ pub struct MountCx<'a> {
     pub(crate) scope: ScopeId,
     pub(crate) window: &'a mut WindowRuntime,
     pub(crate) tasks: &'a TaskSpawner,
-    pub(crate) system_preferences: ReadSignal<SystemPreferences>,
     pub(crate) current_structure: Option<ReactiveId>,
 }
 
@@ -295,10 +295,9 @@ impl MountCx<'_> {
             .world
             .build(self.scope, Some(self.window.id))
             .with_tasks(self.tasks.clone())
-            .with_viewport(self.window.viewport_source.read_only(), self.window.breakpoint)
+            .with_viewport(self.window.viewport_source.read_only())
             .with_window_metrics(self.window.chrome_source.read_only(), self.window.geometry_source.read_only())
             .with_interaction(self.window.interaction)
-            .with_system_preferences(self.system_preferences)
             .with_window_resources(self.window.scope, &self.window.tree, self.window.engine.text_pre_shaper())
             .with_authoring(&mut self.window.authoring);
         f(&mut cx)
@@ -328,8 +327,34 @@ impl MountCx<'_> {
         self.window.work.retire_scopes.push(scope);
     }
 
+    #[doc(hidden)]
+    pub fn with_element_scope(&mut self, mount: impl FnOnce(&mut Self) -> NodeRef) -> NodeRef {
+        let (scope, node) = self.with_scope(mount);
+        let NodeRef::Pending(pending) = node else { unreachable!("an element scope owns a newly mounted node") };
+        self.window.work.element_scopes.push((scope, pending));
+        node
+    }
+
+    #[doc(hidden)]
+    pub fn configure_element_environment(&mut self, overrides: crate::runtime::EnvOverrides) -> crate::runtime::Env {
+        self.build(|build| build.override_env(overrides))
+    }
+
+    #[doc(hidden)]
+    pub fn configure_element_theme(&mut self, configure: impl FnMut(&mut ReadCx<'_>, &mut Theme) + 'static) -> crate::runtime::Env {
+        self.build(|build| build.derive_theme(configure))
+    }
+
+    #[doc(hidden)]
+    pub fn configure_element_disabled(&mut self, condition: impl FnMut(&mut ReadCx<'_>) -> bool + 'static) -> crate::runtime::Env {
+        self.build(|build| build.inherit_disabled(condition))
+    }
+
     pub fn create(&mut self, spec: NodeSpec) -> PendingNode {
         let node = self.window.tx.create(spec);
+        if let Some(animation) = crate::runtime::animation::current() {
+            self.window.tx.animate(node.into(), animation);
+        }
         self.window.work.created.push((self.scope, node));
         node
     }
@@ -422,6 +447,14 @@ impl MountCx<'_> {
             work.retirement_cache.get_mut().clear();
         }
         if inserted || mode == Retirement::Destroy {
+            let mut mode = mode;
+            if let Some(animation) = crate::runtime::animation::current() {
+                if animation.animation == crate::model::motion::Animation::None {
+                    mode = Retirement::Destroy;
+                } else {
+                    self.window.tx.animate(node, animation);
+                }
+            }
             self.window.tx.retire(node, mode);
         }
     }
@@ -664,11 +697,11 @@ pub struct WindowRuntime {
     pub(crate) arbiter: InteractionArbiter,
     pub(crate) tooltip: HoverTooltip,
     pub(crate) interaction: InteractionSignals,
+    pub(crate) env: crate::runtime::env::EnvSignals,
     pub(crate) scrollbar_hovered: Option<ScrollbarKey>,
+    pub(crate) pointer_motion: Option<(Point, Point)>,
     pub(crate) viewport_rev: ViewportRev,
     pub(crate) viewport_source: Signal<WindowViewport>,
-    pub(crate) breakpoint: ReadSignal<Breakpoint>,
-    pub(crate) breakpoint_source: Signal<Breakpoint>,
     pub(crate) chrome_source: Signal<WindowChrome>,
     pub(crate) geometry_source: Signal<WindowGeometry>,
     pub(crate) geometry: WindowGeometry,
@@ -676,6 +709,7 @@ pub struct WindowRuntime {
     pub(crate) structures: FxHashMap<ReactiveId, Box<dyn Structure>>,
     pub(crate) bindings: FxHashMap<ReactiveId, ScopedBinding>,
     node_scopes: FxHashMap<NodeId, ScopeId>,
+    element_scopes: FxHashMap<NodeId, ScopeId>,
     node_handles: FxHashMap<NodeId, SmallVec<[NodeHandle; 1]>>,
     pub(crate) feedback: Vec<ScopedFeedback>,
     virtual_viewports: Vec<(ScopeId, NodeRef)>,
@@ -709,6 +743,10 @@ pub struct WindowRuntime {
 }
 
 impl WindowRuntime {
+    pub(crate) fn environment_scope(&self, node: NodeId) -> Option<ScopeId> {
+        self.tree.is_live(node).then(|| self.node_scopes.get(&node).copied().unwrap_or(self.scope))
+    }
+
     /// Whether the host is currently tracking an interactive size change.
     pub fn in_live_resize(&self) -> bool {
         self.live_resize
@@ -723,6 +761,8 @@ impl WindowRuntime {
     ) -> WriteCx<'a> {
         let mut write = world.write(scope, Some(self.id)).with_tasks(tasks).with_commands(commands);
         write.tree = Some(&self.tree);
+        write.pointer = self.pointer_motion;
+        write.engine = Some(&*self.engine);
         write
     }
 
@@ -735,15 +775,17 @@ impl WindowRuntime {
         engine: Box<dyn HostEngine>,
         root: WindowRoot,
     ) -> Self {
-        let scope = world.new_scope(world.root_scope());
+        let app_scope = world.root_scope();
+        let root_env: crate::runtime::env::EnvSignals = world.context(app_scope).expect("the application did not install its environment");
+        let scope = world.new_scope(app_scope);
         let mut build = world.build(scope, Some(id));
         let breakpoint_value = options.presentation.theme.breakpoint_of(options.viewport.size.width);
         let viewport_source = build.signal(options.viewport);
-        let breakpoint = build.signal(breakpoint_value);
         let geometry = restored.unwrap_or_else(|| options.initial_geometry());
         let geometry_source = build.signal(geometry);
         let chrome_source = build.signal(WindowChrome::default());
         let interaction = InteractionSignals::new(&mut build);
+        let env = root_env.install_window(&mut build, &options.presentation.theme, options.viewport.size.width, options.touch);
         let mut tree = Tree::new(tree_id, options.presentation.theme.clone());
         let mut pending = tree.initial_delta();
         pending.merge(tree.apply_runtime(RuntimeOp::SetViewportContext {
@@ -770,11 +812,11 @@ impl WindowRuntime {
             arbiter: InteractionArbiter::default(),
             tooltip: HoverTooltip::default(),
             interaction,
+            env,
             scrollbar_hovered: None,
+            pointer_motion: None,
             viewport_rev: ViewportRev::default(),
             viewport_source,
-            breakpoint: breakpoint.read_only(),
-            breakpoint_source: breakpoint,
             chrome_source,
             geometry_source,
             geometry,
@@ -782,6 +824,7 @@ impl WindowRuntime {
             structures: FxHashMap::default(),
             bindings: FxHashMap::default(),
             node_scopes: FxHashMap::default(),
+            element_scopes: FxHashMap::default(),
             node_handles: FxHashMap::default(),
             feedback: Vec::new(),
             virtual_viewports: Vec::new(),
@@ -864,6 +907,7 @@ impl WindowRuntime {
         let tree = &self.tree;
         std::iter::successors(tree.focus(), |&node| tree.logical_parent(node))
             .find_map(command)
+            .or_else(|| std::iter::successors(tree.menu_command_opener(), |&node| tree.logical_parent(node)).find_map(command))
             .or_else(|| tree.subtree(tree.front_modal().unwrap_or(tree.root())).find_map(command))
     }
 
@@ -1154,13 +1198,13 @@ impl WindowRuntime {
     }
 
     /// Resolve context for a live node and identify the scope that provided the value.
-    pub fn node_context<T: Clone + 'static>(&self, world: &ReactiveWorld, node: NodeId) -> Option<(ScopeId, T)> {
+    pub fn node_env<K: crate::runtime::EnvKey>(&self, world: &ReactiveWorld, node: NodeId) -> Option<(ScopeId, K::Value)> {
         if !self.tree.is_live(node) {
             return None;
         }
         let node = self.tree.link(node).and_then(|_| self.tree.physical_parent(node)).unwrap_or(node);
         let scope = self.node_scopes.get(&node).copied().unwrap_or(self.scope);
-        world.context_with_owner(scope)
+        crate::runtime::env::custom_source::<K>(world, scope)
     }
 
     pub(crate) fn stage_change(&mut self, node: NodeRef, change: NodeChange) {
@@ -1185,6 +1229,11 @@ impl WindowRuntime {
                 }
                 _ => {}
             }
+        }
+        if matches!(change, NodeChange::Style(_))
+            && let Some(animation) = crate::runtime::animation::current()
+        {
+            self.tx.animate(node, animation);
         }
         self.tx.change(node, change);
     }
@@ -1318,6 +1367,9 @@ impl WindowRuntime {
         for retired in &delta.retired {
             if let RetiredNode::Destroyed(node) = retired {
                 self.node_scopes.remove(node);
+                if let Some(scope) = self.element_scopes.remove(node) {
+                    self.work.retire_scopes.push(scope);
+                }
             }
         }
         delta.release_retired_values();

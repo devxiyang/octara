@@ -142,7 +142,7 @@ impl LayoutKernel {
             };
             let mut fit = Fit::default();
             let mut size = natural.authored;
-            let usable = Size::new((safe.w - 2.0 * placement.margin).max(0.0), (safe.h - 2.0 * placement.margin).max(0.0));
+            let usable = Size::new((safe.w - 2.0 * placement.viewport_inset).max(0.0), (safe.h - 2.0 * placement.viewport_inset).max(0.0));
             if placement.fit {
                 // A cross-axis limit can wrap text and change the size we need on the main axis.
                 fit = match placement.side {

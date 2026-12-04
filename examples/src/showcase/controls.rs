@@ -2,8 +2,12 @@
 
 use super::{menus::action, section};
 use octara::prelude::*;
-use octara_kit::headless::{core::numeric::Range, input::number_field::parse_number};
-use octara_kit::{FieldInfo, MenuState, button, field, menu, number_field, progress, slider};
+use octara_kit::Range;
+use octara_kit::{FormRowInfo, MenuState, button, form_row, menu, progress, slider, text_field};
+
+fn parse_number(text: &str) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|value| value.is_finite())
+}
 
 #[ui]
 pub fn view(cx: &mut BuildCx<'_>) -> El {
@@ -18,7 +22,7 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         (!parse_number(&r.get(draft)).is_some_and(|value| (0.0..=1.0).contains(&value)))
             .then(|| "Enter a number between 0 and 1.".to_owned())
     });
-    let info = cx.memo(move |r| FieldInfo {
+    let info = cx.memo(move |r| FormRowInfo {
         description: "Range 0–1 in steps of 0.05. Press Enter or leave the field to submit.".into(),
         error: r.get(error),
         required: true,
@@ -44,8 +48,7 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         w.set(status, format!("Slider value: {next}"));
     };
     let slider_value = cx.binding(move |r| r.get(value), set_value);
-    let number =
-        number_field(draft).range(0.0, 1.0).step(0.05).on_submit(publish).on_blur(publish).w(rel(1.0)).disabled(disabled).build(cx);
+    let number = text_field(draft.into()).width(fraction(1.0)).disabled(disabled).build().on_submit(publish).on_blur(publish);
     let actions = MenuState::new(cx, menu_open, move |r| Menu {
         name: "Value actions".into(),
         items: vec![
@@ -57,38 +60,38 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         ],
     });
     section("Numbers, progress and menus")
-        .w(rel(1.0))
+        .width(fraction(1.0))
         .on_command("controls.reset", move |w| set_value(w, 0.35))
         .on_command("controls.toggle_disabled", move |w| w.update(disabled, |value| *value = !*value))
         .on_command("controls.minimum", move |w| set_value(w, 0.0))
         .on_command("controls.maximum", move |w| set_value(w, 1.0))
-        .child(field("Intensity").test_id("controls-number").control(number).info(info))
+        .child(form_row("Intensity").test_id("controls-number").control(number).info(info))
         .child(
             slider(slider_value)
                 .range(0.0, 1.0)
                 .step(0.05)
                 .test_id("controls-slider")
                 .label("Intensity slider")
-                .w(rel(1.0))
+                .width(fraction(1.0))
                 .disabled(disabled),
         )
-        .child(progress(percent).max(100.0).test_id("controls-progress").label("Sample progress").w(rel(1.0)))
+        .child(progress(percent).max(100.0).test_id("controls-progress").label("Sample progress").width(fraction(1.0)))
         .child(
-            row()
+            hstack()
                 .wrap(FlexWrap::Wrap)
-                .gap(sp(2.0))
+                .spacing(spacing_steps(2.0))
                 .child(
                     button("Submit value")
                         .test_id("controls-commit")
                         .disabled(move |r: &mut ReadCx<'_>| r.get(disabled) || r.get(error).is_some())
-                        .on_press(commit),
+                        .on_tap(commit),
                 )
                 .child(
                     button("Toggle indeterminate progress")
                         .test_id("controls-progress-mode")
-                        .on_press(move |w| w.update(unknown, |value| *value = !*value)),
+                        .on_tap(move |w| w.update(unknown, |value| *value = !*value)),
                 )
                 .child(menu(actions).test_id("controls-menu").trigger(button("Actions").build()).build(cx)),
         )
-        .child(text(status).test_id("controls-status").role(Role::Status).live(Live::Polite).text_size(FontSizeToken::Sm))
+        .child(text(status).test_id("controls-status").role(Role::Status).live(Live::Polite).font(Font::Subheadline))
 }

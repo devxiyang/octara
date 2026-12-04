@@ -11,7 +11,7 @@
     const mount = document.querySelector("#mount");
     const output = document.querySelector("output");
     const trusted = new URLSearchParams(location.search).has("trusted");
-    const node = name => mount.querySelector(`[data-octara-id="${name}"]`);
+    const node = name => Array.from(mount.querySelectorAll(`[data-octara-id="${name}"]`)).find(node => !node.closest("[inert]"));
     const named = (element, attr) => document.getElementById(element.getAttribute(attr));
     const assert = (condition, message) => { if (!condition) throw new Error(message); };
     const press = (element, key, options = {}) => {
@@ -47,7 +47,7 @@
         throw new Error(message);
     };
     const menuAt = (x, y) => {
-        const menu = node("context-items");
+        const menu = node("context-menu");
         assert(menu, "the caller's menu is mounted");
         const rect = menu.getBoundingClientRect();
         assert(Math.abs(rect.x - x) <= 0.5 && Math.abs(rect.y - y) <= 0.5,
@@ -75,10 +75,10 @@
         assert(named(editor, "aria-labelledby") === label && label.textContent === "Display name",
             "the renamed field label reaches the DOM in the same cycle");
 
-        const first = node("first-tab");
-        const second = node("second-tab");
-        const firstPanel = node("first-panel");
-        const secondPanel = node("second-panel");
+        const first = node("tab-list-tab-1");
+        const second = node("tab-list-tab-2");
+        const firstPanel = node("tab-list-panel-1");
+        const secondPanel = node("tab-list-panel-2");
         const selected = tab => tab.getAttribute("aria-selected") === "true";
         const visible = panel => panel.getClientRects().length !== 0;
         assert(node("tab-list").getAttribute("role") === "tablist", "Tabs uses the caller's list");
@@ -97,33 +97,35 @@
         assert(named(second, "aria-controls") === secondPanel && named(secondPanel, "aria-labelledby") === second,
             "the newly selected tab and panel reference each other");
 
-        const trigger = node("context-trigger");
+        const trigger = node("context");
         const target = node("context-target");
         trigger.focus();
         const firstClick = await rightClick(target, "trigger", 104, 42, true);
-        await until(() => node("context-items"), "right-click opens the caller's menu");
+        const settledMenu = () => node("context-menu") && !node("context-menu").hasAttribute("data-octara-flipping");
+        await until(settledMenu, "right-click opens the caller's menu");
         const menu = menuAt(firstClick.clientX, firstClick.clientY);
         assert(menu.getAttribute("role") === "menu" && named(trigger, "aria-controls") === menu,
             "the caller's context trigger controls the caller's menu");
-        assert(document.activeElement === node("context-item"), "right-click focuses the caller's menu item");
+        assert(document.activeElement === node("context-action-customize"), "right-click focuses the caller's menu item");
         const repeat = await rightClick(target, "repeat", 142, 24, true);
-        await until(() => Math.abs(node("context-items")?.getBoundingClientRect().y - repeat.clientY) <= 0.5,
+        await until(() => settledMenu() && Math.abs(node("context-menu")?.getBoundingClientRect().y - repeat.clientY) <= 0.5,
             "repeat right-click opens the caller's menu at the new pointer position");
         assert(named(trigger, "aria-controls") === menuAt(repeat.clientX, repeat.clientY),
             "the context trigger controls the menu after another right-click");
-        assert(press(node("context-item"), "Escape") && !node("context-items") && document.activeElement === trigger,
+        assert(press(node("context-action-customize"), "Escape") && !node("context-menu") && document.activeElement === trigger,
             "Escape closes the menu and restores its trigger focus");
 
         const rect = trigger.getBoundingClientRect();
         for (const [key, options] of [["F10", { shiftKey: true }], ["ContextMenu", {}]]) {
             assert(press(trigger, key, options), `${key} opens the context menu`);
+            await until(settledMenu, `${key} settles the context menu`);
             menuAt(rect.x, rect.bottom);
-            assert(press(node("context-item"), "Escape") && !node("context-items") && document.activeElement === trigger,
+            assert(press(node("context-action-customize"), "Escape") && !node("context-menu") && document.activeElement === trigger,
                 "Escape restores trigger focus after keyboard invocation");
         }
 
         await rightClick(node("plain-region"), "plain", 30, 12, false);
-        assert(!node("context-items"), "right-click outside the trigger leaves the menu closed");
+        assert(!node("context-menu"), "right-click outside the trigger leaves the menu closed");
         document.body.dataset.result = "passed";
         output.value = "Octara headless parts regression passed.";
     } catch (error) {

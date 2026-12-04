@@ -32,7 +32,7 @@ webgpu = [
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
 
-octara-kit = { workspace = true, default-features = false, features = ["headless"] }
+octara-kit = { workspace = true, default-features = false, features = ["themed"] }
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 octara = { workspace = true, features = ["preset-web-lite"] }
 octara-core.workspace = true

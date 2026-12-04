@@ -34,18 +34,8 @@ impl DismissableLayer {
         self
     }
 
-    pub const fn dismiss_on_escape(mut self, dismiss: bool) -> Self {
-        self.0.dismiss_on_escape = dismiss;
-        self
-    }
-
     pub const fn dismiss_on_outside_press(mut self, dismiss: bool) -> Self {
         self.0.dismiss_on_outside_press = dismiss;
-        self
-    }
-
-    pub const fn dismiss_on_focus_leave(mut self, dismiss: bool) -> Self {
-        self.0.dismiss_on_focus_leave = dismiss;
         self
     }
 

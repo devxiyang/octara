@@ -40,5 +40,7 @@ static half4 grade_backdrop(half4 source, BackdropGrade grade, float2 pixel, flo
     tint = mix(tint, backdrop_blend(straight, tint, grade.blend), source.a);
     half4 mixed = half4(straight * source.a, source.a) * (1.0h - grade.tint.a) + half4(tint, 1.0h) * grade.tint.a;
     half rim = half(exp2(-abs(distance) * 1.3f) * (1.0f - dot(uv, float2(0.35f, 0.65f)))) * grade.detail.x;
-    return mix(mixed, half4(1.0h), saturate(rim));
+    mixed = mix(mixed, half4(1.0h), saturate(rim));
+    half silhouette = half(exp2(-abs(distance) * 2.0f)) * saturate((luma - 0.55h) * 2.0h) * grade.detail.x * 0.3h;
+    return half4(mixed.rgb * (1.0h - silhouette), mixed.a);
 }

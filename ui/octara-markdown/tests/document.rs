@@ -1,3 +1,5 @@
+#![cfg(not(target_arch = "wasm32"))]
+
 use octara::{HostReply, Input, NodeId, Tree, model::motion::TextRevealTrack, prelude::*};
 use octara_inspect::HeadlessDriver;
 use octara_markdown::{MarkdownConfig, MarkdownRenderer, SmartCopy, StreamingEffects, StreamingOptions, markdown_stream, markdown_with};
@@ -71,10 +73,10 @@ fn scoped_streaming_effects_follow_live_preferences_without_replaying_visible_te
     let id = driver
         .app_mut()
         .open_window(WindowOptions::default(), move |b| {
-            b.provide::<Arc<dyn MarkdownRenderer>>(Arc::new(EffectRenderer(effect.read_only())));
+            b.provide_env::<octara_markdown::MarkdownRendererKey>(Arc::new(EffectRenderer(effect.read_only())));
             let default = StreamingOptions { pace: false, ..Default::default() };
             let no_effect = StreamingOptions { effects: Some(StreamingEffects::None), ..default };
-            col()
+            vstack()
                 .child(markdown_stream(b, input, finished, default).test_id("scoped"))
                 .child(markdown_stream(b, input, finished, no_effect).test_id("no-effect"))
         })
@@ -221,9 +223,9 @@ fn cached_block_applies_scoped_reveal_to_the_live_tail() {
     let id = driver
         .app_mut()
         .open_window(WindowOptions::default(), move |b| {
-            b.provide(cache);
-            b.provide::<Arc<dyn MarkdownRenderer>>(Arc::new(renderer));
-            col()
+            b.provide_env::<octara_markdown::DocumentCacheKey>(cache);
+            b.provide_env::<octara_markdown::MarkdownRendererKey>(Arc::new(renderer));
+            vstack()
                 .child(markdown_block(b, move |_| stable.clone()).test_id("stable"))
                 .child(markdown_block(b, move |r| r.get(tail)).test_id("tail"))
         })

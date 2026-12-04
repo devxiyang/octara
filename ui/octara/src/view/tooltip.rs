@@ -1,13 +1,13 @@
 //! The shared window overlay for authored hover tooltips.
 
 use super::control::{OverlayBinding, mount_portal, next_region};
-use super::{El, NodeHandle, Styled, el, sp, text};
+use super::{El, NodeHandle, Styled, hstack, spacing_steps, text};
 use octara_core::model::{
-    geometry::{Placement, Vec2},
-    motion::FlipMode,
+    geometry::Placement,
+    motion::{Animation, Transition},
     overlay::AnchorTarget,
     semantics::Role,
-    theme::{ColorToken, FontSizeToken, RadiusToken},
+    theme::{ColorToken, Font, Material, RadiusToken},
 };
 use octara_core::runtime::{BuildCx, HoveredTooltip, MountCx, ReadCx, ScopeId};
 use octara_core::tree::{NodeChange, NodeFlags, NodeRef, Retirement, transaction::OverlaySpec};
@@ -47,7 +47,7 @@ impl WindowTooltipLayer {
                     if let Some(NodeRef::Existing { id, .. }) = cx.resolve_node(handle)
                         && let Some(node) = cx.live_node(id)
                     {
-                        cx.retire(node, Retirement::Destroy);
+                        cx.retire(node, Retirement::Exit);
                     }
                     cx.retire_scope(scope);
                 }
@@ -57,23 +57,31 @@ impl WindowTooltipLayer {
                 active = Some(cx.with_scope(|cx| {
                     let view = match &mut render {
                         Some(render) => cx.build(|build| render(build, &tip)),
-                        None => el()
-                            .max_w(sp(70.0))
-                            .px_2()
-                            .py_1()
-                            .rounded(RadiusToken::Md)
-                            .border(1)
-                            .border_color(ColorToken::Border)
-                            .glass_regular()
-                            .motion_snappy()
-                            .flip_mode(FlipMode::Clip)
-                            .enter_from(0.96, Vec2::new(0.0, 4.0))
+                        None => hstack()
+                            .max_width(spacing_steps(70.0))
+                            .padding(crate::Edges::horizontal(spacing_steps(2.0)))
+                            .padding(crate::Edges::vertical(spacing_steps(1.0)))
+                            .corner_radius(RadiusToken::Medium)
+                            .material(Material::GlassRegular)
+                            .animation(Animation::snappy())
                             .child(
                                 text(move |read: &mut ReadCx<'_>| read.get(tooltip).map_or_else(String::new, |tip| tip.text.to_string()))
-                                    .text_color(ColorToken::Text)
-                                    .text_size(FontSizeToken::Sm),
+                                    .foreground(ColorToken::Label)
+                                    .font(Font::Subheadline),
                             ),
                     }
+                    .transition(Transition::asymmetric(
+                        octara_core::model::motion::TransitionPhase::new(
+                            Animation::fade(0.12),
+                            1.0,
+                            octara_core::model::motion::TransitionOffset::None,
+                        ),
+                        octara_core::model::motion::TransitionPhase::new(
+                            Animation::fade(0.08),
+                            1.0,
+                            octara_core::model::motion::TransitionOffset::None,
+                        ),
+                    ))
                     .role(Role::Tooltip)
                     .flags(NodeFlags::INERT)
                     .select_none();

@@ -1,7 +1,7 @@
 //! View regions whose factories run in explicit child scopes.
 
-use super::style::{Styled, rel};
-use super::{Component, El, IntoView, Kind, NodeHandle, Prop, Target, View, el, el::build_el};
+use super::style::{Styled, fraction};
+use super::{Component, El, IntoView, Kind, NodeHandle, Prop, Target, View, el::build_el, hstack};
 use octara_core::model::{CacheLine, geometry::Placement, overlay::AnchorTarget, style::Position};
 use octara_core::runtime::{BuildCx, MountCx, ReadCx, ScopeId};
 use octara_core::tree::{NodeChange, NodeRef, Retirement, transaction::OverlaySpec};
@@ -219,9 +219,9 @@ impl Portal {
                         let Kind::Element(element) = view.kind else { unreachable!("a portal part returns an element") };
                         element
                     } else {
-                        let mut element = el().child(view);
+                        let mut element = hstack().child(view);
                         if placement.is_none() {
-                            element = element.position(Position::Absolute).inset(0).size(rel(1.0));
+                            element = element.position(Position::Absolute).inset(0).size(fraction(1.0));
                         }
                         element
                     };

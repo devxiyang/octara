@@ -16,7 +16,7 @@ fn metal_readback_contains_the_span_background_and_foreground_glyphs() {
     let window = driver
         .app_mut()
         .open_window(window_options("Rich paint", 240.0, 64.0), |_| {
-            col().p(8).child(text(
+            vstack().padding(8).child(text(
                 rich()
                     .text("Before ")
                     .span(

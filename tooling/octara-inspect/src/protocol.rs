@@ -294,6 +294,9 @@ pub struct TreeSnapshot {
 pub struct NodeSnapshot {
     pub target: TargetRef,
     pub parent: Option<TargetRef>,
+    /// Authoring scopes that supply this node's built-in environment fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_sources: Vec<octara_core::runtime::EnvSource>,
     pub test_id: Option<String>,
     pub role: Option<Role>,
     pub label: Option<String>,

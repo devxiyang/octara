@@ -14,7 +14,7 @@ use crate::model::native::{NativeSlot, TypedNativeProps};
 use crate::model::overlay::AnchorTarget;
 use crate::model::paint::{CanvasOp, Image, NodeIcon, ObjectFit};
 use crate::model::text::{InlineAttachment, InputTraits, RichSpan};
-use crate::model::theme::ThemePatch;
+use crate::model::theme::Theme;
 use crate::tree::delta::TreeDelta;
 use crate::tree::editor::EditorRichText;
 use crate::tree::overlay::{LayerGroupId, LayerPolicy};
@@ -112,7 +112,7 @@ pub struct OverlaySpec {
 pub enum NodeChange {
     Style(Box<AuthoredStyle>),
     /// Replaces a subtree theme patch, or clears it with `None`.
-    ThemePatch(Option<Box<ThemePatch>>),
+    Theme(Option<Box<Theme>>),
     Flags(NodeFlags),
     Disabled(bool),
     Text(Arc<str>),
@@ -198,13 +198,21 @@ pub struct Transaction {
     pub batch_ns: u128,
     pub specs: Vec<NodeSpec>,
     pub ops: Vec<TxOp>,
+    animations: rustc_hash::FxHashMap<NodeRef, crate::model::motion::AnimationTransaction>,
 }
 
 pub struct TxBuilder(Transaction);
 
 impl TxBuilder {
     pub fn new(tree: TreeId, base_rev: TreeRev) -> Self {
-        Self(Transaction { tree, base_rev, batch_ns: Self::next_namespace(tree), specs: Vec::new(), ops: Vec::new() })
+        Self(Transaction {
+            tree,
+            base_rev,
+            batch_ns: Self::next_namespace(tree),
+            specs: Vec::new(),
+            ops: Vec::new(),
+            animations: Default::default(),
+        })
     }
 
     fn next_namespace(tree: TreeId) -> u128 {
@@ -248,6 +256,10 @@ impl TxBuilder {
         let node = NodeRef::Pending(pending);
         self.0.ops.retain(|op| !matches!(op, TxOp::Change(target, _) | TxOp::Retire { node: target, .. } if *target == node));
         self.retire(node, Retirement::Destroy);
+    }
+
+    pub(crate) fn animate(&mut self, node: NodeRef, animation: crate::model::motion::AnimationTransaction) {
+        self.0.animations.insert(node, animation);
     }
 
     pub fn is_empty(&self) -> bool {

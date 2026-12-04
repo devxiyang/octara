@@ -343,3 +343,138 @@ pub fn run_dom_auto_virtual_slots() -> Result<(), JsValue> {
     surface.remove();
     Ok(())
 }
+
+#[wasm_bindgen]
+pub fn run_dom_scroll_edge_feather() -> Result<(), JsValue> {
+    use octara_core::model::{
+        geometry::Edge,
+        scroll::ScrollEdge,
+        theme::{Color, Fill},
+    };
+
+    let browser = web_sys::window().unwrap();
+    let document = browser.document().unwrap();
+    let surface = document.create_element("div")?.dyn_into::<HtmlElement>()?;
+    document.body().unwrap().append_child(&surface)?;
+    let mut engine = DomEngine::new(surface.clone())?;
+    let mut tree = Tree::new(TreeId::new([6, 4], 8), Theme::default());
+    let mut delta = tree.initial_delta();
+    let mut tx = tree.transaction();
+    let port = tx.create(NodeSpec::new(NodeContent::Box));
+    let child = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.change(port, NodeChange::TestId(Some("feather-port".into())));
+    tx.change(child, NodeChange::TestId(Some("feather-content".into())));
+    tx.change(
+        port,
+        style([
+            StyleProp::Width(100.into()),
+            StyleProp::Height(80.into()),
+            StyleProp::Direction(FlexDirection::Column),
+            StyleProp::OverflowY(Overflow::Auto),
+            StyleProp::ScrollEdge(Edge::Top, ScrollEdge::Soft),
+            StyleProp::ScrollEdge(Edge::Bottom, ScrollEdge::Soft),
+            StyleProp::background(Some(Fill::Solid(Color::WHITE.into()))),
+        ]),
+    );
+    let content = |height| style([StyleProp::Height(height), StyleProp::Shrink(0.0)]);
+    tx.change(child, content(180.into()));
+    tx.place(tree.node_ref(tree.root()), 0, port);
+    tx.place(port, 0, child);
+    let (receipt, mounted) = tree.apply(tx.finish()).unwrap();
+    delta.merge(mounted);
+    settle(&mut engine, &mut tree, delta);
+
+    let port = element(&surface, "feather-port");
+    let child_element = element(&surface, "feather-content");
+    let mask = || child_element.style().get_property_value("mask-image").unwrap();
+    assert!(port.style().get_property_value("mask-image")?.is_empty());
+    assert!(mask().contains("black") && mask().find("black") < mask().find("transparent"));
+
+    let update = |offset| -> Result<(), JsValue> {
+        port.set_scroll_top(offset);
+        port.dispatch_event(&web_sys::Event::new("scroll")?)?;
+        Ok(())
+    };
+    update(50.0)?;
+    assert_eq!(mask().matches("transparent").count(), 2);
+    update(100.0)?;
+    assert_eq!(mask().matches("transparent").count(), 1);
+    assert!(mask().find("transparent") < mask().find("black"));
+
+    let mut tx = tree.transaction();
+    tx.change(tree.node_ref(receipt.node(child).unwrap()), content(40.into()));
+    let (_, delta) = tree.apply(tx.finish()).unwrap();
+    settle(&mut engine, &mut tree, delta);
+    assert!(mask().is_empty());
+    surface.remove();
+    Ok(())
+}
+
+#[wasm_bindgen]
+pub fn run_dom_scaled_horizontal_feather() -> Result<(), JsValue> {
+    use octara_core::model::{geometry::Edge, scroll::ScrollEdge, style::Direction};
+
+    let browser = web_sys::window().unwrap();
+    let document = browser.document().unwrap();
+    let surface = document.create_element("div")?.dyn_into::<HtmlElement>()?;
+    document.body().unwrap().append_child(&surface)?;
+    let mut engine = DomEngine::new(surface.clone())?;
+    let mut tree = Tree::new(TreeId::new([6, 4], 9), Theme::default());
+    let mut delta = tree.initial_delta();
+    let mut tx = tree.transaction();
+    for (index, direction) in [Direction::Ltr, Direction::Rtl].into_iter().enumerate() {
+        let port = tx.create(NodeSpec::new(NodeContent::Box));
+        let child = tx.create(NodeSpec::new(NodeContent::Box));
+        tx.change(port, NodeChange::TestId(Some(format!("scaled-port-{index}").into())));
+        tx.change(child, NodeChange::TestId(Some(format!("scaled-content-{index}").into())));
+        tx.change(
+            port,
+            style([
+                StyleProp::Width(100.into()),
+                StyleProp::Height(60.into()),
+                StyleProp::TextDirection(direction),
+                StyleProp::OverflowX(Overflow::Auto),
+                StyleProp::ScrollEdge(Edge::Leading, ScrollEdge::Soft),
+                StyleProp::ScrollEdge(Edge::Trailing, ScrollEdge::Soft),
+                StyleProp::transform_3d(Some(Transform3D::default().scale(2.0, 2.0, 1.0))),
+            ]),
+        );
+        tx.change(child, style([StyleProp::Width(200.into()), StyleProp::Height(40.into()), StyleProp::Shrink(0.0)]));
+        tx.place(tree.node_ref(tree.root()), index, port);
+        tx.place(port, 0, child);
+    }
+    let (_, mounted) = tree.apply(tx.finish()).unwrap();
+    delta.merge(mounted);
+    settle(&mut engine, &mut tree, delta);
+
+    for index in 0..2 {
+        let port = element(&surface, &format!("scaled-port-{index}"));
+        let child = element(&surface, &format!("scaled-content-{index}"));
+        let mask = || child.style().get_property_value("mask-image").unwrap();
+        let update = |offset| -> Result<(), JsValue> {
+            port.set_scroll_left(offset);
+            port.dispatch_event(&web_sys::Event::new("scroll")?)?;
+            Ok(())
+        };
+        assert_eq!(browser.get_computed_style(&port)?.unwrap().get_property_value("direction")?, "ltr");
+        assert_eq!(port.get_bounding_client_rect().width(), 200.0);
+        assert!(mask().contains("88px") && mask().contains("100px"), "{}", mask());
+        update(50.0)?;
+        for stop in ["50px", "62px", "138px", "150px"] {
+            assert!(mask().contains(stop), "missing {stop} from {}", mask());
+        }
+        update(100.0)?;
+        assert_eq!(mask().matches("transparent").count(), 1);
+        assert!(mask().find("transparent") < mask().find("black"));
+
+        if index == 1 {
+            port.style().set_property("direction", "rtl")?;
+            update(0.0)?;
+            assert!(mask().find("transparent") < mask().find("black"));
+            update(-100.0)?;
+            assert!(mask().find("black") < mask().find("transparent"));
+        }
+    }
+    surface.remove();
+    Ok(())
+}

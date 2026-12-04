@@ -12,7 +12,7 @@ use super::{
     viewport_planner::{ViewportPlan, ViewportPlanner},
 };
 #[cfg(test)]
-use crate::view::tests::VirtualPlanCount;
+use crate::view::tests::{VirtualPlanCount, VirtualPlanCountKey};
 use crate::view::{El, View, control::next_region};
 use octara_core::model::{
     geometry::{Point, Size, SlotOrigin, Vec2, VirtualExtent},
@@ -336,7 +336,7 @@ where
             let pending_offset = cx.alloc_scoped_state(None::<Vec2>);
 
             #[cfg(test)]
-            let plan_count = cx.build(|cx| cx.context());
+            let plan_count = cx.build(|cx| cx.env_key::<VirtualPlanCountKey>());
             let rows = cx.alloc_scoped_state(VirtualRows::<K> {
                 order: ExtentIndex::new(options.estimated_row_height),
                 rows: ResidencyPool::new(options.park_capacity),

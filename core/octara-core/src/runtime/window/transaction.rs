@@ -82,6 +82,13 @@ impl WindowRuntime {
     }
 
     fn activate(&mut self, receipt: TreeReceipt) {
+        for (scope, pending) in self.work.element_scopes.drain(..) {
+            if let Some(node) = receipt.node(pending) {
+                self.element_scopes.insert(node, scope);
+            } else {
+                self.work.retire_scopes.push(scope);
+            }
+        }
         for (scope, pending) in self.work.created.drain(..) {
             if let Some(node) = receipt.node(pending) {
                 self.node_scopes.insert(node, scope);

@@ -1,6 +1,6 @@
-pub mod command_palette;
+mod corridor;
 pub mod dialog;
 pub mod menu;
 pub mod popover;
-pub mod slide_over;
+pub mod sheet;
 pub mod toast;

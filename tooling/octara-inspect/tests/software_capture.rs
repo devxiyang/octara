@@ -11,7 +11,7 @@ fn window_options() -> WindowOptions {
 #[test]
 fn default_headless_reports_software_capture_unavailable() {
     let mut driver = HeadlessDriver::default();
-    let window = driver.app_mut().open_window(window_options(), |_| el().w(8).h(8)).unwrap();
+    let window = driver.app_mut().open_window(window_options(), |_| hstack().width(8).height(8)).unwrap();
     let receipt = driver.execute(AgentRequest::new(Some(window), AgentCommand::CaptureSoftware { settle_ms: 0 }));
     assert!(!receipt.ok);
     assert_eq!(receipt.code.as_deref(), Some("CAPTURE_UNAVAILABLE"));
@@ -26,11 +26,13 @@ fn software_capture_has_explicit_complete_and_partial_outcomes() {
     use std::time::Duration;
 
     let mut driver = HeadlessDriver::default();
-    let ordinary = driver.app_mut().open_window(window_options(), |_| el().w(10).h(8).bg(rgb(0xff0000))).unwrap();
+    let ordinary = driver.app_mut().open_window(window_options(), |_| hstack().width(10).height(8).background(rgb(0xff0000))).unwrap();
     let partial = driver
         .app_mut()
         .open_window(window_options(), |_| {
-            col().child(el().w(10).h(8).bg(rgb(0xff0000))).child(el().w(10).h(6).backdrop_filter(BackdropFilter::new(2.0)))
+            vstack()
+                .child(hstack().width(10).height(8).background(rgb(0xff0000)))
+                .child(hstack().width(10).height(6).backdrop_filter(BackdropFilter::new(2.0)))
         })
         .unwrap();
     let mut capture = |window, settle_ms| {

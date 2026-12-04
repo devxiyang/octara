@@ -28,7 +28,7 @@ fn span_padding_contributes_to_intrinsic_text_width() {
                     )
                     .text(" here")
             };
-            col().items_start().child((text(label(0.0)).test_id("plain"), text(label(8.0)).test_id("padded")))
+            vstack().align(octara::Align::Start).child((text(label(0.0)).test_id("plain"), text(label(8.0)).test_id("padded")))
         })
         .unwrap();
 
@@ -61,7 +61,7 @@ fn inline_pill_keeps_the_document_text_and_owns_link_hits() {
                     gap: 4.0,
                 },
             };
-            col().p(px(8.0)).child(
+            vstack().padding(logical_pixels(8.0)).child(
                 text(rich().text(SOURCE).attachment(pill.attachment(range.clone())).link_range(range, "https://example.test"))
                     .test_id("pill"),
             )
@@ -86,7 +86,7 @@ fn marked_clause_styles_preserve_document_and_composition_geometry() {
     let mut driver = HeadlessDriver::default();
     let window = driver
         .app_mut()
-        .open_window(window_options("Composition", 180.0, 64.0), |_| input().value("A".to_owned()).w(160).h(40).autofocus())
+        .open_window(window_options("Composition", 180.0, 64.0), |_| input().value("A".to_owned()).width(160).height(40).autofocus())
         .unwrap();
     for styles in [[ClauseStyle::Clause, ClauseStyle::ActiveClause], [ClauseStyle::ActiveClause, ClauseStyle::Clause]] {
         let runtime = driver.app().runtime().window(window).unwrap();

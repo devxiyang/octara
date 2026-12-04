@@ -2,7 +2,7 @@
 
 use octara::prelude::*;
 use octara_core::model::style::Contain;
-use octara_core::model::theme::{ColorToken, FontSizeToken, RadiusToken, TextScale, rgb};
+use octara_core::model::theme::{ColorToken, Font, RadiusToken, TextScale, rgb};
 use octara_inspect::protocol::devtools::{LayoutProbe, LivePatch, ReactiveKind, ThemeTokens};
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, HeadlessDriver, Inspector};
 use std::time::{Duration, Instant};
@@ -20,7 +20,9 @@ fn theme_and_layout_round_trip_over_the_inspection_wire_in_under_50_ms() {
     let mut driver = HeadlessDriver::default();
     let window = driver
         .app_mut()
-        .open_window(WindowOptions::default(), |_| el().w(100).h(30).contain(Contain::PAINT).bg(ColorToken::Accent).test_id("preview"))
+        .open_window(WindowOptions::default(), |_| {
+            hstack().width(100).height(30).contain(Contain::PAINT).background(ColorToken::Accent).test_id("preview")
+        })
         .unwrap();
     let before = inspect(&mut driver, window, AgentCommand::InspectDevtools);
     let target = before.snapshot.unwrap().nodes.into_iter().find(|node| node.test_id.as_deref() == Some("preview")).unwrap().target;
@@ -31,8 +33,8 @@ fn theme_and_layout_round_trip_over_the_inspection_wire_in_under_50_ms() {
     let tokens = ThemeTokens {
         spacing: Some(6.0),
         colors: [("accent".into(), [17, 34, 51, 255])].into(),
-        radii: [(RadiusToken::Md, 10.0)].into(),
-        typography: [(FontSizeToken::Base, TextScale::new(22.0, 27.0))].into(),
+        radii: [(RadiusToken::Medium, 10.0)].into(),
+        typography: [(Font::Body, TextScale::new(22.0, 27.0))].into(),
     };
     for _ in 0..3 {
         let start = Instant::now();
@@ -42,9 +44,9 @@ fn theme_and_layout_round_trip_over_the_inspection_wire_in_under_50_ms() {
         let current = driver.app().window(window).unwrap();
         let theme = current.runtime().tree().theme();
         assert_eq!(theme.get(ColorToken::Accent), rgb(0x112233));
-        assert_eq!(theme.spacing, 6.0);
-        assert_eq!(theme.radius_of(RadiusToken::Md), 10.0);
-        assert_eq!(theme.text_scale_of(FontSizeToken::Base), TextScale::new(22.0, 27.0));
+        assert_eq!(theme.metrics.spacing, 6.0);
+        assert_eq!(theme.radius_of(RadiusToken::Medium), 10.0);
+        assert_eq!(theme.text_scale_of(Font::Body), TextScale::new(22.0, 27.0));
         let start = Instant::now();
         let layout = inspect(
             &mut driver,
@@ -87,8 +89,8 @@ fn reactive_dag_reports_early_cutoffs_and_updates_from_the_action_cycle() {
         .open_window(WindowOptions::default(), |b| {
             let value = b.signal(0u32);
             let parity = b.memo(move |r| r.get(value) % 2);
-            col()
-                .child(el().w(130).h(40).role(Role::Button).test_id("advance").on_press(move |w| w.update(value, |n| *n += 2)))
+            vstack()
+                .child(hstack().width(130).height(40).role(Role::Button).test_id("advance").on_tap(move |w| w.update(value, |n| *n += 2)))
                 .child(text(move |r: &mut ReadCx<'_>| format!("Total {}", r.get(value))))
                 .child(text(move |r: &mut ReadCx<'_>| format!("Parity {}", r.get(parity))))
         })
@@ -114,7 +116,7 @@ fn reactive_dag_reports_early_cutoffs_and_updates_from_the_action_cycle() {
 #[test]
 fn normal_inspection_cannot_submit_live_patches() {
     let mut driver = HeadlessDriver::default();
-    let window = driver.app_mut().open_window(WindowOptions::default(), |_| el()).unwrap();
+    let window = driver.app_mut().open_window(WindowOptions::default(), |_| hstack()).unwrap();
     let receipt = Inspector::default().execute(
         driver.app_mut(),
         &mut (),
@@ -125,13 +127,13 @@ fn normal_inspection_cannot_submit_live_patches() {
     );
     assert!(!receipt.ok);
     assert_eq!(receipt.code.as_deref(), Some("INSPECT_DEVTOOLS_UNAVAILABLE"));
-    assert_eq!(driver.app().window(window).unwrap().runtime().tree().theme().spacing, 4.0);
+    assert_eq!(driver.app().window(window).unwrap().runtime().tree().theme().metrics.spacing, 4.0);
 }
 
 #[test]
 fn native_devtools_rejects_live_shader_edits_with_custom_pass_guidance() {
     let mut driver = HeadlessDriver::default();
-    let window = driver.app_mut().open_window(WindowOptions::default(), |_| el().w(20).h(20).test_id("paint")).unwrap();
+    let window = driver.app_mut().open_window(WindowOptions::default(), |_| hstack().width(20).height(20).test_id("paint")).unwrap();
     let before = inspect(&mut driver, window, AgentCommand::InspectDevtools);
     let target = before.snapshot.unwrap().nodes.into_iter().find(|node| node.test_id.as_deref() == Some("paint")).unwrap().target;
     let reply = inspect(&mut driver, window, AgentCommand::LivePatch { patch: LivePatch::Shader { target, wgsl: "unused".into() } });
@@ -170,7 +172,7 @@ fn wgsl_edits_require_a_webgpu_capability_and_replace_only_valid_materials() {
     let mut app = App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::WebDom)));
     let window = app
         .open_window(WindowOptions::default(), |_| {
-            el().w(20).h(20).paint(ShaderMaterial::new(ShaderArtifact::Wgsl(INITIAL)), PaintInput::default()).test_id("shader")
+            hstack().width(20).height(20).paint(ShaderMaterial::new(ShaderArtifact::Wgsl(INITIAL)), PaintInput::default()).test_id("shader")
         })
         .unwrap();
     let tree = app.runtime().window(window).unwrap().tree();

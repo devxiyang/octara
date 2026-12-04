@@ -11,16 +11,12 @@ pub struct FieldsetState {
 
 impl FieldsetState {
     pub fn new(build: &mut BuildCx<'_>, disabled: impl IntoProp<bool>) -> Self {
-        let inherited = build.context::<Self>().map(|parent| parent.disabled);
+        let inherited = build.env_key::<FieldsetKey>().map(|parent| parent.disabled);
         Self { id: Id::new(), disabled: disabled_memo(build, disabled.into_prop(), [inherited, None]) }
     }
 
     pub fn provide(self, build: &mut BuildCx<'_>) {
-        build.provide(self);
-    }
-
-    pub fn is_disabled(self, read: &mut ReadCx<'_>) -> bool {
-        read.get(self.disabled)
+        build.provide_env::<FieldsetKey>(self);
     }
 
     pub fn legend<C>(self, element: El<C>) -> El<C> {
@@ -37,12 +33,12 @@ pub struct FieldState {
 impl FieldState {
     pub fn new(build: &mut BuildCx<'_>, disabled: impl IntoProp<bool>) -> Self {
         let inherited =
-            [build.context::<FieldsetState>().map(|parent| parent.disabled), build.context::<Self>().map(|parent| parent.disabled)];
+            [build.env_key::<FieldsetKey>().map(|parent| parent.disabled), build.env_key::<FieldKey>().map(|parent| parent.disabled)];
         Self { id: Id::new(), disabled: disabled_memo(build, disabled.into_prop(), inherited) }
     }
 
     pub fn provide(self, build: &mut BuildCx<'_>) {
-        build.provide(self);
+        build.provide_env::<FieldKey>(self);
     }
 
     pub fn label_id(self) -> String {
@@ -51,10 +47,6 @@ impl FieldState {
 
     pub fn description_id(self) -> String {
         self.id.part("description")
-    }
-
-    pub fn is_disabled(self, read: &mut ReadCx<'_>) -> bool {
-        read.get(self.disabled)
     }
 
     pub fn label<C>(self, element: El<C>) -> El<C> {
@@ -90,26 +82,29 @@ pub fn field<C, V: IntoView + 'static>(element: El<C>, state: FieldState, conten
     }))
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub fn label<C>(build: &BuildCx<'_>, element: El<C>) -> El<C> {
-    match build.context::<FieldState>() {
+    match build.env_key::<FieldKey>() {
         Some(state) => state.label(element),
         None => element,
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub fn description<C>(build: &BuildCx<'_>, element: El<C>) -> El<C> {
-    match build.context::<FieldState>() {
+    match build.env_key::<FieldKey>() {
         Some(state) => state.description(element),
         None => element,
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub fn control<C>(build: &BuildCx<'_>, element: El<C>) -> El<C> {
-    let element = match build.context::<FieldState>() {
+    let element = match build.env_key::<FieldKey>() {
         Some(state) => state.control(element),
         None => element,
     };
-    if let Some(fieldset) = build.context::<FieldsetState>() { element.disabled_when(fieldset.disabled) } else { element }
+    if let Some(fieldset) = build.env_key::<FieldsetKey>() { element.disabled_when(fieldset.disabled) } else { element }
 }
 
 fn disabled_memo(build: &mut BuildCx<'_>, mut local: Prop<bool>, inherited: [Option<Memo<bool>>; 2]) -> Memo<bool> {
@@ -120,4 +115,14 @@ fn disabled_memo(build: &mut BuildCx<'_>, mut local: Prop<bool>, inherited: [Opt
                 Prop::Dyn(read_disabled) => read_disabled(read),
             }
     })
+}
+
+struct FieldKey;
+impl octara::EnvKey for FieldKey {
+    type Value = FieldState;
+}
+
+struct FieldsetKey;
+impl octara::EnvKey for FieldsetKey {
+    type Value = FieldsetState;
 }

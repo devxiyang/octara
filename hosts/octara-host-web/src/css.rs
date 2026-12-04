@@ -7,14 +7,12 @@ pub(crate) use values::{color, font_family, object_fit, text_decoration};
 use values::{containment, length, length_or_auto, transitions};
 
 use octara::tree::{NodeFlags, NodeId, NodeKind, Tree, resolve_cursor, tables::HandlerKind};
-use octara_core::model::custom::BackdropEffect;
 use octara_core::model::geometry::{Align, Placed, Side, SlotOrigin, WindowViewport};
 use octara_core::model::input::CursorStyle;
-use octara_core::model::motion::Curve;
 use octara_core::model::scroll::ScrollAxes;
 use octara_core::model::style::{
     AlignItems, Contain, Direction, Display, FlexDirection, FlexWrap, GridPos, JustifyContent, LayoutLength, Overflow, Position,
-    ScrollbarVisibility, UserSelect, Visual,
+    ScrollbarVisibility, State, UserSelect, Visual,
 };
 use octara_core::model::text::{TextAlign, Wrap};
 use octara_core::model::theme::{ColorScheme, ColorToken};
@@ -38,12 +36,21 @@ pub(crate) fn scroll_axes(tree: &Tree, node: NodeId) -> ScrollAxes {
 pub(crate) fn style(
     tree: &Tree,
     node: NodeId,
-    v: Visual,
+    mut v: Visual,
     viewport: WindowViewport,
     activatable: bool,
     reduced_motion: bool,
     backdrop_property: Option<&str>,
 ) -> String {
+    if let Some(scale) = v.pressed_ancestor_scale
+        && !reduced_motion
+        && std::iter::successors(tree.logical_parent(node), |&ancestor| tree.logical_parent(ancestor))
+            .any(|ancestor| tree.node(ancestor).is_some_and(|core| core.state.contains(State::PRESSED)))
+    {
+        let transform = v.transform.get_or_insert_default();
+        transform.scale[0] *= scale[0];
+        transform.scale[1] *= scale[1];
+    }
     let core = tree.node(node).expect("style for a retained node");
     let kind = core.kind;
     let l = tree.layout_style_ref(node);
@@ -55,7 +62,7 @@ pub(crate) fn style(
     let stretch_width = parent_scroll_axes == Some(ScrollAxes::Y) && l.size.width.is_none();
     let stretch_height = parent_scroll_axes == Some(ScrollAxes::X) && l.size.height.is_none();
     let theme = tree.theme_at(node);
-    let scheme = if kind == NodeKind::Root || tree.has_theme_patch(node) {
+    let scheme = if kind == NodeKind::Root || tree.has_authored_theme(node) {
         match theme.scheme {
             ColorScheme::Light => "light",
             ColorScheme::Dark => "dark",
@@ -63,10 +70,8 @@ pub(crate) fn style(
     } else {
         "inherit"
     };
-    let program = tree.paint(node).and_then(|paint| paint.custom.as_ref()).map(|paint| &paint.program);
-    let backdrop = program.and_then(|program| program.downcast_ref::<BackdropEffect>());
     let positioned_content = matches!(kind, NodeKind::Canvas | NodeKind::Icon | NodeKind::Media)
-        || program.is_some()
+        || tree.paint(node).is_some_and(|slot| slot.custom.is_some())
         || tree.editor(node).is_some_and(|editor| editor.is_rich())
         || tree.native(node).is_some_and(|slot| slot.props.is_some());
     let display = match l.display {
@@ -74,7 +79,7 @@ pub(crate) fn style(
         Display::Flex if kind == NodeKind::Link => "inline",
         Display::Flex if matches!(kind, NodeKind::Text | NodeKind::TextInput | NodeKind::Image | NodeKind::Media) => "block",
         Display::Flex => "flex",
-        Display::Grid => "grid",
+        Display::Grid | Display::Overlay => "grid",
     };
     let direction = match l.flex_direction {
         FlexDirection::Row => "row",
@@ -174,16 +179,7 @@ pub(crate) fn style(
         };
         let _ = write!(css, "{name}:{};", length(value));
     }
-    for (name, value) in [
-        ("margin-top", l.margin.top),
-        ("margin-right", l.margin.right),
-        ("margin-bottom", l.margin.bottom),
-        ("margin-left", l.margin.left),
-        ("top", l.inset.top),
-        ("right", l.inset.right),
-        ("bottom", l.inset.bottom),
-        ("left", l.inset.left),
-    ] {
+    for (name, value) in [("top", l.inset.top), ("right", l.inset.right), ("bottom", l.inset.bottom), ("left", l.inset.left)] {
         if needs_position && l.position == Position::Static && matches!(name, "top" | "right" | "bottom" | "left") {
             continue;
         }
@@ -259,6 +255,19 @@ pub(crate) fn style(
             GridPos::Auto => {}
         }
     }
+    if let Some(parent) = tree.physical_parent(node) {
+        let style = tree.layout_style_ref(parent);
+        if style.display == Display::Overlay {
+            css.push_str("grid-area:1/1;");
+        }
+        if l.divider {
+            let dimension = match style.flex_direction {
+                FlexDirection::Row | FlexDirection::RowReverse => "width",
+                FlexDirection::Column | FlexDirection::ColumnReverse => "height",
+            };
+            let _ = write!(css, "{dimension}:1px;align-self:stretch;flex-shrink:0;");
+        }
+    }
     let family = font_family(text_style.family);
     let _ = write!(
         css,
@@ -280,12 +289,16 @@ pub(crate) fn style(
         }
         if radius == f32::INFINITY {
             css.push_str("calc(infinity * 1px)");
+        } else if radius == f32::NEG_INFINITY {
+            css.push_str("var(--octara-concentric-radius,0px)");
         } else {
             let _ = write!(css, "{radius}px");
         }
     }
     css.push(';');
-    if virtual_slot.is_some() || v.transform.is_some() || v.motion.layout != Curve::Instant {
+    let motion_transform =
+        v.layout_animation.is_animated() || v.matched_geometry.is_some() || v.transition.is_some() || v.animation.is_animated();
+    if virtual_slot.is_some() || v.transform.is_some() || motion_transform {
         css.push_str("--octara-motion-transform:initial;--octara-motion-origin:initial;--octara-slot-transform:initial;");
         css.push_str("--octara-authored-transform:initial;--octara-authored-origin:initial;");
     }
@@ -312,10 +325,10 @@ pub(crate) fn style(
         css.push_str(
             "transform:var(--octara-slot-transform,) var(--octara-motion-transform,var(--octara-authored-transform,translate3d(0,0,0)));",
         );
-    } else if v.motion.layout != Curve::Instant {
+    } else if motion_transform {
         css.push_str("transform:var(--octara-motion-transform,none);");
     }
-    if v.transform.is_some() || v.motion.layout != Curve::Instant {
+    if v.transform.is_some() || motion_transform {
         css.push_str("transform-origin:var(--octara-motion-origin,var(--octara-authored-origin,50% 50%));");
     }
     let gradient = v.gradient.map(|gradient| {
@@ -328,41 +341,7 @@ pub(crate) fn style(
             gradient.to.1 * 100.0
         )
     });
-    let reduced_transparency = tree.reduced_transparency();
-    let backdrop_filter = backdrop_property.and_then(|property| {
-        let (filter, scale) = match backdrop {
-            Some(BackdropEffect::Builtin(filter)) if v.material.is_none() || !reduced_transparency => (*filter, viewport.scale),
-            // The material uses its own tint and a fixed blur in CSS pixels.
-            _ if program.is_none() => (v.material?.resolve(theme, reduced_transparency, false).backdrop?, 1.0),
-            _ => return None,
-        };
-        Some((property, filter, scale))
-    });
-    if let Some((property, filter, scale)) = backdrop_filter {
-        let overlays_background = v.material.is_none();
-        backdrop::style(
-            &mut css,
-            property,
-            filter,
-            scale,
-            v.background.filter(|_| overlays_background),
-            gradient.filter(|_| overlays_background),
-        );
-    } else {
-        let background = v.background.map_or_else(|| "transparent".into(), color);
-        if cfg!(feature = "webgpu") && program.is_some() && backdrop.is_none() {
-            css.push_str("--octara-gpu-background:initial;--octara-gpu-background-image:initial;");
-            let _ = write!(css, "background:var(--octara-gpu-background,{background});");
-            if let Some(gradient) = gradient {
-                let _ = write!(css, "background-image:var(--octara-gpu-background-image,{gradient});");
-            }
-        } else {
-            let _ = write!(css, "background:{background};");
-            if let Some(gradient) = gradient {
-                let _ = write!(css, "background-image:{gradient};");
-            }
-        }
-    }
+    backdrop::resolve(&mut css, tree, node, viewport.scale, v, backdrop_property, gradient);
     let shadows = v.shadow.resolve(theme);
     if !shadows.is_empty() {
         css.push_str("box-shadow:");
@@ -386,13 +365,13 @@ pub(crate) fn style(
         let _ = write!(css, "outline:{}px solid {};outline-offset:{}px;", ring.width, color(ring.color), ring.offset);
     }
     if !reduced_motion {
-        transitions(&mut css, v.motion);
-    } else if !v.motion.is_none() {
-        css.push_str("transition:none;");
+        transitions(&mut css, v.animation, true);
+    } else {
+        transitions(&mut css, octara_core::model::motion::PropClass::Opacity.reduced(v.animation), false);
     }
     if kind == NodeKind::Text {
         css.push_str(match l.text_block_align() {
-            Align::Start => "",
+            Align::Start | Align::Stretch => "",
             Align::Center => "align-content:safe center;",
             Align::End => "align-content:safe end;",
         });
@@ -530,7 +509,7 @@ pub(crate) fn style(
         match v.scrollbar {
             ScrollbarVisibility::Auto => css.push_str("scrollbar-width:thin;"),
             ScrollbarVisibility::Always => {
-                let (thumb, _) = ColorToken::TextSubtle.alpha(0.55).resolve(theme);
+                let (thumb, _) = ColorToken::LabelTertiary.alpha(0.55).resolve(theme);
                 let _ = write!(css, "scrollbar-width:thin;scrollbar-color:{} transparent;", color(thumb));
             }
             ScrollbarVisibility::Hidden => css.push_str("scrollbar-width:none;"),
@@ -569,7 +548,7 @@ pub(crate) fn style(
                 Side::Top | Side::Bottom => ("max-width", available.w),
                 Side::Left | Side::Right => ("max-height", available.h),
             };
-            let _ = write!(css, "{property}:{}px;", (extent - 2.0 * placement.margin).max(0.0));
+            let _ = write!(css, "{property}:{}px;", (extent - 2.0 * placement.viewport_inset).max(0.0));
         }
         if let Some(Placed { x, y, side, limit, .. }) = slot.placed {
             let _ = write!(css, "left:{x}px;top:{y}px;");

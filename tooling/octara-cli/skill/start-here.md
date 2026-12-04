@@ -6,7 +6,7 @@ Octara composes views with ordinary Rust functions. The app owns reactive state 
 
 Builders receive `BuildCx` to create state. Dynamic properties receive `ReadCx` to track reads. Event handlers receive `WriteCx` to update state or queue requests. Presentation-only components can return an `El` directly. Use `El::select_none()` to disable text selection for UI text such as button labels.
 
-Use short `#[ui]` functions named after their purpose so Inspect can trace components to their source. Put roles, accessible names, and event handlers on the nodes users interact with. Chain typed `Styled` methods such as `.gap_2()` and `.bg_surface()`. Use `.hover(|s| s.bg_surface_hover())` for hover styles and `.style_with(|r, s| ...)` to read signals in styles.
+Use short `#[ui]` functions named after their purpose so Inspect can trace components to their source. Put roles, accessible names, and event handlers on the nodes users interact with. Chain typed `Styled` methods such as `.spacing(8)` and `.background(ColorToken::Surface)`. Use `.hover(|s| s.background(ColorToken::FillHover))` for hover styles and `.style_with(|r, s| ...)` to read signals in styles.
 
 Use `.child((a, b, c))` to add a fixed group of children. Tuple members can have different `IntoView` types. Use `.children(iter)` with an array or iterator of same-type children.
 
@@ -15,27 +15,27 @@ use octara::prelude::*;
 
 #[ui]
 fn increment_button(count: Signal<u32>) -> El {
-    el()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .bg_surface()
-        .hover(|s| s.bg_surface_hover())
+    hstack()
+        .padding(Edges::horizontal(12))
+        .padding(Edges::vertical(8))
+        .shape(Shape::Concentric)
+        .background(ColorToken::Surface)
+        .hover(|s| s.background(ColorToken::FillHover))
         .role(Role::Button)
         .label("Increment")
         .test_id("increment")
         .focusable()
         .select_none()
-        .on_press(move |w| w.update(count, |count| *count += 1))
+        .on_tap(move |w| w.update(count, |count| *count += 1))
         .child("Increment")
 }
 
 #[ui]
 fn counter(cx: &mut BuildCx<'_>) -> El {
     let count = cx.signal(0_u32);
-    col()
-        .p_4()
-        .gap_2()
+    vstack()
+        .padding(16)
+        .spacing(8)
         .child((
             text("Counter").role(Role::Heading),
             move |r: &mut ReadCx<'_>| format!("Count {}", r.get(count)),
@@ -61,7 +61,7 @@ use octara::prelude::*;
 
 #[ui]
 fn tags(labels: &[&str]) -> El {
-    row().children(labels.iter().copied().map(text))
+    hstack().children(labels.iter().copied().map(text))
 }
 ```
 
@@ -73,14 +73,14 @@ use octara::prelude::*;
 static PANEL_APPEARANCE: [StyleProp; 1] = [StyleProp::color_token(ColorTarget::Background, ColorToken::Surface)];
 static PANEL: CompiledStyle = CompiledStyle::new(
     [CompiledStyle::fingerprint("panel layout"), CompiledStyle::fingerprint("panel appearance"), 0],
-    &[StyleProp::Gap(sp(2.0))],
+    &[StyleProp::Gap(spacing_steps(2.0))],
     &PANEL_APPEARANCE,
     &[],
     &[],
 );
 
-fn panel() -> El {
-    col().compiled_style(&PANEL).p_4()
+fn panhstack() -> El {
+    vstack().compiled_style(&PANEL).padding(16)
 }
 ```
 
@@ -109,7 +109,7 @@ fn inspector(cx: &mut BuildCx<'_>) -> El {
     }]);
     cx.on_chord("mod+i".parse().unwrap(), |w| w.request_command("inspector.toggle"));
 
-    el()
+    hstack()
         .on_command("inspector.toggle", move |w| w.update(open, |open| *open = !*open))
         .child(show(move |r| r.get(open), |_| text("Inspector")))
 }
@@ -143,11 +143,11 @@ fn workspace() -> WindowDefinition {
     WindowDefinition::new(options, |build| {
         let chrome = build.window_chrome();
         let geometry = build.window_geometry();
-        col()
-            .child(row()
-                .style_with(move |r, style| style.pl(r.get(chrome).leading_inset))
+        vstack()
+            .child(hstack()
+                .style_with(move |r, style| style.padding(Edges::left(r.get(chrome).leading_inset)))
                 .window_drag_region(true)
-                .child(el().role(Role::Button).focusable().on_press(|w| {
+                .child(hstack().role(Role::Button).focusable().on_tap(|w| {
                     w.set_window_title("Workspace settings");
                 }).child("Settings")))
             .child(text(move |r: &mut ReadCx<'_>| {
@@ -171,8 +171,8 @@ use octara::prelude::*;
 use octara_modules::webview::{WebViewCommand, WebViewEvent, WebViewProps, send, view};
 
 fn preview() -> El {
-    col().child((
-        el().role(Role::Button).focusable().on_press(|w| {
+    vstack().child((
+        hstack().role(Role::Button).focusable().on_tap(|w| {
             send(w, "preview", WebViewCommand::Evaluate {
                 script: "document.title".into(),
                 request_id: Some("preview-title".into()),
@@ -180,7 +180,7 @@ fn preview() -> El {
         }).child("Read title"),
         view(WebViewProps::html("<title>Preview</title><p>Hello</p>"))
             .test_id("preview")
-            .h(260.0)
+            .height(260.0)
             .on_typed_native(|_, _, event: &WebViewEvent| {
                 if let WebViewEvent::JavaScript { result, .. } = event {
                     println!("{result:?}");
@@ -247,7 +247,7 @@ fn editor(cx: &mut BuildCx<'_>) -> El {
     let value: Binding<String> = title.into();
     let initial_title = cx.sample(value);
     let empty = cx.memo(move |r| r.with(value, String::is_empty));
-    col()
+    vstack()
         .child(input()
             .value(move |r: &mut ReadCx<'_>| r.get(value))
             .label("Title")
@@ -272,7 +272,7 @@ fn document(cx: &mut BuildCx<'_>) -> El {
     let document = cx.store(Document { title: "Untitled".into(), views: 0 });
     let title = document.title();
     let views = document.views();
-    col()
+    vstack()
         .child(input()
             .value(title)
             .label("Title")
@@ -280,7 +280,7 @@ fn document(cx: &mut BuildCx<'_>) -> El {
                 w.set_if_changed(title, next.to_owned());
             }))
         .child(text(move |r: &mut ReadCx<'_>| format!("Views: {}", r.get(views))))
-        .child(el().role(Role::Button).focusable().on_press(move |w| {
+        .child(hstack().role(Role::Button).focusable().on_tap(move |w| {
             w.mutate(views, |views| {
                 if *views == 10 {
                     return false;
@@ -325,9 +325,9 @@ use octara::prelude::*;
 
 fn tasks(cx: &mut BuildCx<'_>) -> El {
     let rows = cx.list::<u64, String>();
-    col()
+    vstack()
         .child(
-            el().role(Role::Button).focusable().test_id("add").on_press(move |w| {
+            hstack().role(Role::Button).focusable().test_id("add").on_tap(move |w| {
                 let id = w.len(rows) as u64;
                 w.push_row(rows, id, format!("Task {id}"));
             }).child("Add"),
@@ -341,7 +341,7 @@ fn selected_tasks(cx: &mut BuildCx<'_>, selection: Signal<Vec<u64>>) -> El {
     let rows = cx.derive_list(move |r| {
         r.with(selection, |ids| ids.iter().map(|&id| (id, format!("Task {id}"))).collect())
     });
-    col().child(each(rows, |_, _, row| {
+    vstack().child(each(rows, |_, _, row| {
         text(move |r: &mut ReadCx<'_>| r.try_get(row).unwrap_or_default())
     }))
 }
@@ -349,33 +349,33 @@ fn selected_tasks(cx: &mut BuildCx<'_>, selection: Signal<Vec<u64>>) -> El {
 
 ## Combine Kit styling and Headless behavior
 
-`octara-kit` provides themed builders for native and Web. Attach root styles through `Styled`, and use slot methods such as `.style_row(|s| ...)` for internal parts. For custom controls, combine `octara_kit::theme::parts` styles with behavior from `octara_kit::headless`. Headless checkbox state accepts a boolean or tri-state initial value, signal, or binding through `Control<T>`.
+`octara-kit` provides themed builders for native and Web. Attach root styles through `Styled`, and use slot methods such as `.style_row(|s| ...)` for internal parts. For custom controls, combine `octara_kit::theme::parts` styles with behavior from `octara_kit::headless`. Checkboxes bind to a boolean or a tri-state `Checked` value.
 
 ```rust
 use octara::prelude::*;
-use octara_kit::{button, headless, toggle_button};
+use octara_kit::{button, checkbox, toggle_button};
 
 fn toolbar(build: &mut BuildCx<'_>) -> El {
     let pinned = build.signal(false);
-    let included = headless::CheckboxState::new(build, Checked::Mixed);
-    row()
-        .gap(sp(2.0))
+    let included = build.signal(Checked::Mixed);
+    hstack()
+        .spacing(spacing_steps(2.0))
         .child(button("Save").primary())
-        .child(toggle_button("Pin").pressed(pinned.into()).sm().ghost())
-        .child(included.checkbox(text("Include archived").px(sp(2.0)).rounded(Radius::Full)))
+        .child(toggle_button("Pin").pressed(pinned.into()).control_size(octara_kit::ControlSize::Small).ghost())
+        .child(checkbox(included.into()).label("Include archived"))
 }
 ```
 
-Use `headless::SelectionModel` for single or multiple selection and `headless::Choice` for options. Give options unique domain keys so their labels can repeat. Add `.virtualized(options)` to mount the visible rows. A row factory supplies each option's content, and `PopupOptions` sets optional placement and size constraints.
+Use `headless::SelectionModel` for single or multiple selection and `Choice` for options. Give options unique domain keys so their labels can repeat. Add `.virtualized(options)` to mount the visible rows. A row factory supplies each option's content, and `PopupOptions` sets optional placement and size constraints.
 
 ```rust
 use octara::prelude::*;
-use octara_kit::{ListboxState, button, choice_row, headless, select};
+use octara_kit::{Choice, ListboxState, button, choice_row, headless, select};
 
 fn model_picker(build: &mut BuildCx<'_>) -> View {
     let choices = build.list_from([
-        ("fast", headless::Choice::new("Fast")),
-        ("deep", headless::Choice::new("Deep")),
+        ("fast", Choice::new("Fast")),
+        ("deep", Choice::new("Deep")),
     ]);
     let selected = build.signal(Some("fast"));
     let state = ListboxState::new(build, choices, headless::SelectionModel::Single(selected.into()));
@@ -388,7 +388,7 @@ fn model_picker(build: &mut BuildCx<'_>) -> View {
 }
 ```
 
-Call `build.provide(octara_kit::KitLocale::zh_cn())` before building controls to give Kit’s built-in labels in that scope a Simplified Chinese translation. Override individual labels through `KitLocale` fields.
+Call `build.provide_env::<octara_kit::KitLocaleKey>(octara_kit::KitLocale::zh_cn())` before building controls to give Kit’s built-in labels in that scope a Simplified Chinese translation. Override individual labels through `KitLocale` fields.
 
 Run `cargo run -p octara-examples-desktop --bin window -- showcase workspace` to try the data table, tree view, command palette, context menu, and toast. The workspace also demonstrates Navigator state retention and drag-and-drop reordering.
 
@@ -398,15 +398,13 @@ Use `.on_gesture(|write, event| ...)` to receive pinch, rotation, long press, an
 
 Set `.scroll_dismisses_keyboard(ScrollDismissesKeyboard::Immediately)` to dismiss the active soft keyboard when a touch drag starts scrolling. `Interactively` dismisses it after a downward drag, and `Never` is the default. Use `.observe_scroll_state(signal)` to read the scroll position, overscroll, velocity, and activity. Overscroll is a two-dimensional displacement in logical pixels. It is negative before the start of either axis and settles to zero after release.
 
-Create `PullToRefresh::new(build, threshold)` and attach it to a vertical scrollport, or use `octara_kit::pull_to_refresh(controller).scrollport(scrollport).on_refresh(callback)` for a themed indicator. The controller starts refreshing after a qualifying release. Call `finish(write)` when the work completes. The Headless controller also accepts a threshold haptics callback.
-
 Set `.keyboard_type(...)`, `.return_key(...)`, `.content_type(...)`, `.autocapitalize(...)`, and `.autocorrect(...)` on `TextInput` to configure the native iOS keyboard and browser input attributes. Continue validating the submitted value in the app.
 
 Pair `TextInput::submit_on_enter()` with `on_submit(...)` to submit on Enter. Use `observe_composition` to track whether the editor has marked text. Native hosts give keys to an active input method during composition. Focused `on_key` handlers and shortcuts can consume non-composing keys before default editing. When implementing a host adapter, send `octara::EditorEvent::{Edit, Select, Command, KeyIntercept}` with the active session and expected revision. Use `EditorCommand` for semantic actions such as deleting a word or extending a selection.
 
 From a user gesture, call `WriteCx::request_service` with `ServiceRequest::WriteClipboard { items }` to write a batch of `ClipboardItem` values. Handle `ServiceOutcome::ClipboardWritten` or `ServiceOutcome::Error` in the callback. Supported formats depend on the host. The Web clipboard path accepts plain text and PNG where browser support and permissions allow it.
 
-Direction defaults to the host locale and inherits along logical parents. Set `.text_direction(Direction::Rtl)` for a right-to-left subtree. Use `.ms(...)` and `.me(...)` for inline margins, `.ps(...)` and `.pe(...)` for inline padding, and `.start(...)` and `.end(...)` for inline insets. Read `build.system_preferences()` to follow changes in locale, text scale, and contrast.
+Direction defaults to the host locale and inherits along logical parents. Set `.text_direction(Direction::Rtl)` for a right-to-left subtree. Use `.padding_start(...)` and `.padding_end(...)` for inline padding. Use `build.env()` to track locale, text scale, and contrast independently.
 
 ## Contain layout and load images
 

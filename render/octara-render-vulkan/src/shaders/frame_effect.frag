@@ -123,6 +123,8 @@ void main() {
     filtered = vec4(rgb * filtered.a, filtered.a) * (1.0 - tint.a) + vec4(tint_rgb, 1.0) * tint.a;
     float rim = exp2(-abs(distance) * 1.3) * (1.0 - dot(uv, vec2(0.35, 0.65))) * frame.details.x;
     filtered = mix(filtered, vec4(1.0), clamp(rim, 0.0, 1.0));
+    float silhouette = exp2(-abs(distance) * 2.0) * clamp((luma - 0.55) * 2.0, 0.0, 1.0) * frame.details.x * 0.3;
+    filtered.rgb *= 1.0 - silhouette;
     float edge = edge_coverage(rounded_distance(logical, aperture, vec4(0.0)));
     float coverage = min(edge, clip_coverage_at(logical, frame.cell.w, frame.curve_count));
     color = output_ink(mix(original, filtered, coverage));

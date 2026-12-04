@@ -4,7 +4,7 @@ use crate::runtime::ReadSignal;
 impl<K: Clone + Eq + Hash + 'static, T: 'static> ReadList<K, T> {
     #[track_caller]
     pub fn filter(self, build: &mut BuildCx<'_>, predicate: impl Fn(&T) -> bool + 'static) -> Self {
-        self.filter_parameter(build, Parameter::Constant(()), move |value, ()| predicate(value))
+        self.filter_parameter(build, Parameter::Constant(()), move |_, value, ()| predicate(value))
     }
 
     #[track_caller]
@@ -14,14 +14,23 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> ReadList<K, T> {
         parameter: impl Into<ReadSignal<P>>,
         predicate: impl Fn(&T, &P) -> bool + 'static,
     ) -> Self {
-        self.filter_parameter(build, Parameter::Signal(parameter.into()), predicate)
+        self.filter_parameter(build, Parameter::Signal(parameter.into()), move |_, value, param| predicate(value, param))
+    }
+
+    pub fn filter_keys_with<P: 'static>(
+        self,
+        build: &mut BuildCx<'_>,
+        parameter: impl Into<ReadSignal<P>>,
+        predicate: impl Fn(&K, &P) -> bool + 'static,
+    ) -> Self {
+        self.filter_parameter(build, Parameter::Signal(parameter.into()), move |key, _, param| predicate(key, param))
     }
 
     fn filter_parameter<P: 'static>(
         self,
         build: &mut BuildCx<'_>,
         parameter: Parameter<P>,
-        predicate: impl Fn(&T, &P) -> bool + 'static,
+        predicate: impl Fn(&K, &T, &P) -> bool + 'static,
     ) -> Self {
         let output = build.allocate_list(NodeKind::ListOp, Some(self));
         output.set_keyed_upstream(build.world, self, parameter.id());
@@ -41,7 +50,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> ReadList<K, T> {
                 included_order = Seq::with_weights();
                 let mut rebuilt = Seq::new();
                 for key in upstream.to_vec() {
-                    let included = self.value(world, &key).is_some_and(|value| predicate(value, parameter));
+                    let included = self.value(world, &key).is_some_and(|value| predicate(&key, value, parameter));
                     included_order.insert_weighted(included_order.len(), key.clone(), if included { 1.0 } else { 0.0 });
                     if included {
                         rebuilt.push(key);
@@ -67,7 +76,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> ReadList<K, T> {
             let value_keys = if parameter_changed { upstream.to_vec() } else { batch.value_keys().cloned().collect() };
             for key in value_keys {
                 let was_included = seq.contains(&key);
-                let included = self.value(world, &key).is_some_and(|value| predicate(value, parameter));
+                let included = self.value(world, &key).is_some_and(|value| predicate(&key, value, parameter));
                 included_order.set_weight(&key, if included { 1.0 } else { 0.0 });
                 match (was_included, included) {
                     (true, false) => {

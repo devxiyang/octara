@@ -5,8 +5,8 @@
 <body data-result="waiting">
 <output>Running Octara DOM transaction regression…</output>
 <script type="module">
-    import init, { run_dom_exits, run_dom_inline_editor, run_dom_inline_pills, run_dom_layers, run_dom_links, run_dom_local_stacking, run_dom_measurements, run_dom_pointer_styles, run_dom_rich_pills, run_dom_scrolling, run_dom_semantics, run_dom_text_anchors, run_dom_text_reveal, run_dom_text_selection, run_dom_transactions, run_dom_transitions } from "./dom_transactions.js";
-    import { mount_dom_modal, run_dom_auto_virtual_slots, run_dom_calc_lengths, run_dom_containment, run_dom_direction, run_dom_frame_telemetry, run_dom_paragraph_wrapping, run_dom_text_scale, run_dom_virtual_slots } from "./dom_transactions.js";
+    import init, { run_dom_exits, run_dom_exit_handoffs, run_dom_inline_editor, run_dom_inline_pills, run_dom_kit_motion, run_dom_layers, run_dom_links, run_dom_local_stacking, run_dom_measurements, run_dom_pointer_styles, run_dom_rich_pills, run_dom_scaled_horizontal_feather, run_dom_scroll_edge_feather, run_dom_scrolling, run_dom_semantics, run_dom_text_anchors, run_dom_text_reveal, run_dom_text_selection, run_dom_transactions, run_dom_transitions } from "./dom_transactions.js";
+    import { mount_dom_modal, run_dom_auto_virtual_slots, run_dom_calc_lengths, run_dom_containment, run_dom_direction, run_dom_frame_telemetry, run_dom_glass_opacity, run_dom_paragraph_wrapping, run_dom_text_scale, run_dom_virtual_slots } from "./dom_transactions.js";
 
     const output = document.querySelector("output");
     async function runTransactions() {
@@ -15,6 +15,7 @@
         run_dom_calc_lengths();
         run_dom_containment();
         run_dom_direction();
+        run_dom_glass_opacity();
         run_dom_paragraph_wrapping();
         await run_dom_frame_telemetry();
         await run_dom_text_scale();
@@ -24,6 +25,8 @@
         run_dom_inline_pills();
         run_dom_inline_editor();
         run_dom_scrolling();
+        run_dom_scroll_edge_feather();
+        run_dom_scaled_horizontal_feather();
         run_dom_virtual_slots();
         run_dom_auto_virtual_slots();
         run_dom_text_selection();
@@ -33,7 +36,12 @@
         run_dom_local_stacking();
         run_dom_semantics();
         run_dom_transitions();
-        await run_dom_exits(matchMedia("(prefers-reduced-motion: reduce)").matches);
+        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        await run_dom_exits(reduced);
+        run_dom_exit_handoffs();
+        if (!reduced) {
+            await run_dom_kit_motion();
+        }
         const rect = Element.prototype.getBoundingClientRect;
         const counts = new Map();
         Element.prototype.getBoundingClientRect = function() {

@@ -2,7 +2,9 @@
 
 use super::geometry::Geometry;
 #[cfg(feature = "a11y")]
-use super::geometry::{NodeGeometry, rect_bounds};
+use super::geometry::NodeGeometry;
+#[cfg(feature = "a11y")]
+use super::geometry::rect_bounds;
 use super::{NativeHitRegions, PlacementPlan, SampleStamp, SampledFrame, native_hits, paint};
 use octara_core::model::{
     diagnostics::Diagnostic,
@@ -27,6 +29,7 @@ pub struct FramePublication {
     text_hits: EntityMap<TextGeometry>,
     attachments: EntityMap<Vec<Option<Rect>>>,
     pub(super) retained_leaves: EntityMap<Arc<paint::Leaf>>,
+    pub(super) retained_glass: EntityMap<paint::GlassPresentation>,
     diagnostics: Vec<Diagnostic>,
     #[cfg(feature = "a11y")]
     accessibility: Option<crate::a11y::AccessibilityCommit>,
@@ -55,13 +58,22 @@ impl FramePublication {
                     .is_some_and(|view| view.live && view.slot != octara_core::model::native::NativeSlot::Media)
         });
         let (layers, promotable_media) = native_hits::capture(&sample, include_cutouts);
-        let retained_leaves = sample
+        let retained_leaves: EntityMap<_> = sample
             .geometry
             .nodes
             .keys()
             .filter_map(|node| {
                 let leaf = sample.leaves.get(node)?;
                 (!leaf.ops.is_empty() && sample.geometry.nodes[node].total_opacity > 0.0).then(|| (node, Arc::clone(leaf)))
+            })
+            .collect();
+        let retained_glass = retained_leaves
+            .iter()
+            .filter_map(|(node, leaf)| {
+                if !leaf.glass {
+                    return None;
+                }
+                Some((node, paint::GlassPresentation::read(sample.tree, node, leaf)))
             })
             .collect();
         let text_hits = sample
@@ -116,10 +128,20 @@ impl FramePublication {
             text_hits,
             attachments,
             retained_leaves,
+            retained_glass,
             diagnostics,
             #[cfg(feature = "a11y")]
             accessibility: sample.accessibility,
         }
+    }
+
+    pub(in crate::native) fn presented_geometry(&self, node: NodeId) -> Option<crate::interaction::PresentedGeometry> {
+        let resolved = self.native_hits.geometry.nodes.get(node)?;
+        Some(crate::interaction::PresentedGeometry {
+            transform: resolved.transform.m,
+            velocity: self.native_hits.geometry.match_velocities.get(node).copied(),
+            size: octara_core::model::geometry::Size::new(resolved.local.w, resolved.local.h),
+        })
     }
 
     pub fn diagnostics(&self) -> &[Diagnostic] {

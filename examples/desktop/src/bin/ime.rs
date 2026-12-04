@@ -9,12 +9,12 @@ fn view(cx: &mut BuildCx<'_>) -> El {
     let multiline = cx.signal(String::new());
     let secret = cx.signal(String::new());
     let revision = cx.signal(0_u32);
-    col()
-        .size(rel(1.0))
+    vstack()
+        .size(fraction(1.0))
         .overflow_y(Overflow::Scroll)
-        .p(sp(4.0))
-        .gap(sp(3.0))
-        .child(text("Octara IME Validation").role(Role::Heading).text_size(FontSizeToken::Xl).text_weight(600))
+        .padding(spacing_steps(4.0))
+        .spacing(spacing_steps(3.0))
+        .child(text("Octara IME Validation").role(Role::Heading).font(Font::Title2).font_weight(600))
         .child(text("Single line"))
         .child(keyed(
             move |r| r.get(revision),
@@ -27,7 +27,7 @@ fn view(cx: &mut BuildCx<'_>) -> El {
         .child(
             button("Remount single-line field")
                 .test_id("ime-remount")
-                .on_press(move |w| w.update(revision, |value| *value += 1))
+                .on_tap(move |w| w.update(revision, |value| *value += 1))
                 .build()
                 .align_self(AlignItems::Start),
         )

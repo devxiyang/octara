@@ -44,7 +44,7 @@ fn the_skill_follows_the_agent_skills_format() {
     assert!(!index.contains("use octara_core::model::prelude::*"), "facade prelude aliases are listed for their importing crate");
     let (_, facade) = files.iter().find(|(p, _)| p == "references/api/octara.md").unwrap();
     assert!(facade.contains("- `pub fn text("), "{facade}");
-    assert!(files.iter().any(|(_, text)| text.contains("`fn p(self, length: impl Into<Length>) -> Self`")));
+    assert!(files.iter().any(|(_, text)| text.contains("`fn padding(self, edges: impl Into<Edges<Option<Length>>>) -> Self`")));
     assert!(skill::files(None).iter().all(|(p, _)| !p.starts_with("references/api/")), "the exported copy has no reference");
 }
 

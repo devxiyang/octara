@@ -5,7 +5,7 @@
 //! use octara::prelude::*;
 //! use octara_kit::icons;
 //!
-//! let search = el().child(icon(icons::MAGNIFYING_GLASS.into())).label("Search").focusable();
+//! let search = hstack().child(icon(icons::MAGNIFYING_GLASS.into())).label("Search").focusable();
 //! # let _ = search;
 //! ```
 //!

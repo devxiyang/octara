@@ -291,6 +291,7 @@ fn pixel_aligned_requests_use_exact_sub_cells_and_bound_phase_count_under_pressu
     let request = |ppem_px, subpixel_x, mode| GlyphRequest {
         glyph_id: CJK_GLYPH,
         physical_size: f32::from(ppem_px),
+        resident_phase_position: None,
         pixel: Some(HintSpec { ppem_px, subpixel_x, mode }),
         foreground: [0, 0, 0, 255],
     };
@@ -336,4 +337,56 @@ fn pixel_aligned_requests_use_exact_sub_cells_and_bound_phase_count_under_pressu
         panic!("expected a one-phase glyph");
     };
     assert_eq!(placed.subpixel_x, 0);
+}
+
+#[test]
+fn a_scrolling_glyph_uses_the_nearest_resident_phase_without_an_upload() {
+    let device = DeviceAssets::new(1, 2);
+    let font = font(CJK);
+    let request =
+        |phase| GlyphRequest::pixel_aligned(CJK_GLYPH, HintSpec { ppem_px: 14, subpixel_x: phase, mode: GlyphHintMode::SmoothLight });
+    let mut initial = device.begin_sync().unwrap();
+    for phase in [0, 2] {
+        initial.resolve_glyph(&font, request(phase)).unwrap();
+    }
+    let prepared = initial.finish();
+    let token = GpuCompletionToken { device_gen: 1, submission: 1 };
+    assert_eq!(prepared.assets.glyph_uploads().len(), 2);
+    prepared.reservation.commit(token).unwrap();
+    device.complete(token, true);
+
+    let mut scrolling = device.begin().unwrap();
+    let request_at_phase_three = GlyphRequest { resident_phase_position: Some(0.64), ..request(3) };
+    let GlyphBinding::Atlas { pixel, .. } = scrolling.resolve_glyph(&font, request_at_phase_three).unwrap() else {
+        panic!("expected a resident mask during scrolling");
+    };
+    assert_eq!(pixel.subpixel_x, 2);
+    let scrolling = scrolling.finish();
+    assert!(scrolling.assets.glyph_uploads().is_empty());
+    assert!(scrolling.missing.is_none());
+
+    let mut settled = device.begin_sync().unwrap();
+    let GlyphBinding::Atlas { pixel, .. } = settled.resolve_glyph(&font, request_at_phase_three).unwrap() else {
+        panic!("expected the nearest resident mask first");
+    };
+    assert_eq!(pixel.subpixel_x, 2);
+    let GlyphBinding::Atlas { pixel, .. } = settled.resolve_glyph(&font, request(3)).unwrap() else {
+        panic!("expected the exact mask once scrolling stops");
+    };
+    assert_eq!(pixel.subpixel_x, 3);
+    // A phase queued earlier in the same frame is preferred to a resident substitute.
+    let GlyphBinding::Atlas { pixel, .. } = settled.resolve_glyph(&font, request_at_phase_three).unwrap() else {
+        panic!("expected the exact mask already bound in this frame");
+    };
+    assert_eq!(pixel.subpixel_x, 3);
+    assert_eq!(settled.finish().assets.glyph_uploads().len(), 1);
+
+    let mut exact_first = device.begin_sync().unwrap();
+    for glyph in [request(3), request_at_phase_three] {
+        let GlyphBinding::Atlas { pixel, .. } = exact_first.resolve_glyph(&font, glyph).unwrap() else {
+            panic!("expected the exact mask");
+        };
+        assert_eq!(pixel.subpixel_x, 3);
+    }
+    assert_eq!(exact_first.finish().assets.glyph_uploads().len(), 1);
 }

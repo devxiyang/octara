@@ -414,7 +414,7 @@ impl Shell {
                 font_contrast,
                 font_hinting,
             } => {
-                let mut next = self.app.runtime().system_preferences();
+                let mut next = self.app.runtime().host_system_preferences();
                 next.color_scheme = color_scheme.unwrap_or(next.color_scheme);
                 next.reduced_motion = reduced_motion.unwrap_or(next.reduced_motion);
                 next.text_scale = text_scale.unwrap_or(next.text_scale);

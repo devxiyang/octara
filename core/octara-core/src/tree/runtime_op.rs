@@ -3,7 +3,7 @@
 use crate::model::geometry::{Placed, Vec2};
 use crate::model::image::{ImageState, MediaAsset};
 use crate::model::scroll::{ActiveScrollTrack, ScrollAnchorPolicy, ScrollState};
-use crate::model::style::{State, When};
+use crate::model::style::{State, StyleCondition};
 use crate::model::theme::{Breakpoint, ResponsiveBreakpoint, Theme};
 use crate::tree::editor::EditorRuntimeUpdate;
 use crate::tree::selection::DocSelection;
@@ -382,7 +382,7 @@ impl Tree {
         core.state = (core.state - State::TREE_DERIVED) | state;
         self.semantics_changed(node, delta);
         if self.style(node).is_some_and(|style| {
-            style.authored.overrides.iter().any(|(when, _)| matches!(when, When::State(state) if changed.intersects(*state)))
+            style.authored.overrides.iter().any(|(when, _)| matches!(when, StyleCondition::State(state) if changed.intersects(*state)))
         }) {
             style_roots.insert(node);
         }

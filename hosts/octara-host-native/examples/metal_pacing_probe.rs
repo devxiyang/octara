@@ -8,21 +8,22 @@ fn main() -> Result<(), octara_host_native::ShellError> {
         let transition = cx.signal(false);
         cx.on_chord("ctrl+t".parse().expect("panel shortcut"), move |write| write.update(panel, |open| *open = !*open));
         cx.on_chord("ctrl+s".parse().expect("transition shortcut"), move |write| write.update(transition, |value| *value = !*value));
-        row()
-            .size(rel(1.0))
-            .bg(rgb(0x252932))
-            .child(show(move |read| read.get(panel), |_| el().w(180).h(rel(1.0)).bg(rgb(0x3d735a))))
+        hstack()
+            .size(fraction(1.0))
+            .background(rgb(0x252932))
+            .child(show(move |read| read.get(panel), |_| hstack().width(180).height(fraction(1.0)).background(rgb(0x3d735a))))
             .child(
-                el().w(220)
-                    .h(160)
+                hstack()
+                    .width(220)
+                    .height(160)
                     .paint_transition(
                         TransitionEffect::Crossfade,
                         move |read: &mut ReadCx<'_>| u64::from(read.get(transition)),
-                        Curve::Fade(2.0),
+                        Animation::EaseInOut(2.0),
                     )
                     .child(keyed(
                         move |read| read.get(transition),
-                        |_, active| el().size(rel(1.0)).bg(rgb(if *active { 0x5f3b72 } else { 0x253b56 })),
+                        |_, active| hstack().size(fraction(1.0)).background(rgb(if *active { 0x5f3b72 } else { 0x253b56 })),
                     )),
             )
     }));

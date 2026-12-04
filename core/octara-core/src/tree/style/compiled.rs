@@ -51,7 +51,6 @@ pub(super) struct CachedStyle {
     pub(super) ids: StyleIds,
     pub(super) inherited: Inherited,
     pub(super) missing: SmallVec<[&'static str; 4]>,
-    pub(super) opacity_motion_authored: bool,
     pub(super) scroll_policy: Option<crate::model::scroll::ScrollPolicy>,
 }
 

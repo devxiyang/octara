@@ -72,7 +72,7 @@ pub(crate) fn consumed() -> HandlerOutcome {
     HandlerOutcome { consumed: true, ..Default::default() }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::Range;
 

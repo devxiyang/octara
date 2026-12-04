@@ -6,9 +6,10 @@ use octara_core::model::{input::HostReply, window::SystemPreferences};
 impl Shell {
     pub(super) fn refresh_system_preferences(&mut self, os: &dyn OsHost) -> Result<(), String> {
         self.refresh_platform_accessibility(os);
-        let mut next = self.app.runtime().system_preferences();
+        let mut next = self.app.runtime().host_system_preferences();
         next.color_scheme = os.color_scheme().unwrap_or(next.color_scheme);
         next.reduced_motion = os.reduced_motion().unwrap_or(next.reduced_motion);
+        // Sync the public Reduce Transparency preference. Preserve the continuous glass baseline supplied to the runtime.
         next.reduced_transparency = os.reduced_transparency().unwrap_or(next.reduced_transparency);
         next.locale = os.locale().unwrap_or(next.locale);
         next.text_scale = os.text_scale().unwrap_or(next.text_scale);
@@ -20,7 +21,7 @@ impl Shell {
     }
 
     pub(super) fn apply_system_preferences(&mut self, next: SystemPreferences) -> Result<(), String> {
-        if next == self.app.runtime().system_preferences() {
+        if next == self.app.runtime().host_system_preferences() {
             return Ok(());
         }
         let window = self.app.runtime().windows().next().map(|(&id, _)| id);

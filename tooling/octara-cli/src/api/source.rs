@@ -472,7 +472,7 @@ impl Crate {
                         if let Some(t) = &self_t {
                             traits.entry(t.clone()).or_default().insert(tname.clone());
                         }
-                        // `impl From<Spring> for Curve` is listed on Spring too: it converts into Curve.
+                        // `impl From<Spring> for Animation` is listed on Spring too: it converts into Animation.
                         if tpath.segments.last().is_some_and(|s| s.ident == "From")
                             && let Some(syn::PathArguments::AngleBracketed(a)) = tpath.segments.last().map(|s| &s.arguments)
                             && let Some(syn::GenericArgument::Type(from)) = a.args.first()

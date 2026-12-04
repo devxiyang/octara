@@ -18,17 +18,15 @@ fn metal_readback_tracks_scroll_positions_at_retina_scales() {
         let mut driver = HeadlessDriver::default().with_capture(capture::provider());
         let mut options = window_options("Scrolling rows", 168.0, 112.0);
         options.viewport.scale = scale;
-        let window = driver
-            .app_mut()
-            .open_window(options, |_| {
-                col()
-                    .w(160)
-                    .h(100)
-                    .test_id("port")
-                    .overflow_y(Overflow::Scroll)
-                    .children((0..160).map(|row| el().w(160).h(18).shrink(0.0).bg(rgb(if row % 2 == 0 { 0xff0000 } else { 0x00ff00 }))))
-            })
-            .unwrap();
+        let window =
+            driver
+                .app_mut()
+                .open_window(options, |_| {
+                    vstack().width(160).height(100).test_id("port").overflow_y(Overflow::Scroll).children((0..160).map(|row| {
+                        hstack().width(160).height(18).shrink(0.0).background(rgb(if row % 2 == 0 { 0xff0000 } else { 0x00ff00 }))
+                    }))
+                })
+                .unwrap();
         let sample = |driver: &mut HeadlessDriver| {
             let receipt =
                 driver.execute(AgentRequest::new(Some(window), AgentCommand::Capture { source: CaptureSource::Painted, settle_ms: 0 }));
@@ -65,12 +63,12 @@ fn auto_scrollbar_readback_holds_on_hover_and_fades_on_the_virtual_clock() {
     let window = driver
         .app_mut()
         .open_window(window_options("Automatic scrollbar", 100.0, 80.0), |_| {
-            col()
-                .w(100)
-                .h(80)
-                .bg(rgb(0xffffff))
+            vstack()
+                .width(100)
+                .height(80)
+                .background(rgb(0xffffff))
                 .scroll_policy(ScrollPolicy { axes: ScrollAxes::Y, smooth_wheel: false, ..Default::default() })
-                .child(el().h(400).shrink(0.0))
+                .child(hstack().height(400).shrink(0.0))
         })
         .unwrap();
     let mut capture = capture::provider();

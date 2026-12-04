@@ -74,6 +74,7 @@ impl Tree {
             NodeRef::Pending(pending) => receipt.node(pending).expect("preflight validated pending node"),
         };
 
+        delta.animations.extend(tx.animations.drain().map(|(node, animation)| (resolve(node), animation)));
         let mut style_roots = DirtyBitmap::default();
         let mut theme_roots = DirtyBitmap::default();
         let mut portals: Vec<_> =
@@ -124,7 +125,7 @@ impl Tree {
         for node in changed_parent.iter() {
             self.logical_semantics_changed(node, delta);
         }
-        self.cancel_replaced_overlay_exits(delta);
+        self.cancel_replaced_exits(delta);
         // Inline links are created or retired by text edits, even without authored edges.
         self.logical_ancestry.finish_edit(changed_edges || !delta.created.is_empty() || !delta.retired.is_empty());
         if !focus_ancestors.is_empty() && !(delta.topology_dirty.is_empty() && delta.overlay_dirty.is_empty()) {

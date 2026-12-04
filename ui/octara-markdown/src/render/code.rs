@@ -6,7 +6,6 @@ use crate::{
     slots::{BlockSlot, SlotContent, SlotRecord},
 };
 use octara::prelude::*;
-use octara_kit::headless::action::interactive;
 use std::{sync::Arc, time::Duration};
 
 #[derive(Clone)]
@@ -64,23 +63,26 @@ pub fn default_code_block(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
         move |r| r.with(theme, |theme| theme.code_block.show_header || theme.code_block.show_copy),
         move |_| {
             let code_block = code_block.clone();
-            row()
-                .items_center()
-                .border_b(1)
-                .py_1()
+            hstack()
+                .align(octara::Align::Center)
+                .border_bottom(1)
+                .padding(octara::Edges::vertical(spacing_steps(1.0)))
                 .select_none()
                 .style_with(move |r, p| {
                     let s = r.with(theme, |t| t.code_block);
-                    p.px(s.padding).bg(s.header_background).border_color(s.border_color).rounded_t(s.radius)
+                    p.padding(octara::Edges::horizontal(s.padding))
+                        .background(s.header_background)
+                        .border_color(s.border_color)
+                        .corner_radius_top(s.radius)
                 })
                 .child(show(
                     move |r| r.with(theme, |theme| theme.code_block.show_header),
                     move |_| {
                         text(move |r: &mut ReadCx<'_>| r.with(code, |code| code.as_ref().map(|c| c.parts().1).unwrap_or("").to_owned()))
-                            .min_w(0)
+                            .min_width(0)
                             .text_overflow(TextOverflow::Ellipsis)
-                            .text_size(FontSizeToken::Xs)
-                            .text_color(ColorToken::TextMuted)
+                            .font(Font::Caption)
+                            .foreground(ColorToken::LabelSecondary)
                     },
                 ))
                 .child(spacer())
@@ -88,26 +90,26 @@ pub fn default_code_block(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
         },
     );
     let reveal = block.clone();
-    let body = col()
-        .min_w(0)
-        .text_family(FontFamilyToken::Mono)
+    let body = vstack()
+        .min_width(0)
+        .monospaced()
         .style_with(move |r, p| {
             let s = r.with(theme, |t| t.code_block);
-            let p = p.p(s.padding).text_size(s.font_size);
+            let p = p.padding(s.padding).font_size(s.font_size);
             let p = if s.wrap_lines { p.text_wrap(TextWrap::Words) } else { p.overflow_x(Overflow::Scroll).text_wrap(TextWrap::None) };
-            if let Some(max) = s.max_height { p.max_h(max).overflow_y(Overflow::Scroll) } else { p }
+            if let Some(max) = s.max_height { p.max_height(max).overflow_y(Overflow::Scroll) } else { p }
         })
         .child(each(lines, move |_, key, line| {
             let number = key.index + 1;
             let content = text(move |r: &mut ReadCx<'_>| r.try_with(line, |line| (*line.0).clone()).unwrap_or_default())
-                .min_w(0)
+                .min_width(0)
                 .style_with(move |r, p| p.shrink(if r.with(theme, |t| t.code_block.wrap_lines) { 1.0 } else { 0.0 }));
             let content = reveal.with_reveal(content, move |r| {
                 let bytes = r.try_with(line, |value| value.0.as_str().len()).unwrap_or_default();
                 (bytes, number < r.len(lines))
             });
-            row()
-                .align(AlignItems::Start)
+            hstack()
+                .align(octara::Align::Start)
                 .child(show(
                     move |r| r.with(theme, |t| t.code_block.line_numbers),
                     move |_| {
@@ -115,21 +117,21 @@ pub fn default_code_block(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                             .text_wrap(TextWrap::None)
                             .select_none()
                             .a11y_hidden()
-                            .tabular_nums(true)
+                            .monospaced_digits(true)
                             .text_align(TextAlign::Right)
-                            .text_color(ColorToken::TextMuted)
-                            .min_w(sp(6.0))
-                            .pr(sp(2.0))
+                            .foreground(ColorToken::LabelSecondary)
+                            .min_width(spacing_steps(6.0))
+                            .padding(octara::Edges::right(spacing_steps(2.0)))
                             .shrink(0.0)
                     },
                 ))
                 .child(content)
         }));
-    col()
-        .min_w(0)
+    vstack()
+        .min_width(0)
         .style_with(move |r, p| {
             let s = r.with(theme, |t| t.code_block);
-            p.rounded(s.radius).border(1).border_color(s.border_color).bg(s.background)
+            p.corner_radius(s.radius).border(1).border_color(s.border_color).background(s.background)
         })
         .child(header)
         .child(body)
@@ -164,17 +166,17 @@ fn code_copy(build: &mut BuildCx<'_>, block: &RenderBlock, code: CodeSource, loc
     let caption = move |r: &mut ReadCx<'_>| if r.get(reset).is_some() { locale.copied } else { locale.copy };
     let renderer = block.context.renderer.clone();
     let action = renderer.on_code_copy().is_some().then(|| CodeAction::new(build, block));
-    focus_outline(interactive::button(text(caption)))
+    focus_outline(text(caption).track_interaction().role(Role::Button).focusable())
         .label(caption)
         .select_none()
-        .text_size(FontSizeToken::Xs)
-        .px(sp(2.0))
-        .py(sp(1.0))
-        .min_h(26.0)
-        .rounded(RadiusToken::Sm)
-        .when(State::HOVER, |p| p.bg(ColorToken::SurfaceHover))
-        .when(State::PRESSED, |p| p.bg(ColorToken::SurfacePressed))
-        .on_press(move |w| {
+        .font(Font::Caption)
+        .padding(octara::Edges::horizontal(spacing_steps(2.0)))
+        .padding(octara::Edges::vertical(spacing_steps(1.0)))
+        .min_height(26.0)
+        .corner_radius(RadiusToken::Small)
+        .for_state(State::HOVER, |p| p.background(ColorToken::FillHover))
+        .for_state(State::PRESSED, |p| p.background(ColorToken::FillPressed))
+        .on_tap(move |w| {
             let text = w.with(code, |code| code.as_ref().map(|code| code.parts().2.to_owned()).unwrap_or_default());
             let slot = action.as_ref().and_then(|action| action.slot(w));
             let renderer = renderer.clone();

@@ -102,8 +102,12 @@ mod macos {
         let mut options = window_options("GPU scroll benchmark", LOGICAL.0 as f32, LOGICAL.1 as f32);
         options.viewport.scale = SCALE as f32;
         let window = driver.app_mut().open_window(options, |_| {
-            col().size(rel(1.0)).test_id("scroll").overflow_y(Overflow::Scroll).children((0..ROWS).map(|row| {
-                el().w(rel(1.0)).h(18).shrink(0.0).bg(if row % 2 == 0 { ColorToken::Surface } else { ColorToken::SurfaceHover })
+            vstack().size(fraction(1.0)).test_id("scroll").overflow_y(Overflow::Scroll).children((0..ROWS).map(|row| {
+                hstack().width(fraction(1.0)).height(18).shrink(0.0).background(if row % 2 == 0 {
+                    ColorToken::Surface
+                } else {
+                    ColorToken::FillHover
+                })
             }))
         })?;
 

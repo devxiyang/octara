@@ -1,31 +1,25 @@
 //! CSS scalar values and shared declaration writers.
 
-use octara_core::model::motion::{Curve, Motion};
+use octara_core::model::motion::Animation;
 use octara_core::model::paint::ObjectFit;
 use octara_core::model::style::{Contain, LayoutLength};
 use octara_core::model::theme::Color;
 use std::fmt::Write;
 
-pub(super) fn transitions(css: &mut String, motion: Motion) {
-    let groups: [(Curve, &[&str]); 2] =
-        [(motion.color, &["color", "background-color", "border-color", "box-shadow", "outline-color"]), (motion.opacity, &["opacity"])];
-    let mut separator = "transition:";
-    for (curve, names) in groups {
-        let (duration, easing) = match curve {
-            Curve::Fade(duration) => (duration, "cubic-bezier(0.4,0,0.2,1)"),
-            Curve::EaseOut(duration) => (duration, "cubic-bezier(0.33,1,0.68,1)"),
-            _ => continue,
-        };
-        if duration.is_finite() && duration > 0.0 {
-            for name in names {
-                let _ = write!(css, "{separator}{name} {duration}s {easing}");
-                separator = ",";
-            }
-        }
+pub(super) fn transitions(css: &mut String, animation: Animation, spatial: bool) {
+    let (duration, easing) = match animation {
+        Animation::EaseInOut(duration) => (duration, "cubic-bezier(0.4,0,0.2,1)"),
+        Animation::EaseOut(duration) => (duration, "cubic-bezier(0.33,1,0.68,1)"),
+        Animation::Linear(duration) => (duration, "linear"),
+        Animation::Spring(spring) => (spring.duration, "cubic-bezier(0.15,0.75,0.3,1)"),
+        Animation::None => return,
+    };
+    let mut names = ["color", "background-color", "border-color", "box-shadow", "outline-color", "opacity", "transform"].into_iter();
+    let _ = write!(css, "transition:var(--octara-sampled-transition,{} {duration}s {easing}", names.next().unwrap());
+    for name in names.filter(|&name| spatial || name != "transform") {
+        let _ = write!(css, ",{name} {duration}s {easing}");
     }
-    if separator == "," {
-        css.push(';');
-    }
+    css.push_str(");");
 }
 
 pub(super) fn length(value: LayoutLength) -> String {

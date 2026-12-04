@@ -444,11 +444,10 @@ impl AppRuntime {
 
     fn react(&mut self) -> Result<(), AppError> {
         let tasks = self.tasks.spawner();
-        let system_preferences = self.system_preferences.read_only();
         for window in self.windows.values_mut() {
             if let Some(root) = window.root.take() {
                 let scope = window.scope;
-                root(&mut MountCx { world: &mut self.world, scope, window, tasks: &tasks, system_preferences, current_structure: None });
+                root(&mut MountCx { world: &mut self.world, scope, window, tasks: &tasks, current_structure: None });
             }
         }
         for _ in 0..WINDOW_ROUNDS {
@@ -466,14 +465,16 @@ impl AppRuntime {
                     self.world.retire_node(observer);
                     continue;
                 }
+                let animation = self.world.animation.remove(&observer);
                 if self.world.evaluate_observer(observer, |read| structure.check(read)) == Some(true) {
-                    structure.build(&mut MountCx {
-                        world: &mut self.world,
-                        scope,
-                        window,
-                        tasks: &tasks,
-                        system_preferences,
-                        current_structure: Some(observer),
+                    super::animation::scoped(animation, || {
+                        structure.build(&mut MountCx {
+                            world: &mut self.world,
+                            scope,
+                            window,
+                            tasks: &tasks,
+                            current_structure: Some(observer),
+                        });
                     });
                     added_work = true;
                 }
@@ -485,14 +486,7 @@ impl AppRuntime {
             for window in self.windows.values_mut() {
                 for (scope, call) in std::mem::take(&mut window.work.before) {
                     if self.world.is_scope_alive(scope) && !window.scope_is_retiring(&self.world, scope) {
-                        call(&mut MountCx {
-                            world: &mut self.world,
-                            scope,
-                            window,
-                            tasks: &tasks,
-                            system_preferences,
-                            current_structure: None,
-                        });
+                        call(&mut MountCx { world: &mut self.world, scope, window, tasks: &tasks, current_structure: None });
                     }
                 }
             }
@@ -508,6 +502,7 @@ impl AppRuntime {
                         self.world.retire_node(observer);
                         continue;
                     }
+                    let animation = self.world.animation.remove(&observer);
                     if let Some(changes) = self.world.evaluate_observer(observer, |read| (binding.call)(read)) {
                         #[cfg(debug_assertions)]
                         if !changes.is_empty()
@@ -515,9 +510,11 @@ impl AppRuntime {
                         {
                             trace.bindings.push(observer);
                         }
-                        for change in changes {
-                            window.stage_change(binding.node, change);
-                        }
+                        super::animation::scoped(animation, || {
+                            for change in changes {
+                                window.stage_change(binding.node, change);
+                            }
+                        });
                     }
                     window.bindings.insert(observer, binding);
                 }

@@ -31,7 +31,7 @@ impl HostEngine for TestHost {
 
 #[ui]
 fn component_children() -> (El, TextInput) {
-    (el().test_id("component-element"), input().test_id("component-input"))
+    (hstack().test_id("component-element"), input().test_id("component-input"))
 }
 
 fn assert_order(tree: &Tree, parent: NodeId, expected: &[&str]) {
@@ -45,22 +45,22 @@ fn mounts_all_tuple_arities_alongside_iterator_children() {
     let window = app
         .open_window(WindowOptions::default(), |_| {
             let groups = [
-                el().child(()),
-                el().child(("one",)),
-                el().child(("one", input())),
-                el().child(("one", input(), el())),
-                el().child(("one", input(), el(), "four")),
-                el().child(("one", input(), el(), "four", "five")),
-                el().child(("one", input(), el(), "four", "five", "six")),
-                el().child(("one", input(), el(), "four", "five", "six", "seven")),
-                el().child(("one", input(), el(), "four", "five", "six", "seven", "eight")),
-                el().child(("one", input(), el(), "four", "five", "six", "seven", "eight", "nine")),
-                el().child(("one", input(), el(), "four", "five", "six", "seven", "eight", "nine", "ten")),
-                el().child(("one", input(), el(), "four", "five", "six", "seven", "eight", "nine", "ten", "eleven")),
-                el().child((
+                hstack().child(()),
+                hstack().child(("one",)),
+                hstack().child(("one", input())),
+                hstack().child(("one", input(), hstack())),
+                hstack().child(("one", input(), hstack(), "four")),
+                hstack().child(("one", input(), hstack(), "four", "five")),
+                hstack().child(("one", input(), hstack(), "four", "five", "six")),
+                hstack().child(("one", input(), hstack(), "four", "five", "six", "seven")),
+                hstack().child(("one", input(), hstack(), "four", "five", "six", "seven", "eight")),
+                hstack().child(("one", input(), hstack(), "four", "five", "six", "seven", "eight", "nine")),
+                hstack().child(("one", input(), hstack(), "four", "five", "six", "seven", "eight", "nine", "ten")),
+                hstack().child(("one", input(), hstack(), "four", "five", "six", "seven", "eight", "nine", "ten", "eleven")),
+                hstack().child((
                     "one",
                     input().test_id("twelve-input"),
-                    el().test_id("twelve-element"),
+                    hstack().test_id("twelve-element"),
                     View::fragment(["four"]),
                     String::from("five"),
                     "six",
@@ -72,12 +72,12 @@ fn mounts_all_tuple_arities_alongside_iterator_children() {
                     "twelve",
                 )),
             ];
-            col().children(groups.into_iter().enumerate().map(|(arity, group)| group.test_id(arity.to_string()))).child(
-                col()
+            vstack().children(groups.into_iter().enumerate().map(|(arity, group)| group.test_id(arity.to_string()))).child(
+                vstack()
                     .test_id("component-parent")
-                    .children([el().test_id("before")])
+                    .children([hstack().test_id("before")])
                     .child(component_children())
-                    .children([el().test_id("after")]),
+                    .children([hstack().test_id("after")]),
             )
         })
         .unwrap();
@@ -116,8 +116,8 @@ fn tuple_branches_preserve_list_order_and_retirement() {
             let branch_cleanups = branch_cleanups.clone();
             let row_cleanups = row_cleanups.clone();
             move |_| {
-                col().test_id("parent").child((
-                    el().test_id("before"),
+                vstack().test_id("parent").child((
+                    hstack().test_id("before"),
                     show(
                         move |read| read.get(shown),
                         move |cx| {
@@ -127,15 +127,18 @@ fn tuple_branches_preserve_list_order_and_retirement() {
                             });
                             let row_cleanups = row_cleanups.clone();
                             (
-                                el().test_id("fade").style(StyleProp::OpacityMotion(Curve::Fade(0.2))),
+                                hstack().test_id("fade").style(StyleProp::Transition(std::sync::Arc::new(Transition::asymmetric(
+                                    Transition::fade().insert,
+                                    TransitionPhase::new(Animation::EaseInOut(0.2), 1.0, TransitionOffset::None),
+                                )))),
                                 each(list, move |cx, key, _| {
                                     let row_cleanups = row_cleanups.clone();
                                     cx.on_cleanup(move |_| {
                                         row_cleanups.fetch_add(1, Relaxed);
                                     });
-                                    el().test_id(format!("row-{key}"))
+                                    hstack().test_id(format!("row-{key}"))
                                 }),
-                                el().test_id("branch-end"),
+                                hstack().test_id("branch-end"),
                             )
                         },
                     ),

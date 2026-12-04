@@ -13,14 +13,14 @@ pub fn counter_app() -> AppDefinition {
 pub fn counter(cx: &mut BuildCx<'_>) -> El {
     let count = cx.persisted("count", || 0_i64);
     let double = cx.memo(move |r| r.get(count) * 2);
-    col()
-        .size(rel(1.0))
+    vstack()
+        .size(fraction(1.0))
         .child(text(move |r: &mut ReadCx<'_>| format!("Count: {}", r.get(count))).test_id("count"))
         .child(text(move |r: &mut ReadCx<'_>| format!("Double: {}", r.get(double))).test_id("double"))
         .child(
-            row()
-                .child(button("+1").test_id("inc").on_press(move |w| w.update(count, |n| *n += 1)))
-                .child(button("Reset").test_id("reset").on_press(move |w| w.set(count, 0))),
+            hstack()
+                .child(button("+1").test_id("inc").on_tap(move |w| w.update(count, |n| *n += 1)))
+                .child(button("Reset").test_id("reset").on_tap(move |w| w.set(count, 0))),
         )
 }
 
@@ -29,54 +29,57 @@ pub fn styles(cx: &mut BuildCx<'_>) -> El {
     let early = cx.signal(64);
     let late = cx.signal(96);
     let patch = cx.signal(true);
-    col()
-        .size(rel(1.0))
-        .p(sp(4.0))
-        .gap(sp(2.0))
+    vstack()
+        .size(fraction(1.0))
+        .padding(spacing_steps(4.0))
+        .spacing(spacing_steps(2.0))
         .child(text("Style declaration order"))
         .child(text("Later static width; wider on medium screens"))
         .child(
-            el().test_id("static-last")
-                .h(24)
-                .bg(ColorToken::Accent)
-                .style_with(move |r, p| p.w(r.get(early)))
-                .w(80)
-                .when(Breakpoint::Medium, |p| p.w(120)),
+            hstack()
+                .test_id("static-last")
+                .height(24)
+                .background(ColorToken::Accent)
+                .style_with(move |r, p| p.width(r.get(early)))
+                .width(80)
+                .at_breakpoint(Breakpoint::Medium, |p| p.width(120)),
         )
         .child(text("Later dynamic width"))
         .child(
-            el().test_id("dynamic-last")
-                .h(24)
-                .bg(ColorToken::Accent)
-                .style_with(move |r, p| p.w(r.get(early)))
-                .style_with(move |r, p| p.w(r.get(late))),
+            hstack()
+                .test_id("dynamic-last")
+                .height(24)
+                .background(ColorToken::Accent)
+                .style_with(move |r, p| p.width(r.get(early)))
+                .style_with(move |r, p| p.width(r.get(late))),
         )
         .child(text("Optional patch; removal restores the earlier width"))
         .child(
-            el().test_id("patch")
-                .h(24)
-                .bg(ColorToken::Accent)
-                .style_with(move |r, p| p.w(r.get(early)))
-                .style_with(move |r, p| if r.get(patch) { p.w(160).bg(ColorToken::Danger) } else { p }),
+            hstack()
+                .test_id("patch")
+                .height(24)
+                .background(ColorToken::Accent)
+                .style_with(move |r, p| p.width(r.get(early)))
+                .style_with(move |r, p| if r.get(patch) { p.width(160).background(ColorToken::Danger) } else { p }),
         )
         .child(
             button("Change earlier width")
                 .test_id("early")
-                .on_press(move |w| w.update(early, |v| *v = if *v == 64 { 112 } else { 64 }))
+                .on_tap(move |w| w.update(early, |v| *v = if *v == 64 { 112 } else { 64 }))
                 .build()
                 .align_self(AlignItems::Start),
         )
         .child(
             button("Change later width")
                 .test_id("late")
-                .on_press(move |w| w.update(late, |v| *v = if *v == 96 { 144 } else { 96 }))
+                .on_tap(move |w| w.update(late, |v| *v = if *v == 96 { 144 } else { 96 }))
                 .build()
                 .align_self(AlignItems::Start),
         )
         .child(
             button("Toggle patch")
                 .test_id("toggle-patch")
-                .on_press(move |w| w.update(patch, |v| *v = !*v))
+                .on_tap(move |w| w.update(patch, |v| *v = !*v))
                 .build()
                 .align_self(AlignItems::Start),
         )
@@ -88,17 +91,17 @@ pub fn gestures(cx: &mut BuildCx<'_>) -> El {
     let doubles = cx.signal(0_u32);
     let vanished = cx.signal(false);
     let vanished_doubles = cx.signal(0_u32);
-    col()
+    vstack()
         .test_id("gesture-root")
-        .size(rel(1.0))
-        .p(sp(4.0))
-        .gap(sp(2.0))
+        .size(fraction(1.0))
+        .padding(spacing_steps(4.0))
+        .spacing(spacing_steps(2.0))
         .child(text(move |r: &mut ReadCx<'_>| format!("Presses: {}", r.get(presses))).test_id("presses"))
         .child(text(move |r: &mut ReadCx<'_>| format!("Doubles: {}", r.get(doubles))).test_id("doubles"))
         .child(
             button("Double click")
                 .test_id("double-target")
-                .on_press(move |w| w.update(presses, |n| *n += 1))
+                .on_tap(move |w| w.update(presses, |n| *n += 1))
                 .build()
                 .align_self(AlignItems::Start)
                 .on_double_press(move |w| w.update(doubles, |n| *n += 1)),
@@ -109,7 +112,7 @@ pub fn gestures(cx: &mut BuildCx<'_>) -> El {
             move |_| {
                 button("Remove on first click")
                     .test_id("vanishing-double")
-                    .on_press(move |w| w.set(vanished, true))
+                    .on_tap(move |w| w.set(vanished, true))
                     .build()
                     .align_self(AlignItems::Start)
                     .on_double_press(move |w| w.update(vanished_doubles, |n| *n += 1))
@@ -161,31 +164,33 @@ pub fn todo(cx: &mut BuildCx<'_>, n: usize) -> El {
         button(label)
             .ghost()
             .test_id(id)
-            .on_press(move |w| w.set(showing, selected))
+            .on_tap(move |w| w.set(showing, selected))
             .build()
             .selected(move |r: &mut ReadCx<'_>| r.get(showing) == selected)
-            .when(State::SELECTED, |p| p.bg(ColorToken::Surface).border_color(ColorToken::Border).text_color(ColorToken::Accent))
+            .for_state(State::SELECTED, |p| {
+                p.background(ColorToken::Surface).border_color(ColorToken::Border).foreground(ColorToken::Accent)
+            })
     };
 
-    col()
-        .size(rel(1.0))
-        .gap(sp(2.0))
+    vstack()
+        .size(fraction(1.0))
+        .spacing(spacing_steps(2.0))
         .child(
-            row()
+            hstack()
                 .child(text_field(buffer.into()).test_id("new-todo").label("New todo").on_submit(add))
-                .child(button("Add").primary().test_id("add").on_press(add)),
+                .child(button("Add").primary().test_id("add").on_tap(add)),
         )
         .child(text(move |r: &mut ReadCx<'_>| format!("{} left", r.len(active))).test_id("left"))
         .child(
-            row()
-                .gap(sp(1.0))
+            hstack()
+                .spacing(spacing_steps(1.0))
                 .child(filter("All", "filter-all", Show::All))
                 .child(filter("Active", "filter-active", Show::Active))
                 .child(filter("Done", "filter-done", Show::Done))
                 .child(show(
                     move |r| r.len(done) != 0,
                     move |_| {
-                        button("Clear done").test_id("clear-done").on_press(move |w| {
+                        button("Clear done").test_id("clear-done").on_tap(move |w| {
                             for id in w.keys(done) {
                                 w.remove_row(todos, &id);
                             }
@@ -193,12 +198,12 @@ pub fn todo(cx: &mut BuildCx<'_>, n: usize) -> El {
                     },
                 )),
         )
-        .child(col().test_id("todos").grow(1.0).min_h(0).overflow_y(Overflow::Scroll).child(each(visible, move |b, &id, todo| {
-            row()
+        .child(vstack().test_id("todos").grow(1.0).min_height(0).overflow_y(Overflow::Scroll).child(each(visible, move |b, &id, todo| {
+            hstack()
                 .test_id(format!("todo-{id}"))
                 .shrink(0.0)
-                .gap(sp(2.0))
-                .align(AlignItems::Center)
+                .spacing(spacing_steps(2.0))
+                .align(octara::Align::Center)
                 .child(
                     checkbox(b.binding(
                         move |r| r.try_with(todo, |row| row.done).unwrap_or_default(),
@@ -209,11 +214,15 @@ pub fn todo(cx: &mut BuildCx<'_>, n: usize) -> El {
                 .child(
                     text(move |r: &mut ReadCx<'_>| r.try_with(todo, |row| row.title.clone()).unwrap_or_default())
                         .test_id(format!("title-{id}"))
-                        .text_color(move |r: &mut ReadCx<'_>| {
-                            if r.try_with(todo, |row| row.done).unwrap_or_default() { ColorToken::TextMuted } else { ColorToken::Text }
+                        .foreground(move |r: &mut ReadCx<'_>| {
+                            if r.try_with(todo, |row| row.done).unwrap_or_default() {
+                                ColorToken::LabelSecondary
+                            } else {
+                                ColorToken::Label
+                            }
                         }),
                 )
-                .child(button("Remove").ghost().test_id(format!("remove-{id}")).on_press(move |w| {
+                .child(button("Remove").ghost().test_id(format!("remove-{id}")).on_tap(move |w| {
                     w.remove_row(todos, &id);
                 }))
         })))
@@ -276,10 +285,10 @@ fn chat_view(cx: &mut BuildCx<'_>, n: usize, virtualized: bool) -> El {
         });
     };
     let render = |_: &mut BuildCx<'_>, &id: &usize, msg: RowSignal<Message>| {
-        col()
+        vstack()
             .test_id(format!("msg-{id}"))
             .shrink(0.0)
-            .p(sp(1.0))
+            .padding(spacing_steps(1.0))
             .child(text(move |r: &mut ReadCx<'_>| r.try_with(msg, |row| row.author).unwrap_or_default()).test_id(format!("msg-role-{id}")))
             .child(
                 text(move |r: &mut ReadCx<'_>| r.try_with(msg, |row| row.body.clone()).unwrap_or_default())
@@ -291,17 +300,17 @@ fn chat_view(cx: &mut BuildCx<'_>, n: usize, virtualized: bool) -> El {
     } else {
         each(messages, render)
     };
-    col()
-        .size(rel(1.0))
-        .gap(sp(2.0))
+    vstack()
+        .size(fraction(1.0))
+        .spacing(spacing_steps(2.0))
         .child(text(move |r: &mut ReadCx<'_>| format!("{} messages", r.len(messages))).test_id("header"))
         .child(text(move |r: &mut ReadCx<'_>| if r.get(streaming) { "streaming" } else { "idle" }).test_id("status"))
-        .child(col().test_id("messages").grow(1.0).min_h(0).overflow_y(Overflow::Scroll).child(rows))
+        .child(vstack().test_id("messages").grow(1.0).min_height(0).overflow_y(Overflow::Scroll).child(rows))
         .child(
-            row()
-                .gap(sp(2.0))
+            hstack()
+                .spacing(spacing_steps(2.0))
                 .child(text_field(composer.into()).test_id("composer").label("Message").on_submit(send))
-                .child(button("Send").primary().test_id("send").on_press(send)),
+                .child(button("Send").primary().test_id("send").on_tap(send)),
         )
 }
 
@@ -346,16 +355,16 @@ fn contacts_view(cx: &mut BuildCx<'_>, n: usize, virtualized: bool) -> El {
             r.with_row(headers, &team, |header| header.map(|header| format!("{} ({})", header.key, header.size)).unwrap_or_default())
         })
         .test_id(format!("team-{team}"))
-        .text_weight(600)
-        .p(sp(1.0))
+        .font_weight(600)
+        .padding(spacing_steps(1.0))
         .shrink(0.0),
         FlatKey::Item(id) => {
             let open = b.signal(false);
             let person = b.row_signal(people, id);
-            row()
-                .gap(sp(2.0))
+            hstack()
+                .spacing(spacing_steps(2.0))
                 .shrink(0.0)
-                .align(AlignItems::Center)
+                .align(octara::Align::Center)
                 .test_id(format!("contact-{id}"))
                 .child(
                     text(move |r: &mut ReadCx<'_>| r.try_with(person, |person| person.name.clone()).unwrap_or_default())
@@ -369,7 +378,7 @@ fn contacts_view(cx: &mut BuildCx<'_>, n: usize, virtualized: bool) -> El {
                     .test_id(format!("star-{id}"))
                     .label(move |r: &mut ReadCx<'_>| r.try_with(person, |person| format!("Star {}", person.name)).unwrap_or_default()),
                 )
-                .child(button("Open").ghost().test_id(format!("open-{id}")).on_press(move |w| w.update(open, |v| *v = !*v)))
+                .child(button("Open").ghost().test_id(format!("open-{id}")).on_tap(move |w| w.update(open, |v| *v = !*v)))
                 .child(show(move |r| r.get(open), move |_| text("details").test_id(format!("detail-{id}"))))
         }
     };
@@ -378,10 +387,10 @@ fn contacts_view(cx: &mut BuildCx<'_>, n: usize, virtualized: bool) -> El {
     } else {
         each(rows, render)
     };
-    col()
-        .size(rel(1.0))
+    vstack()
+        .size(fraction(1.0))
         .child(text(move |r: &mut ReadCx<'_>| format!("{} teams", r.len(headers))).test_id("teams"))
-        .child(col().test_id("contacts").grow(1.0).min_h(0).overflow_y(Overflow::Scroll).child(rows))
+        .child(vstack().test_id("contacts").grow(1.0).min_height(0).overflow_y(Overflow::Scroll).child(rows))
 }
 
 #[ui]
@@ -393,36 +402,38 @@ pub fn settings(cx: &mut BuildCx<'_>) -> El {
     let telemetry = cx.signal(false);
     let account = cx.signal(false);
     let advanced = cx.signal(false);
-    col()
-        .size(rel(1.0))
-        .p(sp(4.0))
-        .gap(sp(2.0))
+    vstack()
+        .size(fraction(1.0))
+        .padding(spacing_steps(4.0))
+        .spacing(spacing_steps(2.0))
         .child(switch(notifications.into()).test_id("notifications").label("Notifications"))
         .child(show(
             move |r| r.get(notifications),
             move |_| {
-                col()
+                vstack()
                     .test_id("notification-options")
-                    .gap(sp(2.0))
+                    .spacing(spacing_steps(2.0))
                     .child(switch(sound.into()).test_id("sound").label("Sound"))
                     .child(text_field(volume.into()).test_id("volume").label("Volume"))
             },
         ))
-        .child(row().gap(sp(2.0)).children(["system", "light", "dark"].map(|choice| {
+        .child(hstack().spacing(spacing_steps(2.0)).children(["system", "light", "dark"].map(|choice| {
             button(choice)
                 .ghost()
                 .test_id(format!("theme-{choice}"))
-                .on_press(move |w| w.set(theme, choice))
+                .on_tap(move |w| w.set(theme, choice))
                 .build()
                 .selected(move |r: &mut ReadCx<'_>| r.get(theme) == choice)
-                .when(State::SELECTED, |p| p.bg(ColorToken::Surface).border_color(ColorToken::Border).text_color(ColorToken::Accent))
+                .for_state(State::SELECTED, |p| {
+                    p.background(ColorToken::Surface).border_color(ColorToken::Border).foreground(ColorToken::Accent)
+                })
         })))
-        .child(button("Account").test_id("account-toggle").on_press(move |w| w.update(account, |open| *open = !*open)))
-        .child(show(move |r| r.get(account), |_| col().test_id("account-body").child(text("Signed in as dev").test_id("account-name"))))
-        .child(button("Advanced").test_id("advanced-toggle").on_press(move |w| w.update(advanced, |open| *open = !*open)))
+        .child(button("Account").test_id("account-toggle").on_tap(move |w| w.update(account, |open| *open = !*open)))
+        .child(show(move |r| r.get(account), |_| vstack().test_id("account-body").child(text("Signed in as dev").test_id("account-name"))))
+        .child(button("Advanced").test_id("advanced-toggle").on_tap(move |w| w.update(advanced, |open| *open = !*open)))
         .child(show(
             move |r| r.get(advanced),
-            move |_| col().test_id("advanced-body").child(switch(telemetry.into()).test_id("telemetry").label("Telemetry")),
+            move |_| vstack().test_id("advanced-body").child(switch(telemetry.into()).test_id("telemetry").label("Telemetry")),
         ))
         .child(
             text(move |r: &mut ReadCx<'_>| {
@@ -444,21 +455,23 @@ pub fn settings(cx: &mut BuildCx<'_>) -> El {
 pub fn windows(cx: &mut BuildCx<'_>) -> El {
     let opened = cx.signal(0_u32);
     let picked = cx.signal(String::new());
-    col()
-        .size(rel(1.0))
-        .p(sp(6.0))
-        .gap(sp(3.0))
-        .align(AlignItems::Start)
-        .child(text("Windows").text_size(FontSizeToken::Xl).text_weight(600))
+    vstack()
+        .size(fraction(1.0))
+        .padding(spacing_steps(6.0))
+        .spacing(spacing_steps(3.0))
+        .align(octara::Align::Start)
+        .child(text("Windows").font(Font::Title2).font_weight(600))
         .child(
-            text(move |r: &mut ReadCx<'_>| format!("{} notes opened", r.get(opened))).test_id("opened").text_color(ColorToken::TextMuted),
+            text(move |r: &mut ReadCx<'_>| format!("{} notes opened", r.get(opened)))
+                .test_id("opened")
+                .foreground(ColorToken::LabelSecondary),
         )
-        .child(button("New note").primary().test_id("new").on_press(move |w| {
+        .child(button("New note").primary().test_id("new").on_tap(move |w| {
             let n = w.get(opened) + 1;
             w.set(opened, n);
             w.open_window(window_options(format!("Note {n}"), 360.0, 240.0), move |b| note(b, n));
         }))
-        .child(button("Open files…").test_id("open").on_press(move |w| {
+        .child(button("Open files…").test_id("open").on_tap(move |w| {
             w.call_module(
                 octara_modules::picker::PickFiles { title: Some("Open".into()), multiple: true, ..Default::default() },
                 move |w, result| {
@@ -475,19 +488,19 @@ pub fn windows(cx: &mut BuildCx<'_>) -> El {
                 },
             );
         }))
-        .child(text(picked).test_id("picked").text_size(FontSizeToken::Sm).text_color(ColorToken::TextMuted))
+        .child(text(picked).test_id("picked").font(Font::Subheadline).foreground(ColorToken::LabelSecondary))
 }
 
 fn note(cx: &mut BuildCx<'_>, n: u32) -> El {
     let body = cx.signal(String::new());
     let window = cx.window();
-    col()
-        .size(rel(1.0))
-        .p(sp(4.0))
-        .gap(sp(3.0))
-        .child(text(format!("Note {n}")).text_weight(600))
+    vstack()
+        .size(fraction(1.0))
+        .padding(spacing_steps(4.0))
+        .spacing(spacing_steps(3.0))
+        .child(text(format!("Note {n}")).font_weight(600))
         .child(text_field(body.into()).test_id("body").label("Note"))
-        .child(button("Close").test_id("close").on_press(move |w| w.close_window(window)).build().align_self(AlignItems::Start))
+        .child(button("Close").test_id("close").on_tap(move |w| w.close_window(window)).build().align_self(AlignItems::Start))
 }
 
 pub const UNDO_DOCUMENT_TITLE: &str = "Octara Undo Document";
@@ -497,24 +510,24 @@ pub const UNDO_DOCUMENT_SIZE: (f32, f32) = (420.0, 232.0);
 pub fn undo_document(cx: &mut BuildCx<'_>, label: &'static str) -> El {
     let draft = cx.signal(label.to_owned());
     let edits = cx.signal(0_u32);
-    let mut page = col()
-        .size(rel(1.0))
-        .p(sp(4.0))
-        .gap(sp(3.0))
-        .child(text(format!("Document {label}")).test_id("document").text_weight(600))
-        .child(input().test_id("editor").label("Draft").w(rel(1.0)).value(draft).on_input(move |w, value| {
+    let mut page = vstack()
+        .size(fraction(1.0))
+        .padding(spacing_steps(4.0))
+        .spacing(spacing_steps(3.0))
+        .child(text(format!("Document {label}")).test_id("document").font_weight(600))
+        .child(input().test_id("editor").label("Draft").width(fraction(1.0)).value(draft).on_input(move |w, value| {
             w.set(draft, value.into());
             w.update(edits, |count| *count += 1);
         }))
         .child(
-            row()
-                .gap(sp(3.0))
-                .align(AlignItems::Center)
-                .child(button("Undo").test_id("undo").on_press(|w| w.request_command("edit.undo")).build().preserve_focus_on_press())
+            hstack()
+                .spacing(spacing_steps(3.0))
+                .align(octara::Align::Center)
+                .child(button("Undo").test_id("undo").on_tap(|w| w.request_command("edit.undo")).build().preserve_focus_on_press())
                 .child(text(move |r: &mut ReadCx<'_>| format!("Edits: {}", r.get(edits))).test_id("edits")),
         );
     if label == "A" {
-        page = page.child(button("Open Document B").test_id("open-b").on_press(|w| {
+        page = page.child(button("Open Document B").test_id("open-b").on_tap(|w| {
             let (width, height) = UNDO_DOCUMENT_SIZE;
             w.open_window(window_options(UNDO_DOCUMENT_TITLE, width, height), |b| undo_document(b, "B"));
         }));

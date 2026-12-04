@@ -15,7 +15,7 @@ use syn::{DeriveInput, ItemFn, parse_macro_input};
 /// components need no context. The function keeps its return type and runs synchronously.
 ///
 /// Literal builder subtrees written with absolute Octara paths, such as
-/// `::octara::view::col().child(::octara::view::text("Title")).into_view()`, can
+/// `::octara::view::vstack().child(::octara::view::text("Title")).into_view()`, can
 /// mount from a constant blueprint. Dynamic children mount into ordered patch slots.
 #[proc_macro_attribute]
 pub fn ui(attr: TokenStream, item: TokenStream) -> TokenStream {

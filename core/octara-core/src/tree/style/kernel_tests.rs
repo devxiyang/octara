@@ -1,15 +1,15 @@
 use std::mem::size_of;
 
-use crate::model::style::{CompiledStyle, Direction, LayoutLength, LayoutStyle, State, StyleProp, Visual, When};
+use crate::model::style::{CompiledStyle, Direction, LayoutLength, LayoutStyle, State, StyleCondition, StyleProp, Visual};
 use crate::model::text::TextStyle;
-use crate::model::theme::{Breakpoint, ColorScheme, ColorToken, ResponsiveBreakpoint, Theme, ThemePatch, rgb};
+use crate::model::theme::{Breakpoint, ColorScheme, ColorToken, ResponsiveBreakpoint, Theme, rgb};
 use crate::model::window::SystemPreferences;
 
 use crate::tree::style::{StyleIds, sensitivity};
 use crate::tree::tables::AuthoredStyle;
 use crate::tree::{NodeChange, NodeContent, NodeFlags, NodeSpec, Retirement, RuntimeOp, Tree, TreeId};
 
-fn authored(base: &[StyleProp], overrides: &[(When, Vec<StyleProp>)], group: Option<&'static str>) -> NodeChange {
+fn authored(base: &[StyleProp], overrides: &[(StyleCondition, Vec<StyleProp>)], group: Option<&'static str>) -> NodeChange {
     NodeChange::Style(Box::new(AuthoredStyle {
         compiled: None,
         base: base.iter().cloned().collect(),
@@ -20,7 +20,7 @@ fn authored(base: &[StyleProp], overrides: &[(When, Vec<StyleProp>)], group: Opt
 
 #[test]
 fn locale_script_overrides_the_language_default_and_survives_theme_changes() {
-    let mut tree = Tree::new(TreeId::new([63, 91], 5), Theme::light());
+    let mut tree = Tree::new(TreeId::new([63, 91], 5), Theme::system(crate::model::theme::ColorScheme::Light));
     for (locale, direction) in [("ar", Direction::Rtl), ("ar-Latn", Direction::Ltr), ("en-Arab-u-nu-arab", Direction::Rtl)] {
         let prefs = SystemPreferences { locale: locale.into(), text_scale: 1.5, ..SystemPreferences::default() };
         let delta = tree.set_system_preferences(&prefs);
@@ -28,15 +28,15 @@ fn locale_script_overrides_the_language_default_and_survives_theme_changes() {
         assert_eq!(tree.text_style(tree.root()).direction, direction);
         assert!(tree.set_system_preferences(&prefs).paint_dirty.is_empty());
     }
-    tree.apply_runtime(RuntimeOp::ThemeChanged(Box::new(Theme::dark())));
+    tree.apply_runtime(RuntimeOp::ThemeChanged(Box::new(Theme::system(crate::model::theme::ColorScheme::Dark))));
     let text = tree.text_style(tree.root());
     assert_eq!(text.direction, Direction::Rtl);
-    assert_eq!(text.font_size, 24.0);
+    assert_eq!(text.font_size, tree.theme().text_scale_of(crate::model::theme::Font::Body).size * 1.5);
 }
 
 #[test]
 fn sparse_interaction_and_theme_changes_prune_over_ninety_percent_of_subtrees() {
-    let mut tree = Tree::new(TreeId::new([63, 91], 1), Theme::light());
+    let mut tree = Tree::new(TreeId::new([63, 91], 1), Theme::system(crate::model::theme::ColorScheme::Light));
     let mut tx = tree.transaction();
     let group = tx.create(NodeSpec::new(NodeContent::Box));
     tx.change(group, authored(&[], &[], Some("sample")));
@@ -56,12 +56,12 @@ fn sparse_interaction_and_theme_changes_prune_over_ninety_percent_of_subtrees() 
         authored(
             &[StyleProp::background(Some(ColorToken::Accent.into()))],
             &[
-                (When::GroupHover("sample"), vec![StyleProp::Width(42.into())]),
-                (When::Screen(Breakpoint::Medium), vec![StyleProp::Height(30.into())]),
-                (When::Responsive(ResponsiveBreakpoint::Sm), vec![StyleProp::MinHeight(50.into())]),
-                (When::Touch, vec![StyleProp::MaxHeight(90.into())]),
-                (When::State(State::FOCUS_WITHIN), vec![StyleProp::Opacity(0.5)]),
-                (When::Dark, vec![StyleProp::border_color(ColorToken::Danger.into())]),
+                (StyleCondition::GroupHover("sample"), vec![StyleProp::Width(42.into())]),
+                (StyleCondition::Screen(Breakpoint::Medium), vec![StyleProp::Height(30.into())]),
+                (StyleCondition::Responsive(ResponsiveBreakpoint::Small), vec![StyleProp::MinHeight(50.into())]),
+                (StyleCondition::Touch, vec![StyleProp::MaxHeight(90.into())]),
+                (StyleCondition::State(State::FOCUS_WITHIN), vec![StyleProp::Opacity(0.5)]),
+                (StyleCondition::Dark, vec![StyleProp::border_color(ColorToken::Danger.into())]),
             ],
             None,
         ),
@@ -77,7 +77,7 @@ fn sparse_interaction_and_theme_changes_prune_over_ninety_percent_of_subtrees() 
         RuntimeOp::SetState { node: group, state: State::HOVER, on: true },
         RuntimeOp::SetViewportContext { breakpoint: Breakpoint::Medium, width: 650.0, touch: true },
         RuntimeOp::SetFocus { node: Some(target), visible: true },
-        RuntimeOp::ThemeChanged(Box::new(Theme::light().color(ColorToken::Accent, background))),
+        RuntimeOp::ThemeChanged(Box::new(Theme::system(crate::model::theme::ColorScheme::Light).color(ColorToken::Accent, background))),
     ] {
         tree.style_visits = 0;
         tree.style_prunes = 0;
@@ -98,7 +98,8 @@ fn sparse_interaction_and_theme_changes_prune_over_ninety_percent_of_subtrees() 
     tree.style_visits = 0;
     tree.style_prunes = 0;
     let mut tx = tree.transaction();
-    tx.change(tree.node_ref(group), NodeChange::ThemePatch(Some(Box::new(ThemePatch::default().scheme(ColorScheme::Dark)))));
+    let theme = tree.theme().clone().override_with(|theme| theme.scheme = ColorScheme::Dark);
+    tx.change(tree.node_ref(group), NodeChange::Theme(Some(Box::new(theme))));
     tree.apply(tx.finish()).unwrap();
     counts.push((tree.style_visits, tree.style_prunes));
     assert!(tree.style_visits < full_visit / 10);
@@ -110,10 +111,9 @@ fn sparse_interaction_and_theme_changes_prune_over_ninety_percent_of_subtrees() 
 }
 
 #[test]
-fn bloom_tracks_reparenting_style_replacement_and_token_references_inside_patches() {
-    const SOURCE: ColorToken = ColorToken::custom("source");
+fn bloom_tracks_reparenting_style_replacement_and_scoped_palettes() {
     const TARGET: ColorToken = ColorToken::custom("target");
-    let mut tree = Tree::new(TreeId::new([63, 91], 2), Theme::light());
+    let mut tree = Tree::new(TreeId::new([63, 91], 2), Theme::system(crate::model::theme::ColorScheme::Light));
     let mut tx = tree.transaction();
     let before = tx.create(NodeSpec::new(NodeContent::Box));
     let after = tx.create(NodeSpec::new(NodeContent::Box));
@@ -122,9 +122,12 @@ fn bloom_tracks_reparenting_style_replacement_and_token_references_inside_patche
     tx.change(after, authored(&[], &[], Some("row")));
     tx.change(
         styled,
-        authored(&[StyleProp::background(Some(TARGET.into()))], &[(When::GroupHover("row"), vec![StyleProp::Width(63.into())])], None),
+        authored(
+            &[StyleProp::background(Some(TARGET.into()))],
+            &[(StyleCondition::GroupHover("row"), vec![StyleProp::Width(63.into())])],
+            None,
+        ),
     );
-    tx.change(after, NodeChange::ThemePatch(Some(Box::new(ThemePatch::default().color(TARGET, SOURCE)))));
     let root = tree.node_ref(tree.root());
     tx.place(root, 0, before);
     tx.place(root, 1, after);
@@ -142,7 +145,10 @@ fn bloom_tracks_reparenting_style_replacement_and_token_references_inside_patche
     assert_eq!(tree.layout_style(styled).size.width, Some(LayoutLength::Px(63.0)));
 
     let red = rgb(0xff0011);
-    tree.apply_runtime(RuntimeOp::ThemeChanged(Box::new(Theme::light().color(SOURCE, red))));
+    let scope = tree.theme().clone().color(TARGET, red);
+    let mut tx = tree.transaction();
+    tx.change(tree.node_ref(after), NodeChange::Theme(Some(Box::new(scope))));
+    tree.apply(tx.finish()).unwrap();
     assert_eq!(tree.theme_at(styled).try_get(TARGET), Some(red));
     assert_eq!(tree.visual(styled).background, Some(red));
 
@@ -155,7 +161,7 @@ fn bloom_tracks_reparenting_style_replacement_and_token_references_inside_patche
 
 #[test]
 fn inherited_mutations_cross_unstyled_nodes_and_stop_at_explicit_overrides() {
-    let mut tree = Tree::new(TreeId::new([63, 91], 4), Theme::light());
+    let mut tree = Tree::new(TreeId::new([63, 91], 4), Theme::system(crate::model::theme::ColorScheme::Light));
     let mut tx = tree.transaction();
     let parent = tx.create(NodeSpec::new(NodeContent::Box));
     let passthrough = tx.create(NodeSpec::new(NodeContent::Box));
@@ -164,7 +170,7 @@ fn inherited_mutations_cross_unstyled_nodes_and_stop_at_explicit_overrides() {
     let fixed = tx.create(NodeSpec::new(NodeContent::Text("fixed".into())));
     let active = rgb(0x995522);
     let permanent = rgb(0x446688);
-    tx.change(parent, authored(&[], &[(When::State(State::HOVER), vec![StyleProp::text_color(active.into())])], None));
+    tx.change(parent, authored(&[], &[(StyleCondition::State(State::HOVER), vec![StyleProp::text_color(active.into())])], None));
     tx.change(blocked, authored(&[StyleProp::text_color(permanent.into())], &[], None));
     tx.place(tree.node_ref(tree.root()), 0, parent);
     tx.place(parent, 0, passthrough);
@@ -186,7 +192,7 @@ fn equal_categories_share_handles_and_token_dependencies_remain_local() {
     const ROWS: usize = 1_000;
     const TOKEN: ColorToken = ColorToken::custom("row-text");
     let original = rgb(0x777799);
-    let mut tree = Tree::new(TreeId::new([63, 91], 3), Theme::light().color(TOKEN, original));
+    let mut tree = Tree::new(TreeId::new([63, 91], 3), Theme::system(crate::model::theme::ColorScheme::Light).color(TOKEN, original));
     let mut tx = tree.transaction();
     let root = tree.node_ref(tree.root());
     let mut rows = Vec::with_capacity(ROWS);
@@ -210,7 +216,8 @@ fn equal_categories_share_handles_and_token_dependencies_remain_local() {
     assert!(before > after * 10);
 
     let changed = rgb(0x000012);
-    let delta = tree.apply_runtime(RuntimeOp::ThemeChanged(Box::new(Theme::light().color(TOKEN, changed))));
+    let delta =
+        tree.apply_runtime(RuntimeOp::ThemeChanged(Box::new(Theme::system(crate::model::theme::ColorScheme::Light).color(TOKEN, changed))));
     assert_eq!(tree.visual(rows[0]).text, changed);
     assert_eq!(tree.visual(rows[1]).text, original);
     let changed_ids = tree.style_ids(rows[0]);
@@ -232,15 +239,15 @@ fn equal_categories_share_handles_and_token_dependencies_remain_local() {
 fn static_preset_cache_reuses_the_three_handles_and_respects_state() {
     use crate::model::style::{ColorTarget, Length};
     static VISUAL: [StyleProp; 1] = [StyleProp::color_token(ColorTarget::Background, ColorToken::Surface)];
-    static HOVER: [StyleProp; 1] = [StyleProp::color_token(ColorTarget::Background, ColorToken::SurfaceHover)];
+    static HOVER: [StyleProp; 1] = [StyleProp::color_token(ColorTarget::Background, ColorToken::FillHover)];
     static PRESET: CompiledStyle = CompiledStyle::new(
         [CompiledStyle::fingerprint("width"), CompiledStyle::fingerprint("surface"), CompiledStyle::fingerprint("caption")],
         &[StyleProp::Width(Length::Px(36.0))],
         &VISUAL,
-        &[StyleProp::FontSize(crate::model::style::FontSize::Token(crate::model::theme::FontSizeToken::Xs))],
-        &[(When::State(State::HOVER), &HOVER)],
+        &[StyleProp::FontSize(crate::model::style::FontSize::Token(crate::model::theme::Font::Caption))],
+        &[(StyleCondition::State(State::HOVER), &HOVER)],
     );
-    let mut tree = Tree::new(TreeId::new([63, 92], 1), Theme::light());
+    let mut tree = Tree::new(TreeId::new([63, 92], 1), Theme::system(crate::model::theme::ColorScheme::Light));
     let mut tx = tree.transaction();
     let root = tree.node_ref(tree.root());
     let [first, second] = [0, 1].map(|index| {
@@ -254,7 +261,7 @@ fn static_preset_cache_reuses_the_three_handles_and_respects_state() {
     let original = tree.style_ids(first);
     assert_eq!(tree.style_ids(second), original);
     assert_eq!(tree.compiled_styles.hits, 1);
-    assert!(tree.text_style(first).letter_spacing > 0.0);
+    assert_eq!(tree.text_style(first).letter_spacing, tree.theme().text_scale_of(crate::model::theme::Font::Caption).tracking);
 
     let delta = tree.apply_runtime(RuntimeOp::SetState { node: first, state: State::HOVER, on: true });
     let hovered = tree.style_ids(first);
@@ -271,7 +278,7 @@ fn static_preset_cache_reuses_the_three_handles_and_respects_state() {
 #[test]
 fn geometry_typography_and_scroll_policy_have_independent_invalidation() {
     use crate::model::scroll::{ScrollAnchorPolicy, ScrollAxes, ScrollPolicy};
-    let mut tree = Tree::new(TreeId::new([63, 92], 2), Theme::light());
+    let mut tree = Tree::new(TreeId::new([63, 92], 2), Theme::system(crate::model::theme::ColorScheme::Light));
     let mut tx = tree.transaction();
     let node = tx.create(NodeSpec::new(NodeContent::Box));
     let declarations = |width, weight, anchor| {

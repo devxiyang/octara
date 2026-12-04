@@ -49,6 +49,6 @@ fn transparent_background_is_opt_in() {
     assert!(!transparent_background(&Theme::default()));
     for alpha in [0, 128] {
         let background = Color::from_rgba8(10, 20, 30, alpha);
-        assert!(transparent_background(&Theme::default().color(ColorToken::Background, background)));
+        assert!(transparent_background(&Theme::default().color(ColorToken::Canvas, background)));
     }
 }

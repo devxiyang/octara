@@ -12,11 +12,11 @@ pub(crate) const TOUCH_TARGET: f32 = 44.0;
 
 /// The visual size of a Kit control. Touch targets are at least 44 by 44.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Size {
-    Sm,
+pub enum ControlSize {
+    Small,
     #[default]
-    Md,
-    Lg,
+    Regular,
+    Large,
 }
 
 /// The emphasis and purpose of a button.
@@ -37,7 +37,7 @@ pub struct Button {
     leading: Option<View>,
     trailing: Option<View>,
     variant: ButtonVariant,
-    size: Size,
+    size: ControlSize,
     loading: Option<Loading>,
     content_style: StylePatch,
     haptic: Option<HapticToken>,
@@ -59,11 +59,11 @@ pub(super) fn raw_button(label: impl IntoText) -> Button {
 fn button_with_label(label: El) -> Button {
     Button {
         root: Root::default(),
-        label: label.select_none().min_w(0),
+        label: label.select_none().min_width(0),
         leading: None,
         trailing: None,
         variant: ButtonVariant::Secondary,
-        size: Size::Md,
+        size: ControlSize::Regular,
         loading: None,
         content_style: StylePatch::default(),
         haptic: Some(HapticToken::ImpactLight),
@@ -87,18 +87,6 @@ macro_rules! appearance_methods {
 
         pub fn destructive(self) -> Self {
             self.variant(ButtonVariant::Destructive)
-        }
-
-        pub fn sm(self) -> Self {
-            self.control_size(Size::Sm)
-        }
-
-        pub fn md(self) -> Self {
-            self.control_size(Size::Md)
-        }
-
-        pub fn lg(self) -> Self {
-            self.control_size(Size::Lg)
         }
     };
 }
@@ -143,7 +131,7 @@ impl Button {
         self
     }
 
-    pub fn control_size(mut self, size: Size) -> Self {
+    pub fn control_size(mut self, size: ControlSize) -> Self {
         self.size = size;
         self
     }
@@ -187,9 +175,9 @@ impl Button {
         self
     }
 
-    pub fn on_press(mut self, press: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
+    pub fn on_tap(mut self, press: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
         self.has_press = true;
-        self.configure(move |element| element.on_press(press))
+        self.configure(move |element| element.on_tap(press))
     }
 
     pub fn on_double_press(self, press: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
@@ -228,31 +216,32 @@ impl Button {
     #[track_caller]
     pub(super) fn build_inner(self, decorate: &dyn Fn(El) -> El) -> El {
         let has_leading = self.leading.is_some();
-        let mut content = row()
-            .items_center()
-            .gap_2()
-            .min_w_0()
+        let mut content = hstack()
+            .align(octara::Align::Center)
+            .spacing(spacing_steps(2.0))
+            .min_width(0)
             .select_none()
             .child(self.leading.map(decorative_content))
             .child(self.label)
             .child(self.trailing.map(decorative_content))
             .style_patch(&self.content_style);
-        let mut element = tactile(button_part(row().select_none(), self.size, self.variant)).text_align(TextAlign::Center);
+        let mut element = tactile(button_part(hstack().select_none(), self.size, self.variant), None, self.variant == ButtonVariant::Ghost)
+            .text_align(TextAlign::Center);
         if has_leading {
             let horizontal = match self.size {
-                Size::Sm => 2.0,
-                Size::Md => 3.0,
-                Size::Lg => 4.0,
+                ControlSize::Small => 2.0,
+                ControlSize::Regular => 3.0,
+                ControlSize::Large => 4.0,
             };
-            element = element.ps(sp(horizontal * 0.8));
+            element = element.padding_start(spacing_steps(horizontal * 0.8));
         }
         if self.has_press
             && let Some(token) = self.haptic
         {
-            element = element.on_press(move |write| emit_haptic(write, token));
+            element = element.on_tap(move |write| emit_haptic(write, token));
         }
         if let Some(loading) = self.loading {
-            content = content.opacity(loading.opacity);
+            content = content.opacity(loading.opacity).animation(Animation::fade(0.14));
             element = element.position(Position::Relative).child(loading.indicator);
             return self.root.apply(decorate(element)).disabled_when(loading.disabled).child(content);
         }
@@ -261,21 +250,13 @@ impl Button {
 }
 
 fn decorative_content(content: View) -> El {
-    row().shrink_0().a11y_hidden().child(content)
+    hstack().fixed().a11y_hidden().child(content)
 }
 
-pub(crate) fn tactile(element: El) -> El {
-    static PRESS: Transform3D = Transform3D {
-        perspective: None,
-        translation: [0.0; 3],
-        rotation: [0.0; 3],
-        scale: [0.97, 0.97, 1.0],
-        origin: TransformOrigin::CENTER,
-    };
+pub(crate) fn tactile(element: El, scale: Option<f32>, asymmetric_hover: bool) -> El {
     element
-        .motion_tactile()
-        .when(State::PRESSED, |style| style.style(StyleProp::StaticTransform3D(&PRESS)))
-        .when(When::ReducedMotion, |style| style.motion_instant().transform_3d(None))
+        .animation(if asymmetric_hover { Animation::fade(0.12) } else { Animation::snappy_with(0.18, 0.0) })
+        .for_state(State::PRESSED, move |style| style.style(StyleProp::PressScale(scale)).animation(Animation::ease_out(0.06)))
 }
 
 struct Loading {
@@ -285,11 +266,11 @@ struct Loading {
 }
 
 fn loading_indicator(active: impl FnMut(&mut ReadCx<'_>) -> bool + 'static) -> El {
-    row()
+    hstack()
         .position(Position::Absolute)
         .inset(0)
-        .items_center()
-        .justify_center()
+        .align(octara::Align::Center)
+        .distribute(octara::Distribute::Center)
         .pointer_events_none()
         .a11y_hidden()
         .child(show(active, |_| crate::overlay::spinner::spinner()))

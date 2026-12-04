@@ -262,7 +262,7 @@ fn rich_style(style: &mut String, span: RichSpan, theme: &octara_core::model::th
         style.push_str("font-style:italic;");
     }
     if span.mono {
-        let _ = write!(style, "font-family:{};", css::font_family(theme.font_mono));
+        let _ = write!(style, "font-family:{};", css::font_family(theme.typography.mono));
     }
     if let Some(size) = span.size {
         let _ = write!(style, "font-size:calc({size}px * var(--octara-text-scale, 1));");

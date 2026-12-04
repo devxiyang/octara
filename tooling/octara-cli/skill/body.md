@@ -28,7 +28,7 @@ Declare the app entry point in the library crate’s `Cargo.toml` (`[package.met
 
 - Write views as ordinary Rust functions; annotate components with short, purpose-specific `#[ui]` functions so `octara inspect` and `octara audit` report exact source provenance.
 - Declare windows with `AppDefinition` and `WindowDefinition`. Put semantic roles, accessible labels, and handlers on interactive nodes, and use `El::select_none()` on non-selectable UI labels.
-- Chain typed `Styled` methods (`.gap_2().rounded_md().bg_surface()`), `.when(cond, |s| ...)` for conditional styles, `.dark(|s| ...)` for color-scheme overrides, and `.style_with(|r, s| ...)` for reactive styles. Numeric values are logical pixels; use `sp(...)`, `FontSizeToken`, `ColorToken`, and `Radius` for theme tokens.
+- Chain typed `Styled` methods (`.spacing(8).shape(Shape::Concentric).background(ColorToken::Surface)`), `.for_state(state, |s| ...)` for interaction states, `.dark(|s| ...)` for color-scheme overrides, and `.style_with(|r, s| ...)` for reactive styles. Numeric values are logical pixels; use `spacing_steps(...)`, `Font`, `ColorToken`, and `Radius` for theme tokens.
 - Group fixed heterogeneous children with `.child((a, b, c))` and homogeneous collections with `.children(iter)`.
 - Use `BuildCx` to create signals, memos, collections, and tasks; `ReadCx` for tracked reads; `WriteCx` for mutations; `cx.read(|r| ...)` for one-time untracked reads. Controlled widgets take a copyable `Binding<T>` (from a signal or `cx.binding(read, write)`).
 - Persist restartable state with `cx.persisted(key, init)` and a state schema. Give dynamic lists stable domain keys (`StateList::read_only()`, `cx.derive_list`, and keyed `each`).
@@ -36,8 +36,8 @@ Declare the app entry point in the library crate’s `Cargo.toml` (`[package.met
 
 ## Kit controls, Headless, Themes, and Phosphor Icons
 
-- Use `octara-kit` for ready-made themed controls (`button(label).sm().primary()`, `icon_button`, `switch`, `segmented`, `empty_state`, `command_palette`, `kbd`, `slider`, `progress`, etc.) and customize sub-parts via style slots (`.style_track(...)`, `.style_thumb(...)`, `.style_input(...)`, `.style_title(...)`, `.icon_size(...)`, etc.). Look up any control’s slots with `octara vocab <ControlName>`.
-- Provide `build.provide(KitLocale::zh_cn())` (or another locale) to localize Kit controls in scope.
+- Use `octara-kit` for ready-made themed controls (`button(label).control_size(octara_kit::ControlSize::Small).primary()`, `icon_button`, `switch`, `segmented`, `empty_state`, `command_palette`, `kbd`, `slider`, `progress`, etc.) and customize sub-parts via style slots (`.style_track(...)`, `.style_thumb(...)`, `.style_input(...)`, `.style_title(...)`, `.icon_size(...)`, etc.). Look up any control’s slots with `octara vocab <ControlName>`.
+- Provide `build.provide_env::<KitLocaleKey>(KitLocale::zh_cn())` (or another locale) to localize Kit controls in scope.
 - Build custom controls by pairing behavior from `octara_kit::headless` (`Choice`, `SelectionModel`, `PopupOptions`, virtualized `.render(...)` pickers) with themed styling from `octara_kit::theme::parts`.
 - Use `octara_kit::icons` for built-in MIT-licensed **Phosphor Icons** (`PhosphorIcon` in `IconWeight::Regular` and `IconWeight::Fill` via `.to_icon()`, `.filled()`, `.weight(...)`, `by_name`, `by_name_with_weight`, and `search`). Icons inherit the active text color.
 

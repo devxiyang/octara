@@ -59,7 +59,7 @@ impl WindowTest {
 }
 
 fn button(label: &'static str, name: &'static str, press: impl Fn(&mut WriteCx<'_>) + 'static) -> El {
-    text(label).w(110).h(32).test_id(name).role(Role::Button).focusable().on_press(press)
+    text(label).width(110).height(32).test_id(name).role(Role::Button).focusable().on_tap(press)
 }
 
 #[test]
@@ -75,13 +75,14 @@ fn nested_dismissal_routes_only_to_the_front_layer() {
                     trigger,
                     move |read| read.get(inner),
                     move |_| {
-                        let panel = col().w(110).test_id("inner").child(button("Inner action", "inner-action", |_| {}));
+                        let panel = vstack().width(110).test_id("inner").child(button("Inner action", "inner-action", |_| {}));
                         DismissableLayer::non_modal()
                             .focus_scope(FocusScope::INITIAL_AND_RESTORE)
                             .bind(panel, move |write| write.set(inner, false))
                     },
                 );
-                let outer_surface = col().w(110).test_id("outer").child(inner_surface).child(button("Outside inner", "outside", |_| {}));
+                let outer_surface =
+                    vstack().width(110).test_id("outer").child(inner_surface).child(button("Outside inner", "outside", |_| {}));
                 DismissableLayer::modal().bind(outer_surface, move |write| write.set(outer, false))
             },
         )
@@ -121,11 +122,11 @@ fn focus_scope_wraps_tab_and_restores_the_opener() {
         let trigger = button("Open", "trigger", move |write| write.set(open, true)).tab_index(-1).portal_part(
             move |read| read.get(open),
             move |_| {
-                let surface = col().child(button("First", "first", |_| {})).child(button("Last", "last", |_| {}));
+                let surface = vstack().child(button("First", "first", |_| {})).child(button("Last", "last", |_| {}));
                 DismissableLayer::non_modal().focus_scope(focus).bind(surface, move |write| write.set(open, false))
             },
         );
-        col().child(trigger).child(button("Outside", "outside", |_| {}))
+        vstack().child(trigger).child(button("Outside", "outside", |_| {}))
     });
     let none = Modifiers::empty();
     window.a11y("trigger", A11yAction::Focus);
@@ -150,7 +151,11 @@ fn tracked_anchor_flips_after_a_viewport_change() {
     let id = driver
         .app_mut()
         .open_window(WindowOptions { viewport: viewport(240.0), ..Default::default() }, move |_| {
-            AnchorPosition::new(Placement::BELOW).with_target(target).attach(el(), |_| true, |_| el().w(84).h(64).test_id("panel"))
+            AnchorPosition::new(Placement::BELOW).with_target(target).attach(
+                hstack(),
+                |_| true,
+                |_| hstack().width(84).height(64).test_id("panel"),
+            )
         })
         .unwrap();
     let mut window = WindowTest { driver, id };

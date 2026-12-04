@@ -6,10 +6,10 @@ use super::super::{
 };
 use super::{El, HotProps, RareProps, StyleEntry};
 use octara_core::model::{
-    motion::{Curve, TranslationTrack},
+    motion::{Animation, TranslationTrack},
     paint::{PaintInput, PaintProgram},
-    style::{CompiledStyle, Display, State, StyleProp, Transform3D, When},
-    theme::{ColorValue, Fill, Theme, ThemePatch},
+    style::{CompiledStyle, Display, State, StyleCondition, StyleProp, Transform3D},
+    theme::{ColorValue, Fill, Theme},
 };
 use octara_core::runtime::ReadCx;
 
@@ -19,12 +19,7 @@ impl RareProps {
     prop_setters! {
         set_group(&'static str) => group,
         set_paint((PaintProgram, Prop<PaintInput>)) => custom_paint,
-        set_transition_paint((PaintProgram, Prop<u64>, Curve)) => transition_paint,
-    }
-
-    #[inline(never)]
-    fn set_theme_patch(&mut self, patch: Prop<ThemePatch>) {
-        self.theme_patch = Some(Box::new(patch));
+        set_transition_paint((PaintProgram, Prop<u64>, Animation)) => transition_paint,
     }
 }
 
@@ -40,11 +35,11 @@ impl HotProps {
     }
 
     #[inline(never)]
-    fn push_override(&mut self, condition: When, patch: StylePatch) {
+    fn push_override(&mut self, condition: StyleCondition, patch: StylePatch) {
         self.rare_mut().overrides.push((condition, patch.0.into_vec()));
     }
 
-    fn configure_override(&mut self, condition: When, configure: StyleOverride) {
+    fn configure_override(&mut self, condition: StyleCondition, configure: StyleOverride) {
         self.push_override(condition, configure(StylePatch::default()));
     }
 }
@@ -62,48 +57,98 @@ impl<C> Styled for El<C> {
 }
 
 impl<C> El<C> {
-    pub fn when(mut self, condition: impl Into<When>, style: impl FnOnce(StylePatch) -> StylePatch) -> Self {
-        self.props.push_override(condition.into(), style(StylePatch::default()));
+    /// Specializes the permitted environment values for this element and its descendants.
+    pub fn environment(mut self, overrides: octara_core::runtime::EnvOverrides) -> Self {
+        self.props.rare_mut().environment = Some(Box::new(overrides));
         self
     }
 
+    /// Applies a style when the element has the specified interaction state.
+    pub fn for_state(mut self, state: State, style: impl FnOnce(StylePatch) -> StylePatch) -> Self {
+        self.props.push_override(StyleCondition::State(state), style(StylePatch::default()));
+        self
+    }
+
+    pub fn at_breakpoint(
+        mut self,
+        breakpoint: octara_core::model::theme::Breakpoint,
+        style: impl FnOnce(StylePatch) -> StylePatch,
+    ) -> Self {
+        self.props.push_override(StyleCondition::Screen(breakpoint), style(StylePatch::default()));
+        self
+    }
+
+    pub fn at_width(
+        mut self,
+        breakpoint: octara_core::model::theme::ResponsiveBreakpoint,
+        style: impl FnOnce(StylePatch) -> StylePatch,
+    ) -> Self {
+        self.props.push_override(StyleCondition::Responsive(breakpoint), style(StylePatch::default()));
+        self
+    }
+
+    pub fn for_input_mode(self, mode: octara_core::runtime::InputMode, style: StyleOverride) -> Self {
+        self.style_in_env(move |read, env, base| if read.get(env.input_mode) == mode { style(base) } else { base })
+    }
+
     pub fn hover(mut self, style: StyleOverride) -> Self {
-        self.props.configure_override(When::State(State::HOVER), style);
+        self.props.configure_override(StyleCondition::State(State::HOVER), style);
         self
     }
 
     pub fn pressed(mut self, style: StyleOverride) -> Self {
-        self.props.configure_override(When::State(State::PRESSED), style);
+        self.props.configure_override(StyleCondition::State(State::PRESSED), style);
         self
     }
 
     pub fn focus_visible(mut self, style: StyleOverride) -> Self {
-        self.props.configure_override(When::State(State::FOCUS_VISIBLE), style);
+        self.props.configure_override(StyleCondition::State(State::FOCUS_VISIBLE), style);
         self
     }
 
     pub fn focus_within(mut self, style: StyleOverride) -> Self {
-        self.props.configure_override(When::State(State::FOCUS_WITHIN), style);
+        self.props.configure_override(StyleCondition::State(State::FOCUS_WITHIN), style);
         self
     }
 
     pub fn disabled_style(mut self, style: StyleOverride) -> Self {
-        self.props.configure_override(When::State(State::DISABLED), style);
+        self.props.configure_override(StyleCondition::State(State::DISABLED), style);
         self
     }
 
     pub fn group_hover(mut self, name: &'static str, style: StyleOverride) -> Self {
-        self.props.configure_override(When::GroupHover(name), style);
+        self.props.configure_override(StyleCondition::GroupHover(name), style);
         self
     }
 
     pub fn dark(mut self, style: StyleOverride) -> Self {
-        self.props.configure_override(When::Dark, style);
+        self.props.configure_override(StyleCondition::Dark, style);
         self
     }
 
     pub fn light(mut self, style: StyleOverride) -> Self {
-        self.props.configure_override(When::Light, style);
+        self.props.configure_override(StyleCondition::Light, style);
+        self
+    }
+
+    pub fn color_scheme(mut self, scheme: octara_core::model::theme::ColorScheme) -> Self {
+        self.props.rare_mut().environment.get_or_insert_default().color_scheme = Some(scheme);
+        self
+    }
+
+    pub fn tint(mut self, tint: octara_core::model::theme::Color) -> Self {
+        self.props.rare_mut().environment.get_or_insert_default().tint = Some(tint);
+        self
+    }
+
+    pub fn density(mut self, density: octara_core::model::theme::Density) -> Self {
+        self.props.rare_mut().environment.get_or_insert_default().density = Some(density);
+        self
+    }
+
+    /// Sets glass opacity for this element and its descendants, from clear to opaque.
+    pub fn glass_opacity(mut self, opacity: f32) -> Self {
+        self.props.rare_mut().environment.get_or_insert_default().glass_opacity = Some(opacity);
         self
     }
 
@@ -120,20 +165,28 @@ impl<C> El<C> {
         self.push_styles(&patch.0)
     }
 
-    /// Overrides selected theme values for this element and its descendants.
-    /// A reactive patch updates the mounted subtree in place.
-    pub fn theme_patch(mut self, patch: impl IntoProp<ThemePatch>) -> Self {
-        self.props.rare_mut().set_theme_patch(patch.into_prop());
-        self
+    /// Derives a subtree theme from the inherited theme.
+    pub fn theme(self, mut configure: impl FnMut(&mut Theme) + 'static) -> Self {
+        self.theme_with(move |_, theme| configure(theme))
     }
 
-    /// Sets the base theme for this element and its descendants.
-    pub fn theme_scope(self, theme: Theme) -> Self {
-        self.theme_patch(ThemePatch::scope(theme))
+    /// Derives a subtree theme with tracked inputs.
+    pub fn theme_with(mut self, configure: impl FnMut(&mut ReadCx<'_>, &mut Theme) + 'static) -> Self {
+        self.props.rare_mut().theme_override = Some(Box::new(configure));
+        self
     }
 
     pub fn style_with(mut self, mut style: impl FnMut(&mut ReadCx<'_>, StylePatch) -> StylePatch + 'static) -> Self {
         self.props.push_style(StyleEntry::Dynamic(Box::new(move |r| style(r, StylePatch::default()))));
+        self
+    }
+
+    /// Derives styles from the element's inherited environment.
+    pub fn style_in_env(
+        mut self,
+        mut style: impl FnMut(&mut ReadCx<'_>, octara_core::runtime::Env, StylePatch) -> StylePatch + 'static,
+    ) -> Self {
+        self.props.push_style(StyleEntry::Environment(Box::new(move |read, env| style(read, env, StylePatch::default()))));
         self
     }
 
@@ -151,11 +204,11 @@ impl<C> El<C> {
         self
     }
 
-    pub fn bg(self, value: impl IntoProp<Fill>) -> Self {
+    pub fn background(self, value: impl IntoProp<Fill>) -> Self {
         self.style_prop(style_entry(value.into_prop(), |fill| StyleProp::background(Some(fill))))
     }
 
-    pub fn text_color(self, value: impl IntoProp<ColorValue>) -> Self {
+    pub fn foreground(self, value: impl IntoProp<ColorValue>) -> Self {
         self.style_prop(style_entry(value.into_prop(), StyleProp::text_color))
     }
 
@@ -197,7 +250,7 @@ impl<C> El<C> {
         self.paint(filter, PaintInput::default())
     }
 
-    pub fn paint_transition(mut self, program: impl Into<PaintProgram>, key: impl IntoProp<u64>, curve: impl Into<Curve>) -> Self {
+    pub fn paint_transition(mut self, program: impl Into<PaintProgram>, key: impl IntoProp<u64>, curve: impl Into<Animation>) -> Self {
         self.props.rare_mut().set_transition_paint((program.into(), key.into_prop(), curve.into()));
         self
     }

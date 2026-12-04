@@ -202,7 +202,7 @@ impl<'a, T: LayoutText> Compute<'a, T> {
             let [width, height] = virtual_auto_axes(self.tree, node);
             if width || height {
                 let preferred = measure_virtual_extent(input, &style, extent, [width, height]);
-                if !has_children && display != Display::Grid {
+                if !has_children && !display.is_grid() {
                     return preferred;
                 }
                 if width && input.known_dimensions.width.is_none() {
@@ -218,7 +218,7 @@ impl<'a, T: LayoutText> Compute<'a, T> {
 
         let mut output = match (display, has_children) {
             (Display::Flex, true) => taffy::compute_flexbox_layout(self, id, inner_input),
-            (Display::Grid, _) if has_children || !measured => taffy::compute_grid_layout(self, id, inner_input),
+            (Display::Grid | Display::Overlay, _) if has_children || !measured => taffy::compute_grid_layout(self, id, inner_input),
             (_, false) if measured => taffy::compute_leaf_layout(
                 inner_input,
                 &style,
@@ -245,7 +245,7 @@ impl<'a, T: LayoutText> Compute<'a, T> {
         display: Display,
         has_children: bool,
     ) -> taffy::LayoutOutput {
-        if display != Display::Grid || !has_children {
+        if !display.is_grid() || !has_children {
             return empty_leaf(input, &self.style(id));
         }
         if input.run_mode == taffy::RunMode::PerformLayout {
@@ -271,7 +271,7 @@ impl<'a, T: LayoutText> Compute<'a, T> {
         let suppressed = self.suppressed_children.replace(octara_id(id));
         let output = match display {
             Display::Flex => taffy::compute_flexbox_layout(self, id, input),
-            Display::Grid => taffy::compute_grid_layout(self, id, input),
+            Display::Grid | Display::Overlay => taffy::compute_grid_layout(self, id, input),
             Display::None => unreachable!("hidden layout is dispatched first"),
         };
         self.suppressed_children = suppressed;
@@ -446,6 +446,17 @@ pub(super) fn effective_style<'a>(
 fn overrides(tree: &Tree, node: NodeId, fits: &EntityMap<Fit>, window: Rect) -> StyleOverride {
     let style = tree.layout_style_ref(node);
     let mut adjusted = StyleOverride::for_style(style);
+    if let Some(parent) = tree.physical_parent(node) {
+        let parent = tree.layout_style_ref(parent);
+        adjusted.overlay_item = parent.display == Display::Overlay;
+        if style.divider {
+            let hairline = Some(LayoutLength::Px(1.0));
+            match parent.flex_direction {
+                FlexDirection::Row | FlexDirection::RowReverse => adjusted.size.width = hairline,
+                FlexDirection::Column | FlexDirection::ColumnReverse => adjusted.size.height = hairline,
+            }
+        }
+    }
     let full = Some(LayoutLength::Pct(1.0));
     if node == tree.root() || node == tree.overlay_root() {
         adjusted.size = Size::new(full, full);

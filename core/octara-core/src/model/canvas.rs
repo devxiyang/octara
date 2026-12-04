@@ -31,7 +31,7 @@ pub enum CanvasOp {
 }
 
 /// A text on a canvas. Options left unset take the canvas element's own text style and color
-/// (so `text_size(FontSizeToken::Sm)` or `text_color(..)` on the canvas styles its labels).
+/// (so `text_size(Font::Subheadline)` or `text_color(..)` on the canvas styles its labels).
 #[derive(Clone, PartialEq, Debug)]
 pub struct CanvasText {
     pub text: String,

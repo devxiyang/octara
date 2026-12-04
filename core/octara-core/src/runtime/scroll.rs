@@ -46,7 +46,7 @@ pub trait ScrollPhysics {
     }
 
     fn rebound_spring(&self) -> Spring {
-        Spring::SETTLE
+        Spring::new(0.22, 0.0)
     }
 
     fn wheel_spring(&self, _policy: ScrollPolicy) -> Option<Spring> {
@@ -67,7 +67,7 @@ impl ScrollPhysics for PlatformScrollPhysics {}
 pub(crate) enum SessionMode {
     Touch(PointerId),
     Direct,
-    AwaitingMomentum,
+    AwaitingMomentum(Option<Duration>),
     Momentum,
     MomentumImpact,
 }
@@ -174,7 +174,14 @@ impl Default for ScrollEngine {
 
 impl ScrollEngine {
     pub fn deadline(&self) -> Option<Duration> {
-        self.tracks.values().map(|track| track.deadline).min()
+        self.tracks
+            .values()
+            .map(|track| track.deadline)
+            .chain(self.session.as_ref().and_then(|session| match session.mode {
+                SessionMode::AwaitingMomentum(deadline) => deadline,
+                _ => None,
+            }))
+            .min()
     }
 }
 

@@ -38,12 +38,12 @@ fn branch(variant: u8) -> impl IntoView {
     if variant > 0 {
         return '__octara_body: {
             if variant > 1 {
-                return el().test_id("nested-early");
+                return hstack().test_id("nested-early");
             }
-            break '__octara_body el().test_id("early");
+            break '__octara_body hstack().test_id("early");
         };
     }
-    el().test_id("tail")
+    hstack().test_id("tail")
 }
 
 #[ui]
@@ -55,7 +55,7 @@ fn optional(message: Option<&str>) -> Option<El> {
 fn macro_view(early: bool) -> El {
     macro_rules! view {
         ($id:literal) => {
-            el().test_id($id)
+            hstack().test_id($id)
         };
     }
     macro_rules! maybe_return {
@@ -121,7 +121,7 @@ fn components_mount_through_tail_early_and_nested_control_flow() {
     let mut app = App::new(|_, _| Box::new(TestHost));
     let window = app
         .open_window(WindowOptions::default(), move |_| {
-            col()
+            vstack()
                 .child(tail)
                 .child(early)
                 .child(nested_early)
@@ -150,24 +150,24 @@ fn components_mount_through_tail_early_and_nested_control_flow() {
 
 #[ui]
 fn annotated_element() -> View {
-    el().test_id("element-view").into_view()
+    hstack().test_id("element-view").into_view()
 }
 
 #[ui]
 fn annotated_fragment() -> View {
-    View::fragment([annotated_element(), el().test_id("fragment-child").into_view()])
+    View::fragment([annotated_element(), hstack().test_id("fragment-child").into_view()])
 }
 
 #[ui]
 fn annotated_region() -> View {
-    show(|_| true, |_| el().test_id("region-child"))
+    show(|_| true, |_| hstack().test_id("region-child"))
 }
 
 #[test]
 fn view_components_keep_the_nearest_provenance_in_static_and_structural_mounts() {
     let mut app = App::new(|_, _| Box::new(TestHost));
     let window =
-        app.open_window(WindowOptions::default(), |_| col().child((el().child(annotated_fragment()), annotated_region()))).unwrap();
+        app.open_window(WindowOptions::default(), |_| vstack().child((hstack().child(annotated_fragment()), annotated_region()))).unwrap();
     let tree = app.window(window).unwrap().runtime().tree();
     for (id, expected) in
         [("element-view", "annotated_element"), ("fragment-child", "annotated_fragment"), ("region-child", "annotated_region")]
@@ -234,8 +234,8 @@ fn bare_return_exits_a_unit_component() {
 
 #[ui]
 fn hoisted_example(body: View) -> View {
-    ::octara::view::col()
-        .p(2)
+    ::octara::view::vstack()
+        .padding(2)
         .test_id("hoisted")
         .child(::octara::view::text("Header").label("Section").test_id("heading"))
         .child(body)

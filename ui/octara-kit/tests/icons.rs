@@ -47,13 +47,13 @@ fn icons_draw_in_the_text_color() {
     options.viewport.scale = 2.0;
     let window = app
         .open_window(options, |_| {
-            row()
-                .p(sp(4.0))
-                .gap(sp(4.0))
+            hstack()
+                .padding(spacing_steps(4.0))
+                .spacing(spacing_steps(4.0))
                 .child(icon(icons::MAGNIFYING_GLASS.into()).test_id("glass"))
                 .child(icon(icons::HOUSE.into()).test_id("home").label("Home"))
-                .child(icon(icons::X.into()).test_id("x").size(sp(8.0)).text_color(rgb(0xff0000)))
-                .child(row().text_color(rgb(0x0000ff)).child(icon(icons::HEART.filled()).test_id("heart").size(sp(6.0))))
+                .child(icon(icons::X.into()).test_id("x").size(spacing_steps(8.0)).foreground(rgb(0xff0000)))
+                .child(hstack().foreground(rgb(0x0000ff)).child(icon(icons::HEART.filled()).test_id("heart").size(spacing_steps(6.0))))
         })
         .unwrap();
     let runtime = app.runtime().window(window).unwrap();
@@ -62,7 +62,7 @@ fn icons_draw_in_the_text_color() {
     let heart = tree.test_ids("heart")[0];
     let home = tree.test_ids("home")[0];
     let glass = tree.test_ids("glass")[0];
-    assert_eq!(runtime.geometry(glass).unwrap().rect.w, 16.0);
+    assert_eq!(runtime.geometry(glass).unwrap().rect.w, tree.theme().text_scale_of(Font::Body).size);
     assert_eq!(tree.semantics(home).unwrap().label.as_deref(), Some("Home"));
     let observed = app
         .runtime_mut()

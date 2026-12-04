@@ -183,7 +183,10 @@ fn inspect_captures_multiple_commits_and_a_resized_surface() {
         let window = driver
             .app_mut()
             .open_window(options, move |_| {
-                el().w(12).h(10).bg(move |read: &mut ReadCx<'_>| if read.get(blue) { rgb(0x0000ff) } else { rgb(0xff0000) })
+                hstack()
+                    .width(12)
+                    .height(10)
+                    .background(move |read: &mut ReadCx<'_>| if read.get(blue) { rgb(0x0000ff) } else { rgb(0xff0000) })
             })
             .unwrap();
         let request = || AgentRequest::new(Some(window), AgentCommand::Capture { source: CaptureSource::Painted, settle_ms: 0 });

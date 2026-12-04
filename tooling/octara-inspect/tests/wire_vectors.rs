@@ -83,7 +83,7 @@ fn decompress(bytes: &[u8]) -> String {
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 #[test]
 fn slow_live_consumer_resynchronizes_from_a_real_window_snapshot() {
-    use octara::{WindowId, WindowOptions, el};
+    use octara::{WindowId, WindowOptions, hstack};
     use octara_inspect::{HeadlessDriver, InspectHost, protocol::WindowRef};
 
     struct Host(u64);
@@ -95,7 +95,7 @@ fn slow_live_consumer_resynchronizes_from_a_real_window_snapshot() {
     }
 
     let mut driver = HeadlessDriver::default();
-    let id = driver.app_mut().open_window(WindowOptions::default(), |_| el()).unwrap();
+    let id = driver.app_mut().open_window(WindowOptions::default(), |_| hstack()).unwrap();
     let app = driver.app_mut();
     let mut inspector = Inspector::default();
     let mut host = Host(0);

@@ -2,7 +2,7 @@
 
 use octara::prelude::*;
 use octara_kit::icons;
-use octara_kit::{dialog, disclosure, headless::DialogState, icon_button};
+use octara_kit::{DialogState, dialog, disclosure, icon_button};
 use octara_markdown::{
     BlockSlot, BlockSlotRenderer, LinkPillContent, LinkVariantRule, LinkVariantRules, MarkdownConfig, MarkdownRenderer, MarkdownTheme,
     StreamingEffects, markdown,
@@ -16,7 +16,7 @@ Use a simple transit model, then show how the same measurement appears in a diag
 
 ## Measuring an exoplanet
 
-When a planet passes in front of its star, a telescope measures a small dip in the star’s light. The [archive](https://exoplanetarchive.ipac.caltech.edu/) publishes measurements from real systems. The values below are illustrative.
+StyleCondition a planet passes in front of its star, a telescope measures a small dip in the star’s light. The [archive](https://exoplanetarchive.ipac.caltech.edu/) publishes measurements from real systems. The values below are illustrative.
 
 ![A planet crossing the face of a star](transit:crossing "Transit geometry")
 
@@ -87,18 +87,18 @@ pub(crate) fn transcript(b: &mut BuildCx<'_>, compact: ReadSignal<bool>) -> View
         });
     #[allow(clippy::arc_with_non_send_sync)]
     let renderer: Arc<dyn MarkdownRenderer> = Arc::new(config);
-    b.provide(renderer);
-    b.provide::<Arc<dyn BlockSlotRenderer>>(Arc::new(TranscriptSlots));
-    b.provide::<Arc<dyn MediaResolver>>(Arc::new(TransitImages));
+    b.provide_env::<octara_markdown::MarkdownRendererKey>(renderer);
+    b.provide_env::<octara_markdown::BlockSlotRendererKey>(Arc::new(TranscriptSlots));
+    b.provide_env::<octara::MediaResolverKey>(Arc::new(TransitImages));
     dialog(DialogState::controlled(open))
         .test_id("image-preview")
         .title("Image preview")
         .content(move |b| {
-            let Some((url, alt)) = b.sample(selected) else { return col() };
-            col()
-                .gap(sp(2.0))
-                .child(image_source(ImageSource::Uri(url)).w(rel(1.0)).object_fit(ObjectFit::Contain).label(alt.as_ref()))
-                .child(text(alt.to_string()).text_size(FontSizeToken::Sm).text_color(ColorToken::TextMuted))
+            let Some((url, alt)) = b.sample(selected) else { return vstack() };
+            vstack()
+                .spacing(spacing_steps(2.0))
+                .child(image_source(ImageSource::Uri(url)).width(fraction(1.0)).object_fit(ObjectFit::Contain).label(alt.as_ref()))
+                .child(text(alt.to_string()).font(Font::Subheadline).foreground(ColorToken::LabelSecondary))
         })
         .into_view()
 }
@@ -126,7 +126,9 @@ impl BlockSlotRenderer for TranscriptSlots {
                     disclosure(open)
                         .id(format!("think-{id}"))
                         .header(text(move |r: &mut ReadCx<'_>| if r.get(complete) { "Analysis notes" } else { "Analyzing…" }))
-                        .content(move |b| markdown(b, move |r: &mut ReadCx<'_>| r.with(body, |body| body.to_string())).p(sp(2.0)))
+                        .content(move |b| {
+                            markdown(b, move |r: &mut ReadCx<'_>| r.with(body, |body| body.to_string())).padding(spacing_steps(2.0))
+                        })
                         .build(b),
                 )
             }
@@ -138,11 +140,11 @@ impl BlockSlotRenderer for TranscriptSlots {
             }
             BlockSlot::Image { url, alt, .. } if url.as_ref() == "transit:crossing" => Some(
                 image_source(ImageSource::Uri(url.clone()))
-                    .w(360.0)
-                    .max_w(rel(1.0))
+                    .width(360.0)
+                    .max_width(fraction(1.0))
                     .aspect_ratio(600.0 / 222.0)
                     .object_fit(ObjectFit::Contain)
-                    .rounded(RadiusToken::Md)
+                    .corner_radius(RadiusToken::Medium)
                     .label(alt.as_ref()),
             ),
             _ => None,
@@ -156,14 +158,14 @@ fn transit_code(code: ReadSignal<Arc<str>>, complete: ReadSignal<bool>) -> El {
         .build()
         .test_id("copy-transit-code")
         .disabled(move |r: &mut ReadCx<'_>| !r.get(complete))
-        .on_press(move |w| {
+        .on_tap(move |w| {
             let text = w.with(code, |code| code.to_string());
             w.request_service(ServiceRequest::WriteClipboard { items: vec![ClipboardItem::Text(text)] }, |_, _| {});
         });
     panel("Radius calculation · Rust", icons::CODE, copy).child(
         text(move |r: &mut ReadCx<'_>| r.with(code, |code| code.to_string()))
-            .text_family(FontFamilyToken::Mono)
-            .text_size(FontSizeToken::Sm)
+            .monospaced()
+            .font(Font::Subheadline)
             .text_reveal(move |r: &mut ReadCx<'_>| REVEAL.reveal(r.with(code, |code| code.len()), r.get(complete)))
             .test_id("transit-rust"),
     )
@@ -204,9 +206,9 @@ fn transit_chart(b: &mut BuildCx<'_>, code: ReadSignal<Arc<str>>, complete: Read
         }
     })
     .test_id("transit-chart")
-    .w(rel(1.0))
-    .h(104.0)
-    .text_color(ColorToken::TextMuted)
+    .width(fraction(1.0))
+    .height(104.0)
+    .foreground(ColorToken::LabelSecondary)
     .role(Role::Image)
     .label(move |r: &mut ReadCx<'_>| {
         let mut label = String::from("Relative stellar brightness");
@@ -215,18 +217,25 @@ fn transit_chart(b: &mut BuildCx<'_>, code: ReadSignal<Arc<str>>, complete: Read
         }
         label
     });
-    panel("Stellar brightness during transit", icons::CHART_BAR, el()).child(chart)
+    panel("Stellar brightness during transit", icons::CHART_BAR, hstack()).child(chart)
 }
 
 fn panel(title: &str, symbol: icons::PhosphorIcon, action: El) -> El {
-    col().gap(sp(2.0)).p(sp(3.0)).rounded(RadiusToken::Lg).border(1.0).border_color(ColorToken::Border).bg(ColorToken::Surface).child(
-        row()
-            .align(AlignItems::Center)
-            .gap(sp(2.0))
-            .child(icon(symbol.into()).size(16.0).text_color(ColorToken::Accent).a11y_hidden())
-            .child(text(title).grow(1.0).text_weight(600).text_size(FontSizeToken::Sm))
-            .child(action),
-    )
+    vstack()
+        .spacing(spacing_steps(2.0))
+        .padding(spacing_steps(3.0))
+        .corner_radius(RadiusToken::Large)
+        .border(1.0)
+        .border_color(ColorToken::Border)
+        .background(ColorToken::Surface)
+        .child(
+            hstack()
+                .align(octara::Align::Center)
+                .spacing(spacing_steps(2.0))
+                .child(icon(symbol.into()).size(16.0).foreground(ColorToken::Accent).a11y_hidden())
+                .child(text(title).grow(1.0).font_weight(600).font(Font::Subheadline))
+                .child(action),
+        )
 }
 
 struct TransitImages;

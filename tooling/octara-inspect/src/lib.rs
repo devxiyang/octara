@@ -7,7 +7,7 @@ pub mod replay;
 pub mod repro;
 pub mod transport;
 
-pub use audit::{AuditFinding, AuditNode, AuditProvenance, AuditRule, ClippedText, DeadFocusTarget, MissingSemantics};
+pub use audit::{AuditFinding, AuditNode, AuditProvenance, AuditRule, AuditRuleKey, ClippedText, DeadFocusTarget, MissingSemantics};
 pub use replay::TraceRecorder;
 pub use transport::codec::{InspectTransport, JsonLines};
 

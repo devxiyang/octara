@@ -154,7 +154,7 @@ mod tests {
     use super::*;
     use crate::os::{HostWake, OsHost, OsWindow, OsWindowContext, PlatformEvent, PlatformSender, ShellDriver};
     use crate::{NativeAppOptions, ShellConfig, ShellError, ShellTraceStartup};
-    use octara::{AppDefinition, WindowOptions, prelude::el};
+    use octara::{AppDefinition, WindowOptions, prelude::hstack};
     use octara_core::model::input::{InputTimestamps, InteractionEvent};
     use octara_pipeline::NativeEngine;
     use std::cell::RefCell;
@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn traces_a_timed_batch_as_one_runtime_operation() {
         let mut app = App::new(|_, _| Box::new(NativeEngine::new(Default::default())));
-        let window = app.open_window(WindowOptions::default(), |_| el()).unwrap();
+        let window = app.open_window(WindowOptions::default(), |_| hstack()).unwrap();
         let observations = Rc::new(RefCell::new(Vec::new()));
         let time = Duration::from_millis(20);
         let timestamps =
@@ -263,7 +263,7 @@ mod tests {
 
     impl ShellHook for LaunchBridge {
         fn trace_started(&mut self, app: &mut App, startup: ShellTraceStartup<'_>) {
-            assert!(app.runtime().system_preferences().reduced_motion);
+            assert!(app.runtime().host_system_preferences().reduced_motion);
             assert!(startup.restart.is_none());
             self.0.borrow_mut().push("initial");
         }

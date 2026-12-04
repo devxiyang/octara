@@ -73,8 +73,8 @@ fn frame_inputs_settle_in_order_and_publish_once() {
     let (mut app, probe) = app();
     let window = app
         .open_window(WindowOptions::default(), |b| {
-            let preferences = b.system_preferences();
-            text(move |read: &mut ReadCx<'_>| read.get(preferences).locale.clone()).test_id("locale")
+            let locale = b.env().locale;
+            text(move |read: &mut ReadCx<'_>| read.get(locale)).test_id("locale")
         })
         .unwrap();
     let prior = probe.lock().unwrap().commits;
@@ -89,7 +89,7 @@ fn frame_inputs_settle_in_order_and_publish_once() {
 }
 
 #[test]
-fn system_preferences_are_initialized_and_shared_reactively() {
+fn environment_preferences_are_initialized_and_shared_reactively() {
     let (mut app, probe) = app();
     let initial = SystemPreferences {
         color_scheme: ColorScheme::Dark,
@@ -101,17 +101,21 @@ fn system_preferences_are_initialized_and_shared_reactively() {
         ..SystemPreferences::default()
     };
     app.runtime_mut().set_system_preferences(initial.clone()).unwrap();
-    let preferences = app.build(|build| build.system_preferences()).unwrap();
+    let environment = app.build(|build| build.env()).unwrap();
     let first = app
         .open_window(WindowOptions::default(), move |build| {
-            assert_eq!(build.sample(preferences), initial);
-            el()
+            let env = build.env();
+            assert_eq!(build.sample(env.locale), initial.locale);
+            assert_eq!(build.sample(env.text_scale), initial.text_scale);
+            assert!(build.sample(env.reduce_transparency));
+            assert!(build.sample(env.reduce_motion));
+            hstack()
         })
         .unwrap();
     let second = app
         .open_window(WindowOptions::default(), |build| {
-            let preferences = build.system_preferences();
-            text(move |read: &mut ReadCx<'_>| if read.get(preferences).reduced_motion { "reduced" } else { "full" }).test_id("motion")
+            let reduce_motion = build.env().reduce_motion;
+            text(move |read: &mut ReadCx<'_>| if read.get(reduce_motion) { "reduced" } else { "full" }).test_id("motion")
         })
         .unwrap();
     assert_eq!(probe.lock().unwrap().reduced_motion_updates, 2);
@@ -119,7 +123,7 @@ fn system_preferences_are_initialized_and_shared_reactively() {
     let next = SystemPreferences::default();
     let receipt = app.dispatch(first, Input::Host(HostReply::SystemPreferencesChanged(next.clone()))).unwrap();
     assert!(receipt.delivered && receipt.handled);
-    assert_eq!(app.update(|write| write.get(preferences)).unwrap(), next);
+    assert_eq!(app.update(|write| write.get(environment.locale)).unwrap(), next.locale);
     let tree = app.window(second).unwrap().runtime().tree();
     let motion_label = tree.test_ids("motion")[0];
     assert_eq!(tree.text(motion_label).unwrap().text.as_ref(), "full");
@@ -128,6 +132,82 @@ fn system_preferences_are_initialized_and_shared_reactively() {
     let projects = probe.lock().unwrap().projects;
     app.dispatch(second, Input::Host(HostReply::SystemPreferencesChanged(next))).unwrap();
     assert_eq!(probe.lock().unwrap().projects, projects);
+}
+
+#[test]
+fn environment_fields_invalidate_only_their_consumers() {
+    use std::sync::atomic::AtomicUsize;
+
+    let (mut app, _) = app();
+    let locale_reads = Arc::new(AtomicUsize::new(0));
+    let count = locale_reads.clone();
+    app.open_window(WindowOptions::default(), move |build| {
+        let env = build.env();
+        text(move |read: &mut ReadCx<'_>| {
+            count.fetch_add(1, Relaxed);
+            read.get(env.locale)
+        })
+    })
+    .unwrap();
+    let initial = locale_reads.load(Relaxed);
+    assert!(initial > 0);
+    app.runtime_mut().set_system_preferences(SystemPreferences { reduced_motion: true, ..Default::default() }).unwrap();
+    assert_eq!(locale_reads.load(Relaxed), initial);
+    app.runtime_mut()
+        .set_system_preferences(SystemPreferences { reduced_motion: true, locale: "fr-FR".into(), ..Default::default() })
+        .unwrap();
+    assert_eq!(locale_reads.load(Relaxed), initial + 1);
+}
+
+#[test]
+fn portal_environment_inherits_the_anchor_scope_and_cannot_reenable_it() {
+    struct ProjectLabel;
+    impl EnvKey for ProjectLabel {
+        type Value = &'static str;
+    }
+
+    struct AnotherLabel;
+    impl EnvKey for AnotherLabel {
+        type Value = &'static str;
+    }
+
+    let (mut app, _) = app();
+    let window = app
+        .open_window(WindowOptions::default(), |_| {
+            scoped(|build| {
+                build.provide_env::<ProjectLabel>("anchor");
+                hstack()
+                    .environment(EnvOverrides { is_enabled: Some(false), density: Some(Density::Compact), ..Default::default() })
+                    .portal(
+                        |_| true,
+                        |build| {
+                            let env = build.env();
+                            let label = build.env_key::<ProjectLabel>();
+                            let absent = build.env_key::<AnotherLabel>();
+                            assert_eq!(build.sample(env.density), Density::Compact);
+                            text(move |read: &mut ReadCx<'_>| {
+                                assert!(!read.get(env.is_enabled));
+                                assert_eq!(absent, None);
+                                label.unwrap()
+                            })
+                            .environment(EnvOverrides { is_enabled: Some(true), ..Default::default() })
+                            .test_id("portal-env")
+                        },
+                    )
+            })
+        })
+        .unwrap();
+    let window_state = app.window(window).unwrap();
+    let tree = window_state.runtime().tree();
+    let portal = tree.test_ids("portal-env")[0];
+    assert_eq!(tree.text(portal).unwrap().text.as_ref(), "anchor");
+    let origins = app.runtime_mut().env_sources(window, portal).unwrap();
+    assert_eq!(origins.iter().map(|origin| origin.fields.len()).sum::<usize>(), 16);
+    assert!(
+        origins
+            .iter()
+            .any(|origin| origin.fields.iter().any(|field| field == "density") && origin.fields.iter().any(|field| field == "is_enabled"))
+    );
 }
 
 #[test]
@@ -166,7 +246,7 @@ fn close_requests_can_be_vetoed_confirmed_or_allowed() {
                 let cleanup = cleanup.clone();
                 move |build| {
                     build.on_cleanup(move |_| cleanup.store(true, Relaxed));
-                    el()
+                    hstack()
                 }
             })
             .on_close_request(move |write| {
@@ -174,7 +254,7 @@ fn close_requests_can_be_vetoed_confirmed_or_allowed() {
                 false
             }),
         )
-        .window(WindowDefinition::new(WindowOptions::default(), |_| el()))
+        .window(WindowDefinition::new(WindowOptions::default(), |_| hstack()))
         .launch(&mut app, None)
         .unwrap()
         .try_into()
@@ -199,7 +279,7 @@ fn close_requests_can_be_vetoed_confirmed_or_allowed() {
     app.dispatch(default, Input::Host(HostReply::CloseRequested)).unwrap();
     assert!(app.window(default).is_none());
 
-    let opted_in = app.open_window(WindowOptions::default(), |_| el()).unwrap();
+    let opted_in = app.open_window(WindowOptions::default(), |_| hstack()).unwrap();
     app.window(opted_in).unwrap().on_close_request(|_| true);
     app.dispatch(opted_in, Input::Host(HostReply::CloseRequested)).unwrap();
     assert!(app.window(opted_in).is_none());
@@ -212,25 +292,25 @@ fn typed_styles_and_builder_overrides_resolve_inside_theme_scopes() {
     fn themed(element: El) -> El {
         element
             .display(Display::Flex)
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .px(13)
-            .py(sp(0.5))
-            .bg(ColorToken::Surface.alpha(0.8))
-            .text_sm()
-            .text_muted()
-            .rounded_md()
+            .align(octara::Align::Center)
+            .distribute(octara::Distribute::Between)
+            .spacing(spacing_steps(2.0))
+            .padding(octara::Edges::horizontal(13))
+            .padding(octara::Edges::vertical(spacing_steps(0.5)))
+            .background(ColorToken::Surface.alpha(0.8))
+            .font(octara::Font::Subheadline)
+            .foreground(ColorToken::LabelSecondary)
+            .corner_radius(RadiusToken::Medium)
             .border(1)
             .border_color(ColorToken::Border.alpha(0.6))
-            .hover(|s| s.bg_surface_hover())
+            .hover(|s| s.background(ColorToken::FillHover))
             .focus_within(|s| s.border_color(ColorToken::Focus))
-            .dark(|s| s.bg(palette::SLATE.s900.with_alpha(0.8)))
-            .max_w(ContainerWidthToken::Xs3)
-            .when(ResponsiveBreakpoint::Md, |s| s.max_w(ContainerWidthToken::Xl7))
-            .text_weight(800)
-            .line_height(LeadingToken::Snug)
-            .shadow(ShadowToken::Xs2)
+            .dark(|s| s.background(rgb(0x0f172a).with_alpha(0.8)))
+            .max_width(256)
+            .at_width(ResponsiveBreakpoint::Medium, |s| s.max_width(1280))
+            .font_weight(800)
+            .line_height(LineHeight::Relative(1.375))
+            .shadow(Elevation::Subtle)
             .overflow_y(Overflow::Auto)
     }
 
@@ -238,24 +318,24 @@ fn typed_styles_and_builder_overrides_resolve_inside_theme_scopes() {
     let mut options = WindowOptions::default();
     options.viewport.size.width = 767.0;
     let at_md = WindowViewport { size: Size { width: 768.0, ..options.viewport.size }, ..options.viewport };
-    let dark = Theme::dark();
-    let light = Theme::light();
+    let dark = Theme::system(octara::ColorScheme::Dark);
+    let light = Theme::system(octara::ColorScheme::Light);
     let id = app
         .open_window(options, |_| {
-            col()
-                .theme_scope(Theme::light())
+            vstack()
+                .theme(|theme| *theme = Theme::system(ColorScheme::Light))
                 .child(
-                    col().theme_scope(Theme::dark()).child(themed(el()).test_id("dark")).child(
+                    vstack().theme(|theme| *theme = Theme::system(ColorScheme::Dark)).child(themed(hstack()).test_id("dark")).child(
                         input()
                             .value("text")
-                            .rounded_full()
-                            .border_t(2)
-                            .border_r(1)
-                            .border_b(4)
-                            .border_l(0)
-                            .color_motion(Curve::Fade(0.15))
+                            .shape(Shape::Capsule)
+                            .border_top(2)
+                            .border_right(1)
+                            .border_bottom(4)
+                            .border_left(0)
+                            .animation(Animation::EaseInOut(0.15))
                             .focus_within(|s| s.ring(2).ring_offset(2).ring_color(ColorToken::Focus))
-                            .when(ResponsiveBreakpoint::Md, |s| s.style(StyleProp::PointerEvents(true)))
+                            .at_width(ResponsiveBreakpoint::Medium, |s| s.style(StyleProp::PointerEvents(true)))
                             .pointer_events_none()
                             .light(|s| s.opacity(0.2))
                             .dark(|s| s.opacity(0.9))
@@ -268,7 +348,7 @@ fn typed_styles_and_builder_overrides_resolve_inside_theme_scopes() {
                             .test_id("editor"),
                     ),
                 )
-                .child(themed(el()).theme_patch(ThemePatch { spacing: Some(10.0), ..ThemePatch::default() }).test_id("light"))
+                .child(themed(hstack()).theme(|theme| theme.metrics.spacing = 10.0).test_id("light"))
         })
         .unwrap();
     let tree = app.window(id).unwrap().runtime().tree();
@@ -276,10 +356,10 @@ fn typed_styles_and_builder_overrides_resolve_inside_theme_scopes() {
     let light_node = tree.test_ids("light")[0];
     let editor = tree.test_ids("editor")[0];
     let style = tree.visual(dark_node);
-    assert_eq!(style.background, Some(palette::SLATE.s900.with_alpha(0.8)));
+    assert_eq!(style.background, Some(rgb(0x0f172a).with_alpha(0.8)));
     let text = tree.text_style(dark_node);
-    assert_eq!(text.font_size, 14.0);
-    assert_eq!(text.line_height, 14.0 * 1.375);
+    assert_eq!(text.font_size, dark.text_scale_of(Font::Subheadline).size);
+    assert_eq!(text.line_height, text.font_size * 1.375);
     assert_eq!(text.weight, 800);
     assert_eq!(style.radius, [6.0; 4]);
     let layout = tree.layout_style(dark_node);
@@ -292,7 +372,7 @@ fn typed_styles_and_builder_overrides_resolve_inside_theme_scopes() {
     assert_eq!(tree.visual(light_node).background, Some(light.get(ColorToken::Surface).with_alpha(0.8)));
     assert_eq!(tree.visual(editor).opacity, 0.9);
     assert_eq!(tree.visual(editor).radius, [f32::INFINITY; 4]);
-    assert_eq!(tree.visual(editor).motion.color, Curve::Fade(0.15));
+    assert_eq!(tree.visual(editor).animation, Animation::EaseInOut(0.15));
     assert_eq!(tree.layout_style(editor).border, Edges { top: Px(2.0), right: Px(1.0), bottom: Px(4.0), left: Px(0.0) });
     assert_eq!(tree.visual(editor).ring, None);
     assert!(tree.node(editor).unwrap().flags.contains(octara::tree::NodeFlags::POINTER_EVENTS_NONE));
@@ -309,21 +389,21 @@ fn typed_styles_and_builder_overrides_resolve_inside_theme_scopes() {
 fn compiled_style_preset_is_retained_across_local_and_reactive_styles() {
     use octara::model::style::LayoutLength::Px;
 
-    static REPLACED: CompiledStyle = CompiledStyle::new([1, 0, 0], &[StyleProp::Width(px(16.0))], &[], &[], &[]);
+    static REPLACED: CompiledStyle = CompiledStyle::new([1, 0, 0], &[StyleProp::Width(logical_pixels(16.0))], &[], &[], &[]);
     static PRESET: CompiledStyle = CompiledStyle::new(
         [2, 3, 4],
-        &[StyleProp::Width(px(100.0)), StyleProp::Height(px(40.0))],
+        &[StyleProp::Width(logical_pixels(100.0)), StyleProp::Height(logical_pixels(40.0))],
         &[StyleProp::Opacity(0.4)],
-        &[StyleProp::FontSize(FontSize::Token(FontSizeToken::Sm))],
+        &[StyleProp::FontSize(FontSize::Token(Font::Subheadline))],
         &[],
     );
     let (mut app, _) = app();
     let opacity = app.build(|b| b.signal(0.7)).unwrap();
     let id = app
         .open_window(WindowOptions::default(), move |_| {
-            col().child((
-                el().compiled_style(&REPLACED).compiled_style(&PRESET).test_id("static"),
-                el().w(120).compiled_style(&PRESET).style_with(move |r, s| s.opacity(r.get(opacity))).test_id("reactive"),
+            vstack().child((
+                hstack().compiled_style(&REPLACED).compiled_style(&PRESET).test_id("static"),
+                hstack().width(120).compiled_style(&PRESET).style_with(move |r, s| s.opacity(r.get(opacity))).test_id("reactive"),
             ))
         })
         .unwrap();
@@ -342,7 +422,7 @@ fn compiled_style_preset_is_retained_across_local_and_reactive_styles() {
     let tree = app.window(id).unwrap().runtime().tree();
     assert!(std::ptr::eq(tree.style(reactive_node).unwrap().authored.compiled.unwrap(), &PRESET));
     assert_eq!(tree.layout_style(reactive_node).size.height, Some(Px(40.0)));
-    assert_eq!(tree.text_style(reactive_node).font_size, 14.0);
+    assert_eq!(tree.text_style(reactive_node).font_size, tree.theme().text_scale_of(Font::Subheadline).size);
     assert_eq!(tree.visual(reactive_node).opacity, 0.9);
 }
 
@@ -352,7 +432,7 @@ fn reactive_visibility_preserves_the_subtree_and_restores_authored_display() {
     let visible = app.build(|b| b.signal(true)).unwrap();
     let window = app
         .open_window(WindowOptions::default(), move |_| {
-            el().display(Display::Grid).visible_when(visible).test_id("parent").child(text("child").test_id("child"))
+            hstack().display(Display::Grid).visible_when(visible).test_id("parent").child(text("child").test_id("child"))
         })
         .unwrap();
     let tree = app.window(window).unwrap().runtime().tree();
@@ -377,7 +457,7 @@ fn rich_editor_binding_settles_value_and_ranges_in_the_same_revision() {
     let value = app.build(|build| build.signal("tag".to_owned())).unwrap();
     let id = app
         .open_window(WindowOptions::default(), move |_| {
-            col()
+            vstack()
                 .child(
                     input()
                         .value(value)
@@ -425,21 +505,21 @@ fn typography_styles_inherit_and_builder_overrides_reset_them() {
     let (mut app, _) = app();
     let id = app
         .open_window(WindowOptions::default(), |_| {
-            col()
+            vstack()
                 .letter_spacing_em(0.05)
                 .italic(true)
                 .underline(true)
                 .strike(true)
-                .tabular_nums(true)
-                .text_size(20.0)
-                .child(text("inherit").text_size(30.0).test_id("inherit-typography"))
+                .monospaced_digits(true)
+                .font_size(20.0)
+                .child(text("inherit").font_size(30.0).test_id("inherit-typography"))
                 .child(
                     text("override")
                         .italic(false)
                         .underline(false)
                         .strike(false)
                         .letter_spacing(-2.0)
-                        .tabular_nums(false)
+                        .monospaced_digits(false)
                         .test_id("override-typography"),
                 )
                 .child(
@@ -448,7 +528,7 @@ fn typography_styles_inherit_and_builder_overrides_reset_them() {
                         .underline(false)
                         .strike(false)
                         .letter_spacing(-1.5)
-                        .tabular_nums(false)
+                        .monospaced_digits(false)
                         .test_id("reset-typography"),
                 )
         })
@@ -470,9 +550,9 @@ fn mount_200_static_nodes_commits_exactly_one_transaction() {
     let (mut app, probe) = app();
     let id = app
         .open_window(WindowOptions::default(), |_| {
-            let mut root = el().p(16).test_id("mount");
+            let mut root = hstack().padding(16).test_id("mount");
             for _ in 0..199 {
-                root = root.child(el().p(4));
+                root = root.child(hstack().padding(4));
             }
             root
         })
@@ -495,7 +575,7 @@ fn a_projection_error_rolls_back_and_retries_the_retained_delta() {
     let (mut app, probe) = app();
     let title = app.build(|cx| cx.signal(String::from("initial"))).unwrap();
     let id = app
-        .open_window(WindowOptions::default(), move |_| el().test_id("title").child(move |read: &mut ReadCx<'_>| read.get(title)))
+        .open_window(WindowOptions::default(), move |_| hstack().test_id("title").child(move |read: &mut ReadCx<'_>| read.get(title)))
         .unwrap();
     let before = app.window(id).unwrap().runtime().observation_revision();
     probe.lock().unwrap().fail = true;
@@ -528,7 +608,8 @@ fn native_commands_resolve_live_test_ids_in_the_current_window() {
     let (mut app, _) = app();
     let id = app
         .open_window(WindowOptions::default(), |_| {
-            el().child(test_native_view().test_id("web"))
+            hstack()
+                .child(test_native_view().test_id("web"))
                 .child(text("not an island").test_id("text"))
                 .child(test_native_view().id("authoring-only"))
                 .child(test_native_view().test_id("ambiguous"))
@@ -651,7 +732,7 @@ fn window_menus_publish_on_settle_and_follow_the_active_window() {
         )
         .window(WindowDefinition::new(WindowOptions::default(), |build| {
             build.menus(|_| vec![menu("Second", true)]);
-            el()
+            hstack()
         }))
         .launch(&mut app, None)
         .unwrap();
@@ -681,7 +762,7 @@ fn window_shortcuts_use_the_host_modifier_and_retire_with_the_scope() {
         let [id] = AppDefinition::new()
             .window(
                 WindowDefinition::new(WindowOptions::default(), move |_| {
-                    col().child(input().autofocus()).child(show(
+                    vstack().child(input().autofocus()).child(show(
                         move |r| r.get(mounted),
                         move |b| {
                             b.on_chord("mod+k".parse().unwrap(), move |w| w.update(hits, |value| *value += 10));
@@ -716,23 +797,23 @@ fn file_drop_accepts_the_nearest_receiver_and_rejects_invalid_delivery() {
         app.build(|b| (b.signal(true), b.signal(false), b.signal(false), b.signal(Vec::<DroppedFile>::new()))).unwrap();
     let id = app
         .open_window(WindowOptions::default(), move |_| {
-            col()
+            vstack()
                 .test_id("outer-zone")
                 .on_file_drop(|_, _| panic!("outer receiver received a drop intended for the inner receiver"))
                 .child(show(
                     move |r| r.get(shown),
                     move |_| {
-                        col()
+                        vstack()
                             .test_id("inner-zone")
                             .disabled(disabled)
                             .on_file_drop(move |w, files| w.set(received, files.to_vec()))
                             .child(text("Drop files here").test_id("zone-content"))
                     },
                 ))
-                .portal(move |r| r.get(modal), |_| el().layer(LayerPolicy::modal(), |_| {}))
+                .portal(move |r| r.get(modal), |_| hstack().layer(LayerPolicy::modal(), |_| {}))
         })
         .unwrap();
-    let other = app.open_window(WindowOptions::default(), |_| el()).unwrap();
+    let other = app.open_window(WindowOptions::default(), |_| hstack()).unwrap();
     let window = app.window(id).unwrap();
     let tree = window.runtime().tree();
     probe.lock().unwrap().hit = Some(tree.test_ids("zone-content")[0]);

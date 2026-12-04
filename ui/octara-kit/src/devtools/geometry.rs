@@ -9,7 +9,6 @@ use octara_inspect::{
 };
 use std::collections::HashSet;
 
-pub(crate) const MARGIN: Color = rgb(0xffb555);
 pub(crate) const BORDER: Color = rgb(0xfde17b);
 pub(crate) const PADDING: Color = rgb(0x63d78b);
 pub(crate) const CONTENT: Color = rgb(0x50b8ff);
@@ -85,9 +84,9 @@ pub(crate) fn overlay(build: &mut BuildCx<'_>, state: State) -> El {
     .test_id(HUD_VISUALIZATION)
     .absolute()
     .inset(0)
-    .w_full()
-    .h_full()
-    .z(i32::MAX - 1)
+    .fill_width()
+    .fill_height()
+    .z_index(i32::MAX - 1)
     .pointer_events_none()
 }
 
@@ -128,7 +127,6 @@ fn marks(receipt: &AgentReceipt, picked: Option<TargetRef>, layers: Layers) -> V
         if let Some(safe) = receipt.snapshot.as_ref().and_then(|tree| tree.viewport.safe_area) {
             wire(safe, SAFE, true);
         }
-        wire(node.margin, MARGIN, false);
         wire(node.border, BORDER, false);
         wire(node.padding, PADDING, false);
         wire(node.content, CONTENT, false);
@@ -157,7 +155,7 @@ pub(crate) fn damage_map(state: State) -> El {
         let x = (canvas.width() - width * scale) * 0.5;
         let y = (canvas.height() - height * scale) * 0.5;
         let viewport = Rect::new(0.0, 0.0, width, height);
-        canvas.rect(Rect::new(x, y, width * scale, height * scale), ColorToken::SurfaceElevated);
+        canvas.rect(Rect::new(x, y, width * scale, height * scale), ColorToken::Elevated);
         let mut draw = |bounds: &Rect, color: Color, stroke: &Stroke| {
             let bounds = bounds.intersect(&viewport);
             if bounds.is_empty() {
@@ -176,8 +174,8 @@ pub(crate) fn damage_map(state: State) -> El {
         }
     })
     .label("Window damage and backdrop bounds")
-    .w_full()
-    .h(110)
-    .bg(ColorToken::Background)
-    .rounded(RadiusToken::Sm)
+    .fill_width()
+    .height(110)
+    .background(ColorToken::Canvas)
+    .corner_radius(RadiusToken::Small)
 }

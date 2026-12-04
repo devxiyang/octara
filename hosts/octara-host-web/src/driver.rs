@@ -110,7 +110,7 @@ impl Driver {
             self.finish_wheel_pinch(app, id)?;
             if self.refresh_preferences.replace(false) {
                 let preferences = self.system_preferences();
-                if app.runtime().system_preferences() != preferences {
+                if app.runtime().host_system_preferences() != preferences {
                     app.dispatch(id, Input::Host(HostReply::SystemPreferencesChanged(preferences)))?;
                 }
             }
@@ -142,7 +142,7 @@ impl Driver {
         let deadline = app.runtime().next_deadline().into_iter().chain(self.wheel_pinch_deadline()).min();
         let needs_frame = app.runtime().needs_display_frame(id);
         let closed = app.runtime().window(id).is_none() || app.runtime().is_failed();
-        let background = app.runtime().window(id).map(|window| window.presentation().theme.get(ColorToken::Background));
+        let background = app.runtime().window(id).map(|window| window.presentation().theme.get(ColorToken::Canvas));
         let close_guard = app.runtime().has_window_close_request(id);
         drop(slot);
         if !closed {

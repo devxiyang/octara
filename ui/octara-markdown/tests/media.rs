@@ -1,3 +1,4 @@
+#![cfg(not(target_arch = "wasm32"))]
 #![cfg(feature = "media")]
 
 use octara::prelude::*;
@@ -81,9 +82,9 @@ fn scoped_block_and_inline_requests_bypass_disk_with_auth_and_cancel_after_scrol
     let definition = AppDefinition::new().with_media_cache_backend(Arc::new(PersistentCache)).window(WindowDefinition::new(
         WindowOptions::default(),
         move |build| {
-            build.provide::<Arc<dyn MediaResolver>>(Arc::new(ScopedResolver));
-            col().w(px(320.0)).h(px(360.0)).scroll_y().test_id("scroll").child(
-                col()
+            build.provide_env::<octara::MediaResolverKey>(Arc::new(ScopedResolver));
+            vstack().width(logical_pixels(320.0)).height(logical_pixels(360.0)).scroll(octara::Axis::Vertical).test_id("scroll").child(
+                vstack()
                     .shrink(0.0)
                     .child(
                         markdown(
@@ -95,7 +96,7 @@ fn scoped_block_and_inline_requests_bypass_disk_with_auth_and_cancel_after_scrol
                             event.kind == LinkEventKind::Press
                         }),
                     )
-                    .child(el().h(px(1800.0)).shrink(0.0)),
+                    .child(hstack().height(logical_pixels(1800.0)).shrink(0.0)),
             )
         },
     ));

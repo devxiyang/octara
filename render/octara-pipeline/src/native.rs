@@ -17,9 +17,11 @@ use crate::text::TextEngine;
 use octara_core::model::geometry::{LayoutBox, Point, Rect, WindowViewport};
 use octara_core::model::identity::{EntityMap, FencingEpoch, MeasureTicket, NativeId, ViewportRev, WindowRev};
 use octara_core::model::input::{ContactTarget, HostReply};
+use octara_core::model::motion::AnimationTransaction;
 use octara_core::model::native::{NativeChange, NativeMeasureRequest, NativeMeasureTicket, NativePlacement, TypedNativeProps};
 use octara_core::model::paint::FontData;
 use octara_core::model::semantics::TextClip;
+use octara_core::model::style::Visual;
 use octara_core::model::telemetry::{
     CpuTimer, FrameBackend, FrameCapabilities, FrameStageTimings, FrameWork, LayoutWork, PaintMetrics, TextWork,
 };
@@ -31,6 +33,7 @@ use octara_core::runtime::engine::ScrollRange;
 use octara_core::runtime::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
 use octara_core::tree::arbiter::{ScrollbarHit, ScrollbarKey};
 use octara_core::tree::{NodeId, Tree, TreeDelta};
+use rustc_hash::FxHashMap;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,9 +70,17 @@ pub struct NativeFrame {
     pub measurements: Vec<NativeMeasureRequest>,
 }
 
+#[derive(Default)]
+struct Animations {
+    transactions: FxHashMap<NodeId, AnimationTransaction>,
+    origins: FxHashMap<NodeId, Visual>,
+}
+
 pub struct NativeEngine {
     config: NativeEngineConfig,
     window_active: bool,
+    animations: Animations,
+    pending_animations: Animations,
     vibrant_window: bool,
     pub(super) layout: LayoutKernel,
     interaction: InteractionGeometry,
@@ -103,6 +114,8 @@ impl NativeEngine {
         Self {
             config,
             window_active: true,
+            animations: Animations::default(),
+            pending_animations: Animations::default(),
             vibrant_window: false,
             layout: LayoutKernel::default(),
             interaction: InteractionGeometry::default(),
@@ -412,12 +425,12 @@ impl NativeEngine {
         if let Some(commit) = self.submitted_accessibility() {
             return Some(commit.update.as_ref().clone());
         }
-        self.uses_logical_input().then(|| self.access.snapshot_full()).flatten()
+        self.access.snapshot_full()
     }
 
     fn submitted_accessibility(&self) -> Option<&AccessibilityCommit> {
         let (stamp, frame) = self.submitted()?;
-        if self.uses_logical_input() && self.latest.as_ref().is_none_or(|latest| latest.epoch != stamp.epoch) {
+        if self.latest.as_ref().is_none_or(|latest| latest.epoch != stamp.epoch) {
             return None;
         }
         frame.accessibility_commit()
@@ -439,7 +452,7 @@ impl NativeEngine {
 
     /// Scope and scale of the tree returned by `snapshot_full`.
     pub fn accessibility_context(&self) -> Option<AccessibilityContext> {
-        if self.uses_logical_input() { self.access.context() } else { Some(self.submitted()?.1.accessibility_commit()?.context) }
+        self.access.context()
     }
 
     /// Resolve an exposed, committed platform node to a guarded runtime target.

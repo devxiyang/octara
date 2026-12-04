@@ -247,7 +247,15 @@ fn a_visible_slot_exit_uses_its_committed_offset_after_rollback() {
     tx.change(port, extent(100.0, 300.0));
     tx.place(tree.node_ref(tree.root()), 0, port);
     let slot = tx.create(NodeSpec::new(NodeContent::Box));
-    tx.change(slot, style([Width(50.into()), Height(30.into()), OpacityMotion(octara_core::model::motion::Curve::Fade(0.5)), fill()]));
+    tx.change(
+        slot,
+        style([
+            Width(50.into()),
+            Height(30.into()),
+            Transition(std::sync::Arc::new(octara_core::model::motion::Transition::fade())),
+            fill(),
+        ]),
+    );
     tx.change(slot, origin(10.25, 30.25));
     tx.place(port, 0, slot);
     let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
@@ -414,7 +422,7 @@ fn horizontal_slot_resolves_cross_axis_sizing_and_relayouts_after_a_parked_edit(
     tx.change(port, extent(400.0, 48.0));
     tx.place(tree.node_ref(tree.root()), 0, port);
     let slot = tx.create(NodeSpec::new(NodeContent::Box));
-    tx.change(slot, style([MarginLeft(12.into()), fill()]));
+    tx.change(slot, style([fill()]));
     tx.change(slot, origin(6.0, 0.0));
     tx.place(port, 0, slot);
     let content = tx.create(NodeSpec::new(NodeContent::Box));

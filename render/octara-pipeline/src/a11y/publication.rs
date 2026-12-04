@@ -48,6 +48,8 @@ impl AccessPublication {
                 published.platform_active = active;
                 if !active && let Some(updates) = &mut published.platform_updates {
                     updates.clear();
+                    published.platform_nodes.clear();
+                    published.platform_focus = None;
                 }
             }
             AccessibilityConsumer::Inspector => published.inspector_active = active,
@@ -97,39 +99,43 @@ impl AccessPublication {
         self.0.lock().expect("accessibility publication").snapshot_full()
     }
 
-    pub(crate) fn publish_sampled(&self, commit: &AccessibilityCommit, previous: Option<&AccessibilityCommit>) {
+    pub(crate) fn publish_logical(&self, version: u64, update: Arc<ak::TreeUpdate>) {
         let mut published = self.0.lock().expect("accessibility publication");
-        if published.platform_active
-            && published.tree_id == Some(commit.context.tree)
-            && let Some(updates) = &mut published.platform_updates
-        {
-            let previous = previous.filter(|_| updates.is_empty());
-            updates.clear();
-            let patch = previous.filter(|previous| previous.context == commit.context).map(|previous| {
-                let nodes = commit
-                    .update
-                    .nodes
-                    .iter()
-                    .filter(|(id, node)| {
-                        previous
-                            .update
-                            .nodes
-                            .binary_search_by_key(id, |(key, _)| *key)
-                            .ok()
-                            .and_then(|index| previous.update.nodes.get(index))
-                            .is_none_or(|(_, before)| before != node)
-                    })
-                    .cloned()
-                    .collect();
-                ak::TreeUpdate { nodes, tree: None, tree_id: commit.update.tree_id, focus: commit.update.focus }
-            });
-            let update = match patch {
-                Some(update) if update.nodes.is_empty() && previous.is_some_and(|previous| previous.update.focus == update.focus) => return,
-                Some(update) => Arc::new(update),
-                None => commit.update.clone(),
-            };
-            updates.push(AccessibilityCommit { update, ..commit.clone() });
+        let Some(context) = published.context().filter(|_| published.platform_active && published.platform_updates.is_some()) else {
+            return;
+        };
+        for (id, node) in &update.nodes {
+            published.platform_nodes.insert(*id, node.clone());
         }
+        published.platform_focus = Some(update.focus);
+        published.platform_updates.as_mut().unwrap().push(AccessibilityCommit { version, context, update });
+    }
+
+    pub(crate) fn publish_sampled(&self, commit: &AccessibilityCommit) {
+        let mut published = self.0.lock().expect("accessibility publication");
+        if !published.platform_active || published.tree_id != Some(commit.context.tree) || published.platform_updates.is_none() {
+            return;
+        }
+        let focus = commit.update.focus;
+        let previous_focus = published.platform_focus.replace(focus);
+        let first = previous_focus.is_none();
+        let mut nodes = Vec::new();
+        for (id, node) in &commit.update.nodes {
+            if published.platform_nodes.get(id) != Some(node) {
+                if !first {
+                    nodes.push((*id, node.clone()));
+                }
+                published.platform_nodes.insert(*id, node.clone());
+            }
+        }
+        let update = if first {
+            commit.update.clone()
+        } else if nodes.is_empty() && previous_focus == Some(focus) {
+            return;
+        } else {
+            Arc::new(ak::TreeUpdate { nodes, tree: None, tree_id: commit.update.tree_id, focus })
+        };
+        published.platform_updates.as_mut().unwrap().push(AccessibilityCommit { update, ..commit.clone() });
     }
 
     pub(crate) fn node(&self, native: ak::NodeId) -> Option<NodeId> {
@@ -171,6 +177,8 @@ pub(super) struct Published {
     platform_active: bool,
     inspector_active: bool,
     platform_updates: Option<Vec<AccessibilityCommit>>,
+    platform_nodes: FxHashMap<ak::NodeId, ak::Node>,
+    platform_focus: Option<ak::NodeId>,
     pub work: AccessibilityWork,
     pub tree_id: Option<TreeId>,
     pub root: Option<NodeId>,
@@ -279,8 +287,13 @@ impl Published {
         let mut nodes = Vec::new();
         // A slot reused in this cycle may still have an older identity in the published indexes.
         for id in staged.entry_dirty.iter() {
-            if staged.entries.get(id).is_none_or(Option::is_none) {
-                self.remove_entry(id);
+            if staged.entries.get(id).is_none_or(Option::is_none)
+                && let Some(old) = self.remove_entry(id)
+            {
+                self.platform_nodes.remove(&node_identity(id));
+                for run in old.runs {
+                    self.platform_nodes.remove(&run.id);
+                }
             }
         }
         for id in staged.entry_dirty.iter() {
@@ -289,6 +302,11 @@ impl Published {
                 continue;
             }
             let old = self.remove_entry(id);
+            if let Some(old) = &old {
+                for run in old.runs.iter().skip(entry.runs.len()) {
+                    self.platform_nodes.remove(&run.id);
+                }
+            }
             let key = node_identity(id);
             if emit && old.as_ref().is_none_or(|old| entry.node != old.node) {
                 nodes.push((key, entry.node.clone()));

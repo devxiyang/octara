@@ -290,11 +290,7 @@ impl AppRuntime {
             let dispatcher = app.module_dispatcher();
             let scope = app.world.root_scope();
             for (id, mut module) in modules {
-                let build = app
-                    .world
-                    .build(scope, None)
-                    .with_tasks(app.tasks.spawner())
-                    .with_system_preferences(app.system_preferences.read_only());
+                let build = app.world.build(scope, None).with_tasks(app.tasks.spawner());
                 let mut cx = ModuleInstallCx { build, native_views: &mut app.modules.views, host, dispatcher: dispatcher.clone() };
                 if let Err(error) = module.install(&mut cx) {
                     module.shutdown();

@@ -297,7 +297,7 @@ mod tests {
             let mut app = App::new(|_, _| Box::new(NativeEngine::new(Default::default())));
             let id = app
                 .open_window(WindowOptions::default(), move |_| {
-                    el().w(100).h(100).on_gesture(move |_, gesture| {
+                    hstack().width(100).height(100).on_gesture(move |_, gesture| {
                         if matches!(gesture, GestureEvent::LongPress { phase: GesturePhase::Started, .. }) {
                             observed.set(observed.get() + 1);
                         }
@@ -362,7 +362,10 @@ mod tests {
             let mut app = App::new(|_, _| Box::new(NativeEngine::new(Default::default())));
             let id = app
                 .open_window(WindowOptions::default(), move |_| {
-                    el().w(100).h(100).on_drag_start(move |_| offers_items.then(|| vec![DragItem::Text("Drag payload".to_owned())]))
+                    hstack()
+                        .width(100)
+                        .height(100)
+                        .on_drag_start(move |_| offers_items.then(|| vec![DragItem::Text("Drag payload".to_owned())]))
                 })
                 .unwrap();
             let pointer = PointerId(0);
@@ -430,11 +433,11 @@ mod tests {
         .unwrap();
         let id = app
             .open_window(WindowOptions::default(), move |_| {
-                col().test_id("port").w(120).h(70).scroll_y().maintain_scroll_anchor(true).child(virtual_each(
-                    rows,
-                    VirtualOptions { estimated_row_height: 20.0, ..Default::default() },
-                    |_, key, _| el().h(20).test_id(format!("row-{key}")),
-                ))
+                vstack().test_id("port").width(120).height(70).scroll(octara::Axis::Vertical).maintain_scroll_anchor(true).child(
+                    virtual_each(rows, VirtualOptions { estimated_row_height: 20.0, ..Default::default() }, |_, key, _| {
+                        hstack().height(20).test_id(format!("row-{key}"))
+                    }),
+                )
             })
             .unwrap();
         app.runtime_mut().use_display_frames(id);

@@ -1,7 +1,7 @@
 use std::hash::{Hash, Hasher};
 use std::mem::discriminant;
 
-use crate::model::motion::{Curve, Motion, TranslationTrack};
+use crate::model::motion::{Animation, TranslationTrack};
 use crate::model::style::{GridPos, LayoutLength, LayoutStyle, Ring, Shadows, Transform3D, TransformOrigin, Visual};
 use crate::model::text::TextStyle;
 use crate::model::theme::{BoxShadow, Color, Gradient};
@@ -15,6 +15,7 @@ impl Fingerprint for LayoutStyle {
     fn fingerprint(&self) -> u64 {
         let Self {
             display,
+            divider,
             position,
             contain,
             size,
@@ -22,7 +23,6 @@ impl Fingerprint for LayoutStyle {
             max_size,
             aspect_ratio,
             padding,
-            margin,
             inset,
             border,
             gap,
@@ -43,6 +43,7 @@ impl Fingerprint for LayoutStyle {
         } = *self;
         let mut hash = FxHasher::default();
         discriminant(&display).hash(&mut hash);
+        divider.hash(&mut hash);
         discriminant(&position).hash(&mut hash);
         contain.hash(&mut hash);
         for size in [size, min_size, max_size] {
@@ -52,9 +53,7 @@ impl Fingerprint for LayoutStyle {
         for edges in [padding, border] {
             [edges.top, edges.right, edges.bottom, edges.left].map(length_key).hash(&mut hash);
         }
-        for edges in [margin, inset] {
-            [edges.top, edges.right, edges.bottom, edges.left].map(|edge| edge.map(length_key)).hash(&mut hash);
-        }
+        [inset.top, inset.right, inset.bottom, inset.left].map(|edge| edge.map(length_key)).hash(&mut hash);
         [gap.width, gap.height].map(length_key).hash(&mut hash);
         discriminant(&align_items).hash(&mut hash);
         align_self.as_ref().map(discriminant).hash(&mut hash);
@@ -76,6 +75,7 @@ impl Fingerprint for Visual {
         let Self {
             background,
             material,
+            scroll_edges,
             text,
             border,
             ring,
@@ -83,6 +83,7 @@ impl Fingerprint for Visual {
             z_index,
             opacity,
             transform,
+            pressed_ancestor_scale,
             translation,
             shadow,
             pointer_events,
@@ -90,18 +91,23 @@ impl Fingerprint for Visual {
             user_select,
             cursor,
             gradient,
-            enter_from,
-            motion: Motion { layout, flip, color, opacity: opacity_curve },
+            animation,
+            layout_animation,
+            transition,
+            periodic_motion,
+            matched_geometry,
         } = *self;
         let mut hash = FxHasher::default();
         background.map(color_key).hash(&mut hash);
         material.hash(&mut hash);
+        scroll_edges.hash(&mut hash);
         color_key(text).hash(&mut hash);
         color_key(border).hash(&mut hash);
         ring.map(|Ring { width, offset, color }| (float_bits(width), float_bits(offset), color_key(color))).hash(&mut hash);
         radius.map(float_bits).hash(&mut hash);
         z_index.hash(&mut hash);
         float_bits(opacity).hash(&mut hash);
+        pressed_ancestor_scale.map(|scale| scale.map(float_bits)).hash(&mut hash);
         transform
             .map(|Transform3D { perspective, translation, rotation, scale, origin: TransformOrigin { x, y, z } }| {
                 (
@@ -142,9 +148,13 @@ impl Fingerprint for Visual {
                 ([angle, from, to].map(float_bits), [start, end].map(color_key), space)
             })
             .hash(&mut hash);
-        enter_from.map(|transform| transform.map(float_bits)).hash(&mut hash);
-        [layout, color, opacity_curve].map(curve_key).hash(&mut hash);
-        discriminant(&flip).hash(&mut hash);
+        [animation, layout_animation].map(curve_key).hash(&mut hash);
+        // The complete values are compared on a collision.
+        transition
+            .map(|transition| [transition.insert, transition.remove].map(|phase| (curve_key(phase.animation), float_bits(phase.scale))))
+            .hash(&mut hash);
+        matched_geometry.hash(&mut hash);
+        periodic_motion.as_ref().map(discriminant).hash(&mut hash);
         hash.finish()
     }
 }
@@ -202,11 +212,12 @@ fn grid_key(value: GridPos) -> (u8, u16) {
     }
 }
 
-fn curve_key(value: Curve) -> (u8, u32, u32) {
+fn curve_key(value: Animation) -> (u8, u32, u32) {
     match value {
-        Curve::Instant => (0, 0, 0),
-        Curve::Fade(duration) => (1, float_bits(duration), 0),
-        Curve::EaseOut(duration) => (3, float_bits(duration), 0),
-        Curve::Spring(spring) => (2, float_bits(spring.duration), float_bits(spring.bounce)),
+        Animation::None => (0, 0, 0),
+        Animation::EaseInOut(duration) => (1, float_bits(duration), 0),
+        Animation::EaseOut(duration) => (3, float_bits(duration), 0),
+        Animation::Linear(duration) => (4, float_bits(duration), 0),
+        Animation::Spring(spring) => (2, float_bits(spring.duration), float_bits(spring.bounce)),
     }
 }

@@ -13,17 +13,18 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
     let wrap = cx.signal(true);
     let status = cx.signal("Right-click the box, or press Delete…".to_owned());
     section("Menus and prompts")
-        .w(320)
+        .width(320)
         .child(
-            el().test_id("menu-target")
-                .h(80)
-                .rounded(RadiusToken::Lg)
-                .bg(ColorToken::Surface)
+            hstack()
+                .test_id("menu-target")
+                .height(80)
+                .corner_radius(RadiusToken::Large)
+                .background(ColorToken::Surface)
                 .border(1)
                 .border_color(ColorToken::Border)
-                .align(AlignItems::Center)
-                .justify(JustifyContent::Center)
-                .child(text("Right-click here").text_color(ColorToken::TextMuted))
+                .align(octara::Align::Center)
+                .distribute(octara::Distribute::Center)
+                .child(text("Right-click here").foreground(ColorToken::LabelSecondary))
                 .on_secondary_press(move |w, pos| {
                     let menu = Menu {
                         name: "Box".into(),
@@ -41,7 +42,7 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         .child(
             button("Delete…")
                 .test_id("delete")
-                .on_press(move |w| {
+                .on_tap(move |w| {
                     let ask = Ask::Prompt {
                         level: PromptLevel::Warning,
                         message: "Delete this note?".into(),

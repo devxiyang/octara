@@ -5,14 +5,14 @@ use crate::model::geometry::{SlotOrigin, VirtualExtent};
 use crate::model::identity::EntityMap;
 use crate::model::image::{ExternalTextureHandle, ImageSource, ImageState, MediaAsset};
 use crate::model::input::{CursorStyle, DragPayload, DropAxis};
-use crate::model::motion::{Curve, TextReveal};
+use crate::model::motion::{Animation, TextReveal};
 use crate::model::native::{NativeSlot as NativeLayer, TypedNativeProps};
 use crate::model::overlay::AnchorTarget;
 use crate::model::paint::{CanvasOp, Image, NodeIcon, ObjectFit, PaintInput, PaintMount, PaintProgram};
 use crate::model::semantics::{Checked, Live, NumericRange, Orientation, Relations, Role, SortDirection};
-use crate::model::style::{CompiledStyle, Inherited, StyleProp, When};
+use crate::model::style::{CompiledStyle, Inherited, StyleCondition, StyleProp};
 use crate::model::text::{InlineAttachment, RichSpan};
-use crate::model::theme::{Theme, ThemePatch};
+use crate::model::theme::Theme;
 pub use crate::tree::editor::EditorSlot;
 use crate::tree::focus::FocusGroup;
 use crate::tree::overlay::{LayerGroupId, LayerPolicy, OverlayMount};
@@ -62,7 +62,7 @@ macro_rules! cold_tables {
 
 cold_tables! {
     styles: StyleSlot => STYLES = 1,
-    theme_patches: ThemePatch => THEME_PATCHES = 2,
+    authored_themes: Theme => AUTHORED_THEMES = 2,
     theme_scopes: ThemeScope => THEME_SCOPES = 3,
     texts: TextSlot => TEXTS = 4,
     links: LinkSlot => LINKS = 5,
@@ -95,7 +95,7 @@ pub(crate) struct ThemeScope {
 pub struct AuthoredStyle {
     pub compiled: Option<&'static CompiledStyle>,
     pub base: SmallVec<[StyleProp; 8]>,
-    pub overrides: SmallVec<[(When, Vec<StyleProp>); 2]>,
+    pub overrides: SmallVec<[(StyleCondition, Vec<StyleProp>); 2]>,
     pub group: Option<&'static str>,
 }
 
@@ -106,7 +106,6 @@ pub struct StyleSlot {
     pub authored: AuthoredStyle,
     pub inherited: Inherited,
     pub inherited_from: Inherited,
-    pub(crate) opacity_motion_authored: bool,
     pub(crate) scroll_policy: Option<crate::model::scroll::ScrollPolicy>,
 }
 
@@ -192,7 +191,7 @@ pub struct CustomPaintBinding {
 #[derive(Debug)]
 pub struct TransitionBinding {
     pub program: PaintProgram,
-    pub curve: Curve,
+    pub curve: Animation,
     pub key: u64,
     pub mount: PaintMount,
 }

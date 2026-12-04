@@ -134,7 +134,7 @@ impl<C> El<C> {
         self.handler(Handler::Raw(kind, Box::new(f)))
     }
 
-    pub fn on_press(self, f: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
+    pub fn on_tap(self, f: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
         self.handler(Handler::Action(HandlerKind::Press, Box::new(f)))
     }
 
@@ -269,7 +269,7 @@ impl<C> El<C> {
         self.handler(Handler::Action(HandlerKind::Blur, Box::new(f)))
     }
 
-    pub fn on_hover_change(self, f: impl Fn(&mut WriteCx<'_>, bool) + 'static) -> Self {
+    pub fn on_hover(self, f: impl Fn(&mut WriteCx<'_>, bool) + 'static) -> Self {
         self.handler(Handler::Hover(Box::new(f)))
     }
 

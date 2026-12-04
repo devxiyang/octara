@@ -24,9 +24,9 @@ pub fn startup() -> AppDefinition {
             let mut log = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
             writeln!(log, "{}", std::process::id()).unwrap();
         });
-        col()
+        vstack()
             .child(text(move |r: &mut ReadCx<'_>| format!("alpha {} {}", r.get(saved), r.get(transient))).test_id("value"))
-            .child(el().role(Role::Button).label("Increment").test_id("increment").w(100).h(40).on_press(move |w| {
+            .child(hstack().role(Role::Button).label("Increment").test_id("increment").width(100).height(40).on_tap(move |w| {
                 w.update(saved, |n| *n += 1);
                 w.update(transient, |n| *n += 1);
             }))

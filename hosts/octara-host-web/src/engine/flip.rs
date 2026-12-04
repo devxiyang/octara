@@ -2,9 +2,9 @@
 
 use super::DomEngine;
 use js_sys::{Array, Float32Array};
-use octara::tree::{NodeId, Tree};
-use octara_core::model::geometry::Rect;
-use octara_core::model::motion::{Curve, FlipTrack};
+use octara::tree::{NodeId, Tree, TreeDelta};
+use octara_core::model::geometry::{Rect, Vec2};
+use octara_core::model::motion::{Animation, FlipTrack, GeometryMatch, PeriodicMotion};
 use octara_core::model::style::{Mat4, Visual};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
@@ -14,9 +14,12 @@ use std::time::Duration;
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlElement, Window};
 
+use super::exit::EntryTransition;
+
 #[wasm_bindgen(module = "/src/flip.js")]
 extern "C" {
     fn octara_flip_boxes(elements: &Array, out: &Float32Array);
+    fn octara_periodic(element: &HtmlElement, kind: u8, period: f64, start: f32, end: f32);
 }
 
 #[derive(Clone)]
@@ -26,6 +29,19 @@ pub(super) struct DomFlip {
     target: Rect,
     track: FlipTrack,
     visual: Visual,
+    scale_content: bool,
+    transition: Option<EntryTransition>,
+}
+
+#[derive(Default)]
+pub(super) struct Departures {
+    matches: FxHashMap<GeometryMatch, Option<(Rect, Option<Vec2>)>>,
+    transactions: FxHashMap<NodeId, Rect>,
+}
+
+pub(super) fn bounds(element: &HtmlElement) -> Rect {
+    let bounds = element.get_bounding_client_rect();
+    Rect::new(bounds.x() as f32, bounds.y() as f32, bounds.width() as f32, bounds.height() as f32)
 }
 
 pub(super) type FlipProjection = (FxHashMap<NodeId, DomFlip>, f64);
@@ -75,7 +91,29 @@ impl BrowserFrame {
 }
 
 impl DomEngine {
-    pub(super) fn stage_flips(&mut self, tree: &Tree, now: f64, measure: bool) -> Option<Duration> {
+    pub(super) fn capture_departures(&self, delta: &TreeDelta, now: f64) -> Departures {
+        let mut departures = Departures::default();
+        for (&node, &key) in &delta.matched_departures {
+            let Some(element) = self.projected_element(node) else { continue };
+            let velocity = self.flips.get(&node).map(|entry| entry.track.translation_velocity(now));
+            departures.matches.entry(key).and_modify(|entry| *entry = None).or_insert(Some((bounds(&element), velocity)));
+        }
+        for &node in delta.animations.keys() {
+            if let Some(element) = self.projected_element(node) {
+                departures.transactions.insert(node, bounds(&element));
+            }
+        }
+        departures
+    }
+
+    pub(super) fn stage_flips(
+        &mut self,
+        tree: &Tree,
+        delta: &TreeDelta,
+        now: f64,
+        measure: bool,
+        mut departures: Departures,
+    ) -> Option<Duration> {
         let previous = self.pending.as_ref().and_then(|pending| pending.flips.as_ref()).map_or(&self.flips, |(tracks, _)| tracks);
         if !measure && previous.values().all(|entry| entry.rest_at(self.flip_sampled_at).is_none()) {
             return None;
@@ -89,33 +127,66 @@ impl DomEngine {
                     continue;
                 }
                 let visual = tree.visual(node);
-                if visual.motion.layout == Curve::Instant && visual.translation.is_none() {
+                if visual.layout_animation == Animation::None
+                    && visual.translation.is_none()
+                    && visual.matched_geometry.is_none()
+                    && visual.periodic_motion.is_none()
+                    && visual.transition.is_none()
+                    && !delta.animations.contains_key(&node)
+                {
                     continue;
                 }
                 let Some(element) = self.projected_element(node) else { continue };
                 let parent = tree.physical_parent(node);
-                if visual.motion.layout == Curve::Instant {
-                    let target = Rect::default();
-                    tracks.insert(node, DomFlip { element, parent, target, track: FlipTrack::new(target), visual });
-                    continue;
-                }
                 let parent_element = parent.and_then(|parent| self.projected_element(parent)).unwrap_or_else(|| self.surface.clone());
                 elements.push(&element);
                 elements.push(&parent_element);
-                candidates.push((node, parent, visual, element));
+                candidates.push((node, parent, visual, element, parent_element));
             }
 
             let samples = Float32Array::new_with_length((candidates.len() * 4) as u32);
             if !candidates.is_empty() {
                 octara_flip_boxes(&elements, &samples);
             }
-            for ((node, parent, visual, element), &[x, y, w, h]) in candidates.into_iter().zip(samples.to_vec().as_chunks::<4>().0) {
+            for ((node, parent, visual, element, parent_element), &[x, y, w, h]) in
+                candidates.into_iter().zip(samples.to_vec().as_chunks::<4>().0)
+            {
                 let target = Rect::new(x, y, w, h);
-                let mut track =
-                    previous.get(&node).filter(|entry| entry.parent == parent).map_or_else(|| FlipTrack::new(target), |entry| entry.track);
-                let curve = if self.reduced_motion { Curve::Instant } else { visual.motion.layout };
-                track.retarget(target, now, curve);
-                tracks.insert(node, DomFlip { element, parent, target, track, visual });
+                let previous = previous.get(&node).filter(|entry| entry.parent == parent);
+                let transaction = delta.animations.get(&node);
+                let created = delta.created.contains(&node);
+                let shared = created.then_some(visual.matched_geometry).flatten().and_then(|key| departures.matches.remove(&key).flatten());
+                let authored = if shared.is_some() && visual.layout_animation == Animation::None {
+                    Animation::snappy()
+                } else {
+                    visual.layout_animation
+                };
+                let curve = if self.reduced_motion { Animation::None } else { transaction.map_or(authored, |change| change.animation) };
+                let mut velocity = transaction.and_then(|change| change.velocity);
+                let origin = shared.or_else(|| departures.transactions.remove(&node).map(|rect| (rect, None)));
+                let mut track = previous.map_or_else(
+                    || {
+                        let Some((mut origin, inherited_velocity)) = origin else { return FlipTrack::new(target) };
+                        velocity = velocity.or(inherited_velocity);
+                        let parent = bounds(&parent_element);
+                        origin.x += parent_element.scroll_left() as f32 - parent.x;
+                        origin.y += parent_element.scroll_top() as f32 - parent.y;
+                        FlipTrack::new(origin)
+                    },
+                    |entry| entry.track,
+                );
+                track.retarget_with_velocity(target, now, curve, velocity);
+                let transition = if created && self.viewport.is_some() {
+                    self.entry_transition(tree, delta, node, &element, now)
+                } else {
+                    previous
+                        .and_then(|entry| entry.transition.clone())
+                        .map(|transition| if self.reduced_motion { transition.reduce(now) } else { transition })
+                };
+                tracks.insert(
+                    node,
+                    DomFlip { element, parent, target, track, visual, scale_content: tree.scales_layout_animation(node), transition },
+                );
             }
         }
         let rest = tracks.values().filter_map(|entry| entry.rest_at(now)).reduce(f64::max);
@@ -130,11 +201,66 @@ impl DomEngine {
         })
     }
 
+    pub(super) fn include_dependent_styles(&self, tree: &Tree, delta: &TreeDelta, styles: &mut octara::tree::DirtyBitmap) {
+        if !styles.is_empty() || !delta.topology_dirty.is_empty() {
+            let descendants = self
+                .entries
+                .keys()
+                .copied()
+                .filter(|&node| {
+                    (tree.visual(node).pressed_ancestor_scale.is_some()
+                        || tree.visual(node).material.is_some()
+                        || tree.backdrop_style(node).is_some())
+                        && std::iter::successors(tree.logical_parent(node), |&parent| tree.logical_parent(parent))
+                            .any(|parent| styles.contains(&parent) || delta.topology_dirty.contains(&parent))
+                })
+                .collect::<Vec<_>>();
+            styles.extend(descendants);
+        }
+    }
+
+    pub(super) fn patch_concentric_radii(&mut self, tree: &Tree) -> Result<(), JsValue> {
+        use octara_core::model::geometry::{Edges, LayoutBox, Rect};
+        for node in self.entries.keys().copied().collect::<Vec<_>>() {
+            if !tree.is_live(node) || !tree.visual(node).radius.contains(&f32::NEG_INFINITY) {
+                continue;
+            }
+            let Some(element) = self.projected_element(node) else { continue };
+            let radii = tree.layout_corner_radii(node, |ancestor| {
+                let padding = tree.layout_style_ref(ancestor).padding;
+                let ancestor = self.projected_element(ancestor)?;
+                let width = ancestor.offset_width() as f32;
+                let height = ancestor.offset_height() as f32;
+                let padding = Edges {
+                    top: padding.top.resolve(width),
+                    right: padding.right.resolve(width),
+                    bottom: padding.bottom.resolve(width),
+                    left: padding.left.resolve(width),
+                };
+                Some(LayoutBox { rect: Rect::new(0.0, 0.0, width, height), padding, border: Edges::default() })
+            });
+            let corner = tree.visual(node).radius.iter().position(|radius| *radius == f32::NEG_INFINITY).unwrap();
+            let value = format!("{}px", radii[corner]);
+            if element.style().get_property_value("--octara-concentric-radius")? != value {
+                let style = format!("{};--octara-concentric-radius:{value}", element.style().css_text());
+                self.pending().undo.attr(&element, "style", Some(&style))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn clear_periodic(&self) {
+        for entry in self.flips.values() {
+            octara_periodic(&entry.element, 0, 0.0, 0.0, 0.0);
+        }
+    }
+
     pub(super) fn publish_flips(&mut self, projection: Option<FlipProjection>) {
         let Some((tracks, now)) = projection else { return };
         for (&node, entry) in &self.flips {
             if tracks.get(&node).is_none_or(|next| next.element != entry.element) {
-                entry.apply(None, None);
+                entry.apply(None, None, false);
+                octara_periodic(&entry.element, 0, 0.0, 0.0, 0.0);
             }
             if entry.visual.translation.is_some()
                 && tracks.get(&node).is_none_or(|next| next.element != entry.element || next.visual.translation.is_none())
@@ -144,6 +270,7 @@ impl DomEngine {
         }
         let mut active = Vec::new();
         for (&node, entry) in &tracks {
+            entry.publish_periodic(self.reduced_motion);
             if entry.rest_at(now).is_none() && self.flips.get(&node).is_none_or(|previous| previous.rest_at(self.flip_sampled_at).is_none())
             {
                 continue;
@@ -162,21 +289,40 @@ impl DomEngine {
 
 impl DomFlip {
     fn rest_at(&self, now: f64) -> Option<f64> {
-        self.track.rest_at(now).into_iter().chain(self.visual.translation.and_then(|track| track.distance.rest_at(now))).reduce(f64::max)
+        self.track
+            .rest_at(now)
+            .into_iter()
+            .chain(self.visual.translation.and_then(|track| track.distance.rest_at(now)))
+            .chain(self.transition.as_ref().and_then(|transition| transition.rest_at(now)))
+            .reduce(f64::max)
     }
 
     fn apply_at(&self, now: f64) -> bool {
-        let motion = self.track.sample(self.visual.motion.flip, self.target, now);
-        let transform = motion.map(|sample| {
+        let motion = self.track.sample(self.scale_content, self.target, now);
+        let transition = self.transition.as_ref().and_then(|transition| transition.sample(now));
+        let transform = (motion.is_some() || transition.is_some_and(|(transform, _, _)| transform.is_some())).then(|| {
             let mut css = String::new();
-            matrix(&mut css, sample.transform.matrix());
-            if let Some(authored) = self.visual.transform {
+            if let Some(sample) = motion {
+                matrix(&mut css, sample.transform.matrix());
                 css.push(' ');
+            }
+            if let Some((Some(transform), _, _)) = transition {
+                matrix(&mut css, transform);
+                css.push(' ');
+            }
+            if !transition.is_some_and(|(_, _, absolute)| absolute)
+                && let Some(authored) = self.visual.transform
+            {
                 matrix(&mut css, authored.device_matrix(Rect::new(0.0, 0.0, self.target.w, self.target.h), 1.0));
             }
             css
         });
-        self.apply(transform.as_deref(), motion.and_then(|sample| sample.clip));
+        if let Some(entry) = &self.transition {
+            entry.record_velocity(&self.element, now, self.visual.opacity);
+            let alpha = transition.map_or(1.0, |(_, alpha, _)| alpha);
+            let _ = self.element.style().set_property("opacity", &(self.visual.opacity * alpha).to_string());
+        }
+        self.apply(transform.as_deref(), motion.and_then(|sample| sample.clip), transition.is_some());
         if let Some(track) = self.visual.translation {
             let offset = track.offset(now);
             let _ = self.element.style().set_property("translate", &format!("{}px {}px", offset.x, offset.y));
@@ -184,8 +330,19 @@ impl DomFlip {
         self.rest_at(now).is_some()
     }
 
-    fn apply(&self, transform: Option<&str>, clip: Option<Rect>) {
+    fn publish_periodic(&self, reduced: bool) {
+        match self.visual.periodic_motion.filter(|_| !reduced) {
+            Some(PeriodicMotion::Pulse { start, end, period }) if start.is_finite() && end.is_finite() && start != end => {
+                octara_periodic(&self.element, 1, period.as_secs_f64() * 1000.0, start * self.visual.opacity, end * self.visual.opacity);
+            }
+            Some(PeriodicMotion::Spin { period }) => octara_periodic(&self.element, 2, period.as_secs_f64() * 1000.0, 0.0, 0.0),
+            _ => octara_periodic(&self.element, 0, 0.0, 0.0, 0.0),
+        }
+    }
+
+    fn apply(&self, transform: Option<&str>, clip: Option<Rect>, transitioning: bool) {
         let style = self.element.style();
+        let _ = style.set_property("--octara-sampled-transition", if transform.is_some() || transitioning { "none" } else { "initial" });
         let _ = style.set_property("--octara-motion-transform", transform.unwrap_or("initial"));
         let _ = style.set_property("--octara-motion-origin", if transform.is_some() { "0 0" } else { "initial" });
         if transform.is_some() {

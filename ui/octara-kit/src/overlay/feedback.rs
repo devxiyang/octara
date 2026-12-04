@@ -1,6 +1,6 @@
-//! Toast notifications and pull-to-refresh feedback.
+//! Toast notifications.
 
-pub use crate::headless::PullToRefresh;
+use crate::headless::gesture::{SwipeDirection, Swipeable};
 pub use crate::headless::overlay::toast::{ToastId, ToastOptions, ToastPriority, ToastQueue};
 use crate::{
     icon_button,
@@ -10,84 +10,6 @@ use crate::{
     },
 };
 use octara::prelude::*;
-
-type RefreshAction = Box<dyn Fn(&mut WriteCx<'_>)>;
-
-/// A vertical scrollport with a themed pull indicator and refresh spinner.
-pub struct RefreshViewport {
-    root: Root,
-    state: PullToRefresh,
-    scrollport: El,
-    refresh: Option<RefreshAction>,
-}
-
-pub fn pull_to_refresh(state: PullToRefresh) -> RefreshViewport {
-    RefreshViewport { root: Root::default(), state, scrollport: col().scroll_y(), refresh: None }
-}
-
-impl_styled!(RefreshViewport);
-
-impl RefreshViewport {
-    pub fn scrollport(mut self, scrollport: El) -> Self {
-        self.scrollport = scrollport;
-        self
-    }
-
-    pub fn on_refresh(mut self, refresh: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
-        self.refresh = Some(Box::new(refresh));
-        self
-    }
-
-    pub fn build(self) -> El {
-        let Self { root, state, scrollport, refresh } = self;
-        let scrollport = match refresh {
-            Some(refresh) => state.attach(scrollport, refresh),
-            None => scrollport,
-        };
-        root.apply(col().position(Position::Relative).min_h(0).child((
-            scrollport,
-            show(
-                move |read| state.distance(read) > 0.5 || state.is_refreshing(read),
-                move |_| {
-                    row()
-                        .position(Position::Absolute)
-                        .left(0)
-                        .right(0)
-                        .justify(JustifyContent::Center)
-                        .pointer_events_none()
-                        .style_with(move |read, style| {
-                            let top = if state.is_refreshing(read) { 8.0 } else { (state.distance(read) - 28.0).clamp(0.0, 24.0) };
-                            style.top(top)
-                        })
-                        .child(
-                            popup_surface(row())
-                                .size(sp(8.0))
-                                .align(AlignItems::Center)
-                                .justify(JustifyContent::Center)
-                                .pointer_events_none()
-                                .child((
-                                    show(move |read| state.is_refreshing(read), |_| crate::spinner().pointer_events_none()),
-                                    show(
-                                        move |read| !state.is_refreshing(read),
-                                        move |_| {
-                                            text("↓")
-                                                .pointer_events_none()
-                                                .opacity(move |read: &mut ReadCx<'_>| (state.distance(read) / state.threshold()).min(1.0))
-                                        },
-                                    ),
-                                )),
-                        )
-                },
-            ),
-        )))
-    }
-}
-
-impl IntoView for RefreshViewport {
-    fn into_view(self) -> View {
-        self.build().into_view()
-    }
-}
 
 /// Mounts a stack of queued toasts in the bottom-right corner of its container.
 pub struct ToastViewport {
@@ -117,36 +39,43 @@ impl ToastViewport {
     pub fn build(self) -> El {
         let Self { root, queue, id, item } = self;
         root.apply(
-            col()
+            vstack()
                 .test_id(id.clone())
                 .position(Position::Absolute)
-                .right(sp(4.0))
-                .bottom(sp(4.0))
-                .w(ContainerWidthToken::Xs)
-                .max_w(rel(0.85))
-                .gap_2()
+                .right(spacing_steps(4.0))
+                .bottom(spacing_steps(4.0))
+                .width(320)
+                .max_width(fraction(0.85))
+                .spacing(spacing_steps(2.0))
                 .child(each(queue.items(), move |build, key, toast| {
                     let key = *key;
                     let locale = crate::KitLocale::get(build);
                     let message = text(move |read: &mut ReadCx<'_>| read.try_with(toast, |toast| toast.value.clone()).unwrap_or_default())
-                        .min_w(0)
+                        .min_width(0)
                         .grow(1.0)
-                        .text_size(FontSizeToken::Sm);
-                    let toast = popup_surface(row())
-                        .motion_smooth()
-                        .flip_mode(FlipMode::Clip)
+                        .font(Font::Subheadline);
+                    let toast = popup_surface(hstack())
+                        .layout_animation(Animation::smooth())
+                        .transition(Transition::toast())
                         .test_id(format!("{id}-{key}"))
-                        .align(AlignItems::Center)
+                        .align(octara::Align::Center)
                         .style_patch(&item)
                         .child(queue.item(build, message, key))
                         .child(
-                            icon_button(crate::icons::X)
-                                .label(locale.dismiss_notification)
-                                .test_id(format!("{id}-{key}-dismiss"))
-                                .on_press(move |write| {
+                            icon_button(crate::icons::X).label(locale.dismiss_notification).test_id(format!("{id}-{key}-dismiss")).on_tap(
+                                move |write| {
                                     queue.dismiss(write, key);
-                                }),
+                                },
+                            ),
                         );
+                    let swipe = Swipeable::new(build, SwipeDirection::Down, vec![0.0, 64.0], 0);
+                    let toast = swipe.surface(toast).on_drag(move |write, drag| {
+                        if let Some((detent, velocity)) = swipe.update_drag(write, drag)
+                            && (detent == 0 || !with_velocity(Animation::smooth(), toast_release(velocity), || queue.dismiss(write, key)))
+                        {
+                            swipe.settle(write, 0, Some(velocity));
+                        }
+                    });
                     queue.pause_on_hover(toast, key)
                 })),
         )
@@ -157,4 +86,15 @@ impl IntoView for ToastViewport {
     fn into_view(self) -> View {
         self.build().into_view()
     }
+}
+
+fn toast_release(velocity: f64) -> Vec2 {
+    Vec2::new(0.0, velocity.max(0.0) as f32)
+}
+
+#[cfg(test)]
+#[test]
+fn a_committed_swipe_does_not_rebound_on_reverse_release() {
+    assert_eq!(toast_release(-50.0), Vec2::default());
+    assert_eq!(toast_release(120.0), Vec2::new(0.0, 120.0));
 }

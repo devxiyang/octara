@@ -1,8 +1,13 @@
 //! Write ordered direct frame records from immutable logical geometry.
+
+mod gradient;
+mod retirement;
+
 use super::SampledFrame;
 use super::geometry::{NodeGeometry, edges, rect_bounds, union};
 use super::glyph::PixelGrid;
 use super::observation::{DrawObservation, DrawRole, Observer};
+use super::paint::GlassPresentation;
 use super::paint::{LocalClip, PaintOp, conservative_glyph_bounds, shadow_bounds};
 use super::retire::ExitPaint;
 use crate::text::TextBand;
@@ -108,7 +113,7 @@ pub(super) fn frame<'a>(
         if leaving {
             let state = groups.pop().expect("sampled painter-order exit has an entry");
             if geometry.total_opacity > 0.0 {
-                let color = ColorToken::TextSubtle.alpha(0.55).resolve(sample.tree.theme_at(node)).0;
+                let color = ColorToken::LabelTertiary.alpha(0.55).resolve(sample.tree.theme_at(node)).0;
                 let transform = Transform2D { opacity: state.alpha, ..geometry.transform };
                 for bar in geometry.bars.into_iter().flatten().filter(|bar| bar.alpha > 0.0) {
                     if let Some(observer) = &mut emitter.observer {
@@ -168,7 +173,14 @@ pub(super) fn frame<'a>(
         if let Some(observer) = &mut emitter.observer {
             observer.node(node, geometry.total_opacity);
         }
-        emitter.paint(geometry, leaf, clip, child_clip, (transform, own_alpha))?;
+        emitter.paint(
+            geometry,
+            leaf,
+            clip,
+            child_clip,
+            (transform, own_alpha),
+            (GlassPresentation::read(sample.tree, node, leaf), false),
+        )?;
     }
     for exit in trailing_exits {
         emitter.exit(exit, sample.stamp.sampled_at, 1.0, 0)?;
@@ -269,42 +281,6 @@ impl Emitter<'_> {
         self.writer.push_clip_node(ClipNode { parent_id, shape_id, transform_id, flags })
     }
 
-    fn exit(&mut self, exit: &ExitPaint, now: std::time::Duration, outer_alpha: f32, depth: u32) -> Result<(), EmitError> {
-        let opacity = exit.opacity(now);
-        if opacity <= 0.0 || outer_alpha <= 0.0 {
-            return Ok(());
-        }
-        let group = exit.layers.len() > 1 && depth < MAX_GROUP_DEPTH;
-        if group {
-            self.pass(PassOp::BeginGroup { rect: edges(exit.bounds), opacity, clip_chain_id: CLIP_ROOT, target_format: 0, flags: 0 })?;
-        }
-        for layer in &exit.layers {
-            if let Some(observer) = &mut self.observer {
-                observer.node(layer.node, opacity * layer.geometry.total_opacity);
-            }
-            let relative_alpha = (layer.geometry.total_opacity / outer_alpha).clamp(0.0, 1.0);
-            let alpha = if group { relative_alpha } else { opacity * relative_alpha };
-            let transform = self.writer.push_transform(Transform2D { opacity: alpha, ..layer.geometry.transform })?;
-            let clip = self.frozen_clip(&layer.clip)?;
-            let child_clip = self.frozen_clip(&layer.child_clip)?;
-            self.paint(&layer.geometry, &layer.leaf, clip, child_clip, (transform, alpha))?;
-        }
-        if group {
-            self.pass(PassOp::EndGroup)?;
-        }
-        Ok(())
-    }
-
-    fn frozen_clip(&mut self, clips: &[super::retire::FrozenClip]) -> Result<u32, FrameError> {
-        let mut parent_id = CLIP_ROOT;
-        for clip in clips {
-            let transform_id = self.writer.push_transform(clip.transform)?;
-            let shape_id = self.writer.push_clip_shape(clip.shape)?;
-            parent_id = self.writer.push_clip_node(ClipNode { parent_id, shape_id, transform_id, flags: clip.flags })?;
-        }
-        Ok(parent_id)
-    }
-
     fn paint(
         &mut self,
         geometry: &NodeGeometry,
@@ -312,6 +288,7 @@ impl Emitter<'_> {
         parent_clip: u32,
         child_clip: u32,
         draw_transform: (u32, f32),
+        (glass, retiring): (GlassPresentation, bool),
     ) -> Result<(), EmitError> {
         let (transform, opacity) = draw_transform;
         let text_transform = if leaf.scrolling_text.is_some() && geometry.scroll_offset != octara_core::model::geometry::Vec2::default() {
@@ -348,18 +325,25 @@ impl Emitter<'_> {
                 PaintOp::PopClip => {
                     clips.pop();
                 }
-                PaintOp::Quad { rect, radii, color, border } if visible(*rect) => {
+                PaintOp::Quad { rect, radii, color, border, role } if visible(*rect) => {
+                    if retiring && *role == Some(super::geometry::ColorRole::Ring) {
+                        continue;
+                    }
+                    let (rect, radii) = if *role == Some(super::geometry::ColorRole::Ring) {
+                        geometry.colors.ring_shape(*rect, *radii, *color)
+                    } else {
+                        (*rect, *radii)
+                    };
+                    let color = pack(geometry.colors.color(*role, *color));
+                    if color[1] >> 16 == 0 {
+                        continue;
+                    }
                     self.draw(
-                        *rect,
+                        rect,
                         clip,
                         transform,
-                        if *border == 0.0 { pack(*color) } else { [0; 2] },
-                        DrawPayload::Quad(QuadDraw {
-                            radii: *radii,
-                            border_width: *border,
-                            border_color: pack(*color),
-                            ..QuadDraw::default()
-                        }),
+                        if *border == 0.0 { color } else { [0; 2] },
+                        DrawPayload::Quad(QuadDraw { radii, border_width: *border, border_color: color, ..QuadDraw::default() }),
                     )?;
                 }
                 PaintOp::Gradient { rect, radii, gradient } if visible(*rect) => {
@@ -398,7 +382,7 @@ impl Emitter<'_> {
                         )?;
                     }
                 }
-                PaintOp::Outline { chunk, color, transient } => {
+                PaintOp::Outline { chunk, color, transient, role } => {
                     let rect = from_edges(chunk.range.bounds);
                     if visible(rect) {
                         let binding = if *transient {
@@ -414,10 +398,10 @@ impl Emitter<'_> {
                         } else {
                             self.resolver.resolve_curve(chunk.clone())?
                         };
-                        self.draw(rect, clip, transform, pack(*color), DrawPayload::Curve(binding.into()))?;
+                        self.draw(rect, clip, transform, pack(geometry.colors.color(*role, *color)), DrawPayload::Curve(binding.into()))?;
                     }
                 }
-                PaintOp::Glyphs { font, run } => {
+                PaintOp::Glyphs { font, run, role } => {
                     let [xx, yx, xy, yy, _, _] = matrix;
                     let size = run.size * self.scale * xx.hypot(yx).max(xy.hypot(yy));
                     let pixel_grid = PixelGrid::for_glyph_run(matrix, self.scale, run.size, geometry.animated_transform, self.hinting);
@@ -426,14 +410,26 @@ impl Emitter<'_> {
                         if !glyph_visible(leaf.band.as_ref(), point, run.size, visible) {
                             continue;
                         }
+                        let color = geometry.colors.color(*role, color);
                         let ink = geometry.reveal.map_or(color, |reveal| reveal.color(glyph.source_end, color));
                         let color = pack(ink);
                         if color[1] >> 16 == 0 {
                             continue;
                         }
                         let pixel = pixel_grid.map(|grid| grid.spec(point));
-                        let request =
-                            GlyphRequest { glyph_id: glyph.id, physical_size: size, pixel, foreground: ink.to_rgba8().to_u8_array() };
+                        let request = GlyphRequest {
+                            glyph_id: glyph.id,
+                            physical_size: size,
+                            pixel,
+                            resident_phase_position: if geometry.scroll_in_motion
+                                || (text_transform.is_some() && geometry.text_scroll_in_motion)
+                            {
+                                pixel_grid.map(|grid| grid.physical_x(point))
+                            } else {
+                                None
+                            },
+                            foreground: ink.to_rgba8().to_u8_array(),
+                        };
                         let binding = self.resolver.resolve_glyph(font, request)?;
                         if let Some(observer) = &mut self.observer {
                             observer.glyph(DrawRole::Glyph {
@@ -521,7 +517,21 @@ impl Emitter<'_> {
                         self.pass(PassOp::CustomPass { pass_id })?;
                     }
                 }
-                PaintOp::Backdrop { rect, radii, filter } if visible(*rect) => {
+                PaintOp::Backdrop { rect, radii, filter, fallback } if visible(*rect) => {
+                    let mut filter = *filter;
+                    if let Some(fallback) = fallback {
+                        if glass.flattened {
+                            self.draw(
+                                *rect,
+                                clip,
+                                transform,
+                                pack(*fallback),
+                                DrawPayload::Quad(QuadDraw { radii: *radii, ..QuadDraw::default() }),
+                            )?;
+                            continue;
+                        }
+                        filter.highlight *= glass.highlight;
+                    }
                     let local_clip = self.clip(LocalClip { rect: *rect, radii: *radii, axes: [true; 2] }, transform, clip)?;
                     let rect = rect_bounds(matrix, *rect).intersect(&viewport);
                     self.pass(PassOp::BackdropBlur {
@@ -529,7 +539,7 @@ impl Emitter<'_> {
                         sigma_px: filter.device_radius(self.scale) / 3.0,
                         clip_chain_id: local_clip,
                         tint: pack(filter.tint),
-                        style: (*filter).into(),
+                        style: filter.into(),
                         flags: 0,
                     })?;
                 }
@@ -537,31 +547,6 @@ impl Emitter<'_> {
             }
         }
         Ok(())
-    }
-
-    fn gradient(&mut self, rect: Rect, gradient: Gradient) -> Result<u32, FrameError> {
-        let first_stop = self.writer.push_param(ParamRecord::GradientStop(GradientStop {
-            position: gradient.from.1.clamp(0.0, 1.0),
-            color: pack(gradient.from.0),
-            ..GradientStop::default()
-        }))?;
-        self.writer.push_param(ParamRecord::GradientStop(GradientStop {
-            position: gradient.to.1.clamp(0.0, 1.0),
-            color: pack(gradient.to.0),
-            ..GradientStop::default()
-        }))?;
-        let (x, y) = gradient.angle.to_radians().sin_cos();
-        let y = -y;
-        let half = 0.5 * (x.abs() * rect.w + y.abs() * rect.h);
-        let cx = rect.x + rect.w * 0.5;
-        let cy = rect.y + rect.h * 0.5;
-        self.writer.push_param(ParamRecord::Gradient(GradientParam {
-            geometry: [cx - x * half, cy - y * half, cx + x * half, cy + y * half],
-            kind: GRADIENT_LINEAR,
-            first_stop,
-            stop_count: 2,
-            interpolation: gradient.space as u32,
-        }))
     }
 }
 

@@ -52,6 +52,9 @@ impl ReactiveWorld {
         assert!(matches!(kind, NodeKind::Structure | NodeKind::Binding), "external observers must be structures or bindings");
         let id = self.alloc_node(kind, scope, window);
         self.hot_mut(id).state = NodeState::Dirty;
+        if let Some(transaction) = crate::runtime::animation::current() {
+            self.animation.insert(id, transaction);
+        }
         self.schedule(id);
         id
     }
@@ -203,21 +206,34 @@ impl ReactiveWorld {
         if self.topology.subscribers(id.node()).is_empty() {
             return;
         }
+        let animation = crate::runtime::animation::current();
         let mut pending = std::mem::take(&mut self.propagation);
-        self.invalidate_subscribers(id.node(), NodeState::Dirty, &mut pending);
+        self.invalidate_subscribers(id.node(), NodeState::Dirty, &mut pending, animation);
         let mut cursor = 0;
         while let Some(&slot) = pending.get(cursor) {
             cursor += 1;
-            self.invalidate_subscribers(slot, NodeState::Check, &mut pending);
+            self.invalidate_subscribers(slot, NodeState::Check, &mut pending, animation);
         }
         pending.clear();
         self.propagation = pending;
     }
 
-    fn invalidate_subscribers(&mut self, slot: u32, target: NodeState, pending: &mut Vec<u32>) {
+    fn invalidate_subscribers(
+        &mut self,
+        slot: u32,
+        target: NodeState,
+        pending: &mut Vec<u32>,
+        animation: Option<crate::model::motion::AnimationTransaction>,
+    ) {
         for index in 0..self.topology.subscribers(slot).len() {
             let observer = self.topology.subscribers(slot)[index];
-            if self.invalidate(self.id_at(observer), target) {
+            let id = self.id_at(observer);
+            if let Some(animation) = animation {
+                self.animation.insert(id, animation);
+            } else {
+                self.animation.remove(&id);
+            }
+            if self.invalidate(id, target) {
                 pending.push(observer);
             }
         }
@@ -236,6 +252,7 @@ impl ReactiveWorld {
 
     #[track_caller]
     pub(crate) fn ensure_clean(&mut self, id: ReactiveId) -> bool {
+        let animation = self.animation.remove(&id);
         if !self.needs_evaluation(id) {
             return false;
         }
@@ -244,7 +261,7 @@ impl ReactiveWorld {
         self.cold_mut(id).compute = Some(compute);
         let changed = self.complete_evaluation(id, result);
         if changed {
-            self.mark_changed(id);
+            crate::runtime::animation::scoped(animation, || self.mark_changed(id));
         }
         #[cfg(debug_assertions)]
         if !changed

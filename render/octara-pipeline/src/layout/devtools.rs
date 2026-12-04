@@ -1,22 +1,18 @@
 use super::LayoutKernel;
 use octara_core::model::devtools::LayoutDetails;
-use octara_core::model::geometry::{Edges, Rect};
+use octara_core::model::geometry::Rect;
 use octara_core::model::style::{Display, FlexDirection, Position};
 use octara_core::tree::{NodeId, Tree};
 
 impl LayoutKernel {
     pub(crate) fn devtools_details(&self, tree: &Tree, node: NodeId) -> LayoutDetails {
         let Some(border) = self.bounds(node) else { return LayoutDetails::default() };
-        let margin = self.layouts.get(node).map_or_else(Edges::default, |layout| {
-            let margin = layout.margin;
-            Edges::from([margin.top, margin.right, margin.bottom, margin.left])
-        });
         let style = tree.layout_style(node);
         let content = self.content_bounds(node).unwrap_or(border);
         let tracks = match style.display {
-            Display::Grid => {
+            Display::Grid | Display::Overlay => {
                 let Some(taffy::DetailedLayoutInfo::Grid(grid)) = self.grid_info.get(node) else {
-                    return LayoutDetails { margin, tracks: Vec::new() };
+                    return LayoutDetails { tracks: Vec::new() };
                 };
                 grid.columns
                     .positions
@@ -62,6 +58,6 @@ impl LayoutKernel {
             }
             _ => Vec::new(),
         };
-        LayoutDetails { margin, tracks }
+        LayoutDetails { tracks }
     }
 }

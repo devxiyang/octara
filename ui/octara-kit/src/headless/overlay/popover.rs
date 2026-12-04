@@ -1,7 +1,7 @@
 //! Anchored panels with logical focus and outside-press scopes.
 
 use crate::headless::{
-    Control,
+    core::control::Control,
     core::{
         id::Id,
         overlay::{AnchorPosition, DismissableLayer, FocusScope, close_scope},
@@ -68,7 +68,7 @@ impl PopoverState {
         let button =
             element.id(self.id.part("button")).role(Role::Button).focusable().expanded(self.open).controls(self.panel_id()).behavior_first(
                 |behavior| {
-                    behavior.on_press(move |write| {
+                    behavior.on_tap(move |write| {
                         let open = write.read(|read| self.is_open(read));
                         self.set_open(write, !open);
                     })

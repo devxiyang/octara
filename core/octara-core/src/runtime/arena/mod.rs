@@ -236,6 +236,7 @@ pub struct ReactiveWorld {
     pub(crate) text_streams: BTreeSet<ReactiveId>,
     pub(crate) topology: SignalTopology,
     pub(crate) propagation: Vec<u32>,
+    pub(crate) animation: rustc_hash::FxHashMap<ReactiveId, crate::model::motion::AnimationTransaction>,
     pub(crate) source_scratch: Vec<TrackedSources>,
     pub(crate) watch_effects: VecDeque<ReactiveId>,
     pub(crate) module_work: crate::runtime::module::ModuleWork,
@@ -275,6 +276,7 @@ impl ReactiveWorld {
             text_streams: BTreeSet::new(),
             topology: SignalTopology::default(),
             propagation: Vec::new(),
+            animation: Default::default(),
             source_scratch: Vec::new(),
             watch_effects: VecDeque::new(),
             module_work: crate::runtime::module::ModuleWork::default(),
@@ -486,6 +488,7 @@ impl ReactiveWorld {
         if !self.is_alive(id) {
             return;
         }
+        self.animation.remove(&id);
         self.retire_persisted(id);
         self.unlink_node(id);
         let hot = &mut self.hot[id.node() as usize];

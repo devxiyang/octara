@@ -30,34 +30,38 @@ pub fn view(_: &mut BuildCx<'_>) -> El {
     let picture = landscape();
     section("Images and fit")
         .child(
-            row()
-                .gap(sp(4.0))
+            hstack()
+                .spacing(spacing_steps(4.0))
                 .wrap(FlexWrap::Wrap)
-                .align(AlignItems::End)
+                .align(octara::Align::End)
                 .child(
-                    image(&picture).label("Landscape at its natural aspect ratio").w(200).rounded(RadiusToken::Lg).shadow(ShadowToken::Md),
+                    image(&picture)
+                        .label("Landscape at its natural aspect ratio")
+                        .width(200)
+                        .corner_radius(RadiusToken::Large)
+                        .shadow(Elevation::Floating),
                 )
                 .child(
                     image(&picture)
                         .label("Landscape cropped to a circle")
-                        .size(sp(24.0))
+                        .size(spacing_steps(24.0))
                         .object_fit(ObjectFit::Cover)
-                        .rounded(Radius::Full)
-                        .shadow(ShadowToken::Md),
+                        .corner_radius(Radius::Full)
+                        .shadow(Elevation::Floating),
                 )
                 .child(
                     image(&picture)
                         .label("Landscape fitted inside a frame")
-                        .w(120)
-                        .h(96)
-                        .bg(ColorToken::Surface)
-                        .rounded(RadiusToken::Md)
+                        .width(120)
+                        .height(96)
+                        .background(ColorToken::Surface)
+                        .corner_radius(RadiusToken::Medium)
                         .object_fit(ObjectFit::Contain),
                 ),
         )
         .child(
             text("200 wide (height from the image) · cover in a circle · contain")
-                .text_size(FontSizeToken::Xs)
-                .text_color(ColorToken::TextMuted),
+                .font(Font::Caption)
+                .foreground(ColorToken::LabelSecondary),
         )
 }

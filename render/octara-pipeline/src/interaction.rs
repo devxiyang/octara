@@ -4,9 +4,10 @@ mod motion;
 
 use crate::layout::LayoutKernel;
 use motion::LayoutMotions;
+pub(crate) use motion::{MatchSample, PresentedGeometry};
 use octara_core::model::geometry::Rect;
 use octara_core::model::motion::FlipSample;
-use octara_core::tree::{NodeFlags, NodeId, Tree};
+use octara_core::tree::{NodeFlags, NodeId, Tree, TreeDelta};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -15,8 +16,15 @@ pub(crate) struct InteractionGeometry {
 }
 
 impl InteractionGeometry {
-    pub(crate) fn project(&mut self, tree: &Tree, layout: &LayoutKernel, time: Option<f64>) -> Option<Duration> {
-        self.layout_motion.project(tree, layout, time)
+    pub(crate) fn project(
+        &mut self,
+        tree: &Tree,
+        layout: &LayoutKernel,
+        delta: &TreeDelta,
+        time: Option<f64>,
+        presented: impl Fn(NodeId) -> Option<PresentedGeometry>,
+    ) -> Option<Duration> {
+        self.layout_motion.project(tree, layout, delta, time, presented)
     }
 
     pub(crate) fn commit(&mut self) {
@@ -27,8 +35,8 @@ impl InteractionGeometry {
         self.layout_motion.rollback();
     }
 
-    pub(crate) fn sample_flip(&self, node: NodeId, bounds: Rect, now: f64) -> Option<FlipSample> {
-        self.layout_motion.get(node)?.sample(bounds, now)
+    pub(crate) fn sample_motion(&self, node: NodeId, bounds: Rect, now: f64) -> (Option<FlipSample>, Option<MatchSample>) {
+        self.layout_motion.get(node).map_or((None, None), |motion| (motion.sample(bounds, now), motion.sample_match(now)))
     }
 }
 

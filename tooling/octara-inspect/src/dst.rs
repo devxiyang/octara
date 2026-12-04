@@ -140,19 +140,19 @@ fn open(driver: &mut HeadlessDriver) -> Result<SimWindow, AppError> {
                 }
             });
         });
-        col()
-            .child(el().h(24).test_id("launcher").focusable().on_press(move |w| w.set(modal, true)).portal(
+        vstack()
+            .child(hstack().height(24).test_id("launcher").focusable().on_tap(move |w| w.set(modal, true)).portal(
                 move |r| r.get(modal),
                 move |_| {
-                    col()
+                    vstack()
                         .test_id("modal")
-                        .w(100)
-                        .h(60)
+                        .width(100)
+                        .height(60)
                         .layer(LayerPolicy::modal(), move |w| w.set(modal, false))
-                        .child(el().focusable().autofocus().test_id("modal-focus").h(30))
+                        .child(hstack().focusable().autofocus().test_id("modal-focus").height(30))
                 },
             ))
-            .child(el().h(20).test_id("ask").on_press(move |w| {
+            .child(hstack().height(20).test_id("ask").on_tap(move |w| {
                 w.ask(
                     Ask::Prompt {
                         level: PromptLevel::Info,
@@ -167,8 +167,8 @@ fn open(driver: &mut HeadlessDriver) -> Result<SimWindow, AppError> {
                     },
                 );
             }))
-            .child(text(bind(move |r| format!("answers: {}", r.get(answers)))).h(20))
-            .child(col().h(90).overflow_y(Overflow::Scroll).test_id("rows").child(virtual_each(
+            .child(text(bind(move |r| format!("answers: {}", r.get(answers)))).height(20))
+            .child(vstack().height(90).overflow_y(Overflow::Scroll).test_id("rows").child(virtual_each(
                 rows,
                 VirtualOptions {
                     estimated_row_height: 24.0,
@@ -178,11 +178,11 @@ fn open(driver: &mut HeadlessDriver) -> Result<SimWindow, AppError> {
                 },
                 move |_, key, item| {
                     let key = *key;
-                    col().h(24).test_id(format!("row-{key}")).child(
+                    vstack().height(24).test_id(format!("row-{key}")).child(
                         input()
                             .value(bind(move |r| r.try_get(item).unwrap_or_default()))
                             .on_input(move |w, value| w.update_row(rows, &key, |name| *name = value.into()))
-                            .h(24)
+                            .height(24)
                             .test_id(format!("editor-{key}")),
                     )
                 },

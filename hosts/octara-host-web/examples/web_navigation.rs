@@ -42,8 +42,8 @@ mod browser {
                             b.on_before_leave(nav, move |r, _, _| !r.get(block));
                         }
                         let draft = b.signal(String::new());
-                        col()
-                            .h(100)
+                        vstack()
+                            .height(100)
                             .overflow_y(Overflow::Scroll)
                             .test_id(format!("scroll-{route}"))
                             .child(
@@ -52,7 +52,7 @@ mod browser {
                                     .value(draft)
                                     .on_input(move |w, value| w.set(draft, value.to_owned())),
                             )
-                            .child(el().h(600).shrink(0.0))
+                            .child(hstack().height(600).shrink(0.0))
                     })
                 }
             })?;

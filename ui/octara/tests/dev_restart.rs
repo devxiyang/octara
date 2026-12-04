@@ -59,21 +59,27 @@ fn select(app: &mut App, window: WindowId, selection: (usize, usize)) {
 }
 
 #[derive(Clone, Copy)]
-struct Draft(Signal<String>);
+struct DraftValue(Signal<String>);
+
+impl EnvKey for Draft {
+    type Value = DraftValue;
+}
+
+struct Draft;
 
 fn document_app() -> AppDefinition {
     AppDefinition::new().state_schema("draft-v1").startup(|app| {
         app.build(|build| {
             let draft = build.persisted("draft", String::new);
-            build.provide(Draft(draft));
+            build.provide_env::<Draft>(DraftValue(draft));
         })
     })
 }
 
 fn document_window(key: &str) -> WindowDefinition {
     WindowDefinition::new(WindowOptions { persistence_key: Some(key.into()), ..Default::default() }, |build| {
-        let Draft(draft) = build.context().unwrap();
-        col().overflow_y(Overflow::Scroll).id("port").child(input().test_id("draft").bind_value(draft))
+        let DraftValue(draft) = build.env_key::<Draft>().unwrap();
+        vstack().overflow_y(Overflow::Scroll).id("port").child(input().test_id("draft").bind_value(draft))
     })
 }
 
@@ -167,8 +173,8 @@ fn ambiguous_targets_and_schema_changes_drop_transient_state() {
     assert!(tree(&persisted_only, window).focus().is_none());
 
     let duplicate = || input().id("field").value("private draft".to_owned());
-    let definition =
-        AppDefinition::new().window(WindowDefinition::new(WindowOptions::default(), move |_| col().child(duplicate()).child(duplicate())));
+    let definition = AppDefinition::new()
+        .window(WindowDefinition::new(WindowOptions::default(), move |_| vstack().child(duplicate()).child(duplicate())));
     let mut ambiguous = app();
     let window = definition.launch(&mut ambiguous, Some(snapshot.clone())).unwrap()[0];
     assert!(tree(&ambiguous, window).focus().is_none());

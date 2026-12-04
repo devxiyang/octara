@@ -91,8 +91,9 @@ window.octara.call("greet", "WebKit")
                 moved.set(Some(placement));
                 let occluded = build.signal(false);
                 cover.set(Some(occluded));
-                el().position(Position::Relative)
-                    .size(rel(1.0))
+                hstack()
+                    .position(Position::Relative)
+                    .size(fraction(1.0))
                     .child(
                         octara_modules::webview::view(move |read: &mut ReadCx<'_>| read.get(props))
                             .native_slot(NativeSlot::Underlay)
@@ -100,11 +101,11 @@ window.octara.call("greet", "WebKit")
                             .position(Position::Absolute)
                             .style_with(move |read, style| style.left(if read.get(placement) { 220 } else { 20 }))
                             .top(20)
-                            .w(260)
-                            .h(180)
+                            .width(260)
+                            .height(180)
                             .on_typed_native::<WebViewEvent>(move |_, _, event| received.borrow_mut().push(event.clone())),
                     )
-                    .child(el().position(Position::Absolute).left(30).top(30).size(54).bg(rgb(0x3264a8)))
+                    .child(hstack().position(Position::Absolute).left(30).top(30).size(54).background(rgb(0x3264a8)))
                     .child(
                         octara_modules::webview::view(WebViewProps::html(
                             "<!doctype html><title>Cutout fixture</title><body style='background:#d62239'>",
@@ -114,8 +115,8 @@ window.octara.call("greet", "WebKit")
                         .position(Position::Absolute)
                         .left(20)
                         .top(235)
-                        .w(160)
-                        .h(90)
+                        .width(160)
+                        .height(90)
                         .on_typed_native::<WebViewEvent>(move |_, _, event| {
                             if matches!(event, WebViewEvent::Loaded { .. }) {
                                 overlay_loaded.set(true);
@@ -124,7 +125,7 @@ window.octara.call("greet", "WebKit")
                     )
                     .portal_part(
                         move |read| read.get(occluded),
-                        |_| el().position(Position::Absolute).left(100).top(250).w(46).h(36).bg(rgb(0x3264a8)),
+                        |_| hstack().position(Position::Absolute).left(100).top(250).width(46).height(36).background(rgb(0x3264a8)),
                     )
             }
         }));

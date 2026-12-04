@@ -47,7 +47,7 @@ impl InteractionArbiter {
     }
 
     fn hover_target(&self, tree: &Tree, hit: Option<TargetGuard>, modal: Option<NodeId>) -> Option<NodeId> {
-        hit.and_then(|target| guarded_node(tree, target, modal)).filter(|_| self.pointer_hover_active())
+        hit.and_then(|target| guarded_node(tree, target, modal)).filter(|_| self.pointer_hover_active() && !tree.touch_profile())
     }
 
     /// The innermost interactive hover target with tooltip text.

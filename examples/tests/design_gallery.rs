@@ -15,7 +15,7 @@ fn design_gallery_matrix_lays_out_the_active_page() {
             let tree = window.tree();
             let gallery = tree.test_ids("gallery")[0];
             assert_eq!(tree.theme_at(gallery).density(), options.density);
-            assert_eq!(tree.visual(gallery).background, Some(options.theme.theme().get(ColorToken::Background)));
+            assert_eq!(tree.visual(gallery).background, Some(options.theme.theme().get(ColorToken::Canvas)));
             let active = tree.test_ids(&format!("gallery-tabs-panel-{}", options.page))[0];
             assert!(tree.is_shown(active));
             let labels = tree.subtree(active).filter(|&node| tree.is_shown(node) && tree.text(node).is_some()).count();
@@ -48,7 +48,7 @@ fn design_gallery_theme_change_retains_control_state() {
     press(&mut driver, "gallery-density-option-compact");
     let tree = driver.app().runtime().window(window).unwrap().tree();
     let gallery = node(&driver, "gallery");
-    assert_eq!(tree.visual(gallery).background, Some(Theme::dark().get(ColorToken::Background)));
+    assert_eq!(tree.visual(gallery).background, Some(Theme::system(octara::ColorScheme::Dark).get(ColorToken::Canvas)));
     assert_eq!(tree.theme_at(gallery).density(), Density::Compact);
     assert_eq!(node(&driver, "gallery-toggle-loading"), loading);
     let progress = tree.semantics(node(&driver, "gallery-sync-progress")).unwrap().numeric_range.unwrap();
@@ -65,7 +65,7 @@ fn glass_preview_uses_theme_with_portaled_content() {
         assert!(tree.visual(stage).radius[0] > 0.0 && tree.visual(stage).radius[0] < tree.visual(card).radius[0]);
         let panel = tree.test_ids("gallery-glass-popover")[0];
         assert!(tree.is_shown(panel));
-        assert_eq!(tree.theme_at(panel).get(ColorToken::Background), options.theme.theme().get(ColorToken::Background));
+        assert_eq!(tree.theme_at(panel).get(ColorToken::Canvas), options.theme.theme().get(ColorToken::Canvas));
         assert!(!window.geometry(panel).unwrap().rect.is_empty());
     });
 }

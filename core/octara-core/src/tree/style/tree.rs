@@ -80,8 +80,19 @@ impl Tree {
         } else if sampling_changed {
             delta.paint_dirty.insert(self.root);
         }
+        let glass_opacity = crate::model::theme::normalize_glass_opacity(preferences.glass_opacity);
+        let opacity_changed = self.system_preferences.glass_opacity != glass_opacity;
+        if opacity_changed || self.reduced_transparency != preferences.reduced_transparency {
+            delta.paint_dirty.extend(self.nodes().filter_map(|(node, _)| {
+                let theme = self.theme_at(node);
+                let material = self.visual(node).material.is_some_and(|material| material.has_backdrop(theme));
+                let affected =
+                    theme.glass_opacity().is_none() && opacity_changed || self.reduced_transparency != preferences.reduced_transparency;
+                (affected && (material || self.authored_backdrop(node).is_some())).then_some(node)
+            }));
+        }
         if self.system_preferences != *preferences {
-            self.system_preferences = preferences.clone();
+            self.system_preferences = SystemPreferences { glass_opacity, ..preferences.clone() };
         }
         if typography_changed {
             self.initial_inherited.direction = direction;
@@ -127,7 +138,7 @@ impl Tree {
         use crate::model::theme::ColorToken;
 
         let mut mask = sensitivity::DEFAULT | self.style(node).map_or(0, |style| style.sensitivity);
-        if self.nodes[node].present.intersects(TableMask::THEME_PATCHES | TableMask::THEME_SCOPES) {
+        if self.nodes[node].present.intersects(TableMask::AUTHORED_THEMES | TableMask::THEME_SCOPES) {
             mask |= sensitivity::PATCH | sensitivity::SCHEME;
         }
         match self.nodes[node].kind {
@@ -135,7 +146,7 @@ impl Tree {
                 if self.text(node).is_some_and(|text| !text.runs.is_empty() || !text.attachments.is_empty()) {
                     mask |= sensitivity::PROJECTION;
                 }
-                mask |= sensitivity::token(ColorToken::Selection) | sensitivity::token(ColorToken::TextSubtle);
+                mask |= sensitivity::token(ColorToken::Selection) | sensitivity::token(ColorToken::LabelTertiary);
             }
             NodeKind::Canvas | NodeKind::TextInput => mask |= sensitivity::PROJECTION,
             NodeKind::Native => mask |= sensitivity::token(ColorToken::Surface),
@@ -145,7 +156,7 @@ impl Tree {
             mask |= sensitivity::PROJECTION;
         }
         if self.overlay(node).is_some_and(|overlay| overlay.target.is_some_and(|(_, placement)| placement.fit)) {
-            mask |= sensitivity::token(ColorToken::TextSubtle);
+            mask |= sensitivity::token(ColorToken::LabelTertiary);
         }
         mask
     }
@@ -209,7 +220,7 @@ impl Tree {
         ) {
             if dirty.contains(&node) {
                 self.resolve_subtree(node, full, delta);
-            } else if self.theme_patch_pending(node) {
+            } else if self.theme_pending(node) {
                 let invalidation = StyleInvalidation { theme: sensitivity::PATCH, ..StyleInvalidation::default() };
                 self.walk_styles(node, invalidation, Some(&dirty), delta);
             }
@@ -241,8 +252,8 @@ impl Tree {
         self.style_group_revision = self.style_group_revision.checked_add(1).expect("group style revision exhausted");
     }
 
-    fn theme_patch_pending(&self, node: NodeId) -> bool {
-        self.theme_scope(node).map_or_else(|| self.has_theme_patch(node), |scope| scope.base_revision.is_none())
+    fn theme_pending(&self, node: NodeId) -> bool {
+        self.theme_scope(node).map_or_else(|| self.has_authored_theme(node), |scope| scope.base_revision.is_none())
     }
 
     pub(crate) fn resolve_subtree(&mut self, node: NodeId, invalidation: StyleInvalidation, delta: &mut TreeDelta) {
@@ -303,10 +314,10 @@ impl Tree {
             }
             let parent = self.logical_parent(current);
             if (invalidation.force || invalidation.theme != 0)
-                && core.present.intersects(TableMask::THEME_PATCHES | TableMask::THEME_SCOPES)
+                && core.present.intersects(TableMask::AUTHORED_THEMES | TableMask::THEME_SCOPES)
             {
-                let authored_patch = self.theme_patch_pending(current);
-                invalidation.theme = self.update_theme_scope(current, parent, delta);
+                let authored_patch = self.theme_pending(current);
+                invalidation.theme = self.update_theme_scope(current, parent);
                 invalidation.inherited_theme = invalidation.theme != 0 && invalidation.theme & sensitivity::color(from.text) != 0;
                 if authored_patch {
                     // The Web host sets color-scheme at the scope boundary, even if the palette stayed equal.
@@ -398,7 +409,6 @@ impl Tree {
                 ids,
                 inherited: resolved.inherited,
                 missing: SmallVec::from_vec(resolved.missing_tokens),
-                opacity_motion_authored: resolved.opacity_motion_authored,
                 scroll_policy: resolved.scroll_policy,
             };
             if let Some(key) = compiled_key {
@@ -413,7 +423,6 @@ impl Tree {
         slot.theme_revision = theme_revision;
         slot.inherited_from = from;
         slot.inherited = resolved.inherited;
-        slot.opacity_motion_authored = resolved.opacity_motion_authored;
         slot.scroll_policy = resolved.scroll_policy;
         let typography = old.text != resolved.ids.text;
         let layout = old.layout != resolved.ids.layout
@@ -426,6 +435,9 @@ impl Tree {
             || theme_changed
             || (invalidation.conditions & sensitivity::PREFERENCES != 0 && visual.material.is_some());
         self.report_missing_theme_tokens(node, resolved.missing, delta);
+        if prior_visual != visual && delta.animations.contains_key(&node) {
+            delta.animation_origins.entry(node).or_insert(prior_visual);
+        }
         let pending_paint = delta.paint_dirty.contains(&node);
         self.style_outputs_changed(node, layout, paint, delta);
         if paint && !layout && !pending_paint && !theme_changed && !pointer_events && prior_visual != visual {
@@ -509,24 +521,22 @@ impl Tree {
         true
     }
 
-    fn update_theme_scope(&mut self, node: NodeId, parent: Option<NodeId>, delta: &mut TreeDelta) -> u64 {
-        let Some(patch) = self.theme_patch(node) else {
+    fn update_theme_scope(&mut self, node: NodeId, parent: Option<NodeId>) -> u64 {
+        let Some(authored) = self.authored_theme(node) else {
             let Some(previous) = self.tables.theme_scopes.remove(node) else { return 0 };
             self.nodes[node].present.remove(TableMask::THEME_SCOPES);
             self.refresh_style_bloom(node);
             return sensitivity::theme(&previous.theme, parent.map_or(&self.theme, |parent| self.theme_at(parent)));
         };
         let inherited = self.theme_scope_at(parent);
-        let base_revision =
-            Some(if patch.base_theme.is_some() { 0 } else { inherited.map_or(self.root_theme_revision, |scope| scope.revision) });
+        let base_revision = Some(0);
         if self.theme_scope(node).is_some_and(|scope| scope.base_revision == base_revision) {
             return 0;
         }
         let base = inherited.map_or(&self.theme, |scope| &scope.theme);
-        let (theme, missing) = patch.resolve(base);
+        let theme = authored.clone();
         let previous = self.theme_scope(node).map_or(base, |scope| &scope.theme);
         let changed = sensitivity::theme(previous, &theme);
-        self.report_missing_theme_tokens(node, missing, delta);
         if changed == 0
             && let Some(scope) = self.tables.theme_scopes.get_mut(node)
         {

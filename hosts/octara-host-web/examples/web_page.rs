@@ -24,7 +24,7 @@ mod browser {
             let options = WindowOptions {
                 presentation: octara::WindowPresentation {
                     title: "Initial page title".into(),
-                    theme: Theme::light().color(ColorToken::Background, rgb(0x285480)),
+                    theme: Theme::system(octara::ColorScheme::Light).color(ColorToken::Canvas, rgb(0x285480)),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -58,7 +58,7 @@ mod browser {
             self.app
                 .update(|write| {
                     write.set_window_title("Updated page title");
-                    write.set_window_theme(Theme::light().color(ColorToken::Background, rgb(0x713251)));
+                    write.set_window_theme(Theme::system(octara::ColorScheme::Light).color(ColorToken::Canvas, rgb(0x713251)));
                 })
                 .map_err(|error| JsValue::from_str(&error.to_string()))
         }

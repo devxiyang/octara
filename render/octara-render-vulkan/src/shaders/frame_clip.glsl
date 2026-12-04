@@ -30,6 +30,11 @@ float clip_partial_at(vec2 root_position, uint id, uint stop, uint limit) {
             distance = rounded_distance(p, rect, as_vec4(shape.radii));
         }
         coverage = min(coverage, edge_coverage(distance));
+        const float feather = float(CLIP_FEATHER_WIDTH);
+        if ((clip.flags & CLIP_FEATHER_TOP) != 0u) { coverage = min(coverage, smoothstep(0.0, feather, p.y - rect.y)); }
+        if ((clip.flags & CLIP_FEATHER_BOTTOM) != 0u) { coverage = min(coverage, smoothstep(0.0, feather, rect.w - p.y)); }
+        if ((clip.flags & CLIP_FEATHER_LEFT) != 0u) { coverage = min(coverage, smoothstep(0.0, feather, p.x - rect.x)); }
+        if ((clip.flags & CLIP_FEATHER_RIGHT) != 0u) { coverage = min(coverage, smoothstep(0.0, feather, rect.z - p.x)); }
         id = clip.parent_id;
     }
     return coverage;

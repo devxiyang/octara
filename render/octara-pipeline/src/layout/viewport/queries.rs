@@ -303,6 +303,11 @@ impl LayoutKernel {
     }
 
     #[cfg(feature = "paint")]
+    pub(crate) fn previous_layouts(&self) -> impl Iterator<Item = (NodeId, Rect)> {
+        self.frames.stage_changes().chain(self.links.stage_changes()).filter_map(|(node, old)| Some((node, old?.layout.rect)))
+    }
+
+    #[cfg(feature = "paint")]
     pub(crate) fn layout_motion_changes(&self) -> impl Iterator<Item = (NodeId, Rect, Rect)> {
         self.frames.stage_changes().chain(self.links.stage_changes()).filter_map(|(node, previous)| {
             let from = previous?.layout.rect;

@@ -25,8 +25,8 @@ mod tuple;
 pub use behavior::Behavior;
 pub use control::{keyed, keyed_or_else, scope, scoped, show};
 pub use el::{
-    El, ElementContent, Input, TextInput, canvas, col, el, icon, image, image_source, input, row, spacer, text, textarea,
-    typed_native_view, video,
+    El, ElementContent, Input, TextInput, canvas, divider, hstack, icon, image, image_source, input, scroll_view, spacer, text, textarea,
+    typed_native_view, video, vstack, zstack,
 };
 pub use list::{
     AnchorState, ExtentCache, ExtentPosition, MeasureHeight, MountBudget, PrefetchHint, VirtualOptions, VirtualRowText, each, virtual_each,
@@ -43,7 +43,10 @@ pub use octara_core::tree::{
 pub use octara_macros::{Store, ui};
 pub use pace::paced;
 pub use prop::{IntoProp, Prop, bind};
-pub use style::{FontSize, Length, LineHeight, Radius, Ring, Shadows, State, StylePatch, Styled, When, calc, px, rel, sp};
+pub use style::{
+    FontSize, Length, LineHeight, Radius, Ring, Shadows, State, StyleCondition, StylePatch, Styled, calc, fraction, logical_pixels,
+    spacing_steps,
+};
 pub use text::{IntoText, Rich, Span, rich};
 pub use tooltip::WindowTooltipLayer;
 

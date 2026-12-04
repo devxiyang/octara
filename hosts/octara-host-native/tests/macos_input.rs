@@ -61,9 +61,9 @@ mod macos {
                     let field = cx.signal(String::new());
                     let shortcut = state.clone();
                     let editor = state.clone();
-                    col()
-                        .p(24)
-                        .gap(8)
+                    vstack()
+                        .padding(24)
+                        .spacing(8)
                         .child(
                             input()
                                 .value(field)
@@ -80,10 +80,11 @@ mod macos {
                                 }),
                         )
                         .child(
-                            el().role(Role::Button)
+                            hstack()
+                                .role(Role::Button)
                                 .label(BUTTON_LABEL)
                                 .child(text(BUTTON_LABEL))
-                                .on_press(move |_| state.pressed.set(true)),
+                                .on_tap(move |_| state.pressed.set(true)),
                         )
                 }
             },

@@ -11,7 +11,7 @@ fn mock_print_delivers_the_typed_outcome_to_the_requesting_window() {
         .app_mut()
         .open_window(options(), move |_| {
             let reported = reported.clone();
-            el().w(100).h(40).test_id("print").child(text("Print")).on_press(move |w| {
+            hstack().width(100).height(40).test_id("print").child(text("Print")).on_tap(move |w| {
                 let reported = reported.clone();
                 w.print(PrintDocument::new("Report", "Private document"), move |_, outcome| {
                     *reported.lock().unwrap() = Some(outcome);

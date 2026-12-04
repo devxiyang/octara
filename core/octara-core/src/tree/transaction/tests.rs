@@ -299,7 +299,7 @@ fn preflight_validates_edits_against_staged_utf8() {
 }
 
 #[test]
-fn finishing_exit_keeps_replacement_row_index_and_returns_owned_assets() {
+fn reentering_a_key_cancels_its_exit_and_returns_owned_assets() {
     let mut tree = tree();
     let root = tree.node_ref(tree.root());
     let row = RowKey::new(1, "file");
@@ -329,19 +329,16 @@ fn finishing_exit_keeps_replacement_row_index_and_returns_owned_assets() {
     replace.retire(tree.node_ref(old), Retirement::Exit);
     let new = replace.create(row_spec());
     replace.place(root, 0, new);
-    let (receipt, delta) = tree.apply(replace.finish()).unwrap();
+    let (receipt, mut delta) = tree.apply(replace.finish()).unwrap();
     let new = receipt.node(new).unwrap();
-    let ticket = tree.pending_exit(old).unwrap();
-    assert_eq!(delta.retired, [RetiredNode::Exiting { ticket, visible: false }]);
+    assert_eq!(delta.exit_reentries, [(old, new)]);
+    assert!(matches!(delta.retired.as_slice(), [RetiredNode::Exiting { .. }, RetiredNode::Destroyed(retired)] if *retired == old));
+    assert!(tree.pending_exit(old).is_none());
     assert_eq!(tree.row_child(tree.root(), &row), Some(new));
     assert!(tree.test_ids("old").is_empty());
-    assert!(tree.node(old).is_some());
-
-    let mut retired = tree.apply_runtime(RuntimeOp::FinishExit(ticket));
-    assert_eq!(retired.retired, [RetiredNode::Destroyed(old)]);
-    assert_eq!(tree.row_child(tree.root(), &row), Some(new));
+    assert!(tree.node(old).is_none());
     assert!(weak.upgrade().is_some());
-    drop(retired.take_retired_assets());
+    drop(delta.take_retired_assets());
     assert!(weak.upgrade().is_none());
 }
 

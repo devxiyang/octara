@@ -244,6 +244,52 @@ impl DeviceAssetResolver {
         Ok(prepared)
     }
 
+    fn remember_glyph(&mut self, font: &FontInstanceKey, key: GlyphCacheKey, binding: GlyphBinding) {
+        if let Some(glyphs) = self.glyphs.get_mut(font) {
+            glyphs.insert(key, binding);
+        } else {
+            self.glyphs.insert(font.clone(), HashMap::from([(key, binding)]));
+        }
+    }
+
+    fn resident_phase(&mut self, font: &FontInstanceKey, key: GlyphCacheKey, position: f32) -> Result<Option<GlyphBinding>, AssetError> {
+        let Some(spec) = key.spec else { return Ok(None) };
+        let width = if spec.ppem_px <= 20 {
+            1
+        } else if spec.ppem_px <= 36 {
+            2
+        } else {
+            4
+        };
+        let phase = position.rem_euclid(1.0);
+        let mut candidates = [0, width % 4, (width * 2) % 4, (width * 3) % 4];
+        let candidates = &mut candidates[..4 / usize::from(width)];
+        candidates.sort_unstable_by(|&a, &b| {
+            let distance = |candidate| {
+                let gap = (phase - f32::from(candidate) * 0.25).abs();
+                gap.min(1.0 - gap)
+            };
+            distance(a).total_cmp(&distance(b)).then_with(|| (a != spec.subpixel_x).cmp(&(b != spec.subpixel_x)))
+        });
+        for &subpixel_x in candidates.iter() {
+            let candidate = super::HintSpec { subpixel_x, ..spec };
+            let key = GlyphCacheKey { spec: Some(candidate), ..key };
+            let cached = {
+                let state = self.device.state.lock().unwrap();
+                if state.device_gen != self.device_gen {
+                    return Err(AssetError::StaleDevice);
+                }
+                state.outlines.get(font, key).cloned()
+            };
+            let Some(CachedGlyph::Prepared(PreparedGlyph::Mask { pixels, pixel, bounds })) = cached else { continue };
+            let index = GlyphKey { font: font.clone(), glyph_id: key.glyph, spec: candidate, tier: pixel_tier(pixel) };
+            if let Some(slot) = self.reservation.sample_resident_glyph(&index)? {
+                return Ok(Some(bind_mask(&mut self.assets, slot, pixels, pixel, bounds, false)));
+            }
+        }
+        Ok(None)
+    }
+
     fn resolve_scalable(&mut self, font: &FontInstanceKey, glyph: u32) -> Result<GlyphBinding, AssetError> {
         match self.lookup_glyph(font, GlyphCacheKey { glyph, spec: None, color: None })? {
             PreparedGlyph::Missing => Ok(GlyphBinding::Missing),
@@ -269,18 +315,29 @@ pub(super) fn reserve_mask(
     let (GlyphReservation::Upload(slot) | GlyphReservation::Sample(slot)) = reserved else {
         return Ok(None);
     };
+    Ok(Some(bind_mask(assets, slot, pixels, pixel, bounds, matches!(reserved, GlyphReservation::Upload(_)))))
+}
+
+fn bind_mask(
+    assets: &mut FrameAssetBindings,
+    slot: super::AtlasSlot,
+    pixels: Arc<[u8]>,
+    pixel: GlyphPixels,
+    bounds: [f32; 4],
+    upload: bool,
+) -> GlyphBinding {
     let [x, y, _, _] = slot.rect_px;
     let [w, h] = pixel.size;
     let rect_px = [x, y, w + 2, h + 2];
     let tile = GlyphMask { atlas_page: slot.page, rect_px, pixels };
-    if matches!(reserved, GlyphReservation::Upload(_)) {
+    if upload {
         assets.mask_uploads.push(tile.clone());
     }
     assets.masks.insert((slot.page, rect_px), tile);
     assets.atlas_pages.insert(slot.page);
     let side = GlyphAtlasPolicy::page_size() as f32;
     let uv = [x + 1, y + 1, x + 1 + w, y + 1 + h].map(|texel| texel as f32 / side);
-    Ok(Some(GlyphBinding::Atlas { page: slot.page, uv, bounds, pixel }))
+    GlyphBinding::Atlas { page: slot.page, uv, bounds, pixel }
 }
 
 pub(super) fn pixel_tier(pixel: GlyphPixels) -> ResolutionTier {
@@ -307,6 +364,18 @@ impl AssetResolver for DeviceAssetResolver {
         {
             return Ok(binding);
         }
+        if self.pressure == MemoryPressure::Normal
+            && color.is_none()
+            && let Some(position) = request.resident_phase_position.filter(|position| position.is_finite())
+            && let Some(binding) = self.resident_phase(font, outline_key, position)?
+        {
+            if let GlyphBinding::Atlas { pixel, .. } = binding
+                && spec.is_some_and(|spec| spec.subpixel_x == pixel.subpixel_x)
+            {
+                self.remember_glyph(font, outline_key, binding);
+            }
+            return Ok(binding);
+        }
         let prepared = self.lookup_glyph(font, outline_key)?;
         let key = if prepared.uses_foreground() { outline_key } else { outline_key.shared_color() };
         let binding = match prepared {
@@ -328,14 +397,7 @@ impl AssetResolver for DeviceAssetResolver {
                 GlyphBinding::Image { texture_slot, bounds, color_glyph }
             }
         };
-        match self.glyphs.get_mut(font) {
-            Some(glyphs) => {
-                glyphs.insert(key, binding);
-            }
-            None => {
-                self.glyphs.insert(font.clone(), HashMap::from([(key, binding)]));
-            }
-        }
+        self.remember_glyph(font, key, binding);
         Ok(binding)
     }
 

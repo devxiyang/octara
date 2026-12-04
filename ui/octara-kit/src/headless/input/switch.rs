@@ -1,7 +1,8 @@
 //! Boolean switch behavior.
 
 use super::checkbox::checkable;
-use crate::headless::Control;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use crate::headless::core::control::Control;
 use octara::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -10,6 +11,7 @@ pub struct SwitchState {
 }
 
 impl SwitchState {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn new(build: &mut BuildCx<'_>, value: impl Into<Control<bool>>) -> Self {
         Self::controlled(value.into().bind(build))
     }
@@ -17,10 +19,6 @@ impl SwitchState {
     /// Uses an existing binding directly.
     pub fn controlled(value: Binding<bool>) -> Self {
         Self { value }
-    }
-
-    pub fn value(self) -> Binding<bool> {
-        self.value
     }
 
     pub fn switch<C>(self, element: El<C>) -> El<C> {

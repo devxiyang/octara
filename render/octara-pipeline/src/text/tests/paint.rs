@@ -252,7 +252,7 @@ fn worker_pre_shape_reuses_exact_width_through_native_projection() {
         style: tree.text_style(label),
         spans: spans.into(),
         attachments: attachments.into(),
-        mono: tree.theme_at(label).font_mono,
+        mono: tree.theme_at(label).typography.mono,
         width: Some(width),
     };
 

@@ -132,7 +132,7 @@ impl Initial {
         Self {
             restart,
             windows: InitialWindow::capture(app),
-            preferences: app.runtime().system_preferences(),
+            preferences: app.runtime().host_system_preferences(),
             clock: app.runtime().now(),
             namespace: app.runtime().namespace(),
             frame_interval: app.runtime().host_frame_interval(),

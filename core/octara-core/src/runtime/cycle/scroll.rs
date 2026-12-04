@@ -1,8 +1,10 @@
 use super::{AppRuntime, HandlerEvent, Routed, WindowRuntime};
+mod wheel_handoff;
+
 use crate::model::geometry::{Point, Size, Vec2};
 use crate::model::identity::WindowId;
 use crate::model::input::{GesturePhase, InputTimestamps, OverscrollEvent, WheelPhase, WheelStage};
-use crate::model::motion::Curve;
+use crate::model::motion::Animation;
 use crate::model::scroll::{ActiveScrollTrack, ScrollActivity, ScrollAnchorPolicy, ScrollChaining, ScrollState, ScrollTrack};
 use crate::runtime::ReactiveWorld;
 use crate::runtime::engine::ScrollRange;
@@ -70,7 +72,9 @@ impl AppRuntime {
             .session
             .as_ref()
             .filter(|session| !matches!(session.mode, SessionMode::Touch(_)) && window.tree.is_interactive(session.target));
-        let restart = !momentum && (stage == WheelStage::Start || stage == WheelStage::Move && existing.is_none());
+        let restart = !momentum
+            && (stage == WheelStage::Start
+                || stage == WheelStage::Move && existing.is_none_or(|session| session.mode != SessionMode::Direct));
         if restart {
             window.release_session(&mut self.world, time);
             let Some(node) = window.hit_test(pos).and_then(|target| target.hit.node()).and_then(|node| window.scroll_target(node, delta))
@@ -122,8 +126,8 @@ impl AppRuntime {
             }
             if momentum || stage == WheelStage::Cancel {
                 window.scroll_engine.session = None;
-            } else if let Some(session) = window.scroll_engine.session.as_mut() {
-                session.mode = SessionMode::AwaitingMomentum;
+            } else {
+                window.await_wheel_momentum(node, time.now);
             }
         }
 
@@ -639,7 +643,7 @@ impl WindowRuntime {
         if !time.reduced
             && !self.engine.owns_scroll_physics()
             && let Some(range) = self.engine.scroll_range(node)
-            && let Curve::Spring(authored) = self.tree.visual(node).motion.layout
+            && let Animation::Spring(authored) = self.tree.visual(node).layout_animation
             && let Some(params) = self.scroll_engine.physics.programmatic_spring(slot.policy, authored)
             && (state.offset != offset || state.overscroll != Vec2::default())
         {
@@ -648,22 +652,6 @@ impl WindowRuntime {
             self.install_track(world, node, ScrollState { activity: ScrollActivity::Programmatic, ..state }, track, range, time);
         } else {
             self.write_scroll(node, resting(offset), None);
-        }
-    }
-
-    pub(super) fn stop_touch_coast(&mut self) {
-        if self.scroll_engine.session.as_ref().is_some_and(|session| {
-            matches!(session.mode, SessionMode::Momentum | SessionMode::AwaitingMomentum | SessionMode::MomentumImpact)
-        }) && let Some(session) = self.scroll_engine.session.take()
-            && let Some(state) = self.scroll_state(session.target).filter(|state| state.activity == ScrollActivity::Momentum)
-        {
-            self.write_scroll(session.target, resting(state.offset), None);
-        }
-        let nodes: Vec<_> = self.scroll_engine.tracks.keys().copied().collect();
-        for node in nodes {
-            if let Some(state) = self.scroll_state(node).filter(|state| state.activity == ScrollActivity::Momentum) {
-                self.write_scroll(node, resting(state.offset), None);
-            }
         }
     }
 
@@ -682,8 +670,8 @@ impl WindowRuntime {
         {
             self.write_scroll(thumb.node, resting(state.offset), None);
         }
+        let mut changed = self.settle_wheel_handoff(time.now);
         let nodes: Vec<_> = self.scroll_engine.tracks.keys().copied().collect();
-        let mut changed = false;
         for node in nodes {
             let scheduled = self.scroll_engine.tracks[&node];
             let Some(slot) = self.tree.scroll(node).copied() else {

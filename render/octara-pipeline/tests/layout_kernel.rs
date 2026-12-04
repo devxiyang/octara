@@ -7,7 +7,7 @@ use octara_core::model::overlay::AnchorTarget;
 use octara_core::model::semantics::Role;
 use octara_core::model::style::{
     AlignItems as Alignment, Contain as Containment, Display as DisplayMode, FlexDirection, LineHeight as Leading, Overflow,
-    Position as PositionMode, State, StyleProp, When,
+    Position as PositionMode, State, StyleCondition, StyleProp,
 };
 use octara_core::model::text::Wrap;
 use octara_core::model::theme::Color as PaintColor;
@@ -109,7 +109,7 @@ fn fixed_sidebar(tree: &mut Tree) -> (Vec<FixedRow>, TreeDelta) {
             title,
             NodeChange::Style(Box::new(AuthoredStyle {
                 base: [Width(240.into()), TextWrap(Wrap::Truncate), Height(16.into()), Shrink(0.0)].into_iter().collect(),
-                overrides: [(When::GroupHover("sidebar-row"), vec![Width(212.into())])].into_iter().collect(),
+                overrides: [(StyleCondition::GroupHover("sidebar-row"), vec![Width(212.into())])].into_iter().collect(),
                 ..Default::default()
             })),
         );
@@ -124,7 +124,7 @@ fn fixed_sidebar(tree: &mut Tree) -> (Vec<FixedRow>, TreeDelta) {
                 base: [Display(DisplayMode::None), Width(28.into()), Height(28.into()), Shrink(0.0), AlignItems(Alignment::Center)]
                     .into_iter()
                     .collect(),
-                overrides: [(When::GroupHover("sidebar-row"), vec![Display(DisplayMode::Flex)])].into_iter().collect(),
+                overrides: [(StyleCondition::GroupHover("sidebar-row"), vec![Display(DisplayMode::Flex)])].into_iter().collect(),
                 ..Default::default()
             })),
         );

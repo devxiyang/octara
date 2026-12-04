@@ -22,14 +22,10 @@ pub mod web_lite {
 
 #[cfg(feature = "preset-tui")]
 pub mod tui {
-    use crate::{MaterialStyle, MaterialToken, Motion, MotionToken, Theme};
+    use crate::{Material, MaterialStyle, Theme};
 
-    pub fn material(theme: &Theme, token: MaterialToken) -> MaterialStyle {
-        token.resolve(theme, true, true)
-    }
-
-    pub fn motion(theme: &Theme, token: MotionToken) -> Motion {
-        theme.motion_of(token, true, true)
+    pub fn material(theme: &Theme, token: Material) -> MaterialStyle {
+        token.resolve(theme, true, 0.0, true)
     }
 }
 

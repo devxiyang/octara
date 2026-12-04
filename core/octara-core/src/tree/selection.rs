@@ -162,7 +162,7 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::style::{State, StyleProp, When};
+    use crate::model::style::{State, StyleCondition, StyleProp};
     use crate::tree::tables::AuthoredStyle;
     use crate::tree::{NodeChange, NodeContent, NodeSpec, RuntimeOp, TreeId, TxBuilder};
 
@@ -205,7 +205,7 @@ mod tests {
             text,
             NodeChange::Style(Box::new(AuthoredStyle {
                 base: [StyleProp::UserSelect(UserSelect::Text)].into_iter().collect(),
-                overrides: [(When::State(State::SELECTED), vec![StyleProp::UserSelect(UserSelect::None)])].into_iter().collect(),
+                overrides: [(StyleCondition::State(State::SELECTED), vec![StyleProp::UserSelect(UserSelect::None)])].into_iter().collect(),
                 ..Default::default()
             })),
         );

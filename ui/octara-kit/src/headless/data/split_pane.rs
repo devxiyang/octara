@@ -2,7 +2,7 @@
 
 use octara::prelude::*;
 
-use crate::headless::{Control, core::id::Id, data::splitter::SplitterState};
+use crate::headless::{core::control::Control, core::id::Id, data::splitter::SplitterState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
@@ -134,7 +134,7 @@ impl SplitPaneState {
             .focusable()
             .controls(self.pane_id(pane))
             .expanded(move |r: &mut ReadCx<'_>| !self.is_collapsed(r, pane))
-            .behavior_first(|behavior| behavior.on_press(move |w| self.toggle(w, pane)))
+            .behavior_first(|behavior| behavior.on_tap(move |w| self.toggle(w, pane)))
     }
 
     /// Enter toggles the primary pane. Shift+Enter toggles the secondary pane.

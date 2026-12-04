@@ -213,7 +213,12 @@ impl InspectionState {
                 AgentCommand::Observe => {
                     receipt.event_sequence = Some(self.events.snapshot_cursor(app, host));
                     let enabled = self.picking.get(&id).copied().unwrap_or(false);
-                    receipt.snapshot = Some(snapshot(state, enabled));
+                    let mut observed = snapshot(state, enabled);
+                    for node in &mut observed.nodes {
+                        node.env_sources =
+                            node.target.node().and_then(|target| app.runtime_mut().env_sources(id, target)).unwrap_or_default();
+                    }
+                    receipt.snapshot = Some(observed);
                 }
                 AgentCommand::FrameTelemetry => {
                     app.runtime_mut().enable_frame_telemetry();
@@ -513,6 +518,7 @@ pub(crate) fn snapshot(window: &WindowRuntime, picking: bool) -> TreeSnapshot {
             NodeSnapshot {
                 target: tree.guard(node),
                 parent: tree.physical_parent(node).map(|parent| tree.guard(parent)),
+                env_sources: Vec::new(),
                 test_id: tree.provenance(node).and_then(|slot| slot.test_id.as_deref()).map(str::to_owned),
                 role: semantics.and_then(|slot| slot.role).or_else(|| match tree.node(node)?.kind {
                     NodeKind::Root => Some(Role::Window),

@@ -1,9 +1,9 @@
 //! Retained node-local paint data. Frame-specific bindings are resolved only during emission.
-use super::geometry::{offset, union};
+use super::geometry::{ColorRole, offset, union};
 use crate::layout::LayoutKernel;
 use crate::text::{TextBand, TextEngine, TextSink};
 use octara_core::model::backdrop::BackdropFilter;
-use octara_core::model::custom::{BackdropEffect, CustomPass, CustomPassMode};
+use octara_core::model::custom::{CustomPass, CustomPassMode};
 use octara_core::model::geometry::{Point, Rect, Size, Vec2};
 use octara_core::model::image::{ExternalTextureHandle, MediaAsset, ObjectFit};
 use octara_core::model::native::NativeSlot;
@@ -26,18 +26,20 @@ pub(super) struct LocalClip {
 pub(super) enum PaintOp {
     PushClip(LocalClip),
     PopClip,
-    Quad { rect: Rect, radii: [f32; 4], color: Color, border: f32 },
+    Quad { rect: Rect, radii: [f32; 4], color: Color, border: f32, role: Option<ColorRole> },
     Gradient { rect: Rect, radii: [f32; 4], gradient: Gradient },
     Shadow { rect: Rect, radii: [f32; 4], color: Color, shift: [f32; 2], sigma: f32, spread: f32 },
-    Outline { chunk: Arc<CurveChunk>, color: Color, transient: bool },
-    Glyphs { font: FontInstanceKey, run: GlyphRun },
+    Outline { chunk: Arc<CurveChunk>, color: Color, transient: bool, role: Option<ColorRole> },
+    Glyphs { font: FontInstanceKey, run: GlyphRun, role: Option<ColorRole> },
     Image { rect: Rect, asset: ImageBindingSource },
     Cutout { rect: Rect, radii: [f32; 4] },
     Custom { rect: Rect, program: PaintProgram, input: PaintInput, mount: PaintMount },
-    Backdrop { rect: Rect, radii: [f32; 4], filter: BackdropFilter },
+    Backdrop { rect: Rect, radii: [f32; 4], filter: BackdropFilter, fallback: Option<Color> },
 }
 
 pub(super) struct Leaf {
+    pub(super) corners: [f32; 4],
+    pub(super) glass: bool,
     pub(super) ops: Vec<PaintOp>,
     pub(super) geometry: Option<LeafGeometry>,
     pub(super) content_start: usize,
@@ -73,16 +75,18 @@ pub(super) fn compile(
     node: NodeId,
     band: Option<TextBand>,
     active: bool,
+    corners: [f32; 4],
 ) -> Leaf {
     let mut builder = Builder { ops: Vec::new(), offset: Vec2::default(), clip_depth: 0, clip_floor: 0, in_canvas: false };
     let mut unsupported_custom = false;
     let mut content_start = 0;
+    let mut glass = false;
     let mut scrolling_text = None;
     let geometry = LeafGeometry::read(layout, node);
     if let Some(LeafGeometry { rect, client, content, border }) = geometry {
         let visual = tree.visual(node);
         let theme = tree.theme_at(node);
-        let radii = rect.corner_radii(visual.radius);
+        let radii = rect.corner_radii(corners);
         for shadow in visual.shadow.resolve(theme).iter().rev() {
             builder.ops.push(PaintOp::Shadow {
                 rect,
@@ -97,16 +101,16 @@ pub(super) fn compile(
             let extent = ring.width + ring.offset;
             let outer = Rect::new(rect.x - extent, rect.y - extent, rect.w + 2.0 * extent, rect.h + 2.0 * extent);
             let radii = radii.map(|radius| if radius > 0.0 { (radius + extent).max(0.0) } else { 0.0 });
-            builder.quad(outer, radii, ring.color, ring.width);
+            builder.styled_quad(outer, radii, ring.color, ring.width, Some(ColorRole::Ring));
         }
         let custom = tree.paint(node).and_then(|slot| slot.custom.as_ref());
-        let backdrop = custom.and_then(|custom| custom.program.downcast_ref::<BackdropEffect>()).and_then(|effect| match effect {
-            BackdropEffect::Builtin(filter) => Some(*filter),
-            BackdropEffect::Shader(_) => None,
-        });
+        let backdrop = tree.backdrop_style(node);
         let explicit = custom.filter(|custom| custom.program.downcast_ref::<CustomPass>().is_some());
         unsupported_custom = custom.is_some() && backdrop.is_none() && explicit.is_none();
-        let material = visual.material.and_then(|material| material.resolve(theme, tree.reduced_transparency(), false).backdrop);
+        let material = visual.material.and_then(|material| {
+            let style = tree.material_style(node, material);
+            Some((style.backdrop?, style.fallback))
+        });
         if let Some(custom) = explicit {
             builder.ops.push(PaintOp::Custom {
                 rect,
@@ -114,16 +118,21 @@ pub(super) fn compile(
                 input: custom.input.clone(),
                 mount: custom.mount.clone(),
             });
-        } else if let Some(filter) = backdrop.or(material) {
-            builder.ops.push(PaintOp::Backdrop { rect, radii, filter });
+        } else if let Some((filter, fallback)) = backdrop.map_or_else(|| material, |style| Some((style.backdrop?, style.fallback))) {
+            glass = true;
+            builder.ops.push(PaintOp::Backdrop { rect, radii, filter, fallback: Some(fallback) });
+        } else if let Some(fallback) =
+            backdrop.map(|style| style.fallback).or_else(|| visual.material.and_then(|material| tree.opaque_glass_fallback(node, material)))
+        {
+            builder.quad(rect, radii, fallback, 0.0);
         } else if let Some(gradient) = visual.gradient {
             builder.ops.push(PaintOp::Gradient { rect, radii, gradient });
-        } else if let Some(color) = visual.background {
-            builder.quad(rect, radii, color, 0.0);
+        } else if visual.background.is_some() || visual.animation != octara_core::model::motion::Animation::None {
+            builder.styled_quad(rect, radii, visual.background.unwrap_or(Color::TRANSPARENT), 0.0, Some(ColorRole::Background));
         }
         let border_width = border.into_iter().fold(0.0, f32::max);
         if border_width > 0.0 {
-            builder.quad(rect, radii, visual.border, border_width);
+            builder.styled_quad(rect, radii, visual.border, border_width, Some(ColorRole::Border));
         }
 
         content_start = builder.ops.len();
@@ -145,7 +154,9 @@ pub(super) fn compile(
             }
         }
         if let Some(icon) = tree.icon(node) {
-            crate::icon::each_shape(icon, content, |path, style, transform| builder.path(path, style, transform, visual.text));
+            crate::icon::each_shape(icon, content, |path, style, transform| {
+                builder.colored_path(path, style, transform, visual.text, Some(ColorRole::Foreground));
+            });
         }
         if let Some(view) = tree.native(node).filter(|view| view.props.is_some()) {
             if view.slot == NativeSlot::Media {
@@ -167,7 +178,7 @@ pub(super) fn compile(
         scrolling_text = text.scroll_clip(node).is_some().then_some(text_start..builder.ops.len());
     }
     let bounds = builder.ops.iter().fold(Rect::default(), |bounds, op| union(bounds, op.bounds()));
-    Leaf { ops: builder.ops, geometry, content_start, scrolling_text, bounds, band, unsupported_custom }
+    Leaf { corners, glass, ops: builder.ops, geometry, content_start, scrolling_text, bounds, band, unsupported_custom }
 }
 
 impl PaintOp {
@@ -221,8 +232,12 @@ struct Builder {
 
 impl Builder {
     fn quad(&mut self, rect: Rect, radii: [f32; 4], color: Color, border: f32) {
-        if !rect.is_empty() && color.components[3] > 0.0 {
-            self.ops.push(PaintOp::Quad { rect, radii, color, border });
+        self.styled_quad(rect, radii, color, border, None);
+    }
+
+    fn styled_quad(&mut self, rect: Rect, radii: [f32; 4], color: Color, border: f32, role: Option<ColorRole>) {
+        if !rect.is_empty() && (role.is_some() || color.components[3] > 0.0) {
+            self.ops.push(PaintOp::Quad { rect, radii, color, border, role });
         }
     }
 
@@ -350,16 +365,52 @@ impl TextSink for Builder {
     }
 
     fn path(&mut self, path: &Path, style: &PathStyle, transform: Transform, color: Color) {
+        self.colored_path(path, style, transform, color, None);
+    }
+
+    fn glyphs(&mut self, mut run: GlyphRun, inherits_foreground: bool) {
+        run.origin = Point::new(run.origin.x + self.offset.x, run.origin.y + self.offset.y);
+        let font = FontInstanceKey { face: run.font.clone(), coords: run.coords.clone(), embolden: run.embolden, skew: run.skew };
+        self.ops.push(PaintOp::Glyphs { font, run, role: inherits_foreground.then_some(ColorRole::Foreground) });
+    }
+}
+
+impl Builder {
+    fn colored_path(&mut self, path: &Path, style: &PathStyle, transform: Transform, color: Color, role: Option<ColorRole>) {
         let transform = transform.then(&Transform::translate(self.offset.x, self.offset.y));
         let mut curves = CurveBuf::default();
         if let Some(range) = curves.add_path(path, style, transform) {
-            self.ops.push(PaintOp::Outline { chunk: Arc::new(CurveChunk { curves, range }), color, transient: self.in_canvas });
+            self.ops.push(PaintOp::Outline { chunk: Arc::new(CurveChunk { curves, range }), color, transient: self.in_canvas, role });
         }
     }
+}
 
-    fn glyphs(&mut self, mut run: GlyphRun) {
-        run.origin = Point::new(run.origin.x + self.offset.x, run.origin.y + self.offset.y);
-        let font = FontInstanceKey { face: run.font.clone(), coords: run.coords.clone(), embolden: run.embolden, skew: run.skew };
-        self.ops.push(PaintOp::Glyphs { font, run });
+#[derive(Clone, Copy)]
+pub(super) struct GlassPresentation {
+    pub(super) flattened: bool,
+    pub(super) highlight: f32,
+}
+
+impl Default for GlassPresentation {
+    fn default() -> Self {
+        Self { flattened: false, highlight: 1.0 }
+    }
+}
+
+impl GlassPresentation {
+    pub(super) fn read(tree: &Tree, node: NodeId, leaf: &Leaf) -> Self {
+        use octara_core::model::style::State;
+        if !leaf.glass {
+            return Self::default();
+        }
+        let state = tree.node(node).expect("sampled glass node").state;
+        let highlight = if state.contains(State::PRESSED) {
+            0.96
+        } else if state.contains(State::HOVER) {
+            1.03
+        } else {
+            1.0
+        };
+        Self { flattened: tree.has_backdrop_material_ancestor(node), highlight }
     }
 }

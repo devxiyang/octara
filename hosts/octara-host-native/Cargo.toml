@@ -20,6 +20,10 @@ name = "macos_chrome"
 harness = false
 
 [[test]]
+name = "macos_periodic"
+harness = false
+
+[[test]]
 name = "macos_input"
 harness = false
 

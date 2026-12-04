@@ -1,6 +1,6 @@
 use octara::prelude::*;
 
-use crate::headless::Control;
+use crate::headless::core::control::Control;
 
 /// A controlled or scope-owned selection containing business keys.
 pub enum SelectionModel<K> {

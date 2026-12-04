@@ -1,7 +1,7 @@
 //! Modal dialog parts with window-managed focus and dismissal.
 
 use crate::headless::{
-    Control,
+    core::control::Control,
     core::{
         id::Id,
         overlay::{DismissableLayer, FocusScope, close_scope},

@@ -566,7 +566,7 @@ impl TextEngine {
 fn leaf_origin(tree: &Tree, node: NodeId, content: Rect, text_height: f32) -> Point {
     let spare = (content.h - text_height).max(0.0);
     let offset = match tree.layout_style_ref(node).text_block_align() {
-        Align::Start => 0.0,
+        Align::Start | Align::Stretch => 0.0,
         Align::Center => spare * 0.5,
         Align::End => spare,
     };

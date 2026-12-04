@@ -122,7 +122,7 @@ impl<T: 'static> ToastQueue<T> {
 
     /// Pauses auto-dismiss while the pointer is anywhere in this toast's row.
     pub fn pause_on_hover<C>(self, element: El<C>, id: ToastId) -> El<C> {
-        element.on_hover_change(move |write, hovered| {
+        element.on_hover(move |write, hovered| {
             if hovered {
                 self.pause(write, id);
             } else {

@@ -31,16 +31,16 @@ fn action(label: impl IntoText, press: impl Fn(&mut WriteCx<'_>) + 'static) -> E
     text(label)
         .role(Role::Button)
         .focusable()
-        .min_h(36)
-        .px(sp(3.0))
-        .py(sp(2.0))
-        .rounded(RadiusToken::Md)
+        .min_height(36)
+        .padding(octara::Edges::horizontal(spacing_steps(3.0)))
+        .padding(octara::Edges::vertical(spacing_steps(2.0)))
+        .corner_radius(RadiusToken::Medium)
         .border(1)
         .border_color(ColorToken::Border)
-        .bg(ColorToken::Surface)
-        .when(State::HOVER, |p| p.bg(ColorToken::SurfaceHover))
-        .when(State::FOCUS_VISIBLE, |p| p.border_color(ColorToken::Focus))
-        .on_press(press)
+        .background(ColorToken::Surface)
+        .for_state(State::HOVER, |p| p.background(ColorToken::FillHover))
+        .for_state(State::FOCUS_VISIBLE, |p| p.border_color(ColorToken::Focus))
+        .on_tap(press)
 }
 
 #[ui]
@@ -58,9 +58,9 @@ fn approval_form(cx: &mut BuildCx<'_>, id: &'static str, decisions: Decisions) -
             saved.insert(id, note);
         });
     };
-    col()
-        .gap(sp(2.0))
-        .child(text("Review note").test_id("review-note-label").text_weight(600))
+    vstack()
+        .spacing(spacing_steps(2.0))
+        .child(text("Review note").test_id("review-note-label").font_weight(600))
         .child(
             textarea()
                 .test_id("review-note")
@@ -72,13 +72,13 @@ fn approval_form(cx: &mut BuildCx<'_>, id: &'static str, decisions: Decisions) -
                 .on_input(move |w, text| w.set(draft, text.to_owned()))
                 .on_submit(approve)
                 .rows(3, 4)
-                .w(rel(1.0))
-                .p(sp(3.0))
-                .bg(ColorToken::Background)
-                .rounded(RadiusToken::Md)
+                .width(fraction(1.0))
+                .padding(spacing_steps(3.0))
+                .background(ColorToken::Canvas)
+                .corner_radius(RadiusToken::Medium)
                 .border(1)
                 .border_color(ColorToken::Border)
-                .when(State::FOCUS_VISIBLE, |p| p.border_color(ColorToken::Focus)),
+                .for_state(State::FOCUS_VISIBLE, |p| p.border_color(ColorToken::Focus)),
         )
         .child(show(move |r| r.get(invalid), |_| text(NOTE_REQUIRED).test_id("review-note-error").role(Role::Status).live(Live::Polite)))
         .child(action("Approve", approve).test_id("review-approve").align_self(AlignItems::Start))
@@ -87,19 +87,19 @@ fn approval_form(cx: &mut BuildCx<'_>, id: &'static str, decisions: Decisions) -
 #[ui]
 fn review_detail(cx: &mut BuildCx<'_>, id: &'static str, decisions: Decisions) -> El {
     let Some(document) = DOCUMENTS.iter().find(|document| document.id == id) else {
-        return col().p(sp(4.0)).child(text("No documents in this list.").test_id("review-empty"));
+        return vstack().padding(spacing_steps(4.0)).child(text("No documents in this list.").test_id("review-empty"));
     };
     let approved = cx.memo(move |r| r.with(decisions, |saved| saved.contains_key(id)));
-    col()
-        .gap(sp(3.0))
-        .p(sp(4.0))
-        .child(text(document.title).test_id("review-detail-title").text_size(FontSizeToken::Xl).text_weight(600))
-        .child(text(document.brief).text_color(ColorToken::TextMuted))
+    vstack()
+        .spacing(spacing_steps(3.0))
+        .padding(spacing_steps(4.0))
+        .child(text(document.title).test_id("review-detail-title").font(Font::Title2).font_weight(600))
+        .child(text(document.brief).foreground(ColorToken::LabelSecondary))
         .child(show(move |r| !r.get(approved), move |b| approval_form(b, id, decisions)))
         .child(show(
             move |r| r.get(approved),
             move |_| {
-                col().gap(sp(2.0)).child(text("Saved review note").text_weight(600)).child(
+                vstack().spacing(spacing_steps(2.0)).child(text("Saved review note").font_weight(600)).child(
                     text(move |r: &mut ReadCx<'_>| r.with(decisions, |saved| saved.get(id).cloned().unwrap_or_default()))
                         .test_id("review-saved-note"),
                 )
@@ -122,38 +122,38 @@ fn view(cx: &mut BuildCx<'_>) -> El {
         let selection = r.get(selection);
         r.with(visible, |rows| selection.filter(|id| rows.iter().any(|(key, _)| key == id)).or_else(|| rows.first().map(|(key, _)| *key)))
     });
-    let list = col()
+    let list = vstack()
         .test_id("review-list")
         .role(Role::List)
         .label("Documents")
-        .gap(sp(2.0))
-        .w(rel(1.0))
-        .when(Breakpoint::Medium, |p| p.w(220))
+        .spacing(spacing_steps(2.0))
+        .width(fraction(1.0))
+        .at_breakpoint(Breakpoint::Medium, |p| p.width(220))
         .children(DOCUMENTS.into_iter().map(|doc| {
             let id = doc.id;
             show(
                 move |r| r.with(visible, |rows| rows.iter().any(|(key, _)| *key == id)),
                 move |_| {
-                    col().role(Role::ListItem).child(
+                    vstack().role(Role::ListItem).child(
                         action(doc.title, move |w| w.set(selection, Some(id)))
                             .test_id(format!("review-item-{id}"))
                             .selected(move |r: &mut ReadCx<'_>| r.get(active) == Some(id))
-                            .when(State::SELECTED, |p| p.border_color(ColorToken::Accent).text_weight(600)),
+                            .for_state(State::SELECTED, |p| p.border_color(ColorToken::Accent).font_weight(600)),
                     )
                 },
             )
         }));
-    col()
-        .size(rel(1.0))
-        .p(sp(5.0))
-        .gap(sp(4.0))
-        .bg(ColorToken::Background)
-        .text_color(ColorToken::Text)
+    vstack()
+        .size(fraction(1.0))
+        .padding(spacing_steps(5.0))
+        .spacing(spacing_steps(4.0))
+        .background(ColorToken::Canvas)
+        .foreground(ColorToken::Label)
         .overflow_y(Overflow::Scroll)
-        .child(text("Document review").test_id("review-heading").role(Role::Heading).text_size(FontSizeToken::Xl).text_weight(600))
+        .child(text("Document review").test_id("review-heading").role(Role::Heading).font(Font::Title2).font_weight(600))
         .child(
-            row()
-                .gap(sp(2.0))
+            hstack()
+                .spacing(spacing_steps(2.0))
                 .child(
                     action("Pending", move |w| w.set(approved, false))
                         .test_id("review-pending")
@@ -165,22 +165,22 @@ fn view(cx: &mut BuildCx<'_>) -> El {
                         r.with(decisions, |saved| format!("{} pending · {} approved", DOCUMENTS.len() - saved.len(), saved.len()))
                     })
                     .test_id("review-counts")
-                    .text_size(FontSizeToken::Sm)
-                    .text_color(ColorToken::TextMuted)
+                    .font(Font::Subheadline)
+                    .foreground(ColorToken::LabelSecondary)
                     .role(Role::Status)
                     .live(Live::Polite)
                     .align_self(AlignItems::Center),
                 ),
         )
         .child(
-            col().gap(sp(4.0)).when(Breakpoint::Medium, |p| p.direction(FlexDirection::Row)).child(list).child(
-                col()
+            vstack().spacing(spacing_steps(4.0)).at_breakpoint(Breakpoint::Medium, |p| p.direction(FlexDirection::Row)).child(list).child(
+                vstack()
                     .grow(1.0)
-                    .min_w(0)
-                    .rounded(RadiusToken::Lg)
+                    .min_width(0)
+                    .corner_radius(RadiusToken::Large)
                     .border(1)
                     .border_color(ColorToken::Border)
-                    .bg(ColorToken::Surface)
+                    .background(ColorToken::Surface)
                     .child(keyed(move |r| r.get(active).unwrap_or(""), move |b, id| review_detail(b, id, decisions))),
             ),
         )

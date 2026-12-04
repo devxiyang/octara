@@ -17,21 +17,6 @@ impl Typeahead {
         w.set_if_changed(self.0, (String::new(), Duration::ZERO));
     }
 
-    /// Searches ordered keys using a lowercase prefix. Repeating an initial
-    /// cycles through matching keys when it cannot extend the current match.
-    pub fn search<K: Clone + Eq + Hash + 'static, T: 'static>(
-        self,
-        w: &mut WriteCx<'_>,
-        character: char,
-        rows: ReadList<K, T>,
-        current: Option<&K>,
-        matches: impl Fn(&mut WriteCx<'_>, &K, &str) -> bool,
-    ) -> Option<K> {
-        self.search_in(w, character, rows, current, |w, prefix, before, after| {
-            after.iter().chain(before).find(|key| matches(w, key, prefix)).cloned()
-        })
-    }
-
     pub(super) fn search_prefix<K: Clone + Eq + Hash + 'static, T: 'static>(
         self,
         w: &mut WriteCx<'_>,

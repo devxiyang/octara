@@ -27,7 +27,7 @@ pub fn run_dom_links() -> Result<(), JsValue> {
     let original_hash = browser.location().hash()?;
     let app = WebApp::mount(surface.clone(), |b| {
         let activations = b.signal(0);
-        col()
+        vstack()
             .on_link(move |w, link| {
                 if link.kind == LinkEventKind::Press && &*link.href == "#internal-link" {
                     w.update(activations, |n| *n += 1);
@@ -88,12 +88,12 @@ pub fn run_dom_layers() -> Result<(), JsValue> {
     document.body().unwrap().append_child(&surface)?;
     let app = WebApp::mount(surface.clone(), |b| {
         let open = b.signal(false);
-        let button = |name| el().test_id(name).role(Role::Button).focusable().child(text(name));
-        col().child(button("outside")).child(button("trigger").on_press(move |w| w.set(open, true)).overlay(
+        let button = |name| hstack().test_id(name).role(Role::Button).focusable().child(text(name));
+        vstack().child(button("outside")).child(button("trigger").on_tap(move |w| w.set(open, true)).overlay(
             Placement::BELOW,
             move |r| r.get(open),
             move |_| {
-                col()
+                vstack()
                     .layer(LayerPolicy { focus_trap: FocusTrapFeatures::ALL, ..LayerPolicy::non_modal() }, move |w| w.set(open, false))
                     .child(button("panel-first"))
                     .child(button("panel-last"))
@@ -216,23 +216,24 @@ pub fn mount_dom_modal() -> Result<ModalFixture, JsValue> {
             let inner = build.signal(false);
             let value = build.signal(String::new());
             open.set(Some(outer));
-            let button = |name| el().test_id(name).role(Role::Button).focusable().child(text(name));
-            let fields = |ids| typed_native_view(modal_native::KIND, octara::module::TypedNativeProps::new(ids, None)).w(120).h(32);
-            col()
-                .child(col().test_id("background").child(button("background-child")))
+            let button = |name| hstack().test_id(name).role(Role::Button).focusable().child(text(name));
+            let fields =
+                |ids| typed_native_view(modal_native::KIND, octara::module::TypedNativeProps::new(ids, None)).width(120).height(32);
+            vstack()
+                .child(vstack().test_id("background").child(button("background-child")))
                 .child(fields(vec!["native-opener"]).test_id("outside-native"))
-                .child(button("opener").on_press(move |write| write.set(outer, true)).portal_part(
+                .child(button("opener").on_tap(move |write| write.set(outer, true)).portal_part(
                     move |read| read.get(outer),
                     move |_| {
-                        col()
+                        vstack()
                             .test_id("outer-modal")
                             .role(Role::Dialog)
                             .layer(LayerPolicy::modal(), move |write| write.set(outer, false))
-                            .child(input().value(value).test_id("modal-first").w(120).h(32))
-                            .child(button("inner-opener").on_press(move |write| write.set(inner, true)).portal_part(
+                            .child(input().value(value).test_id("modal-first").width(120).height(32))
+                            .child(button("inner-opener").on_tap(move |write| write.set(inner, true)).portal_part(
                                 move |read| read.get(inner),
                                 move |_| {
-                                    col()
+                                    vstack()
                                         .role(Role::Dialog)
                                         .test_id("inner-modal")
                                         .layer(LayerPolicy::modal(), move |write| write.set(inner, false))
@@ -241,7 +242,7 @@ pub fn mount_dom_modal() -> Result<ModalFixture, JsValue> {
                                 },
                             ))
                             .child(fields(vec!["native-first", "native-second"]).test_id("inside-native"))
-                            .child(el().portal_part(|_| true, move |_| button("portalled-stop")))
+                            .child(hstack().portal_part(|_| true, move |_| button("portalled-stop")))
                     },
                 ))
         }
@@ -255,7 +256,7 @@ pub fn run_dom_pointer_styles() -> Result<(), JsValue> {
     use octara::tree::NodeFlags;
     use octara_core::model::input::CursorStyle;
     use octara_core::model::semantics::Role;
-    use octara_core::model::style::{State, UserSelect, When};
+    use octara_core::model::style::{State, StyleCondition, UserSelect};
 
     let browser = web_sys::window().unwrap();
     let document = browser.document().unwrap();
@@ -289,7 +290,7 @@ pub fn run_dom_pointer_styles() -> Result<(), JsValue> {
                 .chain([StyleProp::PointerEvents(false), StyleProp::UserSelect(UserSelect::None), StyleProp::Cursor(CursorStyle::ZoomIn)])
                 .collect(),
             overrides: [(
-                When::State(State::SELECTED),
+                StyleCondition::State(State::SELECTED),
                 vec![StyleProp::PointerEvents(true), StyleProp::UserSelect(UserSelect::Text), StyleProp::Cursor(CursorStyle::ContextMenu)],
             )]
             .into_iter()
@@ -501,7 +502,8 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
         move |b| {
             let show_child = b.signal(false);
             toggles.set(Some(show_child));
-            el().test_id("composite")
+            hstack()
+                .test_id("composite")
                 .role(Role::CheckBox)
                 .checked(Checked::Mixed)
                 .child(show(move |r| r.get(show_child), |_| text("Now visible").test_id("child")))

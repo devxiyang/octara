@@ -121,6 +121,7 @@ pub struct InteractionArbiter {
     window_drag_press: Option<(PointerId, LastPress)>,
     hover: Hover,
     active: bool,
+    touch_mode: bool,
 }
 
 impl Default for InteractionArbiter {
@@ -143,6 +144,7 @@ impl InteractionArbiter {
             window_drag_press: None,
             hover: Hover::default(),
             active: true,
+            touch_mode: false,
         }
     }
 
@@ -165,7 +167,11 @@ impl InteractionArbiter {
     }
 
     pub fn pointer_hover_active(&self) -> bool {
-        self.active && !self.contact.as_ref().is_some_and(|contact| contact.kind == PointerKind::Touch)
+        self.active && !self.touch_mode
+    }
+
+    pub fn touch_mode(&self) -> bool {
+        self.touch_mode
     }
 
     pub fn window_moved(&mut self) {
@@ -220,6 +226,18 @@ impl InteractionArbiter {
         }
         if !self.active {
             return decision;
+        }
+        match event {
+            InteractionEvent::PointerDown { kind, .. } => {
+                self.touch_mode = kind == PointerKind::Touch;
+                if self.touch_mode {
+                    decision.operations.extend(self.update_hover(tree, None).operations);
+                }
+            }
+            InteractionEvent::PointerMove { .. } if self.contact.is_none() && !tree.touch_profile() => {
+                self.touch_mode = false;
+            }
+            _ => {}
         }
         if let Some(capture) = self.scrollbar
             && capture.handle(event, &mut self.scrollbar, &mut decision)

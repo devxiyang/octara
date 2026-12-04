@@ -16,7 +16,7 @@ pub async fn run_clipboard_writes() -> Result<(), JsValue> {
     let document = browser.document().unwrap();
     let surface = document.create_element("div")?.dyn_into::<HtmlElement>()?;
     document.body().unwrap().append_child(&surface)?;
-    let app = WebApp::mount(surface.clone(), |_| octara::prelude::col())?;
+    let app = WebApp::mount(surface.clone(), |_| octara::prelude::vstack())?;
     let navigator: Object = browser.navigator().unchecked_into();
     let key = JsValue::from_str("clipboard");
     let original = Object::get_own_property_descriptor(&navigator, &key);

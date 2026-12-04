@@ -45,7 +45,7 @@ fn long_press_uses_the_virtual_clock_and_an_inclusive_eight_pixel_slop() {
         .open_window(options(), {
             let events = events.clone();
             move |_| {
-                el().size(60).on_gesture(move |_, event| {
+                hstack().size(60).on_gesture(move |_, event| {
                     events.borrow_mut().push(*event);
                     true
                 })
@@ -100,13 +100,13 @@ fn double_tap_reuses_tap_timing_and_preserves_press_handlers() {
         .open_window(options(), {
             let events = events.clone();
             move |_| {
-                row()
+                hstack()
                     .on_gesture(move |_, event| {
                         events.borrow_mut().push(*event);
                         true
                     })
-                    .child(el().size(60).test_id("gesture-only"))
-                    .child(el().size(60).on_press(move |w| w.update(presses, |count| *count += 1)).on_double_press(move |w| {
+                    .child(hstack().size(60).test_id("gesture-only"))
+                    .child(hstack().size(60).on_tap(move |w| w.update(presses, |count| *count += 1)).on_double_press(move |w| {
                         w.update(double_presses, |count| *count += 1);
                     }))
             }
@@ -154,12 +154,12 @@ fn hardware_gestures_keep_independent_hits_until_teardown() {
             move |_| {
                 let target = |name| {
                     let events = events.clone();
-                    el().size(60).on_gesture(move |_, event| {
+                    hstack().size(60).on_gesture(move |_, event| {
                         events.borrow_mut().push((name, *event));
                         true
                     })
                 };
-                row().child(target("left")).child(target("right"))
+                hstack().child(target("left")).child(target("right"))
             }
         })
         .unwrap();
@@ -203,9 +203,10 @@ fn host_gestures_bubble_through_portal_owners_and_respect_modal_scope() {
             let events = events.clone();
             move |_| {
                 let parent_events = events.clone();
-                col()
+                vstack()
                     .child(
-                        el().test_id("gesture-owner")
+                        hstack()
+                            .test_id("gesture-owner")
                             .on_gesture(move |_, event| {
                                 parent_events.borrow_mut().push(("owner", *event));
                                 true
@@ -214,14 +215,14 @@ fn host_gestures_bubble_through_portal_owners_and_respect_modal_scope() {
                                 |_| true,
                                 move |_| {
                                     let events = events.clone();
-                                    el().size(60).test_id("gesture-portal").on_gesture(move |_, event| {
+                                    hstack().size(60).test_id("gesture-portal").on_gesture(move |_, event| {
                                         events.borrow_mut().push(("portal", *event));
                                         matches!(event, GestureEvent::Rotate { .. })
                                     })
                                 },
                             ),
                     )
-                    .child(el().portal_part(move |r| r.get(modal), |_| el().size(100).layer(LayerPolicy::modal(), |_| {})))
+                    .child(hstack().portal_part(move |r| r.get(modal), |_| hstack().size(100).layer(LayerPolicy::modal(), |_| {})))
             }
         })
         .unwrap();
@@ -266,7 +267,7 @@ fn replacing_a_hit_retires_its_hold_and_tap_history() {
                     move |r| r.get(generation),
                     move |_, _| {
                         let events = events.clone();
-                        el().size(60).test_id("replaceable").on_gesture(move |_, event| {
+                        hstack().size(60).test_id("replaceable").on_gesture(move |_, event| {
                             events.borrow_mut().push(*event);
                             true
                         })

@@ -64,9 +64,11 @@ mod linux {
                         injection_time: ScriptInjectionTime::DocumentStart,
                         main_frame_only: true,
                     });
-                octara_modules::webview::view(props).w(320).h(220).test_id("browser").on_typed_native::<WebViewEvent>(move |_, _, event| {
-                    received.lock().unwrap().push(event.clone());
-                })
+                octara_modules::webview::view(props).width(320).height(220).test_id("browser").on_typed_native::<WebViewEvent>(
+                    move |_, _, event| {
+                        received.lock().unwrap().push(event.clone());
+                    },
+                )
             },
         ));
         run_app_with_hook(app, Bridge { start: Instant::now(), events, seen: Vec::new(), step: Step::Load })

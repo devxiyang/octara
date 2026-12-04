@@ -22,7 +22,7 @@ fn status_events_and_signal_writes_share_the_headless_cycle() {
     let (status, events) = driver
         .app_mut()
         .build(|build| {
-            let status = build.context::<NetworkHandle>().unwrap().status();
+            let status = build.env_key::<octara_modules::network::NetworkHandleKey>().unwrap().status();
             assert_eq!(build.sample(status), WIFI);
             let events = build.signal(Vec::new());
             build.on_module_event::<NetworkStatusChanged>(move |write, event| {
@@ -66,7 +66,7 @@ fn closed_window_subscriptions_stop_receiving_network_events() {
     let mut driver = HeadlessDriver::default();
     let window = driver
         .launch(AppDefinition::new().with_module(monitor).window(WindowDefinition::new(WindowOptions::default(), |build| {
-            assert!(build.context::<NetworkHandle>().is_some());
+            assert!(build.env_key::<octara_modules::network::NetworkHandleKey>().is_some());
             build.on_module_event::<NetworkStatusChanged>(|_, _| panic!("the window scope already retired"));
         })))
         .unwrap()[0];

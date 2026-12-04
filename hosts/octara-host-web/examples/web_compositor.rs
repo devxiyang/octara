@@ -11,7 +11,7 @@ mod browser {
     use octara_core::model::capture::{PaintFallback, PaintOutcome, PaintReceipt};
     use octara_core::model::geometry::{Size, WindowViewport};
     use octara_core::model::image::{ExternalTextureHandle, ImageState, MediaAsset};
-    use octara_core::model::motion::Curve;
+    use octara_core::model::motion::Animation;
     use octara_core::model::style::LayoutLength;
     use octara_host_web::{DomEngine, WebApp, WebCanvas};
     use std::cell::Cell;
@@ -93,13 +93,13 @@ mod browser {
                     .translate(10.0, 6.0, 12.0)
                     .rotate_x(-18.0)
                     .origin(TransformOrigin { x: LayoutLength::Px(30.0), y: LayoutLength::Pct(0.25), z: 4.0 });
-                let card = el()
+                let card = hstack()
                     .test_id("card")
                     .position(Position::Absolute)
                     .left(32)
                     .top(40)
-                    .w(180)
-                    .h(120)
+                    .width(180)
+                    .height(120)
                     .opacity(0.75)
                     .style_with(move |read, patch| patch.transform_3d(read.get(angle).map(|angle| transform.rotate_y(angle))))
                     .child(show(
@@ -107,35 +107,45 @@ mod browser {
                         move |_| {
                             image_source(ImageSource::External(handle.clone()))
                                 .test_id("external")
-                                .w(180)
-                                .h(120)
-                                .rounded(24)
-                                .style(StyleProp::shadow(ShadowToken::Md.into()))
+                                .width(180)
+                                .height(120)
+                                .corner_radius(24)
+                                .style(StyleProp::shadow(Elevation::Floating.into()))
                         },
                     ));
-                let sibling = el()
+                let sibling = hstack()
                     .test_id("sibling")
                     .position(Position::Absolute)
                     .left(90)
                     .top(76)
-                    .w(36)
-                    .h(36)
+                    .width(36)
+                    .height(36)
                     .style(StyleProp::ZIndex(2))
-                    .bg(rgb(0x00ff00));
+                    .background(rgb(0x00ff00));
                 let local_canvas = canvas(|_, canvas| canvas.fill(&Path::rect(Rect::new(0.0, 0.0, 80.0, 40.0)), rgb(0x004444)))
                     .test_id("local-canvas")
                     .position(Position::Absolute)
                     .left(240)
                     .top(40)
-                    .w(80)
-                    .h(40)
+                    .width(80)
+                    .height(40)
                     .transform_3d(transform.rotate_y(42.0));
-                let surface = el().position(Position::Relative).w_full().h_full().child((card, sibling, local_canvas, effects()));
+                let surface =
+                    hstack().position(Position::Relative).fill_width().fill_height().child((card, sibling, local_canvas, effects()));
                 #[cfg(feature = "webgpu")]
                 let surface = surface.child(direct_pass());
                 surface.portal_part(
                     move |read| read.get(popup),
-                    |_| el().test_id("popup").position(Position::Absolute).left(108).top(92).w(42).h(40).bg(rgb(0xff00ff)),
+                    |_| {
+                        hstack()
+                            .test_id("popup")
+                            .position(Position::Absolute)
+                            .left(108)
+                            .top(92)
+                            .width(42)
+                            .height(40)
+                            .background(rgb(0xff00ff))
+                    },
                 )
             }
         })?;
@@ -180,13 +190,14 @@ mod browser {
             Ok(())
         });
         let program = CustomPass::new(CustomPassMode::Retained).with_backend(painter).with_compute(dispatch);
-        el().test_id("direct-pass")
+        hstack()
+            .test_id("direct-pass")
             .position(Position::Absolute)
             .left(248)
             .top(100)
-            .w(size[0] as f32)
-            .h(size[1] as f32)
-            .bg(rgb(0xff00ff))
+            .width(size[0] as f32)
+            .height(size[1] as f32)
+            .background(rgb(0xff00ff))
             .paint(program, PaintInput::default())
     }
 
@@ -198,17 +209,28 @@ mod browser {
             "fn octara_material(uv: vec2f, params: vec4f, time: f32) -> vec4f { return vec4f(select(0.0, 1.0, sin(time * 8.0) > 0.0), 0.0, 0.0, 1.0); }",
         ))
         .animated();
-        let chip = |id, x| el().test_id(id).position(Position::Absolute).left(x).top(6).w(50).h(44).rounded(12).bg(rgb(0xd02171));
-        el().position(Position::Absolute).left(26).top(197).w(370).h(64).child((
-            el().position(Position::Absolute).left(0).top(0).size(56).bg(rgb(0xff0000)),
-            el().position(Position::Absolute).left(56).top(0).size(56).bg(rgb(0x0000ff)),
-            el().test_id("glass")
+        let chip = |id, x| {
+            hstack()
+                .test_id(id)
+                .position(Position::Absolute)
+                .left(x)
+                .top(6)
+                .width(50)
+                .height(44)
+                .corner_radius(12)
+                .background(rgb(0xd02171))
+        };
+        hstack().position(Position::Absolute).left(26).top(197).width(370).height(64).child((
+            hstack().position(Position::Absolute).left(0).top(0).size(56).background(rgb(0xff0000)),
+            hstack().position(Position::Absolute).left(56).top(0).size(56).background(rgb(0x0000ff)),
+            hstack()
+                .test_id("glass")
                 .position(Position::Absolute)
                 .left(16)
                 .top(6)
-                .w(80)
-                .h(44)
-                .rounded(12)
+                .width(80)
+                .height(44)
+                .corner_radius(12)
                 .backdrop_filter(BackdropFilter { saturation: 0.0, ..BackdropFilter::new(8.0) }),
             chip("shader", 130).paint(MATERIAL, PaintInput::default()),
             chip("shader-backdrop", 194).paint(BackdropEffect::Shader(MATERIAL), PaintInput::default()),
@@ -311,7 +333,10 @@ mod browser {
                     StyleProp::Width(100.into()),
                     StyleProp::Height(60.into()),
                     StyleProp::transform_3d(Some(Transform3D::default().perspective(240.0).rotate_y(42.0))),
-                    StyleProp::OpacityMotion(Curve::Fade(0.3)),
+                    StyleProp::Transition(std::sync::Arc::new(Transition::asymmetric(
+                        Transition::fade().insert,
+                        TransitionPhase::new(Animation::EaseInOut(0.3), 1.0, TransitionOffset::None),
+                    ))),
                 ]
                 .into_iter()
                 .collect(),

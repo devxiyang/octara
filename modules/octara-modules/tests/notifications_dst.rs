@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use octara::module::{ModuleError, ModuleObservationKind};
-use octara::{AppDefinition, UrlSource, WindowDefinition, WindowOptions, el};
+use octara::{AppDefinition, UrlSource, WindowDefinition, WindowOptions, hstack};
 use octara_inspect::HeadlessDriver;
 use octara_modules::notifications::{
     CancelAllNotifications, CancelNotification, DEEP_LINK_DATA_KEY, GetNotificationPermission, ID, LocalNotification, NotificationTapped,
@@ -47,7 +47,7 @@ fn timed_tap_routes_the_action_and_open_url_in_one_cycle_and_preserves_privacy()
                 routes.lock().unwrap().push("route");
                 true
             });
-            el()
+            hstack()
         })))
         .unwrap();
 
@@ -144,7 +144,7 @@ fn system_url_waits_for_the_first_window() {
                 routes.lock().unwrap().push(url.as_str().to_owned());
                 true
             });
-            el()
+            hstack()
         })
         .unwrap();
     assert_eq!(*received.lock().unwrap(), [PRIVATE_LINK]);

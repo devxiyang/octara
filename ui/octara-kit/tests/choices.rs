@@ -7,8 +7,10 @@ use octara_inspect::{
     AgentAction, AgentCommand, AgentRequest, HeadlessDriver, TargetRef,
     protocol::{NodeSnapshot, TreeSnapshot},
 };
-use octara_kit::headless::overlay::command_palette::{Command, CommandPaletteState};
-use octara_kit::headless::{Choice, Collection, ComboboxState, ListboxState, SelectionModel};
+use octara_kit::headless::{
+    SelectionModel, core::collection::Choice, core::collection::Collection, input::listbox::ListboxState,
+    input::select_search::SelectSearch,
+};
 use octara_pipeline::NativeEngineConfig;
 
 fn driver() -> HeadlessDriver {
@@ -66,18 +68,13 @@ fn typeahead_cycles_repeated_initials_and_expires_on_the_replay_clock() {
 #[test]
 fn picker_indexes_refresh_when_reactive_rows_change() {
     let mut driver = driver();
-    let (choices, combo, commands, palette) = driver
+    let (choices, combo) = driver
         .app_mut()
         .build(|b| {
             let choices = b.list_from([("one", Choice::new("Open file")), ("two", Choice::new("File opener"))]);
             let selected = b.signal(None::<&'static str>);
-            let combo = ComboboxState::new(b, choices, SelectionModel::Single(selected.into()));
-            let commands = b.list_from([
-                ("one".to_owned(), Command::new("Open archive").keywords("file")),
-                ("two".to_owned(), Command::new("Open file")),
-            ]);
-            let palette = CommandPaletteState::new(b, commands, |_, _| {}).picker();
-            (choices, combo, commands, palette)
+            let combo = SelectSearch::new(b, choices, SelectionModel::Single(selected.into()));
+            (choices, combo)
         })
         .unwrap();
 
@@ -85,17 +82,12 @@ fn picker_indexes_refresh_when_reactive_rows_change() {
         .app_mut()
         .update(|w| {
             w.set(combo.query(), "OP FL".into());
-            w.set(palette.query(), "OP FL".into());
             assert!(w.keys(combo.collection().rows()).is_empty());
-            assert_eq!(w.keys(palette.collection().rows()), ["two", "one"]);
 
             w.set(combo.query(), "FILE".into());
             assert_eq!(w.keys(combo.collection().rows()), ["one", "two"]);
             w.update_row(choices, &"one", |row| row.label = "Open archive".into());
             assert_eq!(w.keys(combo.collection().rows()), ["two"]);
-
-            w.update_row(commands, &"two".to_owned(), |row| row.label = "Open archive".into());
-            assert_eq!(w.keys(palette.collection().rows()), ["one"]);
 
             let long = format!("{}Y", "X".repeat(64));
             w.push_row(choices, "long", Choice::new(format!("{long} archive")));
@@ -118,9 +110,9 @@ fn listbox_reenables_the_same_trigger_and_selects_duplicate_labels_by_key() {
         .open_window(window_options(), move |b| {
             let picker = ListboxState::new(b, rows, SelectionModel::Single(value.into()));
             let trigger = picker.button(text("Model").test_id("picker").disabled(caller_disabled));
-            col().child(trigger).child(show(
+            vstack().child(trigger).child(show(
                 move |r| picker.is_open(r),
-                move |_| picker.options(col().test_id("options"), |_, key, _| text("Same").h(24).test_id(format!("choice-{key}"))),
+                move |_| picker.options(vstack().test_id("options"), |_, key, _| text("Same").height(24).test_id(format!("choice-{key}"))),
             ))
         })
         .unwrap();
@@ -209,20 +201,20 @@ fn picker_keyboard_navigation_honors_disabled_state_on_mounted_option_elements()
                 let render = move |_: &mut BuildCx<'_>, key: &u32, _| {
                     let key = *key;
                     text("Same")
-                        .h(24)
+                        .height(24)
                         .test_id(format!("choice-{key}"))
                         .disabled(bind(move |r| matches!(key, 0 | 2) || key == 3 && r.get(disabled)))
                 };
                 if editable {
-                    let picker = ComboboxState::new(b, rows, selection);
-                    col()
-                        .child(picker.input(input().test_id("trigger").h(30)))
-                        .child(show(move |r| picker.is_open(r), move |_| picker.options(col().test_id("options"), render)))
+                    let picker = SelectSearch::new(b, rows, selection);
+                    vstack()
+                        .child(picker.input(input().test_id("trigger").height(30)))
+                        .child(show(move |r| picker.is_open(r), move |_| picker.options(vstack().test_id("options"), render)))
                 } else {
                     let picker = ListboxState::new(b, rows, selection);
-                    col()
-                        .child(picker.button(text("Choose").test_id("trigger").h(30)))
-                        .child(show(move |r| picker.is_open(r), move |_| picker.options(col().test_id("options"), render)))
+                    vstack()
+                        .child(picker.button(text("Choose").test_id("trigger").height(30)))
+                        .child(show(move |r| picker.is_open(r), move |_| picker.options(vstack().test_id("options"), render)))
                 }
             })
             .unwrap();
@@ -255,7 +247,7 @@ fn picker_keyboard_navigation_honors_disabled_state_on_mounted_option_elements()
 }
 
 #[test]
-fn combobox_composition_precedes_selection_and_virtual_navigation_reveals_the_active_row() {
+fn select_composition_precedes_selection_and_virtual_navigation_reveals_the_active_row() {
     let mut driver = driver();
     let (rows, selected, commits) = driver.app_mut().build(|b| (b.list::<u32, Choice>(), b.signal(None::<u32>), b.signal(0))).unwrap();
     driver
@@ -276,17 +268,17 @@ fn combobox_composition_precedes_selection_and_virtual_navigation_reveals_the_ac
                     w.update(commits, |commits| *commits += 1);
                 },
             );
-            let picker = ComboboxState::new(b, rows, SelectionModel::Single(value));
-            col().child(picker.input(input().test_id("query").label("Find a choice").h(30))).child(show(
+            let picker = SelectSearch::new(b, rows, SelectionModel::Single(value));
+            vstack().child(picker.input(input().test_id("query").label("Find a choice").height(30))).child(show(
                 move |r| picker.is_open(r),
                 move |b| {
                     picker.virtual_options(
                         b,
-                        col().test_id("options").h(60).overflow_y(Overflow::Scroll),
+                        vstack().test_id("options").height(60).overflow_y(Overflow::Scroll),
                         VirtualOptions { estimated_row_height: 20.0, prefetch_viewports: 0.0, ..Default::default() },
                         |_, key, row| {
                             text(bind(move |r| r.try_get(row).map(|choice| choice.label).unwrap_or_default()))
-                                .h(20)
+                                .height(20)
                                 .test_id(format!("choice-{key}"))
                         },
                     )

@@ -1,3 +1,4 @@
+#![cfg(not(target_arch = "wasm32"))]
 #![cfg(feature = "composer")]
 
 use octara::{EditorEvent, EditorSession, Input, InteractionEvent, NodeId, PointerId, PointerKind, TextEdit, WindowRuntime, prelude::*};
@@ -70,13 +71,10 @@ impl Mounted {
                     Some(render_row) => composer.editor_with_completion_row(build, editor, suggestions, on_complete, render_row),
                     None => composer.editor_with_completion(build, editor, suggestions, on_complete),
                 };
-                let container = col().p(30.0).child(composer);
+                let container = vstack().padding(30.0).child(composer);
                 if let Some(scheme) = scheme {
-                    container.theme_patch(move |read: &mut ReadCx<'_>| {
-                        ThemePatch::scope(match read.get(scheme) {
-                            ColorScheme::Light => Theme::light(),
-                            ColorScheme::Dark => Theme::dark(),
-                        })
+                    container.theme_with(move |read, theme| {
+                        *theme = Theme::system(read.get(scheme));
                     })
                 } else {
                     container
@@ -220,14 +218,14 @@ fn completion_popup_follows_the_composers_live_theme_scope() {
     assert_eq!(tree.physical_parent(popup), Some(tree.overlay_root()));
     assert_eq!(tree.logical_parent(popup), Some(mounted.node()));
     assert_eq!(tree.theme_at(popup).scheme, ColorScheme::Dark);
-    assert_eq!(tree.visual(popup).background, Some(Theme::dark().get(ColorToken::SurfaceElevated)));
+    assert_eq!(tree.visual(popup).background, Some(Theme::system(octara::ColorScheme::Dark).get(ColorToken::Elevated)));
 
     let scheme = mounted.scheme.unwrap();
     mounted.driver.app_mut().update_window(mounted.window, |write| write.set(scheme, ColorScheme::Light)).unwrap();
     let tree = mounted.window().tree();
     assert_eq!(mounted.popup(), Some(popup));
     assert_eq!(tree.theme_at(popup).scheme, ColorScheme::Light);
-    assert_eq!(tree.visual(popup).background, Some(Theme::light().get(ColorToken::SurfaceElevated)));
+    assert_eq!(tree.visual(popup).background, Some(Theme::system(octara::ColorScheme::Light).get(ColorToken::Elevated)));
 }
 
 #[test]
@@ -427,9 +425,9 @@ fn scoped_backend_overrides_and_can_fall_back_to_the_composer() {
     let id = driver
         .app_mut()
         .open_window(WindowOptions::default(), move |build| {
-            build.provide::<Arc<dyn EditorBackend>>(Arc::new(CustomBackend));
+            build.provide_env::<octara::EditorBackendKey>(Arc::new(CustomBackend));
             let composer = MarkdownComposer::bind(build, draft);
-            col().child(composer.editor(build, textarea().test_id("draft"), |_, _| Vec::new()))
+            vstack().child(composer.editor(build, textarea().test_id("draft"), |_, _| Vec::new()))
         })
         .unwrap();
     let decoration = |driver: &HeadlessDriver| {

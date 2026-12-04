@@ -199,15 +199,18 @@ impl Renderer<'_> {
         let bounds = layer.surface.bounds.within(transform.project(local), self.geometry.scale);
         for y in bounds.top..bounds.bottom {
             for x in bounds.left..bounds.right {
-                let pixel_samples =
-                    samples(x, y, self.geometry.scale).filter(|&point| self.geometry.clipped_in(draw.clip_chain_id, layer.clip, point));
+                let pixel_samples = samples(x, y, self.geometry.scale)
+                    .map(|point| (point, self.geometry.clip_coverage(draw.clip_chain_id, layer.clip, point)));
                 let source = if paint.uses_center_sample() {
                     let point = [(f64::from(x) + 0.5) / self.geometry.scale, (f64::from(y) + 0.5) / self.geometry.scale];
-                    let visible = pixel_samples.count() as f32 * SAMPLE_WEIGHT;
+                    let visible = pixel_samples.map(|(_, coverage)| coverage).sum::<f32>() * SAMPLE_WEIGHT;
                     paint.center_sample(local, transform, point, self.geometry.scale).scaled(visible * opacity)
                 } else {
                     pixel_samples
-                        .fold(Pixel::default(), |source, point| source.add(paint.sample(local, transform.to_local(point))))
+                        .filter(|&(_, coverage)| coverage > 0.0)
+                        .fold(Pixel::default(), |source, (point, coverage)| {
+                            source.add(paint.sample(local, transform.to_local(point)).scaled(coverage))
+                        })
                         .scaled(opacity * SAMPLE_WEIGHT)
                 };
                 layer.surface.blend(x, y, source);
@@ -232,9 +235,10 @@ impl Renderer<'_> {
         for y in bounds.top..bounds.bottom {
             for x in bounds.left..bounds.right {
                 let visible = samples(x, y, self.geometry.scale)
-                    .filter(|&point| contains(group.rect, point) && self.geometry.clipped_in(group.clip, parent.clip, point))
-                    .count();
-                let source = group.surface.pixels[bounds.pixel(x, y)].scaled(group.opacity * visible as f32 * SAMPLE_WEIGHT);
+                    .filter(|&point| contains(group.rect, point))
+                    .map(|point| self.geometry.clip_coverage(group.clip, parent.clip, point))
+                    .sum::<f32>();
+                let source = group.surface.pixels[bounds.pixel(x, y)].scaled(group.opacity * visible * SAMPLE_WEIGHT);
                 parent.surface.blend(x, y, source);
             }
         }

@@ -1,108 +1,52 @@
-//! Built-in theme palettes.
+//! Semantic system palettes for light and dark appearance.
 
-use super::{ColorScheme, Theme, palette, rgb};
+use super::{Color, ColorScheme, Palette, Theme, rgb};
 
 impl Theme {
-    pub fn light() -> Theme {
-        use palette::{BLUE, EMERALD, ROSE, WHITE, ZINC};
-        Theme::base(
-            "light",
-            ColorScheme::Light,
-            [
-                WHITE,
-                ZINC.s100,
-                ZINC.s50,
-                ZINC.s200,
-                ZINC.s300,
-                BLUE.s100,
-                ZINC.s900,
-                ZINC.s700,
-                ZINC.s600,
-                ZINC.s500,
-                ZINC.s200,
-                ZINC.s600,
-                BLUE.s600,
-                BLUE.s700,
-                WHITE,
-                BLUE.s600,
-                BLUE.s200,
-                BLUE.s700,
-                EMERALD.s800,
-                rgb(0x854B00),
-                ROSE.s800,
-                BLUE.s800,
-                BLUE.s50,
-                BLUE.s500,
-            ],
-        )
+    pub fn system(scheme: ColorScheme) -> Self {
+        let dark = scheme == ColorScheme::Dark;
+        let neutral = if dark { Color::WHITE } else { Color::BLACK };
+        let accent = rgb(if dark { 0x0a84ff } else { 0x007aff });
+        let palette = Palette {
+            canvas: rgb(if dark { 0x1c1c1e } else { 0xffffff }),
+            surface: rgb(if dark { 0x242426 } else { 0xf5f5f7 }),
+            elevated: rgb(if dark { 0x2c2c2e } else { 0xffffff }),
+            fill: neutral.with_alpha(if dark { 0.07 } else { 0.05 }),
+            fill_hover: neutral.with_alpha(if dark { 0.11 } else { 0.08 }),
+            fill_pressed: neutral.with_alpha(if dark { 0.16 } else { 0.12 }),
+            fill_selected: neutral.with_alpha(if dark { 0.16 } else { 0.12 }),
+            label: neutral.with_alpha(if dark { 0.90 } else { 0.85 }),
+            label_secondary: neutral.with_alpha(0.55),
+            label_tertiary: neutral.with_alpha(if dark { 0.30 } else { 0.28 }),
+            label_quaternary: neutral.with_alpha(if dark { 0.16 } else { 0.14 }),
+            border: neutral.with_alpha(0.18),
+            separator: neutral.with_alpha(if dark { 0.10 } else { 0.08 }),
+            outline: neutral.with_alpha(0.36),
+            accent,
+            accent_hover: rgb(if dark { 0x409cff } else { 0x006ee6 }),
+            on_accent: Color::WHITE,
+            focus: accent,
+            selection: accent.with_alpha(if dark { 0.32 } else { 0.24 }),
+            info: accent,
+            success: rgb(if dark { 0x30d158 } else { 0x34c759 }),
+            warning: rgb(if dark { 0xff9f0a } else { 0xff9500 }),
+            danger: rgb(if dark { 0xff453a } else { 0xff3b30 }),
+            accent_pressed: rgb(if dark { 0x006dd9 } else { 0x005fc4 }),
+            accent_subtle: accent.with_alpha(0.12),
+            accent_border: accent.with_alpha(0.46),
+        };
+        Self::base(if dark { "dark" } else { "light" }, scheme, palette)
     }
 
-    pub fn dark() -> Theme {
-        use palette::{AMBER, BLUE, CYAN, EMERALD, ROSE, SLATE, WHITE, ZINC};
-        Theme::base(
-            "dark",
-            ColorScheme::Dark,
-            [
-                ZINC.s950,
-                ZINC.s900,
-                ZINC.s800,
-                SLATE.s800,
-                ZINC.s700,
-                BLUE.s950,
-                ZINC.s50,
-                ZINC.s300,
-                SLATE.s300,
-                SLATE.s400,
-                ZINC.s700,
-                ZINC.s400,
-                rgb(0x0062D6),
-                rgb(0x0A6EE2),
-                WHITE,
-                BLUE.s400,
-                BLUE.s800,
-                CYAN.s300,
-                EMERALD.s300,
-                AMBER.s300,
-                ROSE.s300,
-                rgb(0x0052B5),
-                BLUE.s950,
-                BLUE.s400,
-            ],
-        )
-    }
-
-    /// A dark high-contrast palette with distinct surfaces and strong outlines.
-    pub fn high_contrast() -> Theme {
-        use palette::{AMBER, BLACK, CYAN, EMERALD, ROSE, WHITE, ZINC};
-        Theme::base(
-            "high-contrast",
-            ColorScheme::Dark,
-            [
-                BLACK,
-                rgb(0x141414),
-                rgb(0x1c1c1c),
-                rgb(0x222222),
-                rgb(0x303030),
-                rgb(0x252b35),
-                WHITE,
-                ZINC.s100,
-                ZINC.s200,
-                ZINC.s200,
-                ZINC.s400,
-                WHITE,
-                AMBER.s300,
-                AMBER.s200,
-                BLACK,
-                CYAN.s200,
-                rgb(0x203759),
-                CYAN.s200,
-                EMERALD.s200,
-                AMBER.s200,
-                ROSE.s200,
-                AMBER.s100,
-                rgb(0x373018),
-                AMBER.s300,
-            ],
-        )
+    /// A high-contrast preview of the dark system theme.
+    pub fn high_contrast() -> Self {
+        Self::system(ColorScheme::Dark).override_with(|theme| {
+            theme.name = "high-contrast";
+            theme.palette.canvas = Color::BLACK;
+            theme.palette.label = Color::WHITE;
+            theme.palette.label_secondary = Color::WHITE.with_alpha(0.88);
+            theme.palette.separator = Color::WHITE.with_alpha(0.44);
+            theme.palette.outline = Color::WHITE;
+        })
     }
 }

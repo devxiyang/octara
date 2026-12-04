@@ -4,7 +4,7 @@ use color::{ColorSpace, DisplayP3, Oklch, OpaqueColor, Srgb};
 
 use crate::model::window::WindowColorSpace;
 
-use super::{ColorToken, Theme, palette};
+use super::{Color, ColorToken, Theme};
 
 /// An opaque OKLCH color with lightness on a 0–1 scale and hue in degrees.
 pub type OklchColor = OpaqueColor<Oklch>;
@@ -88,7 +88,7 @@ impl Theme {
         ] {
             self.set_color(token, color.convert::<Srgb>().with_alpha(1.0));
         }
-        self.set_color(ColorToken::AccentText, if white_text { palette::WHITE } else { palette::BLACK });
+        self.set_color(ColorToken::OnAccent, if white_text { Color::WHITE } else { Color::BLACK });
         self
     }
 }
@@ -144,8 +144,8 @@ mod tests {
     fn accent_states_meet_contrast_in_their_output_gamut() {
         for [l, c, h] in [[0.0, 0.0, 0.0], [0.50, 0.3, 251.0], [0.65, 0.35, 145.0], [0.9, 0.15, 100.0], [1.0, 0.0, 0.0]] {
             for (color_space, weights) in [(WindowColorSpace::Srgb, SRGB_LUMA), (WindowColorSpace::DisplayP3Extended, P3_LUMA)] {
-                let theme = Theme::dark().with_accent_in(oklch(l, c, h), color_space);
-                let text_luminance = if theme.get(ColorToken::AccentText) == palette::WHITE { 1.0 } else { 0.0 };
+                let theme = Theme::system(crate::model::theme::ColorScheme::Dark).with_accent_in(oklch(l, c, h), color_space);
+                let text_luminance = if theme.get(ColorToken::OnAccent) == Color::WHITE { 1.0 } else { 0.0 };
                 let contrast = |color: Color| {
                     let y = match color_space {
                         WindowColorSpace::Srgb => display_luminance(color.discard_alpha(), weights),
@@ -170,8 +170,8 @@ mod tests {
     #[test]
     fn accent_tints_and_p3_keep_their_perceptual_hue() {
         let accent = oklch(0.7, 0.28, 145.0);
-        let srgb = Theme::light().with_accent(accent);
-        let p3 = Theme::light().with_accent_in(accent, WindowColorSpace::DisplayP3Extended);
+        let srgb = Theme::system(crate::model::theme::ColorScheme::Light).with_accent(accent);
+        let p3 = Theme::system(crate::model::theme::ColorScheme::Light).with_accent_in(accent, WindowColorSpace::DisplayP3Extended);
         let chroma = |theme: &Theme| theme.get(ColorToken::Accent).convert::<Oklch>().components[1];
         assert!(chroma(&p3) > chroma(&srgb));
         let subtle = srgb.get(ColorToken::AccentSubtle).convert::<Oklch>().components;

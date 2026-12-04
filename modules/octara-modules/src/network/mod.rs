@@ -100,7 +100,7 @@ impl Feed {
         };
         let build = cx.build();
         let signal = build.signal(initial);
-        build.provide(NetworkHandle(signal.read_only()));
+        build.provide_env::<NetworkHandleKey>(NetworkHandle(signal.read_only()));
         let feed = self.clone();
         build.on_module_event::<NetworkStatusChanged>(move |w, event| {
             feed.0.lock().unwrap().current = event.0;
@@ -252,4 +252,9 @@ impl OctaraModule for PlatformNetwork {
         #[cfg(all(feature = "platform", target_arch = "wasm32", target_os = "unknown"))]
         drop(self.web.take());
     }
+}
+
+pub struct NetworkHandleKey;
+impl octara::EnvKey for NetworkHandleKey {
+    type Value = NetworkHandle;
 }

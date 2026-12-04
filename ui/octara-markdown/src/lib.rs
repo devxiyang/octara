@@ -154,7 +154,7 @@ impl From<SmartCopy> for CopyFormat {
 
 fn scoped_renderer(build: &BuildCx<'_>) -> Arc<dyn MarkdownRenderer> {
     static DEFAULT: OnceLock<Arc<renderer::DocumentRenderer>> = OnceLock::new();
-    build.context::<Arc<dyn MarkdownRenderer>>().unwrap_or_else(|| DEFAULT.get_or_init(|| Arc::new(renderer::DocumentRenderer)).clone())
+    build.env_key::<MarkdownRendererKey>().unwrap_or_else(|| DEFAULT.get_or_init(|| Arc::new(renderer::DocumentRenderer)).clone())
 }
 
 /// Renders a document with its scoped renderer. Buffers render immediately and
@@ -330,8 +330,9 @@ fn markdown_document(
     let effects = (streaming && effects != Some(StreamingEffects::None)).then(|| streaming_effects(build, renderer.clone(), effects, None));
     let context = RenderContext::new(build, renderer.clone(), theme, overlay, effects, finished, cache);
     let blocks = build.derive_list(move |r| r.with(rendered, |rendered| rendered.blocks.clone()));
-    let announcement = streaming
-        .then(|| el().size(0.0).live(Live::Polite).label(move |r: &mut ReadCx<'_>| r.with(rendered, |rendered| rendered.heard.clone())));
+    let announcement = streaming.then(|| {
+        hstack().size(0.0).live(Live::Polite).label(move |r: &mut ReadCx<'_>| r.with(rendered, |rendered| rendered.heard.clone()))
+    });
     let copy_markdown = move |read: &mut ReadCx<'_>, copied: &[CopiedText]| {
         let selection = read.with(rendered, |rendered| source_selection(rendered, copied))?;
         source.with(read, |source| match selection {
@@ -339,7 +340,7 @@ fn markdown_document(
             SourceSelection::Blocks { start, end } => source.get(start..end.unwrap_or(source.len())).map(|text| text.trim_end().to_owned()),
         })
     };
-    let document = col()
+    let document = vstack()
         .role(Role::Document)
         .selectable(true)
         .copy_selection_with(copy_markdown)
@@ -362,7 +363,7 @@ fn markdown_document(
                 images.next().is_none().then(|| image.url.to_string())
             })
         })
-        .min_w(0)
+        .min_width(0)
         .style_with(move |r, p| r.with(theme, |theme| document_style(p, theme)))
         .child(each(blocks, move |b, _, block| render::block_view(b, block, context.clone())))
         .children(announcement);
@@ -389,12 +390,12 @@ fn streaming_effects(
     effect: Option<StreamingEffects>,
     row_finished: Option<ReadSignal<bool>>,
 ) -> ReadSignal<(StreamingEffects, bool)> {
-    let preferences = build.system_preferences();
+    let reduce_motion = build.env().reduce_motion;
     let allow_reduced_motion = renderer.allow_reduced_motion_effects();
     let mut has_previewed = row_finished.is_none();
     build.memo(move |read| {
         has_previewed |= row_finished.is_some_and(|finished| !read.get(finished));
-        let effect = if !has_previewed || !allow_reduced_motion && read.get(preferences).reduced_motion {
+        let effect = if !has_previewed || !allow_reduced_motion && read.get(reduce_motion) {
             StreamingEffects::None
         } else {
             effect.unwrap_or_else(|| renderer.streaming_effects(read))
@@ -431,15 +432,15 @@ pub fn markdown_block(build: &mut BuildCx<'_>, source: impl Fn(&mut ReadCx<'_>) 
                 .collect()
         })
     });
-    let document = col()
-        .min_w(0)
+    let document = vstack()
+        .min_width(0)
         .style_with(move |r, p| r.with(theme, |theme| document_style(p, theme)))
         .child(each(blocks, move |b, _, block| render::block_view(b, block, context.clone())));
     document_handlers(document, renderer)
 }
 
 fn document_style(p: StylePatch, theme: &MarkdownTheme) -> StylePatch {
-    let p = p.gap(theme.block_gap).text_size(theme.text_size).text_color(theme.text_color);
+    let p = p.spacing(theme.block_gap).font_size(theme.text_size).foreground(theme.text_color);
     match theme.line_height {
         Some(height) => p.line_height(height),
         None => p,
@@ -573,3 +574,21 @@ fn source_selection(rendered: &Rendered, copied: &[CopiedText]) -> Option<Source
     let starts = &rendered.starts;
     Some(SourceSelection::Blocks { start: starts[first], end: starts.get(last + 1).copied() })
 }
+
+macro_rules! markdown_env_key {
+    ($name:ident, $value:ty) => {
+        pub struct $name;
+        impl octara::EnvKey for $name {
+            type Value = $value;
+        }
+    };
+}
+
+markdown_env_key!(MarkdownRendererKey, std::sync::Arc<dyn MarkdownRenderer>);
+#[cfg(feature = "math")]
+markdown_env_key!(MathRendererKey, std::sync::Arc<dyn MathRenderer>);
+markdown_env_key!(BlockSlotRendererKey, std::sync::Arc<dyn BlockSlotRenderer>);
+markdown_env_key!(MarkdownLocaleKey, MarkdownLocale);
+markdown_env_key!(DocumentCacheKey, DocumentCache);
+#[cfg(feature = "highlight")]
+markdown_env_key!(CodeHighlighterKey, std::sync::Arc<dyn CodeHighlighter>);

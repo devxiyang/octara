@@ -336,6 +336,17 @@ pub(crate) struct FocusRestore {
 }
 
 impl FocusRestore {
+    pub(crate) fn command_opener(&self, tree: &Tree) -> Option<NodeId> {
+        let focus = tree.focus()?;
+        self.layers
+            .iter()
+            .rev()
+            .filter(|layer| tree.is_logically_owned_by(focus, layer.node))
+            .filter(|layer| tree.semantics(layer.node).is_some_and(|slot| slot.role == Some(crate::model::semantics::Role::Menu)))
+            .flat_map(|layer| layer.openers.iter().copied())
+            .find(|&node| tree.is_interactive(node))
+    }
+
     pub(crate) fn remember(&mut self, tree: &Tree, focused: Option<NodeId>) {
         for entry in &mut self.layers {
             entry.had_focus = focused.is_some_and(|node| tree.is_logically_owned_by(node, entry.node));

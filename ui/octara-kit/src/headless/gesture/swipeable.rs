@@ -37,7 +37,7 @@ pub struct Swipeable {
     detent: Signal<usize>,
     track: Signal<Track>,
     drag_origin: Signal<Option<f64>>,
-    preferences: ReadSignal<SystemPreferences>,
+    reduce_motion: ReadSignal<bool>,
     snap_fraction: f64,
 }
 
@@ -57,11 +57,11 @@ impl Swipeable {
             detent: build.signal(initial),
             track,
             drag_origin: build.signal(None),
-            preferences: build.system_preferences(),
+            reduce_motion: build.env().reduce_motion,
             snap_fraction: 0.5,
         };
         build.watch(
-            move |read| read.get(state.preferences).reduced_motion,
+            move |read| read.get(state.reduce_motion),
             move |write, &reduced, _| {
                 let track = write.get(track);
                 if reduced && track.moving(write.now().as_secs_f64()) {
@@ -128,8 +128,8 @@ impl Swipeable {
     pub(crate) fn settle(self, write: &mut WriteCx<'_>, detent: usize, velocity: Option<f64>) -> Track {
         let target = write.with(self.detents, |detents| f64::from(detents[detent]));
         let now = write.now().as_secs_f64();
-        let reduced = write.get(self.preferences).reduced_motion;
-        let curve = MotionToken::Smooth.resolve(1.0, reduced, false).layout;
+        let reduced = write.get(self.reduce_motion);
+        let curve = Animation::smooth();
         let mut track = write.get(self.track);
         write.set_if_changed(self.detent, detent);
         write.set_if_changed(self.drag_origin, None);

@@ -73,7 +73,7 @@ fn headless_editor_fallback_keeps_unicode_selections_and_clipboard_edits() {
     let window = app
         .open_window(options(), |cx| {
             let value = cx.signal("é🚀 word 文".to_owned());
-            input().w(220).h(30).value(value).on_input(move |w, text| w.set(value, text.into())).test_id("field")
+            input().width(220).height(30).value(value).on_input(move |w, text| w.set(value, text.into())).test_id("field")
         })
         .unwrap();
     let field = id(app, window, "field");
@@ -139,13 +139,14 @@ fn paste_bubbles_through_the_portal_owner_before_editor_insertion() {
                 let value = cx.signal(String::new());
                 let owner_calls = calls.clone();
                 let field_calls = calls.clone();
-                col()
+                vstack()
                     .on_paste(move |_, event| {
                         calls.borrow_mut().push("root");
                         event.items.iter().any(|item| matches!(item, ClipboardItem::Files(_)))
                     })
                     .child(
-                        el().test_id("portal-owner")
+                        hstack()
+                            .test_id("portal-owner")
                             .on_paste(move |_, event| {
                                 owner_calls.borrow_mut().push("portal owner");
                                 event.items.iter().any(|item| matches!(item, ClipboardItem::Image { .. }))
@@ -163,7 +164,7 @@ fn paste_bubbles_through_the_portal_owner_before_editor_insertion() {
                                 },
                             ),
                     )
-                    .child(el().focusable().test_id("other"))
+                    .child(hstack().focusable().test_id("other"))
             }
         })
         .unwrap();
@@ -227,7 +228,7 @@ fn editor_pointer_uses_settled_composition_and_wrapped_geometry() {
     let window = app
         .open_window(options(), |cx| {
             let value = cx.signal("élan two\nline two\n第三行\nlast".to_owned());
-            textarea().w(120).rows(2, 2).value(value).on_input(move |w, text| w.set(value, text.into())).test_id("field")
+            textarea().width(120).rows(2, 2).value(value).on_input(move |w, text| w.set(value, text.into())).test_id("field")
         })
         .unwrap();
     let field = id(&app, window, "field");
@@ -286,10 +287,10 @@ fn double_click_drag_uses_words_and_single_click_uses_horizontal_scroll() {
         .open_window(options(), |cx| {
             let value = cx.signal(content.to_owned());
             let empty = cx.signal(String::new());
-            col()
-                .child(input().w(95).h(30).value(value).test_id("field"))
-                .child(input().w(95).h(30).secure(true).value(value).test_id("secure"))
-                .child(input().w(95).h(30).placeholder("Placeholder").value(empty).test_id("empty"))
+            vstack()
+                .child(input().width(95).height(30).value(value).test_id("field"))
+                .child(input().width(95).height(30).secure(true).value(value).test_id("secure"))
+                .child(input().width(95).height(30).placeholder("Placeholder").value(empty).test_id("empty"))
         })
         .unwrap();
     let [field, secure, empty] = ["field", "secure", "empty"].map(|name| id(&app, window, name));
@@ -331,16 +332,16 @@ fn selectable_document_keeps_tree_order_and_pauses_selection_rendering_when_inac
     let window = app
         .open_window(options(), |cx| {
             let value = cx.signal("editor".to_owned());
-            col()
+            vstack()
                 .child(
-                    col()
+                    vstack()
                         .selectable(true)
                         .test_id("region")
-                        .child(text("first").h(30).test_id("one"))
-                        .child(text("second").h(30).test_id("two")),
+                        .child(text("first").height(30).test_id("one"))
+                        .child(text("second").height(30).test_id("two")),
                 )
-                .child(input().w(140).h(30).value(value).test_id("input"))
-                .child(col().selectable(true).child(text("other").focusable().test_id("other")))
+                .child(input().width(140).height(30).value(value).test_id("input"))
+                .child(vstack().selectable(true).child(text("other").focusable().test_id("other")))
         })
         .unwrap();
     let [region, one, two, editor] = ["region", "one", "two", "input"].map(|name| id(&app, window, name));
@@ -369,7 +370,7 @@ fn selectable_document_keeps_tree_order_and_pauses_selection_rendering_when_inac
     key(&mut app, window, Key::Char('a'), Modifiers::META);
     let tree = app.runtime().window(window).unwrap().tree();
     let normal = tree.theme().get(ColorToken::Selection);
-    let dim = ColorToken::TextSubtle.alpha(0.28).resolve(tree.theme()).0;
+    let dim = ColorToken::LabelTertiary.alpha(0.28).resolve(tree.theme()).0;
     let assert_color = |app: &mut App, expected: Color| {
         let expected = octara_render::frame::pack_color(expected);
         let runtime = app.runtime_mut();

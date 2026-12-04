@@ -254,8 +254,8 @@ fn verify_dom_each_reorder(document: &web_sys::Document) -> Result<(), JsValue> 
     let app = octara_host_web::WebApp::mount(surface.clone(), move |b| {
         let list = b.list::<usize, ()>();
         list_handle.set(Some(list));
-        col().test_id("keyed-list").child(each(list, |_, key, _| {
-            col().test_id(format!("keyed-{key}")).child(input().value("a界😀z".to_owned()).test_id(format!("keyed-editor-{key}")))
+        vstack().test_id("keyed-list").child(each(list, |_, key, _| {
+            vstack().test_id(format!("keyed-{key}")).child(input().value("a界😀z".to_owned()).test_id(format!("keyed-editor-{key}")))
         }))
     })?;
     let list = rows.get().unwrap();

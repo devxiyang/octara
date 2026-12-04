@@ -1,6 +1,6 @@
 //! Compile verified scene data into the same transactions as authored Rust views.
 
-use crate::{El, Styled, View, WriteCx, el, text};
+use crate::{El, Styled, View, WriteCx, hstack, text};
 use octara_core::model::semantics::Role;
 use octara_core::model::style::{FlexDirection, Length, StyleProp};
 use octara_core::model::theme::{Color, Fill};
@@ -188,7 +188,7 @@ impl Spec {
         C: Fn(&mut WriteCx<'_>) + 'static,
     {
         let mut node = match self.content {
-            Content::Box => el(),
+            Content::Box => hstack(),
             Content::Text { value } => text(value),
         }
         .push_styles(&self.style.resolve(palette)?.base);
@@ -205,7 +205,7 @@ impl Spec {
             let Some(command) = commands(&name) else { return Err(SceneError::Command(name)) };
             let command = Arc::new(command);
             let press = Arc::clone(&command);
-            node = node.focusable().on_command(name, move |write| command(write)).on_press(move |write| press(write));
+            node = node.focusable().on_command(name, move |write| command(write)).on_tap(move |write| press(write));
         }
         for child in self.children {
             node = node.child(child.into_el(palette, commands)?);

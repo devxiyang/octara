@@ -85,14 +85,19 @@ static float analytic_clip(constant FrameStreams &frame, uint clip, uint stop, f
         float2 local = to_local(transforms[node.transform_id], point);
         float4 rect = float4(shape.rect);
         float distance;
-        if (node.flags == CLIP_X_ONLY) {
+        if (node.flags & CLIP_X_ONLY) {
             distance = max(rect.x - local.x, local.x - rect.z);
-        } else if (node.flags == CLIP_Y_ONLY) {
+        } else if (node.flags & CLIP_Y_ONLY) {
             distance = max(rect.y - local.y, local.y - rect.w);
         } else {
             distance = sdf(local, rect, float4(shape.radii));
         }
         alpha = min(alpha, coverage(distance));
+        const float feather = float(CLIP_FEATHER_WIDTH);
+        if (node.flags & CLIP_FEATHER_TOP) { alpha = min(alpha, smoothstep(0.0f, feather, local.y - rect.y)); }
+        if (node.flags & CLIP_FEATHER_BOTTOM) { alpha = min(alpha, smoothstep(0.0f, feather, rect.w - local.y)); }
+        if (node.flags & CLIP_FEATHER_LEFT) { alpha = min(alpha, smoothstep(0.0f, feather, local.x - rect.x)); }
+        if (node.flags & CLIP_FEATHER_RIGHT) { alpha = min(alpha, smoothstep(0.0f, feather, rect.z - local.x)); }
         clip = node.parent_id;
     }
     return alpha;

@@ -62,7 +62,7 @@ mod macos {
                     let metrics = metrics.clone();
                     move |build| {
                         metrics.set(Some((build.window_geometry(), build.window_chrome())));
-                        row().window_drag_region(true).h(32).child(text("Title"))
+                        hstack().window_drag_region(true).height(32).child(text("Title"))
                     }
                 },
             ))
@@ -153,7 +153,7 @@ mod macos {
                     assert_eq!(native.contentMaxSize().height, f64::from(LIMITS[1].height));
                     app.update_window(custom, |write| {
                         write.set_window_title(NEW_TITLE);
-                        write.set_window_theme(Theme::dark());
+                        write.set_window_theme(Theme::system(octara::ColorScheme::Dark));
                         write.set_window_material(WindowMaterial::Vibrancy(VibrancyMaterial::Hud));
                         write.set_window_geometry(WindowGeometryRequest {
                             position: Some(Point::new(180.0, 140.0)),
@@ -185,7 +185,7 @@ mod macos {
                 Phase::Opaque if native.isOpaque() => {
                     assert!(visual_effect(&native).is_none());
                     let runtime = app.runtime().window(custom).unwrap();
-                    let background = runtime.tree().theme().get(ColorToken::Background).to_rgba8().to_u8_array();
+                    let background = runtime.tree().theme().get(ColorToken::Canvas).to_rgba8().to_u8_array();
                     assert_eq!(background_pixel(app, custom), background);
                     app.update_window(custom, |write| write.set_window_title(CUSTOM)).unwrap();
                     self.phase = Phase::Retitle;

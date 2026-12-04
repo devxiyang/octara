@@ -23,10 +23,11 @@ fn headless_frame_history_exposes_real_cycle_and_projection_work() {
         .app_mut()
         .open_window(options(), |b| {
             let changed = b.signal(false);
-            el().w(150)
-                .h(36)
+            hstack()
+                .width(150)
+                .height(36)
                 .test_id("change")
-                .on_press(move |w| w.set(changed, true))
+                .on_tap(move |w| w.set(changed, true))
                 .child(text(move |r: &mut ReadCx<'_>| if r.get(changed) { "A new string shaped by the projection" } else { "Before" }))
         })
         .unwrap();

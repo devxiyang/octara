@@ -1,6 +1,6 @@
 //! Styled nonmodal popup surfaces.
 
-pub use crate::headless::PopoverState;
+pub use crate::headless::overlay::popover::PopoverState;
 use crate::theme::{
     builder::{Root, impl_styled},
     parts::popup_surface,
@@ -82,22 +82,22 @@ impl PopupOptions {
 
     pub(crate) fn surface<C>(&self, mut element: El<C>, trigger_width: Option<ReadSignal<Option<f32>>>) -> El<C> {
         if self.width.is_some() || trigger_width.is_some() {
-            element = element.min_w(Length::Auto);
+            element = element.min_width(Length::Auto);
         }
         if let Some(width) = self.width {
-            element = element.w(width);
+            element = element.width(width);
         }
         if let Some(trigger_width) = trigger_width {
             element = element.style_with(move |r, p| match r.get(trigger_width) {
-                Some(width) => p.w(width),
+                Some(width) => p.width(width),
                 None => p,
             });
         }
         if let Some(width) = self.min_width {
-            element = element.min_w(width);
+            element = element.min_width(width);
         }
         if let Some(height) = self.max_height {
-            element = element.max_h(height).scroll_y();
+            element = element.max_height(height).scroll(octara::Axis::Vertical);
         }
         apply_style(element, self.surface_style.as_ref())
     }
@@ -128,7 +128,7 @@ pub fn popover(state: PopoverState) -> Popover {
         root: Root::default(),
         state: state.focus_trap(FocusTrapFeatures::INITIAL_FOCUS | FocusTrapFeatures::RESTORE_FOCUS),
         id: "popover".into(),
-        trigger: el(),
+        trigger: hstack(),
         options: PopupOptions::default(),
         content: None,
         panel: StylePatch::default(),
@@ -149,8 +149,8 @@ impl Popover {
         self
     }
 
-    pub fn on_press(mut self, handler: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
-        self.root = self.root.configure(move |element| element.on_press(handler));
+    pub fn on_tap(mut self, handler: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
+        self.root = self.root.configure(move |element| element.on_tap(handler));
         self
     }
 
@@ -196,7 +196,7 @@ impl Popover {
         state.overlay(trigger, options.placement, options.anchor_target, move |build| {
             state.panel(
                 options
-                    .surface(popup_surface(col()).test_id(panel_id.clone()).scroll_y(), geometry)
+                    .surface(popup_surface(vstack()).test_id(panel_id.clone()).scroll(octara::Axis::Vertical), geometry)
                     .style_patch(&panel)
                     .children(content.as_mut().map(|render| render(build))),
             )

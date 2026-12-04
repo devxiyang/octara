@@ -153,13 +153,15 @@ pub struct GlyphRequest {
     pub glyph_id: u32,
     pub physical_size: f32,
     pub pixel: Option<HintSpec>,
+    /// Physical x position for a scrolling glyph that can use a nearby resident phase.
+    pub resident_phase_position: Option<f32>,
     /// Straight RGB ink and opacity for COLR foreground paint.
     pub foreground: [u8; 4],
 }
 
 impl GlyphRequest {
     pub const fn new(glyph_id: u32, physical_size: f32) -> Self {
-        Self { glyph_id, physical_size, pixel: None, foreground: [0, 0, 0, 255] }
+        Self { glyph_id, physical_size, pixel: None, resident_phase_position: None, foreground: [0, 0, 0, 255] }
     }
 
     pub const fn pixel_aligned(glyph_id: u32, spec: HintSpec) -> Self {

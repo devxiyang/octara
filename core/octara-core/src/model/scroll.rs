@@ -577,3 +577,11 @@ fn bisect(mut lo: f64, mut hi: f64, reached: impl Fn(f64) -> bool) -> f64 {
 
 #[cfg(test)]
 mod tests;
+
+/// Compositor treatment at the edge of overflowing content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollEdge {
+    #[default]
+    None,
+    Soft,
+}

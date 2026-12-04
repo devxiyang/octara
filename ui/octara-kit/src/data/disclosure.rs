@@ -1,8 +1,8 @@
 //! A header that reveals in-flow content.
 
-use crate::headless::{Control, DisclosureState};
+use crate::headless::{DisclosureState, core::control::Control};
 use crate::{
-    action::button::{ButtonVariant, Size},
+    action::button::{ButtonVariant, ControlSize},
     theme::{
         builder::{Root, impl_styled},
         feedback::emit_haptic,
@@ -79,35 +79,36 @@ impl Disclosure {
     pub fn build(self, build: &mut BuildCx<'_>) -> El {
         let disclosure = DisclosureState::new(build, self.open);
         let mut trigger = button_part(
-            row()
-                .align(AlignItems::Center)
-                .gap_1_5()
-                .child(keyed(
-                    move |read| disclosure.is_open(read),
-                    |_, expanded| {
-                        let glyph = if *expanded { crate::icons::CARET_DOWN } else { crate::icons::CARET_RIGHT };
-                        icon(glyph.into()).size(sp(3.5)).shrink_0().a11y_hidden()
-                    },
-                ))
+            hstack()
+                .align(octara::Align::Center)
+                .spacing(spacing_steps(1.5))
+                .child(
+                    icon(crate::icons::CARET_RIGHT.into())
+                        .size(spacing_steps(3.5))
+                        .fixed()
+                        .a11y_hidden()
+                        .animation(Animation::snappy_with(0.20, 0.0))
+                        .style_with(move |read, style| style.rotation(if disclosure.is_open(read) { 90.0 } else { 0.0 })),
+                )
                 .child(self.header),
-            Size::Sm,
+            ControlSize::Small,
             ButtonVariant::Ghost,
         )
         .style_patch(&self.trigger_style);
-        let mut root = col().role(Role::Group).motion_smooth().flip_mode(FlipMode::Clip);
+        let mut root = vstack().role(Role::Group).layout_animation(Animation::smooth());
         if let Some(id) = &self.id {
             trigger = trigger.test_id(format!("{id}-trigger"));
             root = root.test_id(id.clone());
         }
         if let Some(token) = self.haptic {
-            trigger = trigger.on_press(move |write| emit_haptic(write, token));
+            trigger = trigger.on_tap(move |write| emit_haptic(write, token));
         }
         root = root.child(disclosure.button(trigger));
         if let Some(mut content) = self.content {
             let content_id = self.id.map(|id| format!("{id}-content"));
             let panel_style = self.panel_style;
             root = root.child(disclosure.panel(move |build| {
-                let mut panel = col().style_patch(&panel_style).child(content(build));
+                let mut panel = vstack().style_patch(&panel_style).child(content(build));
                 if let Some(id) = &content_id {
                     panel = panel.test_id(id.clone());
                 }

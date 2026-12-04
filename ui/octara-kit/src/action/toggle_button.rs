@@ -1,6 +1,6 @@
 //! Labeled actions with an exposed pressed state.
 
-use super::button::{Button, ButtonVariant, Size, appearance_methods, control_methods, raw_button};
+use super::button::{Button, ButtonVariant, ControlSize, appearance_methods, control_methods, raw_button};
 use crate::headless::action::toggle::ToggleState;
 use crate::theme::feedback::emit_haptic;
 use octara::prelude::*;
@@ -40,7 +40,7 @@ impl ToggleButton {
         self
     }
 
-    pub fn control_size(mut self, size: Size) -> Self {
+    pub fn control_size(mut self, size: ControlSize) -> Self {
         self.button = self.button.control_size(size);
         self
     }
@@ -87,7 +87,9 @@ impl ToggleButton {
             let Some(pressed) = self.pressed else {
                 return element.checked(false);
             };
-            let mut element = pressed.button(element).when(State::CHECKED, |style| style.border_color(ColorToken::Accent));
+            let mut element = pressed
+                .button(element)
+                .for_state(State::CHECKED, |style| style.background(ColorToken::Accent.alpha(0.14)).foreground(ColorToken::Accent));
             if let Some(token) = self.haptic {
                 element = element.on_toggle(move |write| emit_haptic(write, token));
             }

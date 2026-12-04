@@ -3,7 +3,7 @@
 use std::{collections::HashMap, hash::Hash};
 
 use octara::prelude::{
-    BuildCx, DragPayload, DragPreview, DropAxis, DropPosition, El, FlipMode, ReadSignal, ScopedState, StateList, Styled, WriteCx,
+    Animation, BuildCx, DragPayload, DragPreview, DropAxis, DropPosition, El, ReadSignal, ScopedState, StateList, Styled, WriteCx,
 };
 
 use super::drag::Droppable;
@@ -66,7 +66,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> Sortable<K, T> {
         });
 
         let kind = self.id.part("sortable");
-        let el = el.draggable(DragPayload::new(kind.as_str(), token)).reorder_keys().motion_smooth().flip_mode(FlipMode::Clip);
+        let el = el.draggable(DragPayload::new(kind.as_str(), token)).reorder_keys().layout_animation(Animation::smooth());
         let key = key.clone();
         Droppable::new(&[&kind], self.axis).attach(el, move |write, drop| {
             let source = drop.data.as_u64().and_then(|token| write.scoped_state(self.items)?.keys.get(&token)).cloned();

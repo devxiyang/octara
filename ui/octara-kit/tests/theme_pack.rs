@@ -1,19 +1,21 @@
+#![cfg(not(target_arch = "wasm32"))]
+
 use octara::prelude::*;
 use octara_inspect::HeadlessDriver;
 
 struct ExternalPack;
 
-static OVERLAY: ThemeTokenOverlay = ThemeTokenOverlay::new()
-    .with_material(
-        MaterialToken::Surface,
-        MaterialStyle { fallback: Color::new([0.2, 0.4, 0.6, 1.0]), backdrop: None, terminal_border: None },
-    )
-    .with_motion(MotionToken::Snappy, Motion::NONE);
-
 impl ThemePack for ExternalPack {
     fn theme(&self, scheme: ColorScheme) -> Theme {
-        let base = if scheme == ColorScheme::Dark { Theme::dark() } else { Theme::light() };
-        base.oklch_color(ColorToken::Accent, oklch(0.55, 0.1, 220.0)).with_density(Density::Compact).with_token_overlay(&OVERLAY)
+        let base =
+            if scheme == ColorScheme::Dark { Theme::system(octara::ColorScheme::Dark) } else { Theme::system(octara::ColorScheme::Light) };
+        base.oklch_color(ColorToken::Accent, oklch(0.55, 0.1, 220.0)).with_density(Density::Compact).override_with(|theme| {
+            theme.materials.set(
+                Material::Surface,
+                MaterialStyle { fallback: Color::new([0.2, 0.4, 0.6, 1.0]), backdrop: None, terminal_border: None },
+            );
+            theme.motion.duration_scale = 0.0;
+        })
     }
 }
 
@@ -24,7 +26,7 @@ fn pack_resolves_authored_tokens_in_the_kit_subtree() {
         .app_mut()
         .open_window(WindowOptions::default(), |_| {
             octara_kit::theme::theme_pack(
-                col().child(el().size(30).material(MaterialToken::Surface).motion(MotionToken::Snappy).test_id("surface")),
+                vstack().child(hstack().size(30).material(Material::Surface).animation(Animation::snappy()).test_id("surface")),
                 &ExternalPack,
                 ColorScheme::Dark,
             )
@@ -37,5 +39,5 @@ fn pack_resolves_authored_tokens_in_the_kit_subtree() {
     assert_eq!(theme.density(), Density::Compact);
     assert_eq!(theme.get(ColorToken::Accent), ExternalPack.theme(ColorScheme::Dark).get(ColorToken::Accent));
     assert_eq!(tree.visual(surface).background, Some(Color::new([0.2, 0.4, 0.6, 1.0])));
-    assert_eq!(tree.visual(surface).motion, Motion::NONE);
+    assert_eq!(tree.visual(surface).animation, Animation::none());
 }

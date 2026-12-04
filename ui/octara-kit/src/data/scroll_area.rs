@@ -44,9 +44,9 @@ impl ScrollArea {
     }
 
     fn element(self) -> El {
-        let area = col().role(Role::ScrollView).min_w_0().min_h_0();
-        let area = if self.axes.allows_y() { area.scroll_y() } else { area };
-        let area = if self.axes.allows_x() { area.scroll_x() } else { area };
+        let area = vstack().role(Role::ScrollView).min_width(0).min_height(0);
+        let area = if self.axes.allows_y() { area.scroll(octara::Axis::Vertical) } else { area };
+        let area = if self.axes.allows_x() { area.scroll(octara::Axis::Horizontal) } else { area };
         self.root.apply(area.children(self.children))
     }
 }

@@ -33,6 +33,10 @@ pub enum GeometryDemand {
 #[derive(Debug, Default)]
 pub struct TreeDelta {
     pub created: Vec<NodeId>,
+    pub exit_reentries: Vec<(NodeId, NodeId)>,
+    pub matched_departures: rustc_hash::FxHashMap<NodeId, crate::model::motion::GeometryMatch>,
+    pub animations: rustc_hash::FxHashMap<NodeId, crate::model::motion::AnimationTransaction>,
+    pub animation_origins: rustc_hash::FxHashMap<NodeId, crate::model::style::Visual>,
     pub retired: Vec<RetiredNode>,
     pub topology_dirty: DirtyBitmap,
     pub layout_dirty: DirtyBitmap,
@@ -121,6 +125,10 @@ impl TreeDelta {
 
     pub fn clear(&mut self) {
         self.created.clear();
+        self.exit_reentries.clear();
+        self.matched_departures.clear();
+        self.animations.clear();
+        self.animation_origins.clear();
         self.retired.clear();
         self.topology_dirty.clear();
         self.paint_dirty.clear();
@@ -147,6 +155,12 @@ impl TreeDelta {
     pub fn merge_from(&mut self, next: &mut Self) {
         self.merge_paint(next);
         self.created.append(&mut next.created);
+        self.exit_reentries.append(&mut next.exit_reentries);
+        self.matched_departures.extend(next.matched_departures.drain());
+        self.animations.extend(next.animations.drain());
+        for (node, visual) in next.animation_origins.drain() {
+            self.animation_origins.entry(node).or_insert(visual);
+        }
         self.retired.append(&mut next.retired);
         self.topology_dirty.union_with(&next.topology_dirty);
         self.layout_dirty.union_with(&next.layout_dirty);

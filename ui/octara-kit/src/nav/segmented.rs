@@ -1,9 +1,9 @@
 //! A compact, equal-width radio group.
 
-use super::indicator::Indicator;
-use crate::headless::{Choice, RadioGroupState};
+use super::selection::selection_indicator;
+use crate::headless::{core::collection::Choice, input::radio_group::RadioGroupState};
 use crate::{
-    action::button::{ButtonVariant, Size},
+    action::button::{ButtonVariant, ControlSize},
     row_value,
     theme::{
         builder::{Root, impl_styled},
@@ -21,8 +21,8 @@ pub struct Segmented<K: 'static> {
     choices: ReadList<K, Choice>,
     id: Option<String>,
     label: Option<String>,
-    size: Size,
-    motion: MotionToken,
+    size: ControlSize,
+    motion: Animation,
     label_style: StylePatch,
     track_style: StylePatch,
     option_style: StylePatch,
@@ -39,8 +39,8 @@ pub fn segmented<K: Clone + Eq + Hash + KeyDisplay + 'static>(
         choices: choices.into_read_list(),
         id: None,
         label: None,
-        size: Size::default(),
-        motion: MotionToken::Tactile,
+        size: ControlSize::default(),
+        motion: Animation::snappy_with(0.24, 0.0),
         label_style: StylePatch::default(),
         track_style: StylePatch::default(),
         option_style: StylePatch::default(),
@@ -61,25 +61,13 @@ impl<K: 'static> Segmented<K> {
         self
     }
 
-    pub fn control_size(mut self, size: Size) -> Self {
+    pub fn control_size(mut self, size: ControlSize) -> Self {
         self.size = size;
         self
     }
 
-    pub fn sm(self) -> Self {
-        self.control_size(Size::Sm)
-    }
-
-    pub fn md(self) -> Self {
-        self.control_size(Size::Md)
-    }
-
-    pub fn lg(self) -> Self {
-        self.control_size(Size::Lg)
-    }
-
-    /// Sets the motion token used by the selection indicator.
-    pub fn motion(mut self, motion: MotionToken) -> Self {
+    /// Sets the animation used by the selection indicator.
+    pub fn animation(mut self, motion: Animation) -> Self {
         self.motion = motion;
         self
     }
@@ -122,54 +110,100 @@ impl<K: Clone + Eq + Hash + KeyDisplay + 'static> Segmented<K> {
     fn render(self, build: &mut BuildCx<'_>) -> El {
         let Self { root, value, choices, id, label, size, motion, label_style, track_style, option_style, indicator_style } = self;
         let state = RadioGroupState::new(build, choices, value);
-        let indicator = Indicator::new(build);
+        let scope = build.scope();
         let group = build_inner(label, id.as_deref(), &label_style);
-        let (track, highlight) = segment_track(motion, &track_style, &indicator_style);
-        let track = indicator.layer(track, highlight, id.as_deref(), value, choices).child(each(choices, move |build, key, choice| {
+        let track = hstack().spacing(4).padding(3).shape(Shape::Capsule).background(ColorToken::Fill).style_patch(&track_style);
+        let track = scrub(build, track, choices, value).child(each(choices, move |_, key, choice| {
             let button = segment_button(choice, size, &option_style, id.as_ref().map(|id| format!("{id}-option-{key}")));
-            state.radio(indicator.observe_choice(build, button, value, key.clone()), key.clone())
+            let style = indicator_style.clone();
+            let button = selection_indicator(button, value, key.clone(), scope, id.clone(), move || {
+                hstack()
+                    .shape(Shape::Concentric)
+                    .background(ColorToken::Elevated)
+                    .shadow(Elevation::Subtle)
+                    .layout_animation(motion)
+                    .style_patch(&style)
+            });
+            state.radio(button, key.clone())
         }));
         root.apply(state.group(group.child(track)))
     }
 }
 
+fn scrub<K: Clone + Eq + Hash + 'static>(
+    build: &mut BuildCx<'_>,
+    track: El,
+    choices: ReadList<K, Choice>,
+    selected: Binding<Option<K>>,
+) -> El {
+    let geometry = build.signal(None::<LayoutBox>);
+    let initial = build.signal(None::<Option<K>>);
+    track.observe_geometry(geometry).behavior_first(|behavior| {
+        behavior.on(HandlerKind::Drag, move |write, event| {
+            let HandlerEvent::Interaction { payload: octara::InteractionPayload::Drag(drag), local_pos, .. } = event else { return };
+            match drag.phase {
+                DragPhase::Start => {
+                    let selected = write.get(selected);
+                    write.set(initial, Some(selected));
+                }
+                DragPhase::Cancel => {
+                    if let Some(previous) = write.get(initial) {
+                        write.set_if_changed(selected, previous);
+                    }
+                    write.set(initial, None);
+                    return;
+                }
+                DragPhase::Move | DragPhase::End => {}
+            }
+            if let (Some(at), Some(bounds)) = (*local_pos, write.get(geometry)) {
+                let width = (bounds.rect.w - bounds.padding.left - bounds.padding.right).max(0.0);
+                let key = write.read(|read| {
+                    let count = read.len(choices);
+                    if count == 0 || width <= 0.0 {
+                        return None;
+                    }
+                    let rank = ((at.x - bounds.padding.left) / width * count as f32).floor() as usize;
+                    let key = read.row(choices, rank.min(count - 1))?;
+                    read.with_row(choices, &key, |choice| choice.is_some_and(|choice| !choice.disabled)).then_some(key)
+                });
+                if let Some(key) = key {
+                    write.set_if_changed(selected, Some(key));
+                }
+            }
+            if drag.phase == DragPhase::End {
+                write.set(initial, None);
+            }
+        })
+    })
+}
+
 fn build_inner(label: Option<String>, id: Option<&str>, style: &StylePatch) -> El {
-    let mut group = col().gap(sp(1.5));
+    let mut group = vstack().spacing(spacing_steps(1.5));
     if let Some(id) = id {
         group = group.test_id(id.to_owned());
     }
     if let Some(label) = label {
-        let legend = text(label.clone()).text_sm().select_none().style_patch(style);
+        let legend = text(label.clone()).font(octara::Font::Subheadline).select_none().style_patch(style);
         let legend = if let Some(id) = id { legend.test_id(format!("{id}-label")) } else { legend };
         group = group.label(label).child(legend);
     }
     group
 }
 
-fn segment_track(motion: MotionToken, style: &StylePatch, indicator_style: &StylePatch) -> (El, El) {
-    let track = row().gap_1().p_1().rounded_md().bg_surface().border(1).border_color(ColorToken::Border).style_patch(style);
-    let highlight = el()
-        .bg_background()
-        .dark(|s| s.bg_surface_elevated())
-        .rounded_md()
-        .shadow_sm()
-        .motion(motion)
-        .flip_mode(FlipMode::Scale)
-        .style_patch(indicator_style);
-    (track, highlight)
-}
-
-fn segment_button(choice: RowSignal<Choice>, size: Size, style: &StylePatch, id: Option<String>) -> El {
+fn segment_button(choice: RowSignal<Choice>, size: ControlSize, style: &StylePatch, id: Option<String>) -> El {
     let button = button_part(
-        text(bind(move |read| row_value(choice, read, |item| item.label.clone()))).select_none().text_align(TextAlign::Center),
+        hstack()
+            .child(text(bind(move |read| row_value(choice, read, |item| item.label.clone()))).select_none().text_align(TextAlign::Center)),
         size,
         ButtonVariant::Ghost,
     )
     .description(bind(move |read| row_value(choice, read, |item| item.description.clone())))
-    .grow(1.0)
-    .shrink(0.0)
-    .z(1)
-    .when(State::CHECKED, |style| style.bg(Color::TRANSPARENT))
+    .expand()
+    .z_index(1)
+    .foreground(ColorToken::LabelSecondary)
+    .hover(|style| style.background(Color::TRANSPARENT).foreground(ColorToken::Label))
+    .pressed(|style| style.background(Color::TRANSPARENT).foreground(ColorToken::LabelTertiary))
+    .for_state(State::CHECKED, |style| style.background(Color::TRANSPARENT).foreground(ColorToken::Label))
     .style_patch(style);
     if let Some(id) = id { button.test_id(id) } else { button }
 }

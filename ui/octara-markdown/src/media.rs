@@ -6,15 +6,19 @@ use std::sync::Arc;
 
 pub(crate) fn block_image(url: &str, alt: &str) -> El {
     if url.is_empty() {
-        return text(alt.to_owned()).label(alt.to_owned()).role(Role::Image).text_color(ColorToken::TextMuted);
+        return text(alt.to_owned()).label(alt.to_owned()).role(Role::Image).foreground(ColorToken::LabelSecondary);
     }
-    image_source(ImageSource::Uri(Arc::from(url))).object_fit(ObjectFit::Contain).max_w(rel(1.0)).role(Role::Image).label(alt.to_owned())
+    image_source(ImageSource::Uri(Arc::from(url)))
+        .object_fit(ObjectFit::Contain)
+        .max_width(fraction(1.0))
+        .role(Role::Image)
+        .label(alt.to_owned())
 }
 
 pub(crate) fn block_video(src: &str, poster: Option<&str>) -> El {
     let mut source = VideoSource::new(src);
     source.poster = poster.map(str::to_owned);
-    video(source).w_full().aspect_ratio(16.0 / 9.0)
+    video(source).fill_width().aspect_ratio(16.0 / 9.0)
 }
 
 pub(crate) fn inline_image(range: Range<usize>, url: &str) -> Option<InlineAttachment> {

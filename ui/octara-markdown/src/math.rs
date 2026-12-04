@@ -127,7 +127,7 @@ impl State {
 
 impl MathDocument {
     pub(super) fn new(build: &BuildCx<'_>) -> Self {
-        Self { scoped: build.context::<Arc<dyn MathRenderer>>(), state: Arc::new(Mutex::new(State::default())) }
+        Self { scoped: build.env_key::<crate::MathRendererKey>(), state: Arc::new(Mutex::new(State::default())) }
     }
 
     pub(super) fn render(&self, renderer: &dyn MarkdownRenderer, tex: &str, style: MathRenderStyle, complete: bool) -> Option<MathLayout> {
@@ -156,7 +156,7 @@ pub(super) fn render_style(theme: &MarkdownTheme, span: Option<Span>, display: b
     let defaults = Theme::default();
     let span = span.unwrap_or_default();
     let font_size = span.size.unwrap_or_else(|| match theme.text_size {
-        FontSize::Len(length) => length.px(&defaults).unwrap_or_else(|| defaults.text_scale_of(FontSizeToken::Base).size),
+        FontSize::Len(length) => length.resolve_pixels(&defaults).unwrap_or_else(|| defaults.text_scale_of(Font::Body).size),
         FontSize::Token(token) => defaults.text_scale_of(token).size,
     });
     let color = span.color.or(theme.math.color).unwrap_or(theme.text_color);

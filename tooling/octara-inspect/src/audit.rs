@@ -18,6 +18,11 @@ pub use octara_core::model::audit::{AuditFinding, AuditNode, AuditProvenance};
 
 /// Inspect a deterministic preorder slice of settled nodes and append findings.
 /// A rule registered in build context receives only the nodes selecting that rule.
+pub struct AuditRuleKey;
+impl octara_core::runtime::EnvKey for AuditRuleKey {
+    type Value = Arc<dyn AuditRule>;
+}
+
 pub trait AuditRule: Send + Sync {
     fn check(&self, nodes: &[AuditNode<'_>], findings: &mut Vec<AuditFinding>);
 }
@@ -115,7 +120,7 @@ pub(crate) fn run(window: &WindowRuntime, world: &ReactiveWorld, rules: &[Arc<dy
         if exposes_semantics(&node) {
             node.accessible_name = accessible_name(tree, id, role, modal);
         }
-        if let Some((scope, rule)) = window.node_context::<Arc<dyn AuditRule>>(world, id) {
+        if let Some((scope, rule)) = window.node_env::<AuditRuleKey>(world, id) {
             let index = *rule_indices.entry(scope).or_insert_with(|| {
                 let index = scoped_rules.len();
                 scoped_rules.push((rule, Vec::new()));

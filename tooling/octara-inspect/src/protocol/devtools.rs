@@ -4,7 +4,7 @@ pub use octara_core::model::devtools::LayoutProbe;
 use octara_core::model::{
     geometry::Rect,
     style::Contain,
-    theme::{FontSizeToken, RadiusToken, TextScale},
+    theme::{Font, RadiusToken, TextScale},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -45,7 +45,7 @@ pub struct ThemeTokens {
     /// Built-in or currently authored custom color tokens, as 8-bit sRGB RGBA.
     pub colors: BTreeMap<String, [u8; 4]>,
     pub radii: BTreeMap<RadiusToken, f32>,
-    pub typography: BTreeMap<FontSizeToken, TextScale>,
+    pub typography: BTreeMap<Font, TextScale>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -64,7 +64,6 @@ pub struct DevtoolsSnapshot {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BoxModel {
     pub target: TargetRef,
-    pub margin: Rect,
     pub border: Rect,
     pub padding: Rect,
     pub content: Rect,

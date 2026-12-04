@@ -2,44 +2,52 @@
 
 use std::{collections::BTreeMap, fmt::Display, hash::Hash};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use crate::headless::{SelectionModel, input::checkbox::CheckValue};
 use octara::prelude::*;
 
 use crate::headless::{
-    Control,
+    core::control::Control,
     core::{
-        collection::{Choice, Collection, Navigation, RovingFocus, SelectionModel},
+        collection::{Choice, Collection, Navigation, RovingFocus},
         id::Id,
         overlay::{AnchorPosition, DismissableLayer, FocusScope, close_scope},
     },
-    input::checkbox::CheckValue,
 };
 
 /// Connects a menu section with its accessible heading.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[derive(Clone, Copy)]
 pub struct MenuSection(Id);
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl MenuSection {
     pub fn new() -> Self {
         Self::default()
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl Default for MenuSection {
     fn default() -> Self {
         Self(Id::new())
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Submenu {
     open: Binding<bool>,
     blocked: bool,
+    items: String,
 }
 
 #[derive(Clone, Copy)]
 struct MenuRoot {
     open: Binding<bool>,
     scope: ScopeId,
+    flash: Signal<Option<String>>,
+    flash_gen: Signal<u64>,
+    hover: Signal<Option<Vec<String>>>,
     // An opener's business-key path survives retirement of the popup that built it.
     submenus: Signal<BTreeMap<Vec<String>, Submenu>>,
 }
@@ -50,9 +58,30 @@ impl MenuRoot {
             .mutate(self.submenus, |submenus| submenus.get(path).is_some_and(|submenu| submenu.blocked) && submenus.remove(path).is_some());
     }
 
+    fn moving_toward_child(self, write: &mut WriteCx<'_>, parent: &[String]) -> bool {
+        let Some((from, to)) = write.pointer_motion().filter(|(from, to)| from != to) else { return false };
+        let items = write.with(self.submenus, |submenus| {
+            submenus
+                .iter()
+                .rev()
+                .find(|(path, child)| path.len() == parent.len() + 1 && path.starts_with(parent) && !child.blocked)
+                .map(|(_, child)| child.items.clone())
+        });
+        items.and_then(|items| write.named_bounds(&items)).is_some_and(|bounds| super::corridor::toward(from, to, bounds))
+    }
+
     fn close_descendants(self, write: &mut WriteCx<'_>, path: &[String]) {
+        self.close_branch(write, path, true);
+    }
+
+    fn close_branch(self, write: &mut WriteCx<'_>, path: &[String], remove_owner: bool) {
         let descendants = write.with(self.submenus, |submenus| {
-            submenus.iter().rev().filter(|(key, _)| key.starts_with(path)).map(|(key, submenu)| (key.clone(), *submenu)).collect::<Vec<_>>()
+            submenus
+                .iter()
+                .rev()
+                .filter(|(key, _)| key.starts_with(path) && (remove_owner || key.len() > path.len()))
+                .map(|(key, submenu)| (key.clone(), submenu.clone()))
+                .collect::<Vec<_>>()
         });
         for (key, submenu) in descendants {
             if key.len() > path.len() && write.is_binding_alive(submenu.open) && !submenu.blocked && write.get(submenu.open) {
@@ -107,7 +136,14 @@ impl<K: Clone + Eq + Hash + Display + 'static> MenuState<K> {
 impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
     pub fn with_collection(build: &mut BuildCx<'_>, open: impl Into<Control<bool>>, collection: Collection<K, T>) -> Self {
         let open = open.into().bind(build);
-        let root = MenuRoot { open, scope: build.scope(), submenus: build.signal(BTreeMap::new()) };
+        let root = MenuRoot {
+            open,
+            scope: build.scope(),
+            flash: build.signal(None),
+            flash_gen: build.signal(0),
+            hover: build.signal(None),
+            submenus: build.signal(BTreeMap::new()),
+        };
         let attachment = build.signal(None::<Attachment>);
         let entry = build.signal(None);
         build.watch(
@@ -122,16 +158,14 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
                             attachment.root.close_descendants(write, &attachment.path);
                         }
                     } else {
+                        write.set_if_changed(root.flash, None);
+                        write.set_if_changed(root.hover, None);
                         root.close_descendants(write, &[]);
                     }
                 }
             },
         );
         Self { open, root, path: None, attachment, entry, collection, id: Id::new() }
-    }
-
-    pub fn rows(self) -> ReadList<K, T> {
-        self.collection.rows()
     }
 
     pub fn is_open(self, read: &mut ReadCx<'_>) -> bool {
@@ -155,7 +189,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
     pub fn button<C>(self, element: El<C>) -> El<C> {
         self.trigger(element.role(Role::Button)).behavior_first(|behavior| {
             behavior
-                .on_press(move |write| {
+                .on_tap(move |write| {
                     let open = write.read(|read| self.is_open(read));
                     self.set_open(write, !open);
                 })
@@ -199,15 +233,55 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
     }
 
     /// Attaches an action item. Press handlers authored on the element run after dismissal is requested.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn item<C>(self, element: El<C>, key: &K) -> El<C> {
-        self.row(element.role(Role::MenuItem), key).behavior_first(|behavior| behavior.on_press(move |write| self.close_root(write)))
+        self.row(element.role(Role::MenuItem), key).behavior_first(|behavior| behavior.on_tap(move |write| self.close_root(write)))
     }
 
+    pub(crate) fn command_item<C>(self, element: El<C>, key: &K, command: String) -> El<C> {
+        let item = self.row(element.role(Role::MenuItem), key);
+        let id = self.item_id(key);
+        let flash_id = id.clone();
+        item.style_with(move |read, style| {
+            if read.with(self.root.flash, |active| active.as_deref() == Some(&flash_id)) {
+                style.style(StyleProp::InteractionFill(Box::new(ColorToken::FillPressed)))
+            } else {
+                style
+            }
+        })
+        .behavior_first(|behavior| {
+            behavior.on_tap(move |write| {
+                if write.get(self.root.flash).is_some() {
+                    return;
+                }
+                let generation = write.update(self.root.flash_gen, |generation| {
+                    *generation = generation.checked_add(1).expect("menu flash generation exhausted");
+                    *generation
+                });
+                write.set(self.root.flash, Some(id.clone()));
+                write.request_command_after_commit(&command);
+                let id = id.clone();
+                write.spawn_in(self.root.scope, "menu selection", move |task| async move {
+                    task.sleep(std::time::Duration::from_millis(60)).await;
+                    task.write(|write| {
+                        if write.get(self.root.flash_gen) == generation
+                            && write.with(self.root.flash, |active| active.as_ref() == Some(&id))
+                        {
+                            write.set(self.root.flash, None);
+                            self.close_root(write);
+                        }
+                    });
+                });
+            })
+        })
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn checkbox_item<C, V: CheckValue>(self, element: El<C>, key: &K, checked: impl Into<Binding<V>>) -> El<C> {
         let checked = checked.into();
         self.row(element.role(Role::MenuItemCheckbox), key).checked(bind(move |read| read.get(checked).checked())).behavior_first(
             |behavior| {
-                behavior.on_press(move |write| {
+                behavior.on_tap(move |write| {
                     let next = write.get(checked).toggle();
                     self.close_root(write);
                     write.set(checked, next);
@@ -216,6 +290,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
         )
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn radio_item<C>(self, element: El<C>, key: &K, selected: impl Into<Binding<Option<K>>>) -> El<C> {
         let selected = SelectionModel::Single(selected.into());
         let checked_key = key.clone();
@@ -223,17 +298,19 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
         self.row(element.role(Role::MenuItemRadio), &key)
             .checked(move |read: &mut ReadCx<'_>| selected.contains(read, &checked_key))
             .behavior_first(|behavior| {
-                behavior.on_press(move |write| {
+                behavior.on_tap(move |write| {
                     self.close_root(write);
                     selected.select(write, key.clone());
                 })
             })
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn section<C>(self, element: El<C>, section: MenuSection) -> El<C> {
         element.role(Role::Group).labelled_by(section.0.part("heading"))
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn heading<C>(self, element: El<C>, section: MenuSection) -> El<C> {
         element.id(section.0.part("heading")).role(Role::Heading)
     }
@@ -258,18 +335,48 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
         let submenu_key = key.to_string();
         let activation_key = submenu_key.clone();
         let open_child = move |write: &mut WriteCx<'_>| {
+            if write.read(|read| self.submenu_open(read, &activation_key, child.open)) {
+                return;
+            }
+            let parent = write.read(|read| self.path(read));
+            self.root.close_branch(write, &parent, false);
             let path = write.read(|read| self.submenu_path(read, &activation_key));
             self.root.authorize(write, &path);
             child.open_from(write, Navigation::First);
         };
         let key_open_child = open_child.clone();
+        let hover_open_child = open_child.clone();
+        let hover_key = submenu_key.clone();
         let expanded_key = submenu_key.clone();
         let row = self
             .row(element.role(Role::MenuItem), key)
             .expanded(bind(move |read| self.submenu_open(read, &expanded_key, child.open)))
             .controls(child.id.part("items"))
+            .on_hover(move |write, hovering| {
+                let path = write.read(|read| self.submenu_path(read, &hover_key));
+                if !hovering {
+                    if write.with(self.root.hover, |candidate| candidate.as_ref() == Some(&path)) {
+                        write.set(self.root.hover, None);
+                    }
+                    return;
+                }
+                if !self.root.moving_toward_child(write, &path[..path.len() - 1]) {
+                    hover_open_child(write);
+                    return;
+                }
+                write.set(self.root.hover, Some(path.clone()));
+                let open = hover_open_child.clone();
+                write.spawn_in(self.root.scope, "submenu hover", move |task| async move {
+                    task.sleep(std::time::Duration::from_millis(240)).await;
+                    task.write(|write| {
+                        if write.with(self.root.hover, |candidate| candidate.as_ref() == Some(&path)) {
+                            open(write);
+                        }
+                    });
+                });
+            })
             .behavior_first(|behavior| {
-                behavior.on_press(open_child).on_key(move |write, event| {
+                behavior.on_tap(open_child).on_key(move |write, event| {
                     if event.modifiers.is_empty() && event.key == Key::Right {
                         key_open_child(write);
                         return true;
@@ -289,7 +396,10 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
                     move |write, _, _| {
                         write.set(child.attachment, Some(attachment.clone()));
                         write.update(self.root.submenus, |submenus| {
-                            submenus.insert(attachment.path.clone(), Submenu { open: child.open, blocked: false });
+                            submenus.insert(
+                                attachment.path.clone(),
+                                Submenu { open: child.open, blocked: false, items: child.id.part("items") },
+                            );
                         });
                     },
                 );

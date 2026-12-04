@@ -5,7 +5,7 @@ use octara_render::{curves::CurveBuf, frame::DrawKind};
 #[test]
 fn builtin_math_typesets_supported_tex_as_deterministic_paths() {
     let renderer = BuiltinMathRenderer;
-    let style = MathRenderStyle { font_size: 16.0, color: ColorToken::Text.into(), display: true };
+    let style = MathRenderStyle { font_size: 16.0, color: ColorToken::Label.into(), display: true };
     for tex in [
         r"x_i^2 + \frac{\alpha}{\beta} = \sqrt[3]{\gamma}",
         r"\sum_{n=0}^\infty x_n + \int_0^1 \mathrm{d}x = \prod_{k=1}^{4} k",
@@ -49,9 +49,7 @@ fn inline_math_keeps_exact_source_and_updates_vector_color() {
     let red = rgb(0xaa3311);
     let color = driver.app_mut().build(|b| b.signal(green)).unwrap();
     let mut mounted = Mounted::new(driver, move |b| {
-        markdown(b, source)
-            .theme_patch(move |r: &mut ReadCx<'_>| ThemePatch::default().color(ColorToken::Text, r.get(color)))
-            .test_id("markdown")
+        markdown(b, source).theme_with(move |read, theme| theme.set_color(ColorToken::Label, read.get(color))).test_id("markdown")
     });
     let node = formula_node(&mounted, "b0");
     let range = 7..7 + formula.len();
@@ -96,7 +94,7 @@ fn display_math_centers_narrow_content_and_scrolls_wide_content() {
     let short = "$$x+1$$";
     let wide = format!("$$\n{}\n$$", "x + ".repeat(160) + "x");
     let source = format!("{short}\n\n{wide}");
-    let mut mounted = Mounted::new(HeadlessDriver::default(), move |b| markdown(b, source).w(280.0).test_id("markdown"));
+    let mut mounted = Mounted::new(HeadlessDriver::default(), move |b| markdown(b, source).width(280.0).test_id("markdown"));
     let row = block(&mounted, "b0");
     let formula = formula_node(&mounted, "b0");
     let parent = mounted.window().geometry(row).unwrap().rect;
@@ -207,10 +205,10 @@ fn formula_renderer_overrides_are_scoped_and_errors_are_per_document() {
         };
         let a = invalid(b, "invalid-a");
         let b_view = invalid(b, "invalid-b");
-        b.provide::<Arc<dyn MathRenderer>>(Arc::new(CustomMath(scope_log)));
+        b.provide_env::<octara_markdown::MathRendererKey>(Arc::new(CustomMath(scope_log)));
         let default = markdown(b, r"$\scoped$");
         let over = markdown_with(b, r"$$\explicit$$", MarkdownConfig::document().math_renderer(Arc::new(CustomMath(override_log))));
-        col().children([a, b_view, default, over])
+        vstack().children([a, b_view, default, over])
     });
     assert_eq!(*scoped.lock().unwrap(), [(r"\scoped".to_owned(), false)]);
     assert_eq!(*overrides.lock().unwrap(), [(r"\explicit".to_owned(), true)]);

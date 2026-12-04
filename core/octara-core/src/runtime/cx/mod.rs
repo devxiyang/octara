@@ -9,12 +9,12 @@ pub use binding::Binding;
 pub use close::CloseHandle;
 pub(crate) use tracking::TrackedSources;
 
-use crate::model::geometry::WindowViewport;
+use crate::model::geometry::{Point, Rect, WindowViewport};
 use crate::model::identity::WindowId;
 use crate::model::input::DragPreview;
 use crate::model::text::{TextPreShaper, TextStyle};
-use crate::model::theme::{Breakpoint, Theme};
-use crate::model::window::{SystemPreferences, WindowChrome, WindowGeometry};
+use crate::model::theme::Theme;
+use crate::model::window::{WindowChrome, WindowGeometry};
 use crate::tree::Tree;
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -147,10 +147,9 @@ pub struct BuildCx<'a> {
     pub(crate) scope: ScopeId,
     pub(crate) window: Option<WindowId>,
     pub(crate) tasks: Option<TaskSpawner>,
-    viewport: Option<(ReadSignal<WindowViewport>, ReadSignal<Breakpoint>)>,
+    viewport: Option<ReadSignal<WindowViewport>>,
     window_metrics: Option<(ReadSignal<WindowChrome>, ReadSignal<WindowGeometry>)>,
     interaction: Option<InteractionSignals>,
-    system_preferences: Option<ReadSignal<SystemPreferences>>,
     pub(crate) authoring: Option<&'a mut WindowAuthoring>,
     window_scope: Option<ScopeId>,
     text_pre_shaper: Option<TextPreShaper>,
@@ -179,7 +178,6 @@ impl<'a> BuildCx<'a> {
             viewport: None,
             window_metrics: None,
             interaction: None,
-            system_preferences: None,
             authoring: None,
             window_scope: None,
             text_pre_shaper: None,
@@ -246,8 +244,8 @@ impl<'a> BuildCx<'a> {
         Some((tree.theme(), tree.text_style(tree.root())))
     }
 
-    pub fn with_viewport(mut self, viewport: ReadSignal<WindowViewport>, breakpoint: ReadSignal<Breakpoint>) -> Self {
-        self.viewport = Some((viewport, breakpoint));
+    pub fn with_viewport(mut self, viewport: ReadSignal<WindowViewport>) -> Self {
+        self.viewport = Some(viewport);
         self
     }
 
@@ -258,11 +256,6 @@ impl<'a> BuildCx<'a> {
 
     pub(crate) fn with_interaction(mut self, interaction: InteractionSignals) -> Self {
         self.interaction = Some(interaction);
-        self
-    }
-
-    pub(crate) fn with_system_preferences(mut self, preferences: ReadSignal<SystemPreferences>) -> Self {
-        self.system_preferences = Some(preferences);
         self
     }
 
@@ -281,12 +274,7 @@ impl<'a> BuildCx<'a> {
 
     #[track_caller]
     pub fn viewport(&self) -> ReadSignal<WindowViewport> {
-        self.viewport.expect("build context has no viewport").0
-    }
-
-    #[track_caller]
-    pub fn breakpoint(&self) -> ReadSignal<Breakpoint> {
-        self.viewport.expect("build context has no viewport").1
+        self.viewport.expect("build context has no viewport")
     }
 
     #[track_caller]
@@ -309,12 +297,6 @@ impl<'a> BuildCx<'a> {
     #[track_caller]
     pub fn drag_preview(&self) -> ReadSignal<Option<DragPreview>> {
         self.interaction.expect("build context has no window drag preview").drag_preview.read_only()
-    }
-
-    /// Observe the appearance and accessibility preferences shared by the application's windows.
-    #[track_caller]
-    pub fn system_preferences(&self) -> ReadSignal<SystemPreferences> {
-        self.system_preferences.expect("system preferences require an application build context")
     }
 
     #[track_caller]
@@ -356,13 +338,18 @@ impl<'a> BuildCx<'a> {
     }
 
     #[track_caller]
-    pub fn provide<T: Clone + 'static>(&mut self, value: T) {
+    pub(crate) fn provide<T: Clone + 'static>(&mut self, value: T) {
         self.world.provide(self.scope, value);
     }
 
     #[track_caller]
-    pub fn context<T: Clone + 'static>(&self) -> Option<T> {
+    pub(crate) fn context<T: Clone + 'static>(&self) -> Option<T> {
         self.world.context(self.scope)
+    }
+
+    /// The deterministic stream installed for this application, if requested at startup.
+    pub fn deterministic_random(&self) -> Option<crate::runtime::app::DeterministicRandom> {
+        self.context()
     }
 
     /// Read current state once during construction without creating an observer.
@@ -407,11 +394,13 @@ pub struct WriteCx<'a> {
     pub(crate) commands: Option<&'a mut AppCommands>,
     pub(crate) tasks: Option<TaskSpawner>,
     pub(crate) tree: Option<&'a crate::tree::Tree>,
+    pub(crate) pointer: Option<(Point, Point)>,
+    pub(crate) engine: Option<&'a dyn crate::runtime::HostEngine>,
 }
 
 impl<'a> WriteCx<'a> {
     pub(crate) fn new(world: &'a mut ReactiveWorld, scope: ScopeId, window: Option<WindowId>) -> Self {
-        Self { world, scope, window, commands: None, tasks: None, tree: None }
+        Self { world, scope, window, commands: None, tasks: None, tree: None, pointer: None, engine: None }
     }
 
     pub fn with_tasks(mut self, tasks: TaskSpawner) -> Self {
@@ -431,6 +420,18 @@ impl<'a> WriteCx<'a> {
     /// Whether a previously captured scope still owns mounted resources.
     pub fn is_scope_alive(&self, scope: ScopeId) -> bool {
         self.world.is_scope_alive(scope)
+    }
+
+    /// The two most recent distinct pointer positions, in window coordinates.
+    pub fn pointer_motion(&self) -> Option<(Point, Point)> {
+        self.pointer
+    }
+
+    /// Queries a mounted name's sampled bounds in window coordinates.
+    pub fn named_bounds(&self, name: &str) -> Option<Rect> {
+        let tree = self.tree?;
+        let [node] = tree.named_nodes(name) else { return None };
+        self.engine?.interaction_bounds(tree, *node)
     }
 
     /// Queries a mounted name in the current window during event handling.

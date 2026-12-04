@@ -8,17 +8,17 @@ use super::{
     Position, Radius, ScrollbarVisibility, Shadows, Transform3D, UserSelect,
 };
 use crate::model::input::CursorStyle;
-use crate::model::motion::{Curve, FlipMode, Motion, TranslationTrack};
+use crate::model::motion::{Animation, GeometryMatch, PeriodicMotion, Transition, TranslationTrack};
 use crate::model::scroll::ScrollPolicy;
 use crate::model::text::{TextAlign, Wrap};
-use crate::model::theme::{
-    BoxShadow, Color, ColorToken, ColorValue, Family, Fill, LinearGradient, MaterialToken, MotionToken, ShadowToken,
-};
+use crate::model::theme::{BoxShadow, Color, ColorToken, ColorValue, Elevation, Family, Fill, LinearGradient, Material};
 
 /// One authored style property for a node.
 #[derive(Clone, PartialEq, Debug)]
 pub enum StyleProp {
     Display(Display),
+    Divider,
+    ScrollEdge(crate::model::geometry::Edge, crate::model::scroll::ScrollEdge),
     Direction(FlexDirection),
     TextDirection(Direction),
     FlexWrap(FlexWrap),
@@ -37,12 +37,6 @@ pub enum StyleProp {
     PaddingLeft(Length),
     PaddingStart(Length),
     PaddingEnd(Length),
-    MarginTop(Length),
-    MarginRight(Length),
-    MarginBottom(Length),
-    MarginLeft(Length),
-    MarginStart(Length),
-    MarginEnd(Length),
     Width(Length),
     Height(Length),
     MinWidth(Length),
@@ -53,8 +47,8 @@ pub enum StyleProp {
     AspectRatio(Option<f32>),
     Position(Position),
     Contain(Contain),
-    /// `n` equal columns (`grid_cols`).
-    GridCols(u16),
+    /// `n` equal columns (`grid_columns`).
+    GridColumns(u16),
     /// `n` equal rows (`grid_rows`).
     GridRows(u16),
     ColStart(GridPos),
@@ -89,7 +83,9 @@ pub enum StyleProp {
     Gradient(Arc<LinearGradient>),
     StaticGradient(&'static LinearGradient),
     ClearBackground,
-    Material(MaterialToken),
+    /// A transient interaction fill above conditional hover, focus, and selected fills.
+    InteractionFill(Box<ColorToken>),
+    Material(Material),
     RingWidth(Length),
     RingOffset(Length),
     RadiusTopLeft(Radius),
@@ -118,26 +114,25 @@ pub enum StyleProp {
     Opacity(f32),
     Transform3D(Option<Arc<Transform3D>>),
     StaticTransform3D(&'static Transform3D),
-    TranslateX(Length),
+    Scale(f32),
+    Offset([f32; 2]),
+    Rotation(f32),
+    PressScale(Option<f32>),
+    PressedAncestorScale([f32; 2]),
     TranslationTrack(Option<Arc<TranslationTrack>>),
     StaticTranslationTrack(&'static TranslationTrack),
-    ShadowToken(Option<ShadowToken>),
+    Elevation(Option<Elevation>),
     Shadow(Arc<[Option<BoxShadow>; 4]>),
     StaticShadow(&'static [Option<BoxShadow>; 4]),
     /// Whether this node can be the direct hit target. Descendants can still be hit.
     PointerEvents(bool),
     UserSelect(UserSelect),
     Cursor(CursorStyle),
-    /// How changes move here and below (`motion`).
-    Motion(Arc<Motion>),
-    StaticMotion(&'static Motion),
-    MotionToken(MotionToken),
-    ColorMotion(Curve),
-    OpacityMotion(Curve),
-    LayoutMotion(Curve),
-    /// Arrival scale and x/y offset in logical pixels.
-    EnterFrom([f32; 3]),
-    FlipMode(FlipMode),
+    Animation(Animation),
+    LayoutAnimation(Animation),
+    Transition(Arc<Transition>),
+    MatchedGeometry(Arc<GeometryMatch>),
+    PeriodicMotion(Arc<PeriodicMotion>),
 }
 
 const _: () = assert!(size_of::<StyleProp>() <= 16);
@@ -281,14 +276,10 @@ impl StyleProp {
 
     pub fn shadow(shadow: Shadows) -> Self {
         match shadow {
-            Shadows::None => Self::ShadowToken(None),
-            Shadows::Token(token) => Self::ShadowToken(Some(token)),
+            Shadows::None => Self::Elevation(None),
+            Shadows::Token(token) => Self::Elevation(Some(token)),
             Shadows::Custom(list) => Self::Shadow(Arc::new(list)),
         }
-    }
-
-    pub fn motion(motion: Motion) -> Self {
-        Self::Motion(Arc::new(motion))
     }
 
     #[doc(hidden)]
@@ -304,8 +295,7 @@ impl StyleProp {
             Self::ScrollPolicy(_) | Self::StaticScrollPolicy(_) => StyleSlot::ScrollPolicy,
             Self::Transform3D(_) | Self::StaticTransform3D(_) => StyleSlot::Transform,
             Self::TranslationTrack(_) | Self::StaticTranslationTrack(_) => StyleSlot::Translation,
-            Self::ShadowToken(_) | Self::Shadow(_) | Self::StaticShadow(_) => StyleSlot::Shadow,
-            Self::MotionToken(_) | Self::Motion(_) | Self::StaticMotion(_) => StyleSlot::Motion,
+            Self::Elevation(_) | Self::Shadow(_) | Self::StaticShadow(_) => StyleSlot::Shadow,
             Self::LetterSpacing(_) | Self::LetterSpacingEm(_) => StyleSlot::LetterSpacing,
             _ => StyleSlot::Variant(discriminant(self)),
         }
@@ -320,7 +310,6 @@ enum StyleSlot {
     Transform,
     Translation,
     Shadow,
-    Motion,
     LetterSpacing,
     Variant(Discriminant<StyleProp>),
 }

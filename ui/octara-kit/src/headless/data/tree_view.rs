@@ -10,7 +10,7 @@ use octara::prelude::{
 };
 
 use crate::headless::{
-    Control,
+    core::control::Control,
     core::{
         collection::{Collection, RovingFocus, SelectionModel},
         id::Id,
@@ -198,7 +198,7 @@ impl<K: Clone + Eq + Hash + 'static> TreeViewState<K> {
                     .on(HandlerKind::Focus, move |w, _| {
                         self.collection.set_active(w, Some(focus_key.clone()));
                     })
-                    .on_press(move |w| self.selection.select(w, press_key.clone()))
+                    .on_tap(move |w| self.selection.select(w, press_key.clone()))
                     .on_key(move |w, event| self.on_key(w, &keyboard_key, event))
             })
     }

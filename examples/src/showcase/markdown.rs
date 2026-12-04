@@ -106,7 +106,7 @@ pub fn view(b: &mut BuildCx<'_>) -> El {
         b,
         editor_style(textarea())
             .test_id("eclipse-composer")
-            .w(rel(1.0))
+            .width(fraction(1.0))
             .label("Message to the demo model")
             .placeholder("Try @Luna or /replay…")
             .rows(1, 4)
@@ -120,51 +120,51 @@ pub fn view(b: &mut BuildCx<'_>) -> El {
         },
     );
     let viewport = b.viewport();
-    let transcript = col()
+    let transcript = vstack()
         .test_id("answer")
         .label("Eclipse conversation")
-        .w(rel(1.0))
-        .style_with(move |r, p| p.max_h((r.get(viewport).unobscured_size().height - 164.0).clamp(180.0, 500.0)))
+        .width(fraction(1.0))
+        .style_with(move |r, p| p.max_height((r.get(viewport).unobscured_size().height - 164.0).clamp(180.0, 500.0)))
         .overflow_y(Overflow::Scroll)
         .follow_tail()
-        .gap(sp(4.0))
-        .p(sp(4.0))
-        .rounded(RadiusToken::Lg)
+        .spacing(spacing_steps(4.0))
+        .padding(spacing_steps(4.0))
+        .corner_radius(RadiusToken::Large)
         .border(1.0)
         .border_color(ColorToken::Border)
         .child(
-            col()
-                .max_w(rel(0.92))
+            vstack()
+                .max_width(fraction(0.92))
                 .align_self(AlignItems::End)
-                .bg(ColorToken::Surface)
-                .rounded(RadiusToken::Lg)
-                .p(sp(3.0))
+                .background(ColorToken::Surface)
+                .corner_radius(RadiusToken::Large)
+                .padding(spacing_steps(3.0))
                 .child(markdown(b, move |r: &mut ReadCx<'_>| r.get(question))),
         )
         .child(markdown_stream(b, reply.source, finished, StreamingOptions { effects: Some(REVEAL), ..StreamingOptions::default() }));
     super::section("Markdown")
-        .w(rel(1.0))
-        .max_w(680.0)
+        .width(fraction(1.0))
+        .max_width(680.0)
         .child(
-            row()
-                .align(AlignItems::Center)
-                .gap(sp(2.0))
-                .child(text("Local eclipse chat").grow(1.0).text_color(ColorToken::TextMuted).text_size(FontSizeToken::Sm))
+            hstack()
+                .align(octara::Align::Center)
+                .spacing(spacing_steps(2.0))
+                .child(text("Local eclipse chat").grow(1.0).foreground(ColorToken::LabelSecondary).font(Font::Subheadline))
                 .child(
                     button(move |r: &mut ReadCx<'_>| if r.get(reply.running) { "Streaming…" } else { "Replay answer" })
-                        .sm()
+                        .control_size(octara_kit::ControlSize::Small)
                         .test_id("stream")
                         .disabled(reply.running)
-                        .on_press(move |w| reply.replay(w)),
+                        .on_tap(move |w| reply.replay(w)),
                 ),
         )
         .child(transcript)
         .child(
-            row()
-                .align(AlignItems::End)
-                .gap(sp(2.0))
+            hstack()
+                .align(octara::Align::End)
+                .spacing(spacing_steps(2.0))
                 .child(input.grow(1.0).basis(0.0))
-                .child(button("Send").primary().test_id("eclipse-send").disabled(reply.running).on_press(submit)),
+                .child(button("Send").primary().test_id("eclipse-send").disabled(reply.running).on_tap(submit)),
         )
         .child(lightbox)
 }
@@ -189,7 +189,7 @@ fn suggestions(query: &TriggerQuery) -> Vec<Completion> {
 fn provide_renderer(b: &mut BuildCx<'_>, resolved: Signal<bool>, selected: Signal<Option<(Arc<str>, Arc<str>)>>) {
     let pill = Span {
         color: Some(ColorToken::Accent.into()),
-        background: Some(ColorToken::SurfaceSelected.into()),
+        background: Some(ColorToken::FillSelected.into()),
         padding_x: Some(5.0),
         padding_y: Some(2.0),
         radius: Some(5.0),
@@ -218,9 +218,9 @@ fn provide_renderer(b: &mut BuildCx<'_>, resolved: Signal<bool>, selected: Signa
         });
     #[allow(clippy::arc_with_non_send_sync)]
     let renderer: Arc<dyn MarkdownRenderer> = Arc::new(renderer);
-    b.provide(renderer);
-    b.provide::<Arc<dyn BlockSlotRenderer>>(Arc::new(EclipseSlots));
-    b.provide::<Arc<dyn MediaResolver>>(Arc::new(EclipseImages));
+    b.provide_env::<octara_markdown::MarkdownRendererKey>(renderer);
+    b.provide_env::<octara_markdown::BlockSlotRendererKey>(Arc::new(EclipseSlots));
+    b.provide_env::<octara::MediaResolverKey>(Arc::new(EclipseImages));
 }
 
 fn image_preview(b: &mut BuildCx<'_>, image: Signal<Option<(Arc<str>, Arc<str>)>>) -> View {
@@ -236,11 +236,11 @@ fn image_preview(b: &mut BuildCx<'_>, image: Signal<Option<(Arc<str>, Arc<str>)>
         .test_id("eclipse-lightbox")
         .title("Image preview")
         .content(move |b| {
-            let Some((url, alt)) = b.sample(image) else { return col() };
-            col()
-                .gap(sp(2.0))
-                .child(image_source(ImageSource::Uri(url)).w(rel(1.0)).object_fit(ObjectFit::Contain).label(alt.as_ref()))
-                .child(text(alt.to_string()).text_size(FontSizeToken::Sm).text_color(ColorToken::TextMuted))
+            let Some((url, alt)) = b.sample(image) else { return vstack() };
+            vstack()
+                .spacing(spacing_steps(2.0))
+                .child(image_source(ImageSource::Uri(url)).width(fraction(1.0)).object_fit(ObjectFit::Contain).label(alt.as_ref()))
+                .child(text(alt.to_string()).font(Font::Subheadline).foreground(ColorToken::LabelSecondary))
         })
         .into_view()
 }
@@ -257,7 +257,7 @@ impl BlockSlotRenderer for EclipseSlots {
                     disclosure(expanded)
                         .id(format!("eclipse-think-{id}"))
                         .header(text(move |r: &mut ReadCx<'_>| if r.get(complete) { "Observation plan" } else { "Planning…" }))
-                        .content(move |_| text(move |r: &mut ReadCx<'_>| r.with(body, |body| body.to_string())).p(sp(2.0)))
+                        .content(move |_| text(move |r: &mut ReadCx<'_>| r.with(body, |body| body.to_string())).padding(spacing_steps(2.0)))
                         .build(b),
                 )
             }
@@ -269,19 +269,19 @@ impl BlockSlotRenderer for EclipseSlots {
                 Some(
                     artifact("Convert brightness to magnitudes", icons::CODE).child(
                         text(move |r: &mut ReadCx<'_>| r.with(code, |code| code.to_string()))
-                            .text_family(FontFamilyToken::Mono)
-                            .text_size(FontSizeToken::Sm)
+                            .monospaced()
+                            .font(Font::Subheadline)
                             .text_reveal(move |r: &mut ReadCx<'_>| REVEAL.reveal(r.with(code, |code| code.len()), r.get(complete))),
                     ),
                 )
             }
             BlockSlot::Image { url, alt, .. } if url.as_ref() == "eclipse:moon" => Some(
                 image_source(ImageSource::Uri(url.clone()))
-                    .w(360.0)
-                    .max_w(rel(1.0))
+                    .width(360.0)
+                    .max_width(fraction(1.0))
                     .aspect_ratio(540.0 / 188.0)
                     .object_fit(ObjectFit::Contain)
-                    .rounded(RadiusToken::Md)
+                    .corner_radius(RadiusToken::Medium)
                     .label(alt.as_ref()),
             ),
             _ => None,
@@ -313,22 +313,27 @@ fn brightness_chart(code: ReadSignal<Arc<str>>, complete: ReadSignal<bool>) -> E
             }
         })
         .test_id("eclipse-chart")
-        .w(rel(1.0))
-        .h(94.0)
-        .text_color(ColorToken::TextMuted)
+        .width(fraction(1.0))
+        .height(94.0)
+        .foreground(ColorToken::LabelSecondary)
         .role(Role::Image)
         .label(move |r: &mut ReadCx<'_>| r.with(code, |code| format!("Relative lunar brightness. {}", code.replace(',', " ")))),
     )
 }
 
 fn artifact(title: &str, symbol: icons::PhosphorIcon) -> El {
-    col().gap(sp(3.0)).bg(ColorToken::Surface).rounded(RadiusToken::Md).p(sp(3.0)).child(
-        row()
-            .align(AlignItems::Center)
-            .gap(sp(2.0))
-            .child(icon(symbol.into()).size(16.0).text_color(ColorToken::Accent).a11y_hidden())
-            .child(text(title).text_size(FontSizeToken::Sm).text_weight(600)),
-    )
+    vstack()
+        .spacing(spacing_steps(3.0))
+        .background(ColorToken::Surface)
+        .corner_radius(RadiusToken::Medium)
+        .padding(spacing_steps(3.0))
+        .child(
+            hstack()
+                .align(octara::Align::Center)
+                .spacing(spacing_steps(2.0))
+                .child(icon(symbol.into()).size(16.0).foreground(ColorToken::Accent).a11y_hidden())
+                .child(text(title).font(Font::Subheadline).font_weight(600)),
+        )
 }
 
 struct EclipseImages;

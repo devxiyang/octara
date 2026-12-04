@@ -17,7 +17,7 @@ fn mock_requests_permission_and_releases_preview_on_background() {
     let (status, preview) = driver
         .app_mut()
         .build(|build| {
-            let status = build.context::<CameraHandle>().unwrap().status();
+            let status = build.env_key::<crate::camera::CameraHandleKey>().unwrap().status();
             assert_eq!(build.sample(status).permission, CameraPermission::Status(PermissionStatus::NotDetermined));
             (status, build.signal(None))
         })

@@ -155,6 +155,7 @@ pub(super) fn cpu_masks_upload_once(context: std::sync::Arc<super::GpuContext>) 
         let request = GlyphRequest {
             glyph_id: 351,
             physical_size: 14.0,
+            resident_phase_position: None,
             pixel: Some(HintSpec { ppem_px: 14, subpixel_x: 0, mode: GlyphHintMode::SmoothLight }),
             foreground: [0, 0, 0, 255],
         };

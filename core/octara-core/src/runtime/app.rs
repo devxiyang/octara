@@ -180,7 +180,7 @@ pub struct AppRuntime {
     pub(crate) frame_cycle: crate::runtime::telemetry::FrameCycleTimings,
     pub(crate) frame_telemetry_enabled: bool,
     pub(crate) modules: crate::runtime::module::ModuleRegistry,
-    pub(crate) system_preferences: Signal<SystemPreferences>,
+    pub(crate) env: crate::runtime::env::EnvSignals,
     host_preferences: Option<SystemPreferences>,
     memory_pressure: MemoryPressure,
     memory_pressure_signal: Signal<MemoryPressure>,
@@ -221,7 +221,7 @@ impl AppRuntime {
 
     pub fn with_namespace(namespace: [u64; 2], engine: impl Fn(WindowId, &WindowOptions) -> Box<dyn HostEngine> + 'static) -> Self {
         let mut world = ReactiveWorld::new();
-        let system_preferences = world.build(world.root_scope(), None).signal(SystemPreferences::default());
+        let env = crate::runtime::env::EnvSignals::install_root(&mut world.build(world.root_scope(), None));
         let memory_pressure_signal = world.build(world.root_scope(), None).signal(MemoryPressure::Normal);
         world.provide(world.root_scope(), crate::runtime::memory::PressureSignal(memory_pressure_signal.read_only()));
         let frame_backpressure = world.build(world.root_scope(), None).signal(crate::model::frame_pacing::FrameBackpressure::Normal);
@@ -231,7 +231,7 @@ impl AppRuntime {
         Self {
             world,
             modules: crate::runtime::module::ModuleRegistry::default(),
-            system_preferences,
+            env,
             host_preferences: None,
             memory_pressure: MemoryPressure::Normal,
             memory_pressure_signal,
@@ -344,7 +344,8 @@ impl AppRuntime {
         Ok(())
     }
 
-    pub fn system_preferences(&self) -> SystemPreferences {
+    #[doc(hidden)]
+    pub fn host_system_preferences(&self) -> SystemPreferences {
         self.host_preferences.clone().unwrap_or_default()
     }
 
@@ -356,6 +357,7 @@ impl AppRuntime {
         if !preferences.text_scale.is_finite() || preferences.text_scale <= 0.0 {
             preferences.text_scale = 1.0;
         }
+        preferences.glass_opacity = crate::model::theme::normalize_glass_opacity(preferences.glass_opacity);
         let previous = self.host_preferences.as_ref();
         if previous == Some(&preferences) {
             return;
@@ -367,7 +369,7 @@ impl AppRuntime {
                 window.force_project = true;
             }
         }
-        self.world.write(self.world.root_scope(), None).set_if_changed(self.system_preferences, preferences.clone());
+        self.env.update_preferences(&mut self.world.write(self.world.root_scope(), None), &preferences);
         self.host_preferences = Some(preferences);
     }
 
@@ -559,8 +561,7 @@ impl AppRuntime {
         self.require_active()?;
         let scope = self.world.root_scope();
         let value = self.guarded(|app| {
-            let mut cx =
-                app.world.build(scope, None).with_tasks(app.tasks.spawner()).with_system_preferences(app.system_preferences.read_only());
+            let mut cx = app.world.build(scope, None).with_tasks(app.tasks.spawner());
             f(&mut cx)
         });
         self.run_cycle(None)?;

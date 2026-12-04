@@ -1,3 +1,5 @@
+#![cfg(not(target_arch = "wasm32"))]
+
 use octara::{HostCommand, HostReply, Input, prelude::*};
 use octara_inspect::HeadlessDriver;
 use octara_markdown::{LinkPillContent, LinkVariantRule, LinkVariantRules, MarkdownConfig, MarkdownTheme, TextRecognizer, markdown_with};

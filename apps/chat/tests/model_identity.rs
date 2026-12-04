@@ -16,7 +16,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 fn open(models: Vec<ModelEntry>, store: Option<Store>) -> Session {
-    Session::new(Options { models, store, ..Options::default() }, |_, _| el().size(rel(1.0)).into())
+    Session::new(Options { models, store, ..Options::default() }, |_, _| hstack().size(fraction(1.0)).into())
 }
 
 fn send(session: &Session, text: &str) -> Option<u64> {

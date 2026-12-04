@@ -1,5 +1,8 @@
 use super::*;
-use octara_kit::headless::{Choice, Collection, ComboboxState, ListboxState, SelectionModel};
+use octara_kit::headless::{
+    SelectionModel, core::collection::Choice, core::collection::Collection, input::listbox::ListboxState,
+    input::select_search::SelectSearch,
+};
 
 fn btn(label: impl IntoText) -> El {
     button(label).build()
@@ -16,7 +19,7 @@ fn nested_dialog_and_popover_restore_each_openers_focus() {
     let mut driver = HeadlessDriver::default();
     let open = driver.app_mut().build(|b| b.signal(false)).unwrap();
     let mut mounted = Mounted::new(driver, move |_| {
-        col().child(btn("Open").test_id("open").on_press(move |w| w.set(open, true))).child(
+        vstack().child(btn("Open").test_id("open").on_tap(move |w| w.set(open, true))).child(
             dialog(DialogState::controlled(open.into()))
                 .test_id("dialog")
                 .title("Dialog")
@@ -29,7 +32,7 @@ fn nested_dialog_and_popover_restore_each_openers_focus() {
                         .test_id("choice")
                         .trigger(btn("More").autofocus())
                         .content(move |_| {
-                            col()
+                            vstack()
                                 .child(text_field(draft.into()).test_id("editor").label("Editor").autofocus())
                                 .child(btn("Portal owner").overlay(Placement::RIGHT, |_| true, |_| btn("Nested portal").test_id("nested")))
                         })
@@ -70,10 +73,10 @@ fn popup_tracks_trigger_width_and_keeps_the_callers_geometry_observer() {
                     .placement(Placement::RIGHT)
                     .match_trigger_width(true)
                     .max_height(80)
-                    .surface_style(StylePatch::default().bg(Color::BLACK)),
+                    .surface_style(StylePatch::default().background(Color::BLACK)),
             )
-            .trigger(btn("More").style_with(move |r, p| p.w(r.get(width))).observe_geometry(observed))
-            .content(|_| col().h(200).shrink(0.0))
+            .trigger(btn("More").style_with(move |r, p| p.width(r.get(width))).observe_geometry(observed))
+            .content(|_| vstack().height(200).shrink(0.0))
             .build(b)
     });
     assert!(mounted.a11y("popup", A11yAction::Press));
@@ -94,12 +97,12 @@ fn outside_press_dismisses_only_the_popover_and_focuses_the_hit_control() {
     let (dialog_open, popover_open) = driver.app_mut().build(|b| (b.signal(true), b.signal(false))).unwrap();
     let mut mounted = Mounted::new(driver, move |_| {
         dialog(DialogState::controlled(dialog_open.into())).test_id("dialog").title("Dialog").content(move |_| {
-            col()
-                .child(btn("Open popup").test_id("trigger").autofocus().on_press(move |w| w.set(popover_open, true)).overlay(
+            vstack()
+                .child(btn("Open popup").test_id("trigger").autofocus().on_tap(move |w| w.set(popover_open, true)).overlay(
                     Placement::RIGHT,
                     move |r| r.get(popover_open),
                     move |_| {
-                        col()
+                        vstack()
                             .layer(
                                 LayerPolicy {
                                     focus_trap: FocusTrapFeatures::INITIAL_FOCUS
@@ -143,7 +146,7 @@ fn grouped_popovers_keep_open_on_focus_to_a_sibling_trigger() {
     let open = driver.app_mut().build(|b| b.signal(true)).unwrap();
     let group = LayerGroupId::new();
     let mut mounted = Mounted::new(driver, move |_| {
-        col()
+        vstack()
             .child(btn("First trigger").test_id("first").layer_group(group).overlay(
                 Placement::RIGHT,
                 move |r| r.get(open),
@@ -167,7 +170,7 @@ fn grouped_popovers_keep_open_on_focus_to_a_sibling_trigger() {
 }
 
 #[test]
-fn combobox_retains_rows_and_search_while_tracking_the_active_option() {
+fn searchable_select_retains_rows_and_search_while_tracking_the_active_option() {
     let mut driver = HeadlessDriver::default();
     let (selected, options) = driver
         .app_mut()
@@ -183,16 +186,16 @@ fn combobox_retains_rows_and_search_while_tracking_the_active_option() {
         })
         .unwrap();
     let mut mounted = Mounted::new(driver, move |b| {
-        b.provide(KitLocale::zh_cn());
-        combobox(ComboboxState::new(b, options, SelectionModel::Single(selected.into())))
+        b.provide_env::<octara_kit::KitLocaleKey>(KitLocale::zh_cn());
+        select(SelectSearch::new(b, options, SelectionModel::Single(selected.into())))
             .test_id("pick")
             .label("Pick")
             .options(options.read_only())
             .virtualized(VirtualOptions { estimated_row_height: 44.0, ..Default::default() })
             .popup(PopupOptions::default().width(210))
             .placeholder("Find a choice")
-            .style_trigger(|p| p.w(120))
-            .style_editor(|p| p.text_size(16.0))
+            .style_trigger(|p| p.width(120))
+            .style_editor(|p| p.font_size(16.0))
             .trigger(btn)
             .render(choice_row)
     });
@@ -253,7 +256,7 @@ fn select_reveals_focused_options_outside_the_initial_window() {
 }
 
 #[test]
-fn inline_combobox_respects_editor_composition_and_preserves_submit_callbacks() {
+fn inline_select_respects_editor_composition_and_preserves_submit_callbacks() {
     let mut driver = HeadlessDriver::default();
     let (draft, chosen, submits) =
         driver.app_mut().build(|b| (b.signal(String::new()), b.signal(None::<String>), b.signal(0_u32))).unwrap();
@@ -265,8 +268,8 @@ fn inline_combobox_respects_editor_composition_and_preserves_submit_callbacks() 
         ]);
         let collection = Collection::choices(b, suggestions);
         let available = b.memo(|_| true);
-        let state = ComboboxState::with_collection(b, collection, SelectionModel::Single(chosen.into()), draft, available);
-        combobox(state)
+        let state = SelectSearch::with_collection(b, collection, SelectionModel::Single(chosen.into()), draft, available);
+        select(state)
             .test_id("draft")
             .label("Suggestions")
             .editable(input().label("Draft").autofocus().submit_on_enter().on_submit(move |w| w.update(submits, |n| *n += 1)))
@@ -294,7 +297,7 @@ fn action(id: &str, label: &str) -> MenuItem {
 }
 
 #[test]
-fn command_menu_runs_after_focus_restoration() {
+fn command_menu_delivers_the_command_and_restores_focus() {
     let mut driver = HeadlessDriver::default();
     let (open, draft, fired) = driver.app_mut().build(|b| (b.signal(false), b.signal(String::new()), b.signal(false))).unwrap();
     let mut mounted = Mounted::new(driver, move |b| {
@@ -302,7 +305,7 @@ fn command_menu_runs_after_focus_restoration() {
             name: "Actions".into(),
             items: vec![MenuItem::Submenu { menu: Menu { name: "Edit".into(), items: vec![action("copy", "Copy")] }, enabled: true }],
         });
-        col()
+        vstack()
             .child(text_field(draft.into()).test_id("editor").label("Editor").on_command("copy", move |w| w.set(fired, true)))
             .child(menu(state).test_id("actions").trigger(btn("Actions")).build(b))
     });
@@ -315,8 +318,14 @@ fn command_menu_runs_after_focus_restoration() {
     mounted.focus_is("actions-submenu-0");
     assert!(mounted.key(Key::Right));
     assert!(mounted.key(Key::Enter));
-    mounted.focus_is("editor");
     assert!(mounted.update(|w| w.get(fired)));
+    if cfg!(target_os = "macos") {
+        assert!(mounted.update(|w| w.get(open)));
+        mounted.driver.advance_to(std::time::Duration::from_millis(59)).unwrap();
+        assert!(mounted.update(|w| w.get(open)));
+        mounted.driver.advance_to(std::time::Duration::from_millis(60)).unwrap();
+    }
+    mounted.focus_is("editor");
     assert!(!mounted.update(|w| w.get(open)));
 }
 
@@ -381,17 +390,17 @@ fn menu_aligns_checked_unchecked_and_plain_actions() {
 }
 
 #[test]
-fn multiselect_combobox_keeps_custom_options_open() {
+fn multiselect_search_keeps_custom_options_open() {
     let mut driver = HeadlessDriver::default();
     let selected = driver.app_mut().build(|b| b.signal(Vec::<u32>::new())).unwrap();
     let mut mounted = Mounted::new(driver, move |b| {
         let choices = b.list_from([(12, Choice::new("Same")), (84, Choice::new("Same"))]);
-        combobox(ComboboxState::new(b, choices, SelectionModel::Multiple(selected.into())))
+        select(SelectSearch::new(b, choices, SelectionModel::Multiple(selected.into())))
             .test_id("cities")
             .label("Cities")
             .options(choices.read_only())
             .trigger(btn)
-            .render(|_, key, _| row().child(text(format!("Code {key}")).test_id(format!("code-{key}"))))
+            .render(|_, key, _| hstack().child(text(format!("Code {key}")).test_id(format!("code-{key}"))))
     });
     assert!(mounted.a11y("cities", A11yAction::Focus));
     assert!(mounted.a11y("cities", A11yAction::Press));
@@ -409,44 +418,6 @@ fn multiselect_combobox_keeps_custom_options_open() {
 }
 
 #[test]
-fn command_palette_searches_and_escapes_as_one_layer() {
-    let mut driver = HeadlessDriver::default();
-    let (open, chosen) = driver.app_mut().build(|b| (b.signal(false), b.signal(None::<String>))).unwrap();
-    let mut mounted = Mounted::new(driver, move |b| {
-        let commands = b.list_from([
-            ("copy".to_owned(), Command::new("Copy").group("Clipboard")),
-            ("disabled".to_owned(), Command::new("Archive").group("File").disabled(true)),
-            ("save".to_owned(), Command::new("Save").group("File")),
-        ]);
-        let state = CommandPaletteState::new(b, open, commands.read_only(), move |w, key| w.set(chosen, Some(key)));
-        col()
-            .child(btn("Commands").test_id("commands").on_press(move |w| w.set(open, true)))
-            .child(command_palette(state).test_id("palette").title("Command palette"))
-    });
-    assert!(mounted.a11y("commands", A11yAction::Focus));
-    assert!(mounted.a11y("commands", A11yAction::Press));
-    mounted.focus_is("palette-search");
-    assert_eq!(active_option(&mounted, "palette-search"), Some(mounted.node("palette-option-copy")));
-    assert!(mounted.key(Key::Down));
-    assert_eq!(active_option(&mounted, "palette-search"), Some(mounted.node("palette-option-save")));
-    assert!(mounted.key(Key::PageUp));
-    assert_eq!(active_option(&mounted, "palette-search"), Some(mounted.node("palette-option-copy")));
-    mounted.commit("sv");
-    assert_eq!(active_option(&mounted, "palette-search"), Some(mounted.node("palette-option-save")));
-    mounted.mark("日");
-    assert!(!mounted.key(Key::Enter));
-    assert_eq!(mounted.update(|w| w.get(chosen)), None);
-    mounted.commit("");
-    assert!(mounted.key(Key::Enter));
-    assert_eq!(mounted.update(|w| w.get(chosen)), Some("save".into()));
-    mounted.focus_is("commands");
-    assert!(mounted.a11y("commands", A11yAction::Press));
-    assert!(mounted.key(Key::Escape));
-    mounted.focus_is("commands");
-    assert!(mounted.tree().test_ids("palette").is_empty());
-}
-
-#[test]
 fn context_menu_uses_keyboard_trigger_and_dispatches_command() {
     let mut driver = HeadlessDriver::default();
     let (open, fired) = driver.app_mut().build(|b| (b.signal(false), b.signal(false))).unwrap();
@@ -461,6 +432,9 @@ fn context_menu_uses_keyboard_trigger_and_dispatches_command() {
     assert!(mounted.key(Key::Menu));
     mounted.focus_is("document-action-copy");
     assert!(mounted.key(Key::Enter));
+    if cfg!(target_os = "macos") {
+        mounted.driver.advance_to(std::time::Duration::from_millis(60)).unwrap();
+    }
     mounted.focus_is("document");
     assert!(mounted.update(|w| w.get(fired)));
     assert!(!mounted.update(|w| w.get(open)));
@@ -470,7 +444,7 @@ fn context_menu_uses_keyboard_trigger_and_dispatches_command() {
 fn toast_viewport_renders_and_dismisses_queue_items() {
     let mut driver = HeadlessDriver::default();
     let queue = driver.app_mut().build(ToastQueue::<String>::new).unwrap();
-    let mut mounted = Mounted::new(driver, move |_| col().size(rel(1.0)).child(toast_viewport(queue).test_id("notifications")));
+    let mut mounted = Mounted::new(driver, move |_| vstack().size(fraction(1.0)).child(toast_viewport(queue).test_id("notifications")));
     let first =
         mounted.update(|w| queue.push(w, "Saved".to_owned(), ToastOptions { live: Live::Assertive, duration: None, ..Default::default() }));
     let second = mounted.update(|w| queue.push(w, "Updated".to_owned(), ToastOptions::default()));

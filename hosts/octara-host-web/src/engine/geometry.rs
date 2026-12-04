@@ -9,7 +9,7 @@ use octara_core::model::geometry::{Rect, Side, Size, Vec2, WindowViewport};
 use octara_core::model::overlay::AnchorTarget;
 use octara_core::model::semantics::TextClip;
 use octara_core::model::text::Wrap;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use wasm_bindgen::JsValue;
 
 pub(super) struct GeometryWork {
@@ -323,5 +323,48 @@ impl DomEngine {
 
     pub(super) fn sample(&self, node: NodeId) -> Option<Geometry> {
         self.entries.get(&node)?.geometry
+    }
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen(module = "/src/scroll_edges.js")]
+extern "C" {
+    fn octara_scroll_edges(port: &web_sys::HtmlElement, edges: u8, x: bool, y: bool, rtl: bool);
+}
+
+pub(super) struct ScrollEdges {
+    edges: u8,
+    x: bool,
+    y: bool,
+    rtl: bool,
+}
+
+impl DomEngine {
+    pub(super) fn stage_scroll_edges(&mut self, tree: &Tree, nodes: impl Iterator<Item = NodeId>) {
+        for node in nodes {
+            let Some(entry) = self.entries.get(&node).filter(|_| tree.is_live(node)) else { continue };
+            let previous = entry.feathering;
+            let edges = tree.visual(node).scroll_edges;
+            let axes = tree.scroll(node).map(|slot| slot.policy.axes);
+            let x = axes.is_some_and(|axes| axes.allows_x());
+            let y = axes.is_some_and(|axes| axes.allows_y());
+            let feathering = edges != 0 && (x || y);
+            if !previous && !feathering {
+                continue;
+            }
+            if previous != feathering {
+                self.remember(node);
+                self.entries.get_mut(&node).expect("retained scrollport").feathering = feathering;
+            }
+            let rtl = tree.text_style(node).direction == octara_core::model::style::Direction::Rtl;
+            self.pending().scroll_edges.insert(node, ScrollEdges { edges, x, y, rtl });
+        }
+    }
+
+    pub(super) fn publish_scroll_edges(&self, plans: FxHashMap<NodeId, ScrollEdges>) {
+        for (node, plan) in plans {
+            if let Some(element) = self.dom.element(node) {
+                octara_scroll_edges(&element, plan.edges, plan.x, plan.y, plan.rtl);
+            }
+        }
     }
 }

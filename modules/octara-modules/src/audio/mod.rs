@@ -4,8 +4,10 @@
 //! metering. The module owns one session at a time and closes it when the
 //! app backgrounds or shuts down. Audio samples are excluded from traces.
 
-use std::any::Any;
-use std::sync::{Arc, Mutex};
+use std::{
+    any::Any,
+    sync::{Arc, Mutex},
+};
 
 use octara::module::{
     CallTicket, HostLifecycleEvent, HostSurfaceKind, ModuleCall, ModuleCallCx, ModuleDispatcher, ModuleError, ModuleEvent, ModuleId,
@@ -13,10 +15,12 @@ use octara::module::{
 };
 use octara::{ReadSignal, Signal};
 
+mod device;
 #[cfg_attr(all(feature = "platform", any(target_os = "macos", target_os = "ios")), path = "apple.rs")]
 #[cfg_attr(all(feature = "platform", target_os = "linux"), path = "linux.rs")]
 #[cfg_attr(all(feature = "platform", target_arch = "wasm32", target_os = "unknown"), path = "web.rs")]
 mod platform;
+pub use device::{AudioDevice, DeviceKind};
 
 #[cfg(test)]
 mod tests;
@@ -25,19 +29,6 @@ pub const ID: ModuleId = ModuleId("octara.audio");
 
 /// Maximum number of interleaved samples stored in one recording (64 MiB).
 pub const MAX_RECORDING_SAMPLES: usize = 16 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeviceKind {
-    Input,
-    Output,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AudioDevice {
-    pub id: String,
-    pub label: String,
-    pub kind: DeviceKind,
-}
 
 /// Interleaved, normalized float PCM. Each frame stores one sample per channel.
 #[derive(Clone, PartialEq)]
@@ -209,7 +200,7 @@ impl Feed {
         self.0.lock().expect("audio feed").dispatcher = Some(cx.dispatcher());
         let build = cx.build();
         let signal = build.signal(AudioStatus::default());
-        build.provide(AudioHandle(signal.read_only()));
+        build.provide_env::<AudioHandleKey>(AudioHandle(signal.read_only()));
         let feed = self.clone();
         build.on_module_event::<Changed>(move |write, _| {
             let status = {
@@ -600,3 +591,5 @@ impl OctaraModule for MockAudio {
         self.0.shutdown();
     }
 }
+
+octara::env_key!(pub AudioHandleKey: AudioHandle);

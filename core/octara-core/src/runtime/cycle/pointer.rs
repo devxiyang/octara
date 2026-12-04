@@ -42,6 +42,9 @@ impl AppRuntime {
             event => {
                 if let InteractionEvent::WindowActive(active) = event {
                     let window = self.windows.get_mut(&id).expect("known window");
+                    crate::runtime::with_animation(crate::model::motion::Animation::fade(0.16), || {
+                        self.world.write(window.scope, Some(id)).set_if_changed(window.env.appears_active, active);
+                    });
                     if window.arbiter.is_active() != active {
                         window.engine.set_window_active(active);
                         window.force_project = true;
@@ -90,6 +93,16 @@ impl AppRuntime {
                 }
                 let now = time.last;
                 let window = self.windows.get_mut(&id).expect("known window");
+                match event {
+                    InteractionEvent::PointerMove { pos, .. } => {
+                        let (previous, current) = window.pointer_motion.unwrap_or((pos, pos));
+                        window.pointer_motion = Some(if current == pos { (previous, current) } else { (current, pos) });
+                    }
+                    InteractionEvent::PointerLeave | InteractionEvent::PointerCancel { .. } | InteractionEvent::WindowActive(false) => {
+                        window.pointer_motion = None;
+                    }
+                    _ => {}
+                }
                 if matches!(event, InteractionEvent::PointerDown { kind: PointerKind::Touch, .. }) {
                     window.stop_touch_coast();
                 }
@@ -126,6 +139,17 @@ impl AppRuntime {
                     scrollbar,
                 };
                 let mut decision = window.arbiter.handle(&window.tree, event, context);
+                if matches!(event, InteractionEvent::PointerDown { .. } | InteractionEvent::PointerMove { .. }) {
+                    let mode = if window.arbiter.touch_mode() || window.options.touch {
+                        crate::runtime::InputMode::Touch
+                    } else {
+                        crate::runtime::InputMode::Pointer
+                    };
+                    self.world.write(window.scope, Some(id)).set_if_changed(window.env.input_mode, mode);
+                    if mode == crate::runtime::InputMode::Touch {
+                        window.tooltip.dismiss();
+                    }
+                }
                 if let InteractionEvent::PointerMove { pos, .. } = event {
                     decision.operations.extend(window.arbiter.update_hover(&window.tree, hit).operations);
                     if scrollbar.is_none() && window.arbiter.pointer_hover_active() {

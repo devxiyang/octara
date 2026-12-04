@@ -126,7 +126,7 @@ fn spring_can_leave_a_boundary_from_zero_velocity() {
             origin: Vec2::default(),
             target: Vec2::new(0.0, target),
             velocity: Vec2::default(),
-            params: Spring::SNAP,
+            params: Spring::new(0.15, 0.0),
             start_s: 5.0,
         };
         assert_eq!(track.crossing_time(window((0.0, -20.0), (0.0, 0.0))), expected);
@@ -152,7 +152,7 @@ fn spring_continuation_can_find_the_opposite_boundary() {
 
 #[test]
 fn spring_stays_at_rest_after_the_last_position_or_velocity_crossing() {
-    for params in [Spring::new(0.4, -0.9), Spring::SNAP, Spring::new(0.4, 0.9)] {
+    for params in [Spring::new(0.4, -0.9), Spring::new(0.15, 0.0), Spring::new(0.4, 0.9)] {
         let target = Vec2::new(0.0, 22.0);
         let track =
             ScrollTrack::Spring { origin: Vec2::new(0.25, -100.0), target, velocity: Vec2::new(400.0, 1000.0), params, start_s: 12.0 };
@@ -187,7 +187,7 @@ fn spring_track_and_horizon_round_trip() {
             origin: Vec2::new(12.0, 0.0),
             target: Vec2::new(5.0, 20.0),
             velocity: Vec2::new(13.0, -18.0),
-            params: Spring::POP,
+            params: Spring::new(0.30, 0.16),
             start_s: 8.125,
         },
         horizon_time: 8.25,

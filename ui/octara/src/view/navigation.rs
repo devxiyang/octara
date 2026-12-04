@@ -5,7 +5,7 @@ use octara_core::runtime::{BuildCx, HandlerOutcome, Navigator, ScopeId};
 use octara_core::tree::Retirement;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{IntoView, NodeHandle, Styled, View, col, el::build_el};
+use super::{IntoView, NodeHandle, Styled, View, el::build_el, vstack};
 
 /// Controls how inactive pages are mounted by [`route_stack`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,7 +59,7 @@ pub fn route_stack<R: Clone + 'static, V: IntoView + 'static>(
                                 nav.provide_page(b, id);
                                 (page(b, &route), back)
                             });
-                            let mut container = col().child(view);
+                            let mut container = vstack().child(view);
                             if mode == RouteMount::KeepAlive {
                                 container = container.style_with(move |r, style| {
                                     style.display(if nav.active_page(r) == id { Display::Flex } else { Display::None })

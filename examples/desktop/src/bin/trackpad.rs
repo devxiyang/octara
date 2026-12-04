@@ -7,39 +7,41 @@ use octara_kit::button;
 fn view(cx: &mut BuildCx<'_>) -> El {
     let revision = cx.signal(0_u32);
     let visible = cx.signal(true);
-    col()
-        .size(rel(1.0))
-        .gap(sp(3.0))
-        .p(sp(4.0))
+    vstack()
+        .size(fraction(1.0))
+        .spacing(spacing_steps(3.0))
+        .padding(spacing_steps(4.0))
         .on_command("trackpad.remove", move |w| w.set(visible, false))
-        .child(text("Nested trackpad scrolling").role(Role::Heading).text_size(FontSizeToken::Xl))
-        .child(button("Reset").test_id("trackpad-reset").on_press(move |w| {
+        .child(text("Nested trackpad scrolling").role(Role::Heading).font(Font::Title2))
+        .child(button("Reset").test_id("trackpad-reset").on_tap(move |w| {
             w.set(visible, true);
             w.update(revision, |value| *value += 1);
         }))
         .child(keyed(
             move |r| r.get(revision),
             move |_, _| {
-                col()
+                vstack()
                     .test_id("trackpad-outer")
-                    .min_h(0)
+                    .min_height(0)
                     .grow(1.0)
                     .overflow_y(Overflow::Scroll)
-                    .gap(sp(2.0))
-                    .child(text("Scroll here to move the outer viewport").h(64).shrink(0.0))
+                    .spacing(spacing_steps(2.0))
+                    .child(text("Scroll here to move the outer viewport").height(64).shrink(0.0))
                     .child(show(
                         move |r| r.get(visible),
                         |_| {
-                            col()
+                            vstack()
                                 .test_id("trackpad-inner")
                                 .label("Inner viewport")
-                                .h(180)
+                                .height(180)
                                 .shrink(0.0)
                                 .overflow_y(Overflow::Scroll)
-                                .children((1..=30).map(|n| text(format!("Inner row {n}")).h(27).shrink(0.0).p(sp(1.0))))
+                                .children(
+                                    (1..=30).map(|n| text(format!("Inner row {n}")).height(27).shrink(0.0).padding(spacing_steps(1.0))),
+                                )
                         },
                     ))
-                    .children((1..=30).map(|n| text(format!("Outer row {n}")).h(31).shrink(0.0).p(sp(1.0))))
+                    .children((1..=30).map(|n| text(format!("Outer row {n}")).height(31).shrink(0.0).padding(spacing_steps(1.0))))
             },
         ))
 }

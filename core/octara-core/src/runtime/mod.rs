@@ -1,5 +1,6 @@
 //! Explicit reactive capabilities and host-independent UI cycles.
 
+mod animation;
 pub mod app;
 pub mod arena;
 mod authoring;
@@ -8,6 +9,7 @@ pub mod cycle;
 #[cfg(debug_assertions)]
 pub mod devtools;
 pub mod engine;
+pub mod env;
 pub mod graph;
 pub mod media;
 pub mod memory;
@@ -19,12 +21,17 @@ mod telemetry;
 mod tooltip;
 pub mod window;
 
+pub use animation::{with_animation, with_velocity, without_animation};
 pub use app::{AppRuntime, HostCommand, Input, RestartState};
 #[doc(hidden)]
 pub use arena::ScopedState;
 pub use arena::{ReactiveId, ReactiveWorld, ScopeId};
 pub use cx::{Binding, BuildCx, CleanupCx, CloseHandle, PreparedRead, ReadCx, Readable, Writable, WriteCx};
 pub use engine::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
+pub use env::{
+    Contrast, EditorBackendKey, Env, EnvKey, EnvOverrides, EnvSource, InputMode, LegibilityWeight, Locale, MediaResolverKey, SizeClass,
+    VideoAdapterKey,
+};
 pub use graph::list::{ReadList, RowSignal, StateList};
 pub use graph::store::{Field, Store};
 pub use graph::stream_signal::{StreamChanges, StreamCursor, StreamSignal};

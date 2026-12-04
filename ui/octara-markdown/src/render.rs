@@ -1,9 +1,11 @@
 //! Blocks into elements: each block its own element under a stable key, so a block that did
 //! not change keeps its node, and the block that grows updates its text only.
 
+mod actions;
 mod code;
 mod inline;
 mod table;
+use actions::{block_actions, focus_outline};
 
 pub use code::default_code_block;
 pub(crate) use code::selectable_line;
@@ -13,7 +15,7 @@ pub use table::default_table;
 use crate::{
     AstOverlay, CalloutKind, DocumentCache, MarkdownLocale, MarkdownRenderer, MarkdownTheme,
     ast::{Block, Inline, Kind, Style},
-    slots::{BlockSlot, BlockSlotRenderer, SlotContent, SlotRecord},
+    slots::{BlockSlot, SlotContent, SlotRecord},
     store::standalone_link,
     stream::StreamingEffects,
 };
@@ -228,7 +230,7 @@ fn blocks_view(build: &mut BuildCx<'_>, context: RenderContext, get: impl Fn(&mu
         let blocks = get(r).into_iter().map(Arc::new).collect::<Vec<_>>();
         cache.update(&blocks, 0)
     });
-    col().child(each(blocks, move |b, _, block| block_view(b, block, context.clone())))
+    vstack().child(each(blocks, move |b, _, block| block_view(b, block, context.clone())))
 }
 
 pub(super) fn block_view(build: &mut BuildCx<'_>, block: RowSignal<BlockRef>, context: RenderContext) -> El {
@@ -282,11 +284,11 @@ pub fn default_block(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
         }
     };
     let node = if build.sample(block.slot).is_some()
-        && let Some(renderer) = build.context::<Arc<dyn BlockSlotRenderer>>()
+        && let Some(renderer) = build.env_key::<crate::BlockSlotRendererKey>()
     {
         let signal = block.slot;
         let block = block.clone();
-        col().min_w(0).child(keyed_or_else(
+        vstack().min_width(0).child(keyed_or_else(
             move |r| SlotKey(r.get(signal)),
             move |build, key| {
                 let slot = key.0.as_ref()?.mount(build, signal);
@@ -326,68 +328,6 @@ impl fmt::Display for SlotKey {
     }
 }
 
-fn block_actions(build: &mut BuildCx<'_>, block: &RenderBlock, kind: &Kind, node: El) -> El {
-    let renderer = block.context.renderer.clone();
-    match kind {
-        Kind::Image { .. } => {
-            let slot = block.slot;
-            let node = if renderer.on_image_press().is_some() {
-                let renderer = renderer.clone();
-                focus_outline(node).focusable().track_interaction().on_press(move |w| {
-                    let record = w.read(|r| r.get(slot));
-                    if let Some(SlotRecord { id, placement, content: SlotContent::Image { url, alt, title, occurrence_index } }) = record
-                        && let Some(press) = renderer.on_image_press()
-                    {
-                        press(w, &BlockSlot::Image { id, placement, url, alt, title, occurrence_index });
-                    }
-                })
-            } else {
-                node
-            };
-            if renderer.on_context_menu().is_some() {
-                node.on_context_menu(move |w, event| {
-                    let url = w.read(|r| {
-                        r.with(slot, |record| match record.as_ref().map(|record| &record.content) {
-                            Some(SlotContent::Image { url, .. }) => Some(url.clone()),
-                            _ => None,
-                        })
-                    });
-                    let Some(handler) = renderer.on_context_menu() else { return false };
-                    let Some(url) = url else { return handler(w, event) };
-                    let format = crate::SmartCopy::ImageUrl.into();
-                    if event
-                        .items
-                        .iter()
-                        .any(|item| matches!(item, ContextMenuItem::Copy { format: item_format, .. } if *item_format == format))
-                    {
-                        return handler(w, event);
-                    }
-                    let mut menu = event.clone();
-                    menu.items.push(ContextMenuItem::Copy { format, text: url.to_string() });
-                    handler(w, &menu)
-                })
-            } else {
-                node
-            }
-        }
-        Kind::Code { .. } if renderer.on_code_block_press().is_some() => {
-            let action = code::CodeAction::new(build, block);
-            focus_outline(node).focusable().track_interaction().on_press(move |w| {
-                if let Some(slot) = action.slot(w)
-                    && let Some(press) = renderer.on_code_block_press()
-                {
-                    press(w, &slot);
-                }
-            })
-        }
-        _ => node,
-    }
-}
-
-pub(super) fn focus_outline<C>(node: El<C>) -> El<C> {
-    node.when(State::FOCUS_VISIBLE, |p| p.ring(2).ring_color(ColorToken::Focus))
-}
-
 fn inline_text(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     let source = block.clone();
     inline_view(
@@ -416,9 +356,18 @@ pub fn default_heading(build: &mut BuildCx<'_>, block: &RenderBlock, level: u8) 
     let theme = block.context.theme;
     inline_text(build, block).role(Role::Heading).level(level).style_with(move |r, p| {
         let h = r.with(theme, |theme| theme.headings[usize::from(level.clamp(1, 6) - 1)]);
-        let p = p.text_size(h.size).text_weight(h.weight).line_height(h.line_height).mt(h.top_spacing).mb(h.bottom_spacing);
-        let p = if let Some(color) = h.color { p.text_color(color) } else { p };
-        if let Some(color) = h.border_bottom { p.border_b(1).border_color(color).pb(sp(1.0)) } else { p }
+        let p = p
+            .font_size(h.size)
+            .font_weight(h.weight)
+            .line_height(h.line_height)
+            .padding(octara::Edges::top(h.top_spacing))
+            .padding(octara::Edges::bottom(h.bottom_spacing));
+        let p = if let Some(color) = h.color { p.foreground(color) } else { p };
+        if let Some(color) = h.border_bottom {
+            p.border_bottom(1).border_color(color).padding(octara::Edges::bottom(spacing_steps(1.0)))
+        } else {
+            p
+        }
     })
 }
 
@@ -458,11 +407,11 @@ pub fn default_style_inline(theme: &MarkdownTheme, style: &Style, _label: &str, 
         #[cfg(feature = "math")]
         Style::MathSource { .. } => default_style_inline(theme, &Style::Math, "", span),
         Style::Spoiler => {
-            span.background = Some(ColorToken::SurfacePressed.into());
+            span.background = Some(ColorToken::FillPressed.into());
             span.radius = Some(4.0);
         }
         Style::FootnoteRef | Style::Image { .. } => {
-            span.color = span.color.or(Some(ColorToken::TextMuted.into()));
+            span.color = span.color.or(Some(ColorToken::LabelSecondary.into()));
         }
     }
 }
@@ -473,7 +422,7 @@ pub fn default_quote(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     let appearance = block.clone();
     let theme = block.context.theme;
     let locale = MarkdownLocale::get(build);
-    row()
+    hstack()
         .role(Role::Blockquote)
         .style_with(move |r, p| {
             let kind = callout_kind(&appearance, r);
@@ -482,21 +431,25 @@ pub fn default_quote(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                 match kind {
                     Some(kind) => {
                         let tone = quote.callouts.get(kind).tone;
-                        p.border_l(quote.bar_width)
+                        p.border_left(quote.bar_width)
                             .border_color(tone.alpha(0.45))
-                            .bg(tone.alpha(0.10))
-                            .rounded(RadiusToken::Sm)
-                            .p(theme.block_gap)
+                            .background(tone.alpha(0.10))
+                            .corner_radius(RadiusToken::Small)
+                            .padding(theme.block_gap)
                     }
-                    None => p.border_l(quote.bar_width).border_color(quote.bar_color).pl(theme.block_gap).text_color(quote.text_color),
+                    None => p
+                        .border_left(quote.bar_width)
+                        .border_color(quote.bar_color)
+                        .padding(octara::Edges::left(theme.block_gap))
+                        .foreground(quote.text_color),
                 }
             })
         })
         .child(
-            col()
+            vstack()
                 .grow(1.0)
-                .min_w(0)
-                .style_with(move |r, p| p.gap(r.with(theme, |theme| theme.block_gap)))
+                .min_width(0)
+                .style_with(move |r, p| p.spacing(r.with(theme, |theme| theme.block_gap)))
                 .child(keyed(
                     move |r| QuoteHeader(callout_kind(&callout, r).map(|kind| (kind, r.with(theme, |t| t.quote.callouts.get(kind).icon)))),
                     move |_, key| {
@@ -509,13 +462,13 @@ pub fn default_quote(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                             CalloutKind::Caution => locale.caution,
                         };
                         Some(
-                            row()
-                                .align(AlignItems::Center)
-                                .gap(sp(1.5))
-                                .text_weight(650)
+                            hstack()
+                                .align(octara::Align::Center)
+                                .spacing(spacing_steps(1.5))
+                                .font_weight(650)
                                 .select_none()
-                                .style_with(move |r, p| p.text_color(r.with(theme, |t| t.quote.callouts.get(kind).tone)))
-                                .child(icon(glyph.into()).size(sp(4.0)).a11y_hidden())
+                                .style_with(move |r, p| p.foreground(r.with(theme, |t| t.quote.callouts.get(kind).tone)))
+                                .child(icon(glyph.into()).size(spacing_steps(4.0)).a11y_hidden())
                                 .child(text(label)),
                         )
                     },
@@ -527,7 +480,7 @@ pub fn default_quote(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                             _ => Vec::new(),
                         })
                     })
-                    .style_with(move |r, p| p.gap(r.with(theme, |theme| theme.block_gap))),
+                    .style_with(move |r, p| p.spacing(r.with(theme, |theme| theme.block_gap))),
                 ),
         )
 }
@@ -550,9 +503,9 @@ impl fmt::Display for QuoteHeader {
 
 pub fn default_rule(block: &RenderBlock) -> El {
     let theme = block.context.theme;
-    el().w(rel(1.0)).a11y_hidden().style_with(move |r, p| {
+    hstack().width(fraction(1.0)).a11y_hidden().style_with(move |r, p| {
         let rule = r.with(theme, |theme| theme.rule);
-        p.h(rule.height).bg(rule.color)
+        p.height(rule.height).background(rule.color)
     })
 }
 
@@ -568,7 +521,7 @@ pub fn default_image(_build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     #[cfg(feature = "media")]
     {
         let source = block.clone();
-        col().min_w(0).role(Role::Image).label(alt_text).child(keyed(
+        vstack().min_width(0).role(Role::Image).label(alt_text).child(keyed(
             move |r| {
                 source.project(r, |block| match &block.kind {
                     Kind::Image { url, alt, .. } => ImageKey(url.clone(), alt.clone()),
@@ -580,7 +533,7 @@ pub fn default_image(_build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     }
     #[cfg(not(feature = "media"))]
     {
-        text(alt_text.clone()).label(alt_text).role(Role::Image).text_color(ColorToken::TextMuted)
+        text(alt_text.clone()).label(alt_text).role(Role::Image).foreground(ColorToken::LabelSecondary)
     }
 }
 
@@ -600,7 +553,7 @@ pub fn default_video(_build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     let source = block.clone();
     #[cfg(feature = "media")]
     {
-        col().min_w(0).child(keyed(
+        vstack().min_width(0).child(keyed(
             move |r| {
                 source.project(r, |block| match &block.kind {
                     Kind::Video { src, poster } => VideoKey(src.clone(), poster.clone()),
@@ -653,17 +606,20 @@ pub fn default_math(block: &RenderBlock) -> El {
             let out = rich().text(source);
             if let Some(layout) = layout { out.attachment(layout.attachment(range)) } else { out }
         })
-        .text_family(FontFamilyToken::Mono)
+        .monospaced()
         .text_align(TextAlign::Center)
         .text_wrap(TextWrap::None)
         .shrink(0.0);
-        row()
-            .min_w(0)
-            .align(AlignItems::Center)
+        hstack()
+            .min_width(0)
+            .align(octara::Align::Center)
             .overflow_x(Overflow::Auto)
             .style_with(move |r, p| {
                 let math = r.with(theme, |theme| theme.math);
-                p.p(math.padding).bg(math.background).rounded(math.radius).text_color(math.color.unwrap_or(r.with(theme, |t| t.text_color)))
+                p.padding(math.padding)
+                    .background(math.background)
+                    .corner_radius(math.radius)
+                    .foreground(math.color.unwrap_or(r.with(theme, |t| t.text_color)))
             })
             .child(spacer())
             .child(formula)
@@ -676,11 +632,11 @@ pub fn default_math(block: &RenderBlock) -> El {
             Kind::Math { tex, .. } => tex,
             _ => "",
         })
-        .text_family(FontFamilyToken::Mono)
+        .monospaced()
         .style_with(move |r, p| {
             let m = r.with(theme, |theme| theme.math);
-            let p = p.p(m.padding).bg(m.background).rounded(m.radius);
-            if let Some(color) = m.color { p.text_color(color) } else { p }
+            let p = p.padding(m.padding).background(m.background).corner_radius(m.radius);
+            if let Some(color) = m.color { p.foreground(color) } else { p }
         })
     }
 }
@@ -705,19 +661,19 @@ pub fn default_spoiler(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     let caption = MarkdownLocale::get(build).reveal_spoiler;
     let visible = build.signal(false);
     let body = block.clone();
-    col()
-        .min_w(0)
+    vstack()
+        .min_width(0)
         .child(show(
             move |r| !r.get(visible),
             move |_| {
-                focus_outline(octara_kit::headless::action::interactive::button(text(caption)))
+                focus_outline(text(caption).track_interaction().role(Role::Button).focusable())
                     .align_self(AlignItems::Start)
-                    .rounded(RadiusToken::Sm)
-                    .px(sp(2.0))
-                    .py(sp(1.0))
-                    .bg(ColorToken::SurfacePressed)
+                    .corner_radius(RadiusToken::Small)
+                    .padding(octara::Edges::horizontal(spacing_steps(2.0)))
+                    .padding(octara::Edges::vertical(spacing_steps(1.0)))
+                    .background(ColorToken::FillPressed)
                     .select_none()
-                    .on_press(move |w| w.set(visible, true))
+                    .on_tap(move |w| w.set(visible, true))
             },
         ))
         .child(show(move |r| r.get(visible), move |build| inline_text(build, &body)))
@@ -745,7 +701,7 @@ pub fn default_list(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
         let tight = spacing.project(r, |block| matches!(block.kind, Kind::List { tight: true, .. }));
         r.with(theme, |t| if tight { t.tight_list_gap } else { t.loose_list_gap })
     });
-    col().role(Role::List).style_with(move |r, p| p.gap(r.get(gap))).child(each(items, move |b, key, item| {
+    vstack().role(Role::List).style_with(move |r, p| p.spacing(r.get(gap))).child(each(items, move |b, key, item| {
         let item = b.memo(move |r| r.try_get(item));
         let index = key.index as u64;
         let bullet = move |r: &mut ReadCx<'_>| {
@@ -757,15 +713,16 @@ pub fn default_list(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
         let is_task = move |r: &mut ReadCx<'_>| r.with(item, |item| item.as_ref().is_some_and(|item| item.task.is_some()));
         let done = move |r: &mut ReadCx<'_>| r.with(item, |item| item.as_ref().is_some_and(|item| item.task == Some(true)));
         let renderer = context.renderer.clone();
-        row()
+        hstack()
             .role(Role::ListItem)
-            .align(AlignItems::Start)
-            .style_with(move |r, p| p.gap(r.with(theme, |t| t.list.marker_gap)))
+            .align(octara::Align::Start)
+            .style_with(move |r, p| p.spacing(r.with(theme, |t| t.list.marker_gap)))
             .child(show(
                 move |r| r.get(start).is_some() || !is_task(r),
                 move |_| {
-                    text(bullet).select_none().a11y_hidden().tabular_nums(true).shrink(0.0).style_with(move |r, p| {
-                        p.min_w(if r.get(start).is_some() { sp(5.0) } else { sp(3.0) }).text_color(r.with(theme, |t| t.list.marker_color))
+                    text(bullet).select_none().a11y_hidden().monospaced_digits(true).shrink(0.0).style_with(move |r, p| {
+                        p.min_width(if r.get(start).is_some() { spacing_steps(5.0) } else { spacing_steps(3.0) })
+                            .foreground(r.with(theme, |t| t.list.marker_color))
                     })
                 },
             ))
@@ -797,8 +754,8 @@ pub fn default_list(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                     r.with(item, |item| item.as_ref().map(|item| item.blocks.clone()).unwrap_or_default())
                 })
                 .grow(1.0)
-                .min_w(0)
-                .style_with(move |r, p| p.gap(r.get(gap))),
+                .min_width(0)
+                .style_with(move |r, p| p.spacing(r.get(gap))),
             )
     }))
 }

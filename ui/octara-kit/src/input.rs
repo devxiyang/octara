@@ -3,13 +3,10 @@
 pub mod checkbox;
 pub mod choices;
 mod editor;
-pub mod file_dropzone;
-pub mod form;
 pub mod forms;
-pub mod password_field;
-pub mod pickers;
 pub mod range;
 pub mod search_field;
+pub mod secure_field;
 pub mod switch;
 pub mod text_area;
 pub mod text_field;

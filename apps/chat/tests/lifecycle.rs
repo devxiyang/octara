@@ -27,7 +27,7 @@ impl Harness {
         let model = Controlled::default();
         let options =
             Options { models: vec![octara_chat::ModelEntry::new("controlled", Rc::new(model.clone()))], store, ..Options::default() };
-        Self { session: Session::new(options, |_, _| col().size(rel(1.0)).into()), model }
+        Self { session: Session::new(options, |_, _| vstack().size(fraction(1.0)).into()), model }
     }
 
     fn run(&self, action: impl FnOnce(&Chat, &mut WriteCx<'_>)) {
@@ -308,7 +308,7 @@ fn closing_the_owning_window_cancels_transport_interest_and_rejects_delivery() {
     let survivor = {
         let mut driver = h.session.driver.borrow_mut();
         let app = driver.app_mut();
-        let survivor = app.open_window(WindowOptions::default(), |_| col().size(rel(1.0))).unwrap();
+        let survivor = app.open_window(WindowOptions::default(), |_| vstack().size(fraction(1.0))).unwrap();
         app.close_window(h.session.window).unwrap();
         assert!(app.window(h.session.window).is_none());
         survivor

@@ -91,7 +91,7 @@ pub(super) struct BlockWindow {
 impl TextEngine {
     pub(super) fn document(&mut self, tree: &Tree, node: NodeId, committed: bool) -> Option<Arc<Document>> {
         let mut style = tree.text_style(node);
-        let mono = tree.theme_at(node).font_mono;
+        let mono = tree.theme_at(node).typography.mono;
         let text = tree.text(node);
         let editor = tree.editor(node);
         let source = if let Some(text) = text {

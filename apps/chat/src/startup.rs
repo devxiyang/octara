@@ -33,12 +33,12 @@ pub fn definition(options: Options) -> AppDefinition {
 }
 
 fn theme() -> Theme {
-    Theme::light()
-        .color(ColorToken::Background, rgb(0xfdfcf9))
+    Theme::system(octara::ColorScheme::Light)
+        .color(ColorToken::Canvas, rgb(0xfdfcf9))
         .color(ColorToken::Surface, rgb(0xf2f1ec))
         .color(ColorToken::Border, rgb(0xe3e3da))
-        .color(ColorToken::Text, rgb(0x242d28))
-        .color(ColorToken::TextMuted, rgb(0x677069))
+        .color(ColorToken::Label, rgb(0x242d28))
+        .color(ColorToken::LabelSecondary, rgb(0x677069))
         .color(ColorToken::Accent, rgb(0x27634c))
         .color(ColorToken::AccentHover, rgb(0x1e503d))
         .color(ColorToken::Focus, rgb(0x347c60))

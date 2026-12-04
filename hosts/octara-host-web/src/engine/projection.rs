@@ -303,12 +303,16 @@ impl DomEngine {
                 styles.insert(node);
             }
         }
+        self.include_dependent_styles(tree, delta, styles);
         for node in styles.iter() {
             if !tree.is_live(node) {
                 continue;
             }
             if let Some(element) = self.projected_element(node) {
-                let visual = tree.visual(node);
+                let mut visual = tree.visual(node);
+                if let Some(transaction) = delta.animations.get(&node) {
+                    visual.animation = transaction.animation;
+                }
                 let direction = tree.text_style(node).direction;
                 // An inline link with the paragraph's direction should stay in its BiDi sequence.
                 let inline = tree.node(node).is_some_and(|core| core.kind == NodeKind::Link)

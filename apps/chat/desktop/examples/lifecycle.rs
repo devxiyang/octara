@@ -100,7 +100,7 @@ fn main() {
                 ..Options::default()
             },
         );
-        controls(col().size(rel(1.0)).child(app), &model)
+        controls(vstack().size(fraction(1.0)).child(app), &model)
     })
     .unwrap();
 }

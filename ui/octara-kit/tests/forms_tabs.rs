@@ -8,8 +8,8 @@ use octara_kit::headless::{
     data::progress::ProgressState,
     input::checkbox::CheckboxState,
     input::field::{FieldState, FieldsetState, control, description, field, fieldset, label},
+    input::slider::SliderState,
     input::switch::SwitchState,
-    input::{number_field::NumberFieldState, slider::SliderState},
     nav::tabs::{Activation, Orientation, TabsState},
 };
 use octara_pipeline::{NativeEngine, NativeEngineConfig, a11y::node_identity};
@@ -46,9 +46,9 @@ fn field_updates_the_accessible_name_on_the_same_editor_and_inherits_disabled_st
     let window = app
         .open_window(WindowOptions::default(), move |build| {
             let group = FieldsetState::new(build, disabled);
-            fieldset(el().test_id("fieldset"), group, move |build| {
+            fieldset(hstack().test_id("fieldset"), group, move |build| {
                 let field_state = FieldState::new(build, false);
-                field(el().test_id("field"), field_state, move |build| {
+                field(hstack().test_id("field"), field_state, move |build| {
                     View::fragment([
                         label(build, text(name).test_id("label")).into_view(),
                         description(build, text("Use the full name").test_id("description")).into_view(),
@@ -94,10 +94,10 @@ fn interaction_feedback_on_a_child_preserves_its_parent_button_activation() {
     let window = driver
         .app_mut()
         .open_window(WindowOptions::default(), move |_| {
-            button(el())
+            button(hstack())
                 .test_id("button")
-                .on_press(move |write| write.update(clicks, |clicks| *clicks += 1))
-                .child(data_interactive(el().w(60).h(40).test_id("child")))
+                .on_tap(move |write| write.update(clicks, |clicks| *clicks += 1))
+                .child(data_interactive(hstack().width(60).height(40).test_id("child")))
         })
         .unwrap();
     let child = lookup(&driver, window, "child").node().unwrap();
@@ -139,11 +139,11 @@ fn nested_fieldset_disability_preserves_the_enclosing_field_description() {
         .app_mut()
         .open_window(WindowOptions::default(), move |build| {
             let outer = FieldState::new(build, false);
-            field(col(), outer, move |build| {
+            field(vstack(), outer, move |build| {
                 let inner = FieldsetState::new(build, disabled);
-                col()
+                vstack()
                     .child(description(build, text("Help").test_id("help")))
-                    .child(fieldset(el(), inner, |build| control(build, input().test_id("control"))))
+                    .child(fieldset(hstack(), inner, |build| control(build, input().test_id("control"))))
             })
         })
         .unwrap();
@@ -160,16 +160,16 @@ fn nested_fieldset_disability_preserves_the_enclosing_field_description() {
 
 #[test]
 fn disclosure_close_button_uses_the_panel_scope_and_restores_focus() {
-    use octara_kit::headless::{Control, DisclosureState, core::close::close_button};
+    use octara_kit::headless::{DisclosureState, core::close::close_button, core::control::Control};
 
     let mut driver = driver();
     let window = driver
         .app_mut()
         .open_window(WindowOptions::default(), |build| {
             let disclosure = DisclosureState::new(build, Control::Uncontrolled(false));
-            col()
+            vstack()
                 .child(disclosure.button(text("Details").test_id("opener")))
-                .child(disclosure.panel(|_| el().test_id("panel").child(close_button(text("Close").test_id("close")))))
+                .child(disclosure.panel(|_| hstack().test_id("panel").child(close_button(text("Close").test_id("close")))))
         })
         .unwrap();
     action(&mut driver, window, "opener", A11yAction::Press);
@@ -189,15 +189,15 @@ fn manual_tabs_move_focus_without_selecting_until_confirmation() {
         .app_mut()
         .open_window(WindowOptions::default(), move |build| {
             let tabs = TabsState::new(build, selected, Activation::Manual, Orientation::Horizontal);
-            col()
+            vstack()
                 .child(
-                    tabs.list(row().test_id("list"))
+                    tabs.list(hstack().test_id("list"))
                         .child(tabs.tab(text("One").test_id("one"), 1))
                         .child(tabs.tab(text("Unavailable").test_id("two").disabled(true), 2))
                         .child(tabs.tab(text("Three").test_id("three"), 3)),
                 )
                 .child(
-                    tabs.panels(col())
+                    tabs.panels(vstack())
                         .child(tabs.panel(text("First").test_id("first-panel"), 1))
                         .child(tabs.panel(text("Third").test_id("third-panel"), 3)),
                 )
@@ -222,22 +222,19 @@ fn manual_tabs_move_focus_without_selecting_until_confirmation() {
 #[test]
 fn checked_mixed_switch_and_range_use_the_callers_actual_elements() {
     let mut driver = driver();
-    let (checked, switched, volume, draft) =
-        driver.app_mut().build(|b| (b.signal(Checked::Mixed), b.signal(false), b.signal(3.0), b.signal(String::from("-")))).unwrap();
+    let (checked, switched, volume) = driver.app_mut().build(|b| (b.signal(Checked::Mixed), b.signal(false), b.signal(3.0))).unwrap();
     let window = driver
         .app_mut()
         .open_window(WindowOptions::default(), move |build| {
             let range = Range::new(0.0, 10.0, 0.5);
             let slider = SliderState::new(build, volume, range);
-            let number = NumberFieldState::new(build, draft, range);
             let progress = ProgressState::new(build.signal(Some(40.0)), 30.0);
-            col()
-                .child(CheckboxState::<Checked>::new(build, checked).checkbox(el().test_id("check")))
-                .child(SwitchState::new(build, Binding::from(switched)).switch(el().test_id("switch")))
-                .child(ToggleState::new(build, false).button(el().test_id("toggle")))
-                .child(slider.slider(el().test_id("volume")))
-                .child(number.input(input().test_id("number")))
-                .child(progress.progress(el().test_id("progress")))
+            vstack()
+                .child(CheckboxState::<Checked>::new(build, checked).checkbox(hstack().test_id("check")))
+                .child(SwitchState::new(build, Binding::from(switched)).switch(hstack().test_id("switch")))
+                .child(ToggleState::new(build, false).button(hstack().test_id("toggle")))
+                .child(slider.slider(hstack().test_id("volume")))
+                .child(progress.progress(hstack().test_id("progress")))
         })
         .unwrap();
     let snapshot = observe(&mut driver, window);
@@ -250,19 +247,17 @@ fn checked_mixed_switch_and_range_use_the_callers_actual_elements() {
     action(&mut driver, window, "volume", A11yAction::SetNumericValue(8.8));
     action(&mut driver, window, "volume", A11yAction::Focus);
     key(&mut driver, window, Key::Left);
-    action(&mut driver, window, "number", A11yAction::Focus);
-    key(&mut driver, window, Key::Enter);
-    let state = driver.app_mut().update(|w| (w.get(checked), w.get(switched), w.get(volume), w.get(draft))).unwrap();
-    assert_eq!(state, (Checked::Checked, true, 8.5, "-".to_owned()));
-    action(&mut driver, window, "number", A11yAction::SetNumericValue(5.2));
-    assert_eq!(driver.app_mut().update(|w| w.get(draft)).unwrap(), "5");
+    let state = driver.app_mut().update(|w| (w.get(checked), w.get(switched), w.get(volume))).unwrap();
+    assert_eq!(state, (Checked::Checked, true, 8.5));
 }
 
 #[test]
 fn controllers_are_copy_with_owned_keys_and_payloads() {
     use octara_kit::headless::{
-        Collection, ComboboxState, CommandPaletteState, ContextMenuState, DataTableState, DialogState, DisclosureState, ListboxState,
-        MenuState, PopoverGroup, PopoverState, RadioGroupState, RovingFocus, SelectionModel, ToastQueue, TreeViewState, Typeahead,
+        DisclosureState, SelectionModel, TreeViewState, core::collection::Collection, core::collection::RovingFocus,
+        core::collection::Typeahead, input::listbox::ListboxState, input::radio_group::RadioGroupState, input::select_search::SelectSearch,
+        overlay::dialog::DialogState, overlay::menu::ContextMenuState, overlay::menu::MenuState, overlay::popover::PopoverGroup,
+        overlay::popover::PopoverState, overlay::toast::ToastQueue,
     };
 
     fn check<T: Copy>() {}
@@ -271,7 +266,6 @@ fn controllers_are_copy_with_owned_keys_and_payloads() {
     check::<RovingFocus>();
     check::<SelectionModel<String>>();
     check::<Typeahead>();
-    check::<CommandPaletteState>();
     check::<DialogState>();
     check::<DisclosureState>();
     check::<PopoverState>();
@@ -279,15 +273,13 @@ fn controllers_are_copy_with_owned_keys_and_payloads() {
     check::<MenuState<String>>();
     check::<ContextMenuState<String>>();
     check::<ListboxState<String>>();
-    check::<ComboboxState<String>>();
+    check::<SelectSearch<String>>();
     check::<RadioGroupState<String>>();
     check::<FieldState>();
     check::<FieldsetState>();
     check::<TabsState<String>>();
     check::<TreeViewState<String>>();
-    check::<DataTableState<String, String>>();
     check::<ToastQueue<String>>();
-    check::<NumberFieldState>();
     check::<ProgressState<Signal<Option<f64>>>>();
     check::<SliderState>();
 }

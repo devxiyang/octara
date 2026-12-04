@@ -2,8 +2,8 @@
 
 use super::section;
 use octara::prelude::*;
-use octara_kit::headless::Choice;
-use octara_kit::{FieldInfo, button, field, radio_group, text_field};
+use octara_kit::Choice;
+use octara_kit::{FormRowInfo, button, form_row, radio_group, text_field};
 
 fn name_error(name: &str) -> Option<String> {
     if name.trim().is_empty() {
@@ -23,7 +23,7 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
     let reordered = cx.signal(false);
     let saved = cx.signal(String::new());
     let error = cx.memo(move |r| name_error(&r.get(name)));
-    let name_info = cx.memo(move |r| FieldInfo {
+    let name_info = cx.memo(move |r| FormRowInfo {
         description: if r.get(detailed_help) {
             "This name appears on your profile. You can use Chinese characters and emoji. Leading and trailing spaces are removed when you save."
         } else {
@@ -59,24 +59,29 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
     let reorder = move |w: &mut WriteCx<'_>| w.update(reordered, |changed| *changed = !*changed);
 
     section("Fields and radio groups")
-        .w(rel(1.0))
+        .width(fraction(1.0))
         .on_command("forms.help", detail)
         .on_command("forms.reorder", reorder)
-        .child(field(label).test_id("profile-name").control(text_field(name.into()).on_submit(save).w(rel(1.0)).build()).info(name_info))
+        .child(
+            form_row(label)
+                .test_id("profile-name")
+                .control(text_field(name.into()).on_submit(save).width(fraction(1.0)).build())
+                .info(name_info),
+        )
         .child(radio_group(style).test_id("reply-style").label("Reply style").options(options))
         .child(
-            row()
-                .gap(sp(2.0))
+            hstack()
+                .spacing(spacing_steps(2.0))
                 .wrap(FlexWrap::Wrap)
-                .child(button("Toggle detailed help").test_id("forms-help").on_press(detail))
-                .child(button("Update options").test_id("forms-reorder").on_press(reorder)),
+                .child(button("Toggle detailed help").test_id("forms-help").on_tap(detail))
+                .child(button("Update options").test_id("forms-reorder").on_tap(reorder)),
         )
         .child(
             button("Save")
                 .primary()
                 .test_id("forms-save")
                 .disabled(move |r: &mut ReadCx<'_>| r.get(error).is_some())
-                .on_press(save)
+                .on_tap(save)
                 .build()
                 .description(move |r: &mut ReadCx<'_>| r.get(error).unwrap_or_else(|| "Save your display name and reply style.".into())),
         )
@@ -85,6 +90,6 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
                 .test_id("forms-status")
                 .role(Role::Status)
                 .live(Live::Polite)
-                .text_size(FontSizeToken::Sm),
+                .font(Font::Subheadline),
         )
 }

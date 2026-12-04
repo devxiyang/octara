@@ -169,9 +169,9 @@ fn software_capture_writes_deterministic_png_and_reports_partial_without_gpu_dep
         pub fn startup() -> AppDefinition {
             let filter = std::env::var_os("OCTARA_TEST_SOFTWARE_BACKDROP").is_some();
             AppDefinition::new().window(WindowDefinition::new(WindowOptions::default(), move |_| {
-                let content = col().child(el().w(12).h(8).bg(rgb(0xff0000)));
+                let content = vstack().child(hstack().width(12).height(8).background(rgb(0xff0000)));
                 if filter {
-                    content.child(el().w(12).h(6).backdrop_filter(BackdropFilter::new(2.0)))
+                    content.child(hstack().width(12).height(6).backdrop_filter(BackdropFilter::new(2.0)))
                 } else {
                     content
                 }

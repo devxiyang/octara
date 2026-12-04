@@ -31,7 +31,7 @@ fn main() -> Result<(), ShellError> {
         .map(|value| value.parse::<f32>())
         .transpose()
         .map_err(|error| ShellError(error.to_string()))?;
-    let transparent = Theme::default().color(ColorToken::Background, Color::TRANSPARENT);
+    let transparent = Theme::default().color(ColorToken::Canvas, Color::TRANSPARENT);
     let probe = Rc::new(RefCell::new(Probe::default()));
     let windows = AppDefinition::new()
         .with_module(ProbeModule(probe.clone()))
@@ -64,23 +64,28 @@ fn main() -> Result<(), ShellError> {
 }
 
 fn probe_view(label: &'static str) -> El {
-    col()
+    vstack()
         .child(text(label))
         .child(
-            el().w(px(96.0))
-                .h(px(64.0))
-                .scroll_x()
-                .scroll_y()
+            hstack()
+                .width(logical_pixels(96.0))
+                .height(logical_pixels(64.0))
+                .scroll(octara::Axis::Horizontal)
+                .scroll(octara::Axis::Vertical)
                 .scrollbar(ScrollbarVisibility::Always)
-                .child(el().w(px(192.0)).h(px(128.0)).shrink(0.0).bg(rgb(0x24_68_ac))),
+                .child(hstack().width(logical_pixels(192.0)).height(logical_pixels(128.0)).shrink(0.0).background(rgb(0x24_68_ac))),
         )
-        .child(typed_native_view(PROBE, TypedNativeProps::new(label, None)).test_id(PROBE).w(px(16.0)).h(px(16.0)).on_typed_native(
-            move |write, event, reply: &&str| {
-                assert_eq!(event, PROBE_FINISHED);
-                assert_eq!(*reply, label);
-                write.close_window(write.window_id().expect("native view event has a window"));
-            },
-        ))
+        .child(
+            typed_native_view(PROBE, TypedNativeProps::new(label, None))
+                .test_id(PROBE)
+                .width(logical_pixels(16.0))
+                .height(logical_pixels(16.0))
+                .on_typed_native(move |write, event, reply: &&str| {
+                    assert_eq!(event, PROBE_FINISHED);
+                    assert_eq!(*reply, label);
+                    write.close_window(write.window_id().expect("native view event has a window"));
+                }),
+        )
 }
 
 #[derive(Default)]

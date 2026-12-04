@@ -1,27 +1,26 @@
 //! Parts for guarded in-app drag and drop.
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
-use octara::prelude::{BuildCx, DragPayload, DragPreview, DropAxis, DropEvent, El, IntoView, ReadSignal, View, WriteCx, show};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use octara::prelude::{BuildCx, DragPayload, DragPreview, IntoView, ReadSignal, View, show};
+use octara::prelude::{DropAxis, DropEvent, El, WriteCx};
 
 /// A scope-owned drag source with pointer capture and optional sibling navigation by keyboard.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[derive(Clone, Copy)]
 pub struct Draggable {
     payload: ReadSignal<DragPayload>,
     keyboard: bool,
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl Draggable {
     pub fn new(build: &mut BuildCx<'_>, mut payload: DragPayload) -> Self {
         // A controller's preview follows its own payload allocation even when another source offers identical data.
         Arc::make_mut(&mut payload.data);
         Self { payload: build.signal(payload).read_only(), keyboard: true }
-    }
-
-    /// Enables or disables keyboard grabbing. It is enabled by default.
-    pub fn keyboard(mut self, enabled: bool) -> Self {
-        self.keyboard = enabled;
-        self
     }
 
     /// Attaches the source and exposes `State::DRAGGING` during a transfer.
@@ -66,6 +65,7 @@ impl<'a> Droppable<'a> {
 ///
 /// The preview ignores pointer and accessibility targeting. The caller provides
 /// its appearance and positioning, and can read `preview` to follow pointer motion.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub fn drag_ghost<C, T: 'static>(
     preview: ReadSignal<Option<T>>,
     mut render: impl FnMut(&mut BuildCx<'_>, ReadSignal<Option<T>>) -> El<C> + 'static,

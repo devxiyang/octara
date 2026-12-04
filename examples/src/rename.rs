@@ -77,21 +77,21 @@ impl Directory {
 }
 
 fn button(id: &str, label: &str, press: impl Fn(&mut WriteCx<'_>) + 'static) -> El {
-    octara_kit::button(label).test_id(id).on_press(press).build()
+    octara_kit::button(label).test_id(id).on_tap(press).build()
 }
 
 #[ui]
 fn file_row(id: u32, file: RowSignal<File>, model: Directory) -> El {
-    row()
+    hstack()
         .test_id(format!("rename-file-{id}"))
         .role(Role::ListItem)
         .selected(move |r: &mut ReadCx<'_>| r.with(model.selected, |ids| ids.contains(&id)))
-        .h(ROW_HEIGHT)
+        .height(ROW_HEIGHT)
         .shrink(0.0)
-        .align(AlignItems::Center)
-        .gap(sp(3.0))
-        .child(text(caption(id)).w(114).text_size(FontSizeToken::Sm))
-        .child(el().w(300).child(keyed(
+        .align(octara::Align::Center)
+        .spacing(spacing_steps(3.0))
+        .child(text(caption(id)).width(114).font(Font::Subheadline))
+        .child(hstack().width(300).child(keyed(
             move |r| r.get(model.editing) == Some(id),
             move |b, editing| -> View {
                 if *editing {
@@ -100,9 +100,9 @@ fn file_row(id: u32, file: RowSignal<File>, model: Directory) -> El {
                     input()
                         .test_id(EDITOR)
                         .label(format!("File name in {}", caption(id)))
-                        .h(32)
-                        .w(rel(1.0))
-                        .px(sp(2.0))
+                        .height(32)
+                        .width(fraction(1.0))
+                        .padding(octara::Edges::horizontal(spacing_steps(2.0)))
                         .border(1)
                         .value(move |r: &mut ReadCx<'_>| r.with(draft, |file| file.name.clone()))
                         .autofocus()
@@ -152,11 +152,11 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         task.write(|w| w.reconcile_list(model.files, directory()));
     });
 
-    col()
-        .size(rel(1.0))
-        .p(sp(6.0))
-        .gap(sp(3.0))
-        .bg(ColorToken::Background)
+    vstack()
+        .size(fraction(1.0))
+        .padding(spacing_steps(6.0))
+        .spacing(spacing_steps(3.0))
+        .background(ColorToken::Canvas)
         .on_command("rename.reorder", move |w| {
             let keys = w.keys(model.files);
             if let Some(first) = keys.first() {
@@ -194,15 +194,14 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         })
         .on_command("rename.scroll-away", |w| w.reveal_row("rename-list", 30_u32))
         .on_command("rename.scroll-back", |w| w.reveal_row("rename-list", A))
-        .child(text("Inline file rename").text_size(FontSizeToken::Xl).text_weight(600))
+        .child(text("Inline file rename").font(Font::Title2).font_weight(600))
         .child(
-            row().gap(sp(3.0)).child(button("rename-select", "Select A and B", move |w| w.set(model.selected, vec![A, B]))).child(button(
-                "rename-outside",
-                "Leave editor",
-                |w| w.focus("rename-outside"),
-            )),
+            hstack()
+                .spacing(spacing_steps(3.0))
+                .child(button("rename-select", "Select A and B", move |w| w.set(model.selected, vec![A, B])))
+                .child(button("rename-outside", "Leave editor", |w| w.focus("rename-outside"))),
         )
-        .child(col().test_id("rename-list").role(Role::List).grow(1.0).min_h(0.0).overflow_y(Overflow::Scroll).child(virtual_each(
+        .child(vstack().test_id("rename-list").role(Role::List).grow(1.0).min_height(0.0).overflow_y(Overflow::Scroll).child(virtual_each(
             model.files,
             VirtualOptions { estimated_row_height: ROW_HEIGHT, ..Default::default() },
             move |_, id, file| file_row(*id, file, model),
@@ -223,6 +222,6 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
                     .join(" | ")
             })
             .test_id("rename-records")
-            .text_size(FontSizeToken::Sm),
+            .font(Font::Subheadline),
         )
 }

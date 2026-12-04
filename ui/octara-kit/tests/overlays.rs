@@ -8,12 +8,14 @@ use octara::{
 };
 use octara_inspect::{AgentAction, AgentCommand, AgentRequest, HeadlessDriver, protocol::Delivery};
 use octara_kit::headless::{
-    BottomSheetState, Control, DrawerSide, DrawerState,
     core::close::close_button,
     core::collection::Choice,
+    core::control::Control,
     overlay::dialog::DialogState,
     overlay::menu::{ContextMenuState, MenuSection, MenuState},
     overlay::popover::{PopoverGroup, PopoverState},
+    overlay::sheet::SheetEdge,
+    overlay::sheet::SheetState,
 };
 
 struct Mounted {
@@ -80,24 +82,24 @@ fn bottom_sheet_hands_drag_position_and_velocity_to_the_compositor() {
     let mut driver = HeadlessDriver::default();
     let open = driver.app_mut().build(|build| build.signal(true)).unwrap();
     let mut mounted = Mounted::new(driver, move |build| {
-        let sheet = BottomSheetState::new(build, open, 120.0);
-        sheet.root(el(), move |_| {
-            col()
+        let sheet = SheetState::new(build, open, SheetEdge::Bottom, 120.0);
+        sheet.root(hstack(), move |_| {
+            vstack()
                 .position(Position::Absolute)
                 .inset(0)
-                .size(rel(1.0))
-                .child(sheet.backdrop(el().position(Position::Absolute).inset(0).size(rel(1.0)).test_id("scrim")))
+                .size(fraction(1.0))
+                .child(sheet.backdrop(hstack().position(Position::Absolute).inset(0).size(fraction(1.0)).test_id("scrim")))
                 .child(
                     sheet.panel(
-                        col()
+                        vstack()
                             .position(Position::Absolute)
                             .bottom(0)
                             .left(0)
-                            .w(200)
-                            .h(120)
+                            .width(200)
+                            .height(120)
                             .test_id("sheet")
-                            .bg(rgb(0x113355))
-                            .child(sheet.drag_handle(el().w(200).h(30).test_id("handle")))
+                            .background(rgb(0x113355))
+                            .child(sheet.drag_handle(hstack().width(200).height(30).test_id("handle")))
                             .child(text("Action").focusable().autofocus().test_id("action")),
                     ),
                 )
@@ -120,6 +122,7 @@ fn bottom_sheet_hands_drag_position_and_velocity_to_the_compositor() {
     mounted.driver.advance_to(Duration::from_millis(12)).unwrap();
     let pos = point(30.0, 154.0);
     mounted.send(Input::Interaction(InteractionEvent::PointerMove { id, pos, mods }));
+    let panel = mounted.node("sheet");
     let track = mounted.tree().visual(mounted.node("sheet")).translation.unwrap();
     assert_eq!(track.offset(0.012), Vec2::new(0.0, 24.0));
     assert_eq!(mounted.window().hit_test(start).unwrap().hit.node(), Some(mounted.node("scrim")));
@@ -127,11 +130,19 @@ fn bottom_sheet_hands_drag_position_and_velocity_to_the_compositor() {
     mounted.driver.advance_to(Duration::from_millis(15)).unwrap();
     mounted.send(Input::Interaction(InteractionEvent::PointerUp { id, target: mounted.window().hit_test(pos), pos, mods }));
     assert!(!mounted.driver.app_mut().update(|write| write.get(open)).unwrap());
-    let track = mounted.tree().visual(mounted.node("sheet")).translation.unwrap();
-    let (distance, speed) = track.distance.sample(0.015);
-    assert_eq!(distance, 24.0);
-    assert!(speed > 0.0);
-    assert!(track.distance.value(0.04) > distance);
+    assert!(mounted.tree().pending_exit(panel).is_some());
+    assert!(mounted.tree().test_ids("sheet").is_empty());
+    let y_at = |mounted: &mut Mounted| {
+        mounted
+            .driver
+            .with_sampled_frame(mounted.id, |sample| {
+                sample.observe().unwrap().draws_for(panel).next().expect("retiring sheet stays painted").transform[5]
+            })
+            .unwrap()
+    };
+    assert_eq!(y_at(&mut mounted), 144.0);
+    mounted.driver.advance_to(Duration::from_millis(40)).unwrap();
+    assert!(y_at(&mut mounted) > 144.0);
     mounted.driver.advance_to(Duration::from_secs(1)).unwrap();
     assert!(mounted.tree().test_ids("sheet").is_empty());
 }
@@ -141,29 +152,29 @@ fn drawer_rebounds_cancels_exit_on_reopen_and_restores_focus() {
     let mut driver = HeadlessDriver::default();
     let open = driver.app_mut().build(|build| build.signal(false)).unwrap();
     let mut mounted = Mounted::new(driver, move |build| {
-        let drawer = DrawerState::new(build, open, DrawerSide::Left, 160.0).dismiss_on_outside_press(false);
+        let drawer = SheetState::new(build, open, SheetEdge::Leading, 160.0).dismiss_on_outside_press(false);
         drawer.root(
             text("Open")
-                .w(100)
-                .h(30)
+                .width(100)
+                .height(30)
                 .test_id("open-drawer")
                 .focusable()
                 .role(Role::Button)
-                .on_press(move |write| drawer.set_open(write, true)),
+                .on_tap(move |write| drawer.set_open(write, true)),
             move |_| {
-                col()
+                vstack()
                     .position(Position::Absolute)
                     .inset(0)
-                    .size(rel(1.0))
-                    .child(drawer.backdrop(el().position(Position::Absolute).inset(0).size(rel(1.0))))
+                    .size(fraction(1.0))
+                    .child(drawer.backdrop(hstack().position(Position::Absolute).inset(0).size(fraction(1.0))))
                     .child(
                         drawer.panel(
-                            col()
-                                .w(160)
-                                .h(240)
+                            vstack()
+                                .width(160)
+                                .height(240)
                                 .test_id("drawer")
-                                .bg(rgb(0x113355))
-                                .child(drawer.drag_handle(el().w(160).h(32).test_id("handle")))
+                                .background(rgb(0x113355))
+                                .child(drawer.drag_handle(hstack().width(160).height(32).test_id("handle")))
                                 .child(text("First").focusable().autofocus().test_id("first"))
                                 .child(text("Last").focusable().test_id("last")),
                         ),
@@ -204,12 +215,15 @@ fn drawer_rebounds_cancels_exit_on_reopen_and_restores_focus() {
     mounted.click(point(300.0, 150.0), Button::Primary);
     assert!(mounted.driver.app_mut().update(|write| write.get(open)).unwrap());
 
-    mounted.key(Key::Escape, mods);
     let old_drawer = mounted.node("drawer");
+    mounted.key(Key::Escape, mods);
+    assert!(mounted.tree().pending_exit(old_drawer).is_some());
+    mounted.focus_is("open-drawer");
     mounted.driver.advance_to(Duration::from_millis(1060)).unwrap();
     mounted.driver.app_mut().update(|write| write.set(open, true)).unwrap();
     mounted.driver.advance_to(Duration::from_secs(2)).unwrap();
-    assert_eq!(mounted.node("drawer"), old_drawer);
+    assert_ne!(mounted.node("drawer"), old_drawer);
+    assert!(mounted.tree().node(old_drawer).is_none());
     mounted.key(Key::Escape, mods);
     mounted.driver.advance_to(Duration::from_secs(3)).unwrap();
     assert!(mounted.tree().test_ids("drawer").is_empty());
@@ -221,38 +235,38 @@ fn nested_popover_escape_outside_press_and_logical_scope() {
     let mut mounted = Mounted::new(HeadlessDriver::default(), |build| {
         let dialog = DialogState::new(build, Control::Uncontrolled(false));
         dialog.root(
-            text("Open dialog").test_id("opener").role(Role::Button).focusable().on_press(move |write| dialog.set_open(write, true)),
+            text("Open dialog").test_id("opener").role(Role::Button).focusable().on_tap(move |write| dialog.set_open(write, true)),
             move |build| {
                 let group = PopoverGroup::new();
                 let popover = PopoverState::new(build, Control::Uncontrolled(false))
                     .in_group(group)
                     .focus_trap(FocusTrapFeatures::INITIAL_FOCUS | FocusTrapFeatures::RESTORE_FOCUS | FocusTrapFeatures::FOCUS_LOCK);
                 let sibling = PopoverState::new(build, Control::Uncontrolled(false)).in_group(group);
-                let trigger = popover.button(text("Open popover").w(100).h(32).test_id("trigger").autofocus());
+                let trigger = popover.button(text("Open popover").width(100).height(32).test_id("trigger").autofocus());
                 dialog.panel(
-                    col()
+                    vstack()
                         .test_id("dialog")
                         .position(Position::Absolute)
                         .left(20)
                         .top(20)
-                        .w(130)
+                        .width(130)
                         .child(dialog.title(text("Dialog title").test_id("title")))
                         .child(dialog.description(text("Dialog description").test_id("description")))
                         .child(popover.overlay(trigger, Placement::RIGHT, None, move |_build| {
                             popover.panel(
-                                col()
-                                    .w(100)
+                                vstack()
+                                    .width(100)
                                     .test_id("popover")
-                                    .child(text("Inside").h(32).test_id("inside").focusable().autofocus())
-                                    .child(text("Portal owner").h(32).overlay_part(
+                                    .child(text("Inside").height(32).test_id("inside").focusable().autofocus())
+                                    .child(text("Portal owner").height(32).overlay_part(
                                         Placement::RIGHT,
                                         |_| true,
-                                        |_| close_button(text("Nested portal").w(80).h(30).test_id("nested")),
+                                        |_| close_button(text("Nested portal").width(80).height(30).test_id("nested")),
                                     )),
                             )
                         }))
-                        .child(sibling.button(text("Sibling trigger").w(100).h(32).test_id("sibling")))
-                        .child(text("Other control").w(100).h(32).test_id("external").focusable().on_press(|_| {})),
+                        .child(sibling.button(text("Sibling trigger").width(100).height(32).test_id("sibling")))
+                        .child(text("Other control").width(100).height(32).test_id("external").focusable().on_tap(|_| {})),
                 )
             },
         )
@@ -308,22 +322,28 @@ fn nested_popover_escape_outside_press_and_logical_scope() {
 fn reopening_an_exiting_popover_rejects_old_input_targets_and_completion() {
     let mut driver = HeadlessDriver::default();
     let (open, presses) = driver.app_mut().build(|build| (build.signal(false), build.signal(0))).unwrap();
-    let mut mounted =
-        Mounted::new(driver, move |build| {
-            let popover = PopoverState::new(build, open).focus_trap(FocusTrapFeatures::INITIAL_FOCUS | FocusTrapFeatures::RESTORE_FOCUS);
-            popover.overlay(popover.button(text("Open").w(100).h(30).test_id("opener")), Placement::BELOW, None, move |_| {
-                popover.panel(
-                    col().w(120).test_id("panel").style(StyleProp::OpacityMotion(Curve::Fade(0.5))).bg(rgb(0x123456)).child(
-                        text("Action").h(30).test_id("action").focusable().on_press(move |write| write.update(presses, |n| *n += 1)),
-                    ),
-                )
-            })
-        });
+    let mut mounted = Mounted::new(driver, move |build| {
+        let popover = PopoverState::new(build, open).focus_trap(FocusTrapFeatures::INITIAL_FOCUS | FocusTrapFeatures::RESTORE_FOCUS);
+        popover.overlay(popover.button(text("Open").width(100).height(30).test_id("opener")), Placement::BELOW, None, move |_| {
+            popover.panel(
+                vstack()
+                    .width(120)
+                    .test_id("panel")
+                    .style(StyleProp::Transition(std::sync::Arc::new(Transition::asymmetric(
+                        Transition::fade().insert,
+                        TransitionPhase::new(Animation::EaseInOut(0.5), 1.0, TransitionOffset::None),
+                    ))))
+                    .background(rgb(0x123456))
+                    .child(text("Action").height(30).test_id("action").focusable().on_tap(move |write| write.update(presses, |n| *n += 1))),
+            )
+        })
+    });
     mounted.a11y("opener", A11yAction::Focus);
     mounted.a11y("opener", A11yAction::Press);
     mounted.focus_is("action");
     let old = mounted.guard("action");
     let old_panel = mounted.node("panel");
+    mounted.driver.advance_to(Duration::from_millis(200)).unwrap();
     mounted.driver.app_mut().update(|write| write.set(open, false)).unwrap();
     let ticket = mounted.tree().pending_exit(old_panel).expect("panel is still fading");
     assert!(mounted.tree().node(old.node().unwrap()).is_some());
@@ -363,9 +383,9 @@ fn context_menu_uses_pointer_position_and_keyboard_owner_geometry() {
         let rows = build.list_from([("customize", Choice::new("Customize"))]);
         let menu = MenuState::new(build, Control::Uncontrolled(false), rows);
         let context = ContextMenuState::new(build, menu);
-        context.trigger(text("Canvas").w(200).h(90).test_id("source"), Placement::BELOW.gap(0.0), None, move |_| {
-            let action = menu.item(text("Customize").h(30).test_id("action"), &"customize");
-            menu.items(col().w(100).test_id("menu").child(action))
+        context.trigger(text("Canvas").width(200).height(90).test_id("source"), Placement::BELOW.gap(0.0), None, move |_| {
+            let action = menu.item(text("Customize").height(30).test_id("action"), &"customize");
+            menu.items(vstack().width(100).test_id("menu").child(action))
         })
     });
     mounted.a11y("source", A11yAction::Focus);
@@ -407,26 +427,26 @@ fn menu_keyboard_navigation_and_submenu_restore_focus() {
             ("last-disabled", Choice::new("Last disabled")),
         ]);
         let menu = MenuState::new(build, Control::Uncontrolled(false), rows);
-        menu.overlay(menu.button(text("Menu").w(100).h(30).test_id("button")), Placement::BELOW, None, move |build| {
+        menu.overlay(menu.button(text("Menu").width(100).height(30).test_id("button")), Placement::BELOW, None, move |build| {
             let nested = build.list_from([("action", Choice::new("Action"))]);
             let child = MenuState::new(build, Control::Uncontrolled(false), nested);
             let section = MenuSection::new();
             let selected = build.signal(None);
             menu.items(
-                col().w(120).test_id("menu").child(
+                vstack().width(120).test_id("menu").child(
                     menu.section(
-                        col()
+                        vstack()
                             .child(menu.heading(text("Choices"), section))
-                            .child(menu.checkbox_item(text("Check").h(25).test_id("check"), &"check", checked))
-                            .child(menu.item(text("Disabled").h(25).test_id("disabled"), &"disabled"))
-                            .child(menu.item(text("More Disabled").h(25).disabled(true), &"mounted-disabled"))
-                            .child(menu.separator(el().h(1)))
-                            .child(menu.submenu(text("More").h(25).test_id("more"), &"more", child, |_, child| {
-                                let action = child.item(text("Action").h(25).test_id("action"), &"action");
-                                child.items(col().w(100).test_id("submenu").child(action))
+                            .child(menu.checkbox_item(text("Check").height(25).test_id("check"), &"check", checked))
+                            .child(menu.item(text("Disabled").height(25).test_id("disabled"), &"disabled"))
+                            .child(menu.item(text("More Disabled").height(25).disabled(true), &"mounted-disabled"))
+                            .child(menu.separator(hstack().height(1)))
+                            .child(menu.submenu(text("More").height(25).test_id("more"), &"more", child, |_, child| {
+                                let action = child.item(text("Action").height(25).test_id("action"), &"action");
+                                child.items(vstack().width(100).test_id("submenu").child(action))
                             }))
-                            .child(menu.radio_item(text("Radio").h(25).test_id("radio"), &"radio", selected))
-                            .child(menu.item(text("Last Disabled").h(25).disabled(true), &"last-disabled")),
+                            .child(menu.radio_item(text("Radio").height(25).test_id("radio"), &"radio", selected))
+                            .child(menu.item(text("Last Disabled").height(25).disabled(true), &"last-disabled")),
                         section,
                     ),
                 ),
@@ -491,21 +511,24 @@ fn submenu_dismissal_clears_open_bindings_and_blocks_vetoed_reopen() {
         let menu = MenuState::new(build, root_open, rows);
         let child_rows = build.list_from([("leaf", Choice::new("Leaf"))]);
         let child = MenuState::new(build, child_open, child_rows);
-        menu.overlay(menu.button(text("Menu").w(100).h(30).test_id("root-button")), Placement::BELOW, None, move |build| {
+        menu.overlay(menu.button(text("Menu").width(100).height(30).test_id("root-button")), Placement::BELOW, None, move |build| {
             let leaf_rows = build.list_from([("action", Choice::new("Action"))]);
             let leaf = MenuState::new(build, leaf_binding, leaf_rows);
-            menu.items(col().w(90).test_id("root-menu").child(menu.submenu(
-                text("Child").h(25).test_id("child-trigger"),
+            menu.items(vstack().width(90).test_id("root-menu").child(menu.submenu(
+                text("Child").height(25).test_id("child-trigger"),
                 &"child",
                 child,
                 move |_, child| {
-                    child.items(col().w(90).test_id("child-menu").child(child.submenu(
-                        text("Leaf").h(25).test_id("leaf-trigger"),
+                    child.items(vstack().width(90).test_id("child-menu").child(child.submenu(
+                        text("Leaf").height(25).test_id("leaf-trigger"),
                         &"leaf",
                         leaf,
                         move |_, leaf| {
                             leaf.items(
-                                col().w(90).test_id("leaf-menu").child(leaf.item(text("Action").h(25).test_id("leaf-action"), &"action")),
+                                vstack()
+                                    .width(90)
+                                    .test_id("leaf-menu")
+                                    .child(leaf.item(text("Action").height(25).test_id("leaf-action"), &"action")),
                             )
                         },
                     )))

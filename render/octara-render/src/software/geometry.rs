@@ -1,4 +1,7 @@
-use crate::frame::{CLIP_ROOT, CLIP_X_ONLY, CLIP_Y_ONLY, FrameStreams, Transform2D};
+use crate::frame::{
+    CLIP_FEATHER_BOTTOM, CLIP_FEATHER_LEFT, CLIP_FEATHER_RIGHT, CLIP_FEATHER_TOP, CLIP_FEATHER_WIDTH, CLIP_ROOT, CLIP_X_ONLY, CLIP_Y_ONLY,
+    FrameStreams, Transform2D,
+};
 
 pub(super) type Point = [f64; 2];
 pub(super) type Rect = [f64; 4];
@@ -90,10 +93,11 @@ impl<'a> Geometry<'a> {
         self.transforms[id as usize]
     }
 
-    pub(super) fn clipped_in(&self, mut id: u32, stop: u32, point: Point) -> bool {
+    pub(super) fn clip_coverage(&self, mut id: u32, stop: u32, point: Point) -> f32 {
+        let mut coverage = 1.0_f32;
         while id != CLIP_ROOT && id != stop {
             let node = self.streams.clip_nodes[id as usize];
-            let Some(transform) = self.transform(node.transform_id) else { return false };
+            let Some(transform) = self.transform(node.transform_id) else { return 0.0 };
             let shape = self.streams.clip_shapes[node.shape_id as usize];
             let local = transform.to_local(point);
             let rect = shape.rect.map(f64::from);
@@ -105,11 +109,24 @@ impl<'a> Geometry<'a> {
                 rounded_contains(rect, shape.radii.map(f64::from), local)
             };
             if !covered {
-                return false;
+                return 0.0;
+            }
+            if node.flags >= CLIP_FEATHER_TOP {
+                for (flag, distance) in [
+                    (CLIP_FEATHER_TOP, local[1] - rect[1]),
+                    (CLIP_FEATHER_BOTTOM, rect[3] - local[1]),
+                    (CLIP_FEATHER_LEFT, local[0] - rect[0]),
+                    (CLIP_FEATHER_RIGHT, rect[2] - local[0]),
+                ] {
+                    if node.flags & flag != 0 {
+                        let t = (distance / f64::from(CLIP_FEATHER_WIDTH)).clamp(0.0, 1.0) as f32;
+                        coverage = coverage.min(t * t * (3.0 - 2.0 * t));
+                    }
+                }
             }
             id = node.parent_id;
         }
-        true
+        coverage
     }
 }
 

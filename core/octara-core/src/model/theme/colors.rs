@@ -32,70 +32,80 @@ impl ColorExt for Color {
 /// Shown for a [`ColorToken::Custom`] the theme does not define (and reported by the kernel).
 pub const MISSING: Color = rgb(0xff00ff);
 
-/// A named color resolved against a [`Theme`]. Apps add tokens with [`ColorToken::custom`].
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum ColorToken {
-    Background,
-    Surface,
-    SurfaceElevated,
-    SurfaceHover,
-    SurfacePressed,
-    SurfaceSelected,
-    Text,
-    TextMuted,
-    TextSubtle,
-    Border,
-    BorderSubtle,
-    BorderStrong,
-    Accent,
-    AccentHover,
-    AccentText,
-    Focus,
-    Selection,
-    Info,
-    /// A positive status, readable as text against background and surface.
-    Success,
-    /// Something to be careful about (a warning's icon and text).
-    Warning,
-    Danger,
-    /// The active/pressed variation of the accent.
-    AccentPressed,
-    /// A softly tinted surface.
-    AccentSubtle,
-    /// The accent applied to a border or outline.
-    AccentBorder,
-    /// An app-defined token: `const BRAND: ColorToken = ColorToken::custom("brand");`
-    Custom(&'static str),
+macro_rules! palette {
+    ($($token:ident => $field:ident = $index:literal),+ $(,)?) => {
+        /// A named color resolved against the effective theme.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum ColorToken {
+            $($token,)+
+            Custom(&'static str),
+        }
+
+        /// Semantic colors used by the default theme and available for typed overrides.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct Palette {
+            $(pub $field: Color,)+
+        }
+
+        impl ColorToken {
+            pub const BUILTIN: [ColorToken; [$(stringify!($token)),+].len()] = [$(Self::$token),+];
+
+            pub(crate) const fn builtin_index(self) -> Option<u8> {
+                Some(match self {
+                    $(Self::$token => $index,)+
+                    Self::Custom(_) => return None,
+                })
+            }
+        }
+
+        impl Palette {
+            pub(crate) fn token(&self, token: ColorToken) -> Option<Color> {
+                Some(match token {
+                    $(ColorToken::$token => self.$field,)+
+                    ColorToken::Custom(_) => return None,
+                })
+            }
+
+            pub(crate) fn set(&mut self, token: ColorToken, color: Color) {
+                match token {
+                    $(ColorToken::$token => self.$field = color,)+
+                    ColorToken::Custom(_) => unreachable!("custom tokens are owned by the theme"),
+                }
+            }
+        }
+    };
+}
+
+palette! {
+    Canvas => canvas = 0,
+    Surface => surface = 1,
+    Elevated => elevated = 2,
+    Fill => fill = 3,
+    FillHover => fill_hover = 4,
+    FillPressed => fill_pressed = 5,
+    FillSelected => fill_selected = 6,
+    Label => label = 7,
+    LabelSecondary => label_secondary = 8,
+    LabelTertiary => label_tertiary = 9,
+    LabelQuaternary => label_quaternary = 10,
+    Border => border = 11,
+    Separator => separator = 12,
+    Outline => outline = 13,
+    Accent => accent = 14,
+    AccentHover => accent_hover = 15,
+    OnAccent => on_accent = 16,
+    Focus => focus = 17,
+    Selection => selection = 18,
+    Info => info = 19,
+    Success => success = 20,
+    Warning => warning = 21,
+    Danger => danger = 22,
+    AccentPressed => accent_pressed = 23,
+    AccentSubtle => accent_subtle = 24,
+    AccentBorder => accent_border = 25,
 }
 
 impl ColorToken {
-    pub const BUILTIN: [ColorToken; 24] = [
-        ColorToken::Background,
-        ColorToken::Surface,
-        ColorToken::SurfaceElevated,
-        ColorToken::SurfaceHover,
-        ColorToken::SurfacePressed,
-        ColorToken::SurfaceSelected,
-        ColorToken::Text,
-        ColorToken::TextMuted,
-        ColorToken::TextSubtle,
-        ColorToken::Border,
-        ColorToken::BorderSubtle,
-        ColorToken::BorderStrong,
-        ColorToken::Accent,
-        ColorToken::AccentHover,
-        ColorToken::AccentText,
-        ColorToken::Focus,
-        ColorToken::Selection,
-        ColorToken::Info,
-        ColorToken::Success,
-        ColorToken::Warning,
-        ColorToken::Danger,
-        ColorToken::AccentPressed,
-        ColorToken::AccentSubtle,
-        ColorToken::AccentBorder,
-    ];
-
     pub const fn custom(name: &'static str) -> ColorToken {
         ColorToken::Custom(name)
     }
@@ -108,36 +118,6 @@ impl ColorToken {
     /// Mixes in `other` at the given weight (0–1) when both tokens are resolved.
     pub const fn mix(self, other: ColorToken, weight: f32) -> ColorValue {
         ColorValue::Mix { a: self, b: other, weight }
-    }
-
-    pub(crate) const fn builtin_index(self) -> Option<u8> {
-        Some(match self {
-            Self::Background => 0,
-            Self::Surface => 1,
-            Self::SurfaceElevated => 2,
-            Self::SurfaceHover => 3,
-            Self::SurfacePressed => 4,
-            Self::SurfaceSelected => 5,
-            Self::Text => 6,
-            Self::TextMuted => 7,
-            Self::TextSubtle => 8,
-            Self::Border => 9,
-            Self::BorderSubtle => 10,
-            Self::BorderStrong => 11,
-            Self::Accent => 12,
-            Self::AccentHover => 13,
-            Self::AccentText => 14,
-            Self::Focus => 15,
-            Self::Selection => 16,
-            Self::Info => 17,
-            Self::Success => 18,
-            Self::Warning => 19,
-            Self::Danger => 20,
-            Self::AccentPressed => 21,
-            Self::AccentSubtle => 22,
-            Self::AccentBorder => 23,
-            Self::Custom(_) => return None,
-        })
     }
 }
 
@@ -204,7 +184,7 @@ pub struct LinearGradient {
     pub space: GradientSpace,
 }
 
-/// A linear gradient (GPUI's `linear_gradient`): `.bg(linear_gradient(90.0,
+/// A linear gradient (GPUI's `linear_gradient`): `.background(linear_gradient(90.0,
 /// linear_color_stop(ColorToken::Accent, 0.0), linear_color_stop(ColorToken::Surface, 1.0)))`.
 pub fn linear_gradient(angle: f32, from: ColorStop, to: ColorStop) -> Fill {
     Fill::Linear(LinearGradient { angle, from, to, space: GradientSpace::default() })

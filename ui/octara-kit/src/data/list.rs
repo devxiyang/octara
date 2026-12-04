@@ -119,9 +119,9 @@ impl List {
 
     pub fn build(self, build: &mut BuildCx<'_>) -> El {
         let locale = KitLocale::get(build);
-        let mut list = col().role(Role::ListBox).focus_group(FocusGroup::vertical()).gap(sp(0.5));
+        let mut list = vstack().role(Role::ListBox).focus_group(FocusGroup::vertical()).spacing(spacing_steps(0.5));
         if let Some(header) = self.header {
-            list = list.child(col().style_patch(&self.header_style).child(header));
+            list = list.child(vstack().style_patch(&self.header_style).child(header));
         }
         list = list.children(self.children);
         let has_loading = self.loading.is_some();
@@ -138,7 +138,13 @@ impl List {
                     Status::Ready
                 }
             });
-            let style = || col().p_2().text_sm().text_muted().style_patch(&self.status_style);
+            let style = || {
+                vstack()
+                    .padding(spacing_steps(2.0))
+                    .font(octara::Font::Subheadline)
+                    .foreground(ColorToken::LabelSecondary)
+                    .style_patch(&self.status_style)
+            };
             if has_loading {
                 let content = self.loading_view.unwrap_or_else(|| text(locale.loading).into_view());
                 list = list.child(
@@ -155,7 +161,7 @@ impl List {
             }
         }
         if let Some(footer) = self.footer {
-            list = list.child(col().style_patch(&self.footer_style).child(footer));
+            list = list.child(vstack().style_patch(&self.footer_style).child(footer));
         }
         self.root.apply(list)
     }
@@ -235,8 +241,8 @@ impl ListItem {
         self
     }
 
-    pub fn on_press(mut self, press: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
-        self.root = self.root.configure(move |el| el.on_press(press));
+    pub fn on_tap(mut self, press: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
+        self.root = self.root.configure(move |el| el.on_tap(press));
         self
     }
 
@@ -250,33 +256,30 @@ impl ListItem {
     }
 
     fn element(self) -> El {
-        let item = row()
+        let item = hstack()
             .role(Role::ListBoxOption)
             .focusable()
-            .align(AlignItems::Center)
-            .gap_2()
-            .min_h(sp(8.0))
-            .when(When::Touch, |style| style.min_h(TOUCH_TARGET).min_w(TOUCH_TARGET))
-            .px_2()
-            .rounded_concentric()
-            .border(1.0)
-            .border_color(Color::TRANSPARENT)
-            .text_sm()
-            .text_color(ColorToken::Text)
-            .motion_color()
-            .hover(|style| style.bg(ColorToken::SurfaceHover))
-            .when(State::SELECTED, |style| style.bg(ColorToken::SurfacePressed))
-            .focus_visible(|style| style.border_color(ColorToken::Focus))
+            .align(octara::Align::Center)
+            .spacing(spacing_steps(2.0))
+            .min_height(spacing_steps(8.0))
+            .for_input_mode(InputMode::Touch, |style| style.min_height(TOUCH_TARGET).min_width(TOUCH_TARGET))
+            .padding(octara::Edges::horizontal(spacing_steps(2.0)))
+            .shape(Shape::Concentric)
+            .font(octara::Font::Subheadline)
+            .foreground(ColorToken::Label)
+            .animation(Animation::fade(0.12))
+            .for_state(State::SELECTED, |style| style.background(ColorToken::FillPressed))
+            .focus_visible(|style| style.ring(2).ring_color(ColorToken::Focus.alpha(0.55)))
             .disabled_style(|style| style.opacity(0.5));
         let item = match self.actions {
             Some(actions) => item
                 .group(ROW_GROUP)
-                .child(row().min_w_0().grow(1.0).child(self.content))
+                .child(hstack().min_width(0).grow(1.0).child(self.content))
                 .child(reveal_actions(ROW_GROUP, actions).style_patch(&self.actions_style)),
             None => item.child(self.content),
         };
         let item = match self.haptic {
-            Some(token) => item.on_press(move |write| emit_haptic(write, token)),
+            Some(token) => item.on_tap(move |write| emit_haptic(write, token)),
             None => item,
         };
         self.root.apply(item)
@@ -316,7 +319,16 @@ impl ListHeader {
 
     fn element(self) -> El {
         self.root.apply(
-            self.heading.role(Role::Heading).level(3).px_2().pt(sp(3.0)).pb(sp(1.0)).text_xs().text_weight(500).text_muted().select_none(),
+            self.heading
+                .role(Role::Heading)
+                .level(3)
+                .padding(octara::Edges::horizontal(spacing_steps(2.0)))
+                .padding(octara::Edges::top(spacing_steps(3.0)))
+                .padding(octara::Edges::bottom(spacing_steps(1.0)))
+                .font(octara::Font::Caption)
+                .font_weight(500)
+                .foreground(ColorToken::LabelSecondary)
+                .select_none(),
         )
     }
 }

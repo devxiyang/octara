@@ -98,7 +98,7 @@ impl<T: LayoutText> LayoutPartialTree for Compute<'_, T> {
             self.kernel.stamp(node);
             return output;
         }
-        let output = if has_children || measured || display == Display::Grid {
+        let output = if has_children || measured || display.is_grid() {
             taffy::compute_cached_layout(self, id, input, |this, id, input| {
                 if input.run_mode == taffy::RunMode::PerformLayout {
                     this.kernel.stamp(node);

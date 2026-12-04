@@ -94,12 +94,12 @@ impl<K: Clone + Eq + Hash + 'static> TreeView<K> {
                 Some(render) => render(build, key, value),
                 None => branch_row(state, key, value),
             };
-            let mut item = collection_row(content).rounded_concentric().motion_smooth().flip_mode(FlipMode::Clip);
+            let mut item = collection_row(content).shape(Shape::Concentric).layout_animation(Animation::smooth());
             if let Some(actions) = &mut actions {
                 item = item.relative().group(ROW_GROUP).track_interaction().child(
                     reveal_actions(ROW_GROUP, actions(build, key, value))
                         .absolute()
-                        .end(sp(2.0))
+                        .end(spacing_steps(2.0))
                         .top(0.0)
                         .bottom(0.0)
                         .style_patch(&actions_style),
@@ -107,7 +107,11 @@ impl<K: Clone + Eq + Hash + 'static> TreeView<K> {
             }
             item.style_patch(&row_style)
         });
-        root.apply(state.root(col().scroll_y().min_w_0().min_h_0().motion_smooth().flip_mode(FlipMode::Clip)).child(rows))
+        root.apply(
+            state
+                .root(vstack().scroll(octara::Axis::Vertical).min_width(0).min_height(0).layout_animation(Animation::smooth()))
+                .child(rows),
+        )
     }
 }
 
@@ -120,36 +124,41 @@ impl<K: Clone + Eq + Hash + 'static> IntoView for TreeView<K> {
 fn branch_row<K: Clone + Eq + Hash + 'static>(state: TreeViewState<K>, key: &K, item: RowSignal<TreeRow<K>>) -> El {
     let key = key.clone();
     let toggle = keyed(
-        move |read| match row_value(item, read, |row| (row.has_children, row.expanded)) {
-            (false, _) => "leaf",
-            (true, true) => "expanded",
-            (true, false) => "collapsed",
-        },
-        move |_, branch| {
-            if *branch == "leaf" {
-                return spacer().grow(0.0).w(sp(6.5)).when(When::Touch, |style| style.min_w(TOUCH_TARGET)).a11y_hidden();
+        move |read| row_value(item, read, |row| row.has_children),
+        move |_, has_children| {
+            if !has_children {
+                return spacer()
+                    .grow(0.0)
+                    .width(spacing_steps(6.5))
+                    .for_input_mode(InputMode::Touch, |style| style.min_width(TOUCH_TARGET))
+                    .a11y_hidden();
             }
-            let glyph = if *branch == "expanded" { crate::icons::CARET_DOWN } else { crate::icons::CARET_RIGHT };
             let key = key.clone();
-            el().size(sp(6.5))
-                .when(When::Touch, |style| style.min_w(TOUCH_TARGET).min_h(TOUCH_TARGET))
-                .align(AlignItems::Center)
-                .justify(JustifyContent::Center)
-                .rounded_sm()
-                .hover(|style| style.bg(ColorToken::SurfaceHover))
+            hstack()
+                .size(spacing_steps(6.5))
+                .for_input_mode(InputMode::Touch, |style| style.min_width(TOUCH_TARGET).min_height(TOUCH_TARGET))
+                .align(octara::Align::Center)
+                .distribute(octara::Distribute::Center)
+                .corner_radius(RadiusToken::Small)
+                .hover(|style| style.background(ColorToken::FillHover))
                 .a11y_hidden()
                 .preserve_focus_on_press()
-                .child(icon(glyph.into()).size(sp(3.0)))
-                .on_press(move |write| {
+                .child(
+                    icon(crate::icons::CARET_RIGHT.into())
+                        .size(spacing_steps(3.0))
+                        .animation(Animation::snappy_with(0.20, 0.0))
+                        .style_with(move |read, style| style.rotation(if row_value(item, read, |row| row.expanded) { 90.0 } else { 0.0 })),
+                )
+                .on_tap(move |write| {
                     let expanded = write.try_with(item, |row| row.expanded).unwrap_or_default();
                     state.set_expanded(write, &key, !expanded);
                 })
         },
     );
-    row()
-        .align(AlignItems::Center)
-        .gap_1()
-        .style_with(move |read, style| style.ps(sp(2.0 + 4.0 * row_value(item, read, |row| row.depth) as f32)))
+    hstack()
+        .align(octara::Align::Center)
+        .spacing(spacing_steps(1.0))
+        .style_with(move |read, style| style.padding_start(spacing_steps(2.0 + 4.0 * row_value(item, read, |row| row.depth) as f32)))
         .child(toggle)
-        .child(text(bind(move |read| row_value(item, read, |row| row.item.label.clone()))).min_w_0())
+        .child(text(bind(move |read| row_value(item, read, |row| row.item.label.clone()))).min_width(0))
 }

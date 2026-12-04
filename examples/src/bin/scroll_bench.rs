@@ -15,21 +15,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut driver = HeadlessDriver::default();
         let selected = driver.app_mut().build(|b| b.signal(false))?;
         let window = driver.app_mut().open_window(window_options("Scroll benchmark", 960.0, 680.0), move |b| match mode {
-            "micro-scroll" => scrollport().children((0..160).map(|row| text(format!("Retained item {row}")).h(28).shrink(0.0).px(8))),
+            "micro-scroll" => scrollport().children(
+                (0..160).map(|row| text(format!("Retained item {row}")).height(28).shrink(0.0).padding(octara::Edges::horizontal(8))),
+            ),
             "markdown-fling" => {
                 let rows = b.list_from((0..320).map(|row| (row, format!("# Row {row}\n\n{DOCUMENT}"))));
                 scrollport().child(virtual_each(rows, VirtualOptions { estimated_row_height: 190.0, ..Default::default() }, |b, _, row| {
                     let document = b.sample(row);
-                    octara_markdown::markdown(b, document).p(8)
+                    octara_markdown::markdown(b, document).padding(8)
                 }))
             }
             _ => scrollport().child(keyed(
                 move |r| r.get(selected),
                 |_, right| {
-                    col().shrink(0.0).children((0..160).map(|row| {
-                        col()
+                    vstack().shrink(0.0).children((0..160).map(|row| {
+                        vstack()
                             .shrink(0.0)
-                            .p(4)
+                            .padding(4)
                             .child((text(if *right { "Second dataset" } else { "First dataset" }), text(format!("Row {row}"))))
                     }))
                 },
@@ -68,5 +70,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn scrollport() -> El {
-    col().size(rel(1.0)).min_h(0).overflow_y(Overflow::Scroll)
+    vstack().size(fraction(1.0)).min_height(0).overflow_y(Overflow::Scroll)
 }

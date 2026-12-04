@@ -1,24 +1,6 @@
-//! Named maximum widths and viewport breakpoints.
+//! Window size classes and viewport breakpoints.
 
-/// Container widths (Tailwind v4 `max-w-3xs` … `max-w-7xl`).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum ContainerWidthToken {
-    Xs3,
-    Xs2,
-    Xs,
-    Sm,
-    Md,
-    Lg,
-    Xl,
-    Xl2,
-    Xl3,
-    Xl4,
-    Xl5,
-    Xl6,
-    Xl7,
-}
-
-/// A window size class (Material 3), smallest first: styles for a class apply from its
+/// A window size class, smallest first: styles for a class apply from its
 /// minimum width up. Widths come from the theme (dp / logical pixels).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub enum Breakpoint {
@@ -40,26 +22,26 @@ impl Breakpoint {
         [Breakpoint::Compact, Breakpoint::Medium, Breakpoint::Expanded, Breakpoint::Large, Breakpoint::ExtraLarge];
 }
 
-/// The minimum viewport widths used by Tailwind v4 responsive utilities.
+/// Named viewport width thresholds.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ResponsiveBreakpoint {
-    Sm,
-    Md,
-    Lg,
-    Xl,
-    Xl2,
+    Small,
+    Medium,
+    Large,
+    ExtraLarge,
+    DoubleExtraLarge,
 }
 
 impl ResponsiveBreakpoint {
-    pub const ALL: [Self; 5] = [Self::Sm, Self::Md, Self::Lg, Self::Xl, Self::Xl2];
+    pub const ALL: [Self; 5] = [Self::Small, Self::Medium, Self::Large, Self::ExtraLarge, Self::DoubleExtraLarge];
 
     pub const fn min_width(self) -> f32 {
         match self {
-            Self::Sm => 640.0,
-            Self::Md => 768.0,
-            Self::Lg => 1024.0,
-            Self::Xl => 1280.0,
-            Self::Xl2 => 1536.0,
+            Self::Small => 640.0,
+            Self::Medium => 768.0,
+            Self::Large => 1024.0,
+            Self::ExtraLarge => 1280.0,
+            Self::DoubleExtraLarge => 1536.0,
         }
     }
 

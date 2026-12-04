@@ -42,13 +42,13 @@ pub fn run_dom_rich_pills() -> Result<(), JsValue> {
                 )
                 .text(" after"),
         )
-        .items_center()
+        .align(octara::Align::Center)
         .italic(true)
         .underline(true)
         .strike(true)
         .letter_spacing(1.5)
-        .tabular_nums(true)
-        .min_h(64.0)
+        .monospaced_digits(true)
+        .min_height(64.0)
         .test_id("rich-pill")
     })?;
     let label = element(&surface, "rich-pill");
@@ -115,15 +115,15 @@ pub fn run_dom_inline_pills() -> Result<(), JsValue> {
         let linked = InlinePill { icon: Some(icon.clone()), label: LABEL.into(), style };
         let label_only = InlinePill { icon: None, label: " \r\n ".into(), style };
         let icon_only = InlinePill { icon: Some(icon), label: "".into(), style };
-        col()
+        vstack()
             .test_id("pill-region")
             .selectable(true)
-            .theme_scope(
-                Theme::light()
-                    .color(ColorToken::Accent, rgb(0x152637))
-                    .color(ColorToken::Surface, rgb(0xdce9fa))
-                    .color(ColorToken::Border, rgb(0x596a7b)),
-            )
+            .color_scheme(ColorScheme::Light)
+            .theme(|theme| {
+                theme.set_color(ColorToken::Accent, rgb(0x152637));
+                theme.set_color(ColorToken::Surface, rgb(0xdce9fa));
+                theme.set_color(ColorToken::Border, rgb(0x596a7b));
+            })
             .child(
                 text(
                     rich()
@@ -133,7 +133,7 @@ pub fn run_dom_inline_pills() -> Result<(), JsValue> {
                         .text(" tail")
                         .attachment(linked.attachment(link_start..link_start + SOURCE.len())),
                 )
-                .line_height(LineHeight::Len(px(48.0)))
+                .line_height(LineHeight::Len(logical_pixels(48.0)))
                 .test_id("linked-pill"),
             )
             .child(
@@ -253,8 +253,8 @@ pub fn run_dom_text_selection() -> Result<(), JsValue> {
     surface.set_attribute("style", "width:400px;height:300px;")?;
     body.append_child(&surface)?;
     let app = WebApp::mount(surface.clone(), |_| {
-        col().child(text("Outside")).child(
-            col()
+        vstack().child(text("Outside")).child(
+            vstack()
                 .selectable(true)
                 .test_id("selection-region")
                 .copy_selection_with(|_, ranges| {

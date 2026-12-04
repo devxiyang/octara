@@ -81,9 +81,9 @@ impl<K: Clone + Eq + Hash + 'static> VirtualRows<K> {
                 let item = cx.row_signal(list, slot.key.clone());
                 if let Some(placeholder) = options.placeholder.as_ref().filter(|_| fast) {
                     placeholder(cx, &slot.key, item)
-                        .h(f64::from(slot.height))
-                        .min_h(f64::from(slot.height))
-                        .max_h(f64::from(slot.height))
+                        .height(f64::from(slot.height))
+                        .min_height(f64::from(slot.height))
+                        .max_height(f64::from(slot.height))
                         .a11y_hidden()
                         .pointer_events_none()
                 } else {

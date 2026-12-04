@@ -69,10 +69,10 @@ fn glyphs<T>(app: &mut App, id: &str, mut inspect: impl FnMut((u32, Point, f32),
 
 #[ui]
 fn view(_: &mut BuildCx<'_>) -> El {
-    col()
+    vstack()
         .child(text("Hello 你好，世界。ひらがな カタカナ").test_id("mixed"))
-        .child(text("加粗的标题").test_id("bold").text_weight(600))
-        .child(input().test_id("field").w(px(240.0)).value("输入框").on_input(|_, _| {}))
+        .child(text("加粗的标题").test_id("bold").font_weight(600))
+        .child(input().test_id("field").width(logical_pixels(240.0)).value("输入框").on_input(|_, _| {}))
 }
 
 fn configured_window(bundled: bool) -> App {
@@ -133,7 +133,7 @@ fn pixel_aligned_atlas_preserves_logical_glyph_placement_at_both_dpis() {
         });
         let mut options = WindowOptions::default();
         options.viewport.scale = scale;
-        let window = app.open_window(options, |_| text("HIll 0O 永国中").text_size(16.0)).unwrap();
+        let window = app.open_window(options, |_| text("HIll 0O 永国中").font_size(16.0)).unwrap();
         let runtime = app.runtime_mut();
         let now = runtime.now();
         runtime

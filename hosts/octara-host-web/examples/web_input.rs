@@ -38,9 +38,10 @@ mod browser {
                 let dropped = cx.signal(String::new());
                 cx.on_chord("f2".parse().unwrap(), move |w| w.update(shortcuts, |count| *count += 1));
                 cx.on_chord("tab".parse().unwrap(), move |w| w.update(shortcuts, |count| *count += 1));
-                let content = col()
+                let content = vstack()
                     .child(
-                        el().role(Role::Button)
+                        hstack()
+                            .role(Role::Button)
                             .focusable()
                             .test_id("press")
                             .on_gesture(move |_, event| {
@@ -50,7 +51,7 @@ mod browser {
                                 }
                                 false
                             })
-                            .on_press(move |cx| {
+                            .on_tap(move |cx| {
                                 let count = cx.get(presses);
                                 cx.set(presses, count + 1);
                             })
@@ -85,7 +86,8 @@ mod browser {
                     .child(text(bind(move |cx| cx.get(composition_keys).to_string())).test_id("composition-key-count"))
                     .child(text(bind(move |cx| cx.get(shortcuts).to_string())).test_id("shortcut-count"))
                     .child(
-                        el().test_id("drop-zone")
+                        hstack()
+                            .test_id("drop-zone")
                             .on_gesture(move |_, event| {
                                 unclaimed.borrow_mut().push(*event);
                                 false
@@ -105,7 +107,8 @@ mod browser {
                     )
                     .child(text(bind(move |cx| cx.get(dropped))).test_id("dropped-files"))
                     .child(
-                        el().test_id("drag-source")
+                        hstack()
+                            .test_id("drag-source")
                             .on_drag_start(|_| {
                                 Some(vec![
                                     DragItem::Text("Drag test text".into()),
@@ -115,14 +118,14 @@ mod browser {
                             })
                             .child(text("Drag this item")),
                     )
-                    .child(el().test_id("declined-drag").on_drag_start(|_| None).child(text("Decline this drag")))
+                    .child(hstack().test_id("declined-drag").on_drag_start(|_| None).child(text("Decline this drag")))
                     .child(
                         textarea()
                             .test_id("wrapped-editor")
-                            .w(77)
-                            .h(40)
+                            .width(77)
+                            .height(40)
                             .shrink(0.0)
-                            .text_family(FontFamilyToken::Mono)
+                            .monospaced()
                             .line_height(LineHeight::Relative(1.25))
                             .value(bind(move |cx| cx.get(wrapped_value)))
                             .on_input(move |cx, text| cx.set(wrapped_value, text.to_owned())),
@@ -192,7 +195,7 @@ mod browser {
             Ok(())
         });
         let program = CustomPass::new(CustomPassMode::Retained).with_backend(encoder);
-        el().w(96).h(48).test_id("gpu-canvas").paint(program, PaintInput::default())
+        hstack().width(96).height(48).test_id("gpu-canvas").paint(program, PaintInput::default())
     }
 }
 

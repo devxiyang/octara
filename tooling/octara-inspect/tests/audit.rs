@@ -86,25 +86,30 @@ fn built_ins_report_host_clips_missing_names_and_unreachable_focus_targets() {
         .runtime_mut()
         .open_window(options(), |mount| {
             let parent = mount.root();
-            let view = col()
-                .child(text("An ellipsis should appear in this long single line").w(39).truncate().test_id("ellipsis"))
-                .child(text("This much longer phrase wraps over several of its lines").w(58).max_lines(2).test_id("clamp"))
-                .child(el().size(20).role(Role::Button).label(" ").test_id("unnamed"))
-                .child(el().size(20).role(Role::Button).child(text("Text content")).test_id("content-name"))
+            let view = vstack()
+                .child(text("An ellipsis should appear in this long single line").width(39).truncate().test_id("ellipsis"))
+                .child(text("This much longer phrase wraps over several of its lines").width(58).line_limit(2).test_id("clamp"))
+                .child(hstack().size(20).role(Role::Button).label(" ").test_id("unnamed"))
+                .child(hstack().size(20).role(Role::Button).child(text("Text content")).test_id("content-name"))
                 .child(text("Connected label").id("caption"))
                 .child(input().labelled_by("caption").test_id("related-name"))
                 .child(
-                    el().size(20).role(Role::Button).labelled_by("missing").child(text("Unusable implicit caption")).test_id("broken-name"),
+                    hstack()
+                        .size(20)
+                        .role(Role::Button)
+                        .labelled_by("missing")
+                        .child(text("Unusable implicit caption"))
+                        .test_id("broken-name"),
                 )
-                .child(el().display(Display::None).child(el().size(20).focusable().test_id("display-hidden")))
-                .child(el().a11y_hidden().child(el().size(20).focusable().test_id("a11y-hidden")))
-                .child(el().w(0).h(20).label("Empty button").focusable().autofocus().test_id("empty"));
+                .child(hstack().display(Display::None).child(hstack().size(20).focusable().test_id("display-hidden")))
+                .child(hstack().a11y_hidden().child(hstack().size(20).focusable().test_id("a11y-hidden")))
+                .child(hstack().width(0).height(20).label("Empty button").focusable().autofocus().test_id("empty"));
             view.into_view().mount(mount, parent, 0);
 
             let inert = mount.create(NodeSpec::new(NodeContent::Box));
             mount.change(inert, NodeChange::Flags(NodeFlags::INERT));
             mount.place(parent, 1, inert);
-            el().size(20).focusable().test_id("inert-child").into_view().mount(mount, inert, 0);
+            hstack().size(20).focusable().test_id("inert-child").into_view().mount(mount, inert, 0);
         })
         .unwrap();
     let findings = audit(&mut driver, window);
@@ -145,11 +150,11 @@ fn effective_modal_excludes_background_but_includes_portals_owned_by_the_modal()
     let window = driver
         .app_mut()
         .open_window(options(), |_| {
-            col().child(el().size(40).label("Background").focusable().test_id("background")).child(
-                col().layer(LayerPolicy::modal(), |_| {}).child(el().size(40).label("Modal anchor").focusable().overlay(
+            vstack().child(hstack().size(40).label("Background").focusable().test_id("background")).child(
+                vstack().layer(LayerPolicy::modal(), |_| {}).child(hstack().size(40).label("Modal anchor").focusable().overlay(
                     Placement::BELOW,
                     |_| true,
-                    |_| el().size(40).label("Owned portal").focusable().test_id("portal"),
+                    |_| hstack().size(40).label("Owned portal").focusable().test_id("portal"),
                 )),
             )
         })
@@ -178,13 +183,13 @@ fn external_rules_run_in_registration_order_and_in_their_live_build_scopes() {
     let window = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col().child(text("Outside").test_id("outside")).child(show(
+            vstack().child(text("Outside").test_id("outside")).child(show(
                 move |r| r.get(shown),
                 |_| {
                     scoped(|cx| {
-                        cx.provide::<Arc<dyn AuditRule>>(Arc::new(DesignRule("PANE_RULE")));
-                        col().child(text("Pane").test_id("pane")).child(scoped(|cx| {
-                            cx.provide::<Arc<dyn AuditRule>>(Arc::new(DesignRule("INNER_RULE")));
+                        cx.provide_env::<octara_inspect::AuditRuleKey>(Arc::new(DesignRule("PANE_RULE")));
+                        vstack().child(text("Pane").test_id("pane")).child(scoped(|cx| {
+                            cx.provide_env::<octara_inspect::AuditRuleKey>(Arc::new(DesignRule("INNER_RULE")));
                             text("Inner").test_id("inner")
                         }))
                     })
@@ -225,7 +230,7 @@ fn custom_codec_dispatches_ordinary_requests_and_trace_records_redacted_entries(
         .with_transport(BinaryAudit(AgentRequest::new(None, AgentCommand::Audit)))
         .with_trace_recorder(recording.clone());
     let mut driver = driver().with_inspector(inspector);
-    let window = driver.app_mut().open_window(options(), |_| el().size(20).role(Role::Button)).unwrap();
+    let window = driver.app_mut().open_window(options(), |_| hstack().size(20).role(Role::Button)).unwrap();
     assert_eq!(driver.exchange(&[255, 0, 128]), [254, 1]);
     driver.advance_to(Duration::from_millis(17)).unwrap();
     driver
@@ -240,7 +245,7 @@ fn custom_codec_dispatches_ordinary_requests_and_trace_records_redacted_entries(
     driver.execute(AgentRequest::new(Some(window), AgentCommand::Observe));
 
     let mut fresh = self::driver().with_inspector(Inspector::default().with_trace_recorder(recording.clone()));
-    fresh.app_mut().open_window(options(), |_| el().size(20).role(Role::Button)).unwrap();
+    fresh.app_mut().open_window(options(), |_| hstack().size(20).role(Role::Button)).unwrap();
     let recording = recording.borrow();
     assert_eq!(fresh.replay(&recording).unwrap().len(), 3);
     let recorded = recording.entries();
@@ -260,13 +265,15 @@ fn full_built_in_sweep_stays_under_ten_milliseconds() {
     let window = driver
         .app_mut()
         .open_window(options(), |_| {
-            col()
+            vstack()
                 .children((0..ROWS).map(|index| {
-                    row().child(text(format!("Row {index}"))).child(el().w(40).h(16).role(Role::Button).label("Details").focusable())
+                    hstack()
+                        .child(text(format!("Row {index}")))
+                        .child(hstack().width(40).height(16).role(Role::Button).label("Details").focusable())
                 }))
-                .child(text("This label is long enough to be clipped").w(35).truncate())
-                .child(el().size(18).role(Role::Button))
-                .child(el().w(0).h(18).label("Empty").focusable())
+                .child(text("This label is long enough to be clipped").width(35).truncate())
+                .child(hstack().size(18).role(Role::Button))
+                .child(hstack().width(0).height(18).label("Empty").focusable())
         })
         .unwrap();
     let tree = driver.app().runtime().window(window).unwrap().tree();

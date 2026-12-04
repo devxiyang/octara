@@ -5,8 +5,8 @@ use crate::runtime::task::coalesced_deadline;
 use crate::tree::NodeId;
 use std::{sync::Arc, time::Duration};
 
-const OPEN_DELAY: Duration = Duration::from_millis(450);
-const WARM_HOP: Duration = Duration::from_millis(250);
+const OPEN_DELAY: Duration = Duration::from_millis(550);
+const WARM_HOP: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HoveredTooltip {

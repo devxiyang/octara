@@ -3,7 +3,7 @@
 mod presentation;
 
 use octara::prelude::*;
-use octara_kit::headless::overlay::popover::PopoverState;
+use octara_kit::PopoverState;
 use std::{fmt, ops::Range, sync::Arc};
 
 /// A character that opens completion at a word boundary.
@@ -329,37 +329,37 @@ impl MarkdownComposer {
             move |_| {
                 let render_row = render_row.clone();
                 popup
-                    .panel(col())
+                    .panel(vstack())
                     .labelled_by(None::<String>)
                     .label("Suggestions")
                     .role(Role::ListBox)
-                    .min_w(sp(40.0))
-                    .min_h_0()
+                    .min_width(spacing_steps(40.0))
+                    .min_height(0)
                     .shrink(1.0)
-                    .scroll_y()
-                    .p_1()
-                    .rounded_md()
-                    .theme_patch(ThemePatch::default().concentric_tokens(RadiusToken::Md, 1.0))
-                    .glass_regular()
+                    .scroll(octara::Axis::Vertical)
+                    .padding(spacing_steps(1.0))
+                    .corner_radius(RadiusToken::Medium)
+                    .theme(|theme| theme.set_concentric_radius(RadiusToken::Medium, 1.0))
+                    .material(Material::GlassRegular)
                     .border(1.0)
                     .border_color(ColorToken::Border)
                     .preserve_focus_on_press()
                     .child(virtual_each(rows, VirtualOptions::default(), move |build, &index, item| {
                         let active = build.memo(move |read| read.get(selected) == index);
-                        row()
+                        hstack()
                             .id(option_id(index))
                             .role(Role::ListBoxOption)
                             .label(move |read: &mut ReadCx<'_>| read.try_with(item, |item| item.label.clone()).unwrap_or_default())
                             .description(move |read: &mut ReadCx<'_>| read.try_with(item, completion_description).unwrap_or_default())
                             .selected(active)
-                            .px(8.0)
-                            .py(5.0)
-                            .rounded(RadiusToken::Sm)
-                            .bg(bind(move |read| -> ColorValue {
-                                if read.get(active) { ColorToken::SurfacePressed.into() } else { Color::TRANSPARENT.into() }
+                            .padding(octara::Edges::horizontal(8.0))
+                            .padding(octara::Edges::vertical(5.0))
+                            .corner_radius(RadiusToken::Small)
+                            .background(bind(move |read| -> ColorValue {
+                                if read.get(active) { ColorToken::FillPressed.into() } else { Color::TRANSPARENT.into() }
                             }))
                             .preserve_focus_on_press()
-                            .on_press(move |write| {
+                            .on_tap(move |write| {
                                 if let Some(item) = write.try_get(item) {
                                     choose(write, item);
                                 }
@@ -388,19 +388,19 @@ impl fmt::Display for CompletionIcon {
 }
 
 fn default_completion_row(_: &mut BuildCx<'_>, item: RowSignal<Completion>, _: ReadSignal<bool>) -> El {
-    row()
+    hstack()
         .grow(1.0)
-        .min_w(0.0)
-        .align(AlignItems::Center)
-        .gap(8.0)
+        .min_width(0.0)
+        .align(octara::Align::Center)
+        .spacing(8.0)
         .child(keyed(
             move |read| CompletionIcon(read.try_with(item, |item| item.icon.clone()).flatten()),
             |_, icon_key| icon_key.0.clone().map(|glyph| icon(glyph).size(16.0).shrink(0.0)),
         ))
         .child(
-            col()
+            vstack()
                 .grow(1.0)
-                .min_w(0.0)
+                .min_width(0.0)
                 .child(text(move |read: &mut ReadCx<'_>| read.try_with(item, |item| item.label.clone()).unwrap_or_default()))
                 .child(show(
                     move |read| read.try_with(item, |item| item.description.is_some()).unwrap_or_default(),
@@ -408,8 +408,8 @@ fn default_completion_row(_: &mut BuildCx<'_>, item: RowSignal<Completion>, _: R
                         text(move |read: &mut ReadCx<'_>| {
                             read.try_with(item, |item| item.description.clone()).flatten().unwrap_or_default()
                         })
-                        .text_size(FontSizeToken::Xs)
-                        .text_color(ColorToken::TextMuted)
+                        .font(Font::Caption)
+                        .foreground(ColorToken::LabelSecondary)
                     },
                 )),
         )
@@ -417,8 +417,8 @@ fn default_completion_row(_: &mut BuildCx<'_>, item: RowSignal<Completion>, _: R
             move |read| read.try_with(item, |item| item.category.is_some()).unwrap_or_default(),
             move |_| {
                 text(move |read: &mut ReadCx<'_>| read.try_with(item, |item| item.category.clone()).flatten().unwrap_or_default())
-                    .text_size(FontSizeToken::Xs)
-                    .text_color(ColorToken::TextMuted)
+                    .font(Font::Caption)
+                    .foreground(ColorToken::LabelSecondary)
             },
         ))
 }

@@ -232,10 +232,36 @@ pub enum Align {
     Start,
     Center,
     End,
+    Stretch,
+}
+
+/// How a stack distributes spare space along its main axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Distribute {
+    Start,
+    Center,
+    End,
+    Between,
+    Evenly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+/// Logical edges shared by scroll separation and transitions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Top,
+    Bottom,
+    Leading,
+    Trailing,
 }
 
 /// An overlay opens beside its anchor and flips to the opposite side if needed.
-/// It stays at least `margin` inside the usable area. Enable `fit` to limit the
+/// It stays at least `viewport_inset` inside the usable area. Enable `fit` to limit the
 /// overlay's size so it can scroll its content.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Placement {
@@ -244,7 +270,7 @@ pub struct Placement {
     /// Distance from the anchor.
     pub gap: f32,
     /// Minimum distance from the window's edges, typically 8 logical pixels.
-    pub margin: f32,
+    pub viewport_inset: f32,
     /// Limit the size to the room available and scroll the content.
     pub fit: bool,
 }
@@ -263,11 +289,11 @@ pub struct Placed {
 
 impl Placement {
     /// Below the anchor, left edges aligned, limited to the room below or above (menus, selects).
-    pub const BELOW: Placement = Placement { side: Side::Bottom, align: Align::Start, gap: 4.0, margin: 8.0, fit: true };
+    pub const BELOW: Placement = Placement { side: Side::Bottom, align: Align::Start, gap: 4.0, viewport_inset: 8.0, fit: true };
     /// Above the anchor, centered (tooltips).
-    pub const ABOVE: Placement = Placement { side: Side::Top, align: Align::Center, gap: 4.0, margin: 8.0, fit: false };
+    pub const ABOVE: Placement = Placement { side: Side::Top, align: Align::Center, gap: 4.0, viewport_inset: 8.0, fit: false };
     /// To the right, top edges aligned (submenus).
-    pub const RIGHT: Placement = Placement { side: Side::Right, align: Align::Start, gap: 0.0, margin: 8.0, fit: true };
+    pub const RIGHT: Placement = Placement { side: Side::Right, align: Align::Start, gap: 0.0, viewport_inset: 8.0, fit: true };
 
     pub const fn side(self, side: Side) -> Self {
         Placement { side, ..self }
@@ -278,8 +304,8 @@ impl Placement {
     pub const fn gap(self, gap: f32) -> Self {
         Placement { gap, ..self }
     }
-    pub const fn margin(self, margin: f32) -> Self {
-        Placement { margin, ..self }
+    pub const fn viewport_inset(self, viewport_inset: f32) -> Self {
+        Placement { viewport_inset, ..self }
     }
     pub const fn fit(self, fit: bool) -> Self {
         Placement { fit, ..self }
@@ -289,10 +315,10 @@ impl Placement {
     pub fn place(self, anchor: Rect, size: Size, bounds: Rect) -> Placed {
         let opposite = self.side.opposite();
         let room = |side| match side {
-            Side::Bottom => bounds.bottom() - anchor.bottom() - self.gap - self.margin,
-            Side::Top => anchor.y - bounds.y - self.gap - self.margin,
-            Side::Right => bounds.right() - anchor.right() - self.gap - self.margin,
-            Side::Left => anchor.x - bounds.x - self.gap - self.margin,
+            Side::Bottom => bounds.bottom() - anchor.bottom() - self.gap - self.viewport_inset,
+            Side::Top => anchor.y - bounds.y - self.gap - self.viewport_inset,
+            Side::Right => bounds.right() - anchor.right() - self.gap - self.viewport_inset,
+            Side::Left => anchor.x - bounds.x - self.gap - self.viewport_inset,
         };
         let extent = match self.side {
             Side::Top | Side::Bottom => size.height,
@@ -322,14 +348,14 @@ impl Placement {
             Side::Right => (anchor.right() + self.gap, self.aligned(anchor.y, anchor.h, height)),
         };
         Point::new(
-            x.min(bounds.right() - self.margin - width).max(bounds.x + self.margin),
-            y.min(bounds.bottom() - self.margin - height).max(bounds.y + self.margin),
+            x.min(bounds.right() - self.viewport_inset - width).max(bounds.x + self.viewport_inset),
+            y.min(bounds.bottom() - self.viewport_inset - height).max(bounds.y + self.viewport_inset),
         )
     }
 
     fn aligned(self, start: f32, available: f32, extent: f32) -> f32 {
         match self.align {
-            Align::Start => start,
+            Align::Start | Align::Stretch => start,
             Align::Center => start + (available - extent) / 2.0,
             Align::End => start + available - extent,
         }

@@ -29,9 +29,9 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         WebViewEvent::Loaded { .. } => w.update(loaded, |n| *n += 1),
         _ => {}
     })
-    .w(360)
-    .h(160)
-    .rounded(RadiusToken::Xl);
+    .width(360)
+    .height(160)
+    .corner_radius(RadiusToken::ExtraLarge);
     let section = if std::env::var_os("OCTARA_WEB_PLACEMENT_PROBE").is_some_and(|enabled| enabled == "1") {
         let moved = cx.signal(false);
         let marker = cx.signal(false);
@@ -40,17 +40,19 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         section
             .on_command("web.move-native", move |w| w.update(moved, |v| *v = !*v))
             .child(
-                el().position(Position::Relative)
-                    .w(rel(1.0))
-                    .h(160)
+                hstack()
+                    .position(Position::Relative)
+                    .width(fraction(1.0))
+                    .height(160)
                     .child(
-                        el().test_id("web-marker")
+                        hstack()
+                            .test_id("web-marker")
                             .size(28)
-                            .bg(move |r: &mut ReadCx<'_>| if r.get(marker) { rgb(0x00ff00) } else { rgb(0xff0000) }),
+                            .background(move |r: &mut ReadCx<'_>| if r.get(marker) { rgb(0x00ff00) } else { rgb(0xff0000) }),
                     )
                     .child(web.position(Position::Absolute).top(0).style_with(move |r, s| s.left(if r.get(moved) { 168.0 } else { 52.0 }))),
             )
-            .child(button("Move web view").test_id("move_web").on_press(move |w| {
+            .child(button("Move web view").test_id("move_web").on_tap(move |w| {
                 let right = !w.get(moved);
                 w.set(moved, right);
                 w.set(marker, right);
@@ -59,13 +61,13 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         section.child(web)
     };
     section.child(
-        row()
-            .gap(sp(3.0))
-            .align(AlignItems::Center)
-            .child(button("Other page").test_id("other_page").on_press(move |w| w.update(page, |page| *page = 1 - *page)))
+        hstack()
+            .spacing(spacing_steps(3.0))
+            .align(octara::Align::Center)
+            .child(button("Other page").test_id("other_page").on_tap(move |w| w.update(page, |page| *page = 1 - *page)))
             .child(
                 text(move |r: &mut ReadCx<'_>| format!("“{}”, loaded {} times", r.get(page_title), r.get(loaded)))
-                    .text_size(FontSizeToken::Sm)
+                    .font(Font::Subheadline)
                     .test_id("web_status"),
             ),
     )

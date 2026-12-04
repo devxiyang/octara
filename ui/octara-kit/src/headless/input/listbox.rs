@@ -60,7 +60,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> ListboxState<K, T> {
     pub fn button<C>(self, el: El<C>) -> El<C> {
         self.0.button(el).behavior_first(|behavior| {
             behavior
-                .on_press(move |w| {
+                .on_tap(move |w| {
                     if w.get(self.0.open).is_some() {
                         self.close(w);
                     } else {
@@ -263,7 +263,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> Picker<K, T> {
             .disabled_when(bind(move |r| !self.collection.is_enabled(r, &disabled)))
             .selected(bind(move |r| self.selection.contains(r, &selected)))
             .behavior_first(|behavior| {
-                behavior.on_press(move |w| {
+                behavior.on_tap(move |w| {
                     if composing.is_none_or(|composing| !w.get(composing)) {
                         self.commit(w, key.clone());
                     }

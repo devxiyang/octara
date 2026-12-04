@@ -153,14 +153,14 @@ mod browser {
                     let shown = b.signal(true);
                     let covered = b.signal(false);
                     handles.set(Some((props, shown, covered)));
-                    col()
+                    vstack()
                         .child(show(
                             move |r| r.get(shown),
                             move |_| {
                                 let listener = listener.clone();
                                 typed_native_view(KIND, move |r: &mut ReadCx<'_>| TypedNativeProps::new(r.get(props), None))
-                                    .w(100)
-                                    .h(40)
+                                    .width(100)
+                                    .height(40)
                                     .test_id("typed-slot")
                                     .on_typed_native::<u32>(move |_, name, &value| {
                                         assert_eq!(name, "value");
@@ -171,7 +171,16 @@ mod browser {
                         ))
                         .portal_part(
                             move |r| r.get(covered),
-                            |_| el().position(Position::Absolute).top(0).left(0).w(40).h(32).bg(rgb(0x3264a8)).test_id("cover"),
+                            |_| {
+                                hstack()
+                                    .position(Position::Absolute)
+                                    .top(0)
+                                    .left(0)
+                                    .width(40)
+                                    .height(32)
+                                    .background(rgb(0x3264a8))
+                                    .test_id("cover")
+                            },
                         )
                 }
             }));

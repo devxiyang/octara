@@ -11,6 +11,11 @@ use std::sync::{
 #[derive(Clone)]
 pub(super) struct VirtualPlanCount(pub Arc<AtomicUsize>);
 
+pub(super) struct VirtualPlanCountKey;
+impl crate::EnvKey for VirtualPlanCountKey {
+    type Value = VirtualPlanCount;
+}
+
 struct Headless;
 
 #[test]
@@ -21,19 +26,22 @@ fn element_builder_fits_in_one_pointer() {
 
 #[test]
 fn style_patch_value_traits_and_combined_writes() {
-    let step = sp(2.0);
-    let patch = StylePatch::default().p(step).m(step).size(10).inset(0).flex_1().scroll_y().scroll_x().truncate();
+    let step = spacing_steps(2.0);
+    let patch = StylePatch::default()
+        .padding(step)
+        .size(10)
+        .inset(0)
+        .expand()
+        .scroll(octara::Axis::Vertical)
+        .scroll(octara::Axis::Horizontal)
+        .truncate();
     let expected = StylePatch::default()
-        .pl(step)
-        .pr(step)
-        .pt(step)
-        .pb(step)
-        .ml(step)
-        .mr(step)
-        .mt(step)
-        .mb(step)
-        .w(10)
-        .h(10)
+        .padding(crate::Edges::left(step))
+        .padding(crate::Edges::right(step))
+        .padding(crate::Edges::top(step))
+        .padding(crate::Edges::bottom(step))
+        .width(10)
+        .height(10)
         .top(0)
         .right(0)
         .bottom(0)
@@ -41,19 +49,20 @@ fn style_patch_value_traits_and_combined_writes() {
         .grow(1.0)
         .shrink(1.0)
         .basis(0)
-        .min_w(0)
-        .min_h(0)
+        .min_width(0)
+        .min_height(0)
         .overflow_y(Overflow::Scroll)
-        .min_h(0)
         .overflow_x(Overflow::Scroll)
-        .min_w(0)
         .text_wrap(TextWrap::Truncate);
     assert_eq!(patch, expected);
     assert_eq!(patch.clone(), patch);
     let options = VirtualOptions::<u64, ()>::default();
     assert_eq!((options.estimated_row_height, options.prefetch_viewports, options.park_capacity), (32.0, 0.5, 12));
-    assert_eq!(StylePatch::default().border(1), StylePatch::default().border_t(1).border_r(1).border_b(1).border_l(1));
-    assert_eq!(StylePatch::default().border_x(2).border_y(3), StylePatch::default().border_l(2).border_r(2).border_t(3).border_b(3));
+    assert_eq!(StylePatch::default().border(1), StylePatch::default().border_top(1).border_right(1).border_bottom(1).border_left(1));
+    assert_eq!(
+        StylePatch::default().border_horizontal(2).border_vertical(3),
+        StylePatch::default().border_left(2).border_right(2).border_top(3).border_bottom(3)
+    );
     let transform = Transform3D::default().perspective(400.0).rotate_y(20.0);
     assert_eq!(StylePatch::default().transform_3d(transform), StylePatch::default().style(StyleProp::transform_3d(Some(transform))));
 }
@@ -106,7 +115,7 @@ fn structure_regions_keep_sibling_order_and_keyed_identity() {
     let counter = built.clone();
     let id = app
         .open_window(WindowOptions::default(), move |_| {
-            col()
+            vstack()
                 .test_id("parent")
                 .child(show(move |r| r.get(first), |_| text("first").test_id("first")))
                 .child(titled_row(title))
@@ -149,9 +158,9 @@ fn each_rotates_with_one_attachment_and_keeps_the_moved_editors_ime() {
     .unwrap();
     let id = app
         .open_window(WindowOptions::default(), move |_| {
-            col()
+            vstack()
                 .test_id("parent")
-                .child(each(list, |_, key, _| col().test_id(format!("row-{key}")).child(input().test_id(format!("editor-{key}")))))
+                .child(each(list, |_, key, _| vstack().test_id(format!("row-{key}")).child(input().test_id(format!("editor-{key}")))))
         })
         .unwrap();
     app.update_window(id, |w| w.focus("editor-0")).unwrap();
@@ -210,10 +219,10 @@ fn virtual_rows_stay_mounted_while_focused_and_reveal_by_key() {
     options.viewport.size.height = 40.0;
     let id = app
         .open_window(options, move |_| {
-            col().h(40).overflow_y(Overflow::Scroll).test_id("rows").child(virtual_each(
+            vstack().height(40).overflow_y(Overflow::Scroll).test_id("rows").child(virtual_each(
                 list,
                 VirtualOptions { estimated_row_height: 40.0, prefetch_viewports: 0.0, ..Default::default() },
-                |_, key, _| el().focusable().h(20).test_id(format!("row-{key}")),
+                |_, key, _| hstack().focusable().height(20).test_id(format!("row-{key}")),
             ))
         })
         .unwrap();
@@ -239,7 +248,7 @@ fn data_prefetch_precedes_offscreen_mounts_by_a_display_frame() {
     let offered = keys.clone();
     let window = app
         .open_window(WindowOptions::default(), move |_| {
-            col().h(40).scroll_y().child(virtual_each(
+            vstack().height(40).scroll(octara::Axis::Vertical).child(virtual_each(
                 rows,
                 VirtualOptions {
                     estimated_row_height: 40.0,
@@ -248,7 +257,7 @@ fn data_prefetch_precedes_offscreen_mounts_by_a_display_frame() {
                     ..Default::default()
                 }
                 .on_prefetch(move |_, hint| offered.lock().unwrap().extend_from_slice(&hint.keys)),
-                |_, key, _| el().h(40).test_id(format!("offscreen-{key}")),
+                |_, key, _| hstack().height(40).test_id(format!("offscreen-{key}")),
             ))
         })
         .unwrap();
@@ -272,11 +281,11 @@ fn steady_virtual_scroll_skips_planning_for_nine_in_ten_frames() {
         .open_window(WindowOptions::default(), {
             let plans = plans.clone();
             move |b| {
-                b.provide(plans);
-                col().h(40).scroll_y().test_id("steady-port").child(virtual_each(
+                b.provide_env::<VirtualPlanCountKey>(plans);
+                vstack().height(40).scroll(octara::Axis::Vertical).test_id("steady-port").child(virtual_each(
                     rows,
                     VirtualOptions { estimated_row_height: 40.0, mount_budget: Some(MountBudget::Items(16)), ..Default::default() },
-                    |_, _, _| el().h(40),
+                    |_, _, _| hstack().height(40),
                 ))
             }
         })
@@ -306,7 +315,7 @@ fn retiring_nested_region_keeps_a_surviving_sibling_placement() {
     let id = app
         .open_window(WindowOptions::default(), move |cx| {
             let outer = cx.memo(move |r| !r.get(switch));
-            col()
+            vstack()
                 .child(show(move |r| r.get(outer), move |_| show(move |r| r.get(switch), |_| text("retiring").test_id("retiring"))))
                 .child(show(move |r| r.get(switch), |_| text("alive").test_id("alive")))
         })

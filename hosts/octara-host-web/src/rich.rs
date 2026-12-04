@@ -298,7 +298,7 @@ pub(crate) fn placeholder(doc: &Document, value: &str, theme: &Theme) -> Result<
     element.set_attribute(SOURCE, "")?;
     element.set_attribute("aria-hidden", "true")?;
     element.set_attribute("contenteditable", "false")?;
-    let color = css::color(theme.get(octara_core::model::theme::ColorToken::TextMuted));
+    let color = css::color(theme.get(octara_core::model::theme::ColorToken::LabelSecondary));
     element.set_attribute("style", &format!("position:absolute;pointer-events:none;color:{color};"))?;
     element.set_text_content(Some(value));
     Ok(element)

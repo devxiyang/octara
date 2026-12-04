@@ -61,28 +61,28 @@ pub fn default_table(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
         true
     });
     let block = block.clone();
-    col()
+    vstack()
         .role(Role::Table)
-        .min_w(0)
+        .min_width(0)
         .overflow_x(Overflow::Scroll)
         .style_with(move |r, p| {
             let s = r.with(theme, |t| t.table);
-            p.rounded(s.radius).border(1).border_color(s.border_color)
+            p.corner_radius(s.radius).border(1).border_color(s.border_color)
         })
         .child(each(rows, move |b, key, cells| {
             let i = key.index;
             let cells = b.derive_list(move |r| r.try_with(cells, |cells| keyed_rows('c', cells.iter().cloned())).unwrap_or_default());
             let block = block.clone();
-            let line = row().role(Role::Row).style_with(move |r, p| {
+            let line = hstack().role(Role::Row).style_with(move |r, p| {
                 let s = r.with(theme, |t| t.table);
                 let color = match i {
                     0 => s.header_background,
                     n if n.is_multiple_of(2) => s.striped_background.unwrap_or(s.row_background),
                     _ => s.row_background,
                 };
-                p.bg(color).border_b(1).border_color(s.border_color)
+                p.background(color).border_bottom(1).border_color(s.border_color)
             });
-            let line = if i == 0 { line.text_weight(600) } else { line };
+            let line = if i == 0 { line.font_weight(600) } else { line };
             line.child(each(cells, move |b, key, cell| {
                 let j = key.index;
                 let cell = b.memo(move |r| r.try_get(cell));
@@ -96,26 +96,29 @@ pub fn default_table(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                     },
                 );
                 let block = block.clone();
-                row()
+                hstack()
                     .role(if i == 0 { Role::ColumnHeader } else { Role::Cell })
                     .shrink(0.0)
                     .style_with(move |r, p| {
                         let w = r.with(widths, |widths| widths.get(j).copied().unwrap_or_default());
                         let a = r.with(cell, |cell| cell.as_ref().map(|(_, align)| *align));
-                        let p = if w > 0.0 { p.min_w(w) } else { p };
-                        p.justify(match a {
-                            Some(Align::Center) => JustifyContent::Center,
-                            Some(Align::Right) => JustifyContent::End,
-                            _ => JustifyContent::Start,
+                        let p = if w > 0.0 { p.min_width(w) } else { p };
+                        p.distribute(match a {
+                            Some(Align::Center) => octara::Distribute::Center,
+                            Some(Align::Right) => octara::Distribute::End,
+                            _ => octara::Distribute::Start,
                         })
                     })
                     .child(
-                        row()
+                        hstack()
                             .shrink(0.0)
                             .observe_geometry(geometry)
                             .style_with(move |r, p| {
                                 let padding = r.with(theme, |t| t.table.cell_padding);
-                                p.pt(padding.top).pr(padding.right).pb(padding.bottom).pl(padding.left)
+                                p.padding(octara::Edges::top(padding.top))
+                                    .padding(octara::Edges::right(padding.right))
+                                    .padding(octara::Edges::bottom(padding.bottom))
+                                    .padding(octara::Edges::left(padding.left))
                             })
                             .child(
                                 inline_view(

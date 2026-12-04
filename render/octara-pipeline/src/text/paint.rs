@@ -18,7 +18,7 @@ pub(crate) trait TextSink {
     fn pop_clip(&mut self);
     fn box_fill(&mut self, rect: Rect, radii: [f32; 4], fill: Option<Color>, border: Option<Color>);
     fn path(&mut self, path: &Path, style: &PathStyle, transform: Transform, color: Color);
-    fn glyphs(&mut self, glyphs: GlyphRun);
+    fn glyphs(&mut self, glyphs: GlyphRun, inherits_foreground: bool);
 }
 
 impl TextEngine {
@@ -36,7 +36,7 @@ impl TextEngine {
         let origin = text.local_origin;
         let theme_color = |token| theme.get(token);
         let selection_color = || {
-            if window_active { theme_color(ColorToken::Selection) } else { ColorToken::TextSubtle.alpha(0.28).resolve(theme).0 }
+            if window_active { theme_color(ColorToken::Selection) } else { ColorToken::LabelTertiary.alpha(0.28).resolve(theme).0 }
         };
         let presentation = &text.presentation;
         let lines = band.map_or(presentation.lines.as_ref(), |band| &presentation.lines[band.lines.clone()]);
@@ -76,7 +76,7 @@ impl TextEngine {
         if let Some(editor) = editor {
             let displayed = editor.composition().map_or(editor.value(), |composition| composition.text());
             if displayed.is_empty() {
-                foreground = theme_color(ColorToken::TextMuted);
+                foreground = theme_color(ColorToken::LabelSecondary);
             }
             if tree.focus() == Some(node) {
                 let selection = editor.composition().map_or_else(|| Some(editor.selection()), |composition| composition.selection());
@@ -126,7 +126,10 @@ impl TextEngine {
             _ => &presentation.glyphs,
         };
         for run in runs {
-            sink.glyphs(run.glyph_run(node, color(run.paint.brush), origin));
+            sink.glyphs(
+                run.glyph_run(node, color(run.paint.brush), origin),
+                foreground == text_color && brush(rich, run.paint.brush).is_none_or(|span| span.color.is_none()),
+            );
         }
         for (paint, pill, rect, style) in pills() {
             let range_start = attachments[paint.index].range.start;
@@ -141,7 +144,7 @@ impl TextEngine {
                 });
             }
             for run in &paint.glyphs {
-                sink.glyphs(run.glyph_run(node, color, origin));
+                sink.glyphs(run.glyph_run(node, color, origin), false);
             }
         }
         for line in &text.presentation.decorations {
@@ -205,14 +208,14 @@ impl TextEngine {
         let document = Document::new(self.paragraphs(&text.text, style, &[], &[], true), style, Vec::new(), false);
         let presentation = self.present(&document, text.max_width);
         let shift = |align, extent| match align {
-            Align::Start => 0.0,
+            Align::Start | Align::Stretch => 0.0,
             Align::Center => extent * 0.5,
             Align::End => extent,
         };
         let origin =
             Point::new(text.at.x - shift(text.align, presentation.size.width), text.at.y - shift(text.valign, presentation.size.height));
         for run in &presentation.glyphs {
-            sink.glyphs(run.glyph_run(source, color, origin));
+            sink.glyphs(run.glyph_run(source, color, origin), false);
         }
         for line in &presentation.decorations {
             sink.box_fill(geometry::translate(line.rect, origin), [0.0; 4], Some(color), None);

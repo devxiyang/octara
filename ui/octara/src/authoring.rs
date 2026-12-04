@@ -31,7 +31,8 @@ pub use octara_core::model::custom::{
     BackdropEffect, CustomComputePass, CustomPass, CustomPassMode, ShaderArtifact, ShaderMaterial, TransitionEffect,
 };
 pub use octara_core::model::geometry::{
-    Align, Edges, LayoutBox, Placement, Point, Rect, Side, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport, point,
+    Align, Axis, Distribute, Edge, Edges, LayoutBox, Placement, Point, Rect, Side, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport,
+    point,
 };
 pub use octara_core::model::identity::LogicalGroupKey;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -44,7 +45,9 @@ pub use octara_core::model::input::{
     DropEvent, DropHover, DropPosition, DroppedFile, EditorCommand, Key, KeyEvent, LinkEvent, LinkEventKind, Modifiers, PasteEvent,
 };
 pub use octara_core::model::input::{OverscrollEvent, ScrollDismissesKeyboard};
-pub use octara_core::model::motion::{Curve, FlipMode, Motion, PropClass, Spring, TextReveal, TextRevealKind, Track, TranslationTrack};
+pub use octara_core::model::motion::{
+    Animation, PropClass, Spring, TextReveal, TextRevealKind, Track, Transition, TransitionOffset, TransitionPhase, TranslationTrack,
+};
 pub use octara_core::model::native::{NativeSlot, TypedNativeCommand, TypedNativeEvent, TypedNativeProps};
 pub use octara_core::model::overlay::AnchorTarget;
 pub use octara_core::model::paint::{
@@ -52,7 +55,8 @@ pub use octara_core::model::paint::{
     PathStyle, Stroke, Transform,
 };
 pub use octara_core::model::scroll::{
-    OverscrollBehavior, ScrollActivity, ScrollAnchorPolicy, ScrollAxes, ScrollChaining, ScrollPolicy, ScrollSnap, ScrollState, ScrollWindow,
+    OverscrollBehavior, ScrollActivity, ScrollAnchorPolicy, ScrollAxes, ScrollChaining, ScrollEdge, ScrollPolicy, ScrollSnap, ScrollState,
+    ScrollWindow,
 };
 pub use octara_core::model::semantics::{A11yAction, Checked, Live, Orientation, Role, SortDirection, TextPosition};
 pub use octara_core::model::style::{
@@ -66,10 +70,10 @@ pub use octara_core::model::text::{
     Wrap as TextWrap,
 };
 pub use octara_core::model::theme::{
-    BoxShadow, Breakpoint, Color, ColorExt, ColorScheme, ColorToken, ColorValue, ContainerWidthToken, Density, Family as FontFamilyToken,
-    Fill, FontSizeToken, FontWeightToken, Gradient, GradientSpace, HapticToken, LeadingToken, LinearGradient, MaterialStyle, MaterialToken,
-    MotionToken, OklchColor, RadiusToken, ResponsiveBreakpoint, ShadowToken, TextScale, Theme, ThemePack, ThemePatch, ThemeTokenOverlay,
-    contrast, linear_color_stop, linear_gradient, oklch, over, p3, palette, rgb,
+    BoxShadow, Breakpoint, Color, ColorExt, ColorScheme, ColorToken, ColorValue, Density, Elevation, Elevations, Family, Fill, Font,
+    Gradient, GradientSpace, HapticToken, LinearGradient, Material, MaterialStyle, Materials, Metrics, MotionDefaults, OklchColor, Palette,
+    RadiusToken, ResponsiveBreakpoint, Shape, TextScale, Theme, ThemePack, Weight, contrast, linear_color_stop, linear_gradient, oklch,
+    over, p3, rgb,
 };
 pub use octara_core::model::window::{
     StatusBarStyle, SystemPreferences, TitlebarStyle, UserAttention, VibrancyMaterial, WindowChrome, WindowColorSpace, WindowGeometry,
@@ -90,7 +94,10 @@ pub use octara_core::runtime::{
     Binding, BuildCx, CleanupCx, CloseHandle, Field, HandlerEvent, HandlerOutcome, HoveredTooltip, Navigator, ReadCx, ReadSignal, Readable,
     RestartState, ScopeId, Signal, Store, TaskCx, TextBuffer, Trigger, Watch, WindowId, WindowOptions, Writable, WriteCx,
 };
-pub use octara_core::runtime::{Resource, ResourceState, StreamChanges, StreamCursor, StreamSignal};
+pub use octara_core::runtime::{
+    Contrast, EditorBackendKey, Env, EnvKey, EnvOverrides, InputMode, LegibilityWeight, Locale, MediaResolverKey, Resource, ResourceState,
+    SizeClass, StreamChanges, StreamCursor, StreamSignal, VideoAdapterKey, with_animation, with_velocity, without_animation,
+};
 pub use octara_core::tree::{
     arbiter::{Drag as DragEvent, DragPhase, InteractionPayload, TouchScrollStage},
     external::{ExtentAxis, ExternalExtentSource, ExternalTextSource, InvalidExternalText, external_extent_range, external_text_chunks},
@@ -113,4 +120,15 @@ impl From<TextOverflow> for TextWrap {
             TextOverflow::Ellipsis => Self::Truncate,
         }
     }
+}
+
+/// Declares a zero-sized key for a scoped environment value.
+#[macro_export]
+macro_rules! env_key {
+    ($visibility:vis $name:ident: $value:ty) => {
+        $visibility struct $name;
+        impl $crate::EnvKey for $name {
+            type Value = $value;
+        }
+    };
 }

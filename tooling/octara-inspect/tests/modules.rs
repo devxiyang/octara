@@ -159,7 +159,7 @@ fn ui_action_notifies_module_and_receives_worker_reply_on_ingress() {
     let ui_reply = reply.clone();
     let window = driver
         .launch(AppDefinition::new().with_module(module.clone()).window(WindowDefinition::new(WindowOptions::default(), move |_| {
-            el().w(100).h(32).role(Role::Button).test_id("call-module").on_press(move |w| {
+            hstack().width(100).height(32).role(Role::Button).test_id("call-module").on_tap(move |w| {
                 w.notify_module(Notify(7));
                 let reply = ui_reply.clone();
                 let window = w.window_id();
@@ -207,7 +207,7 @@ fn removing_view_and_closing_window_cancel_only_their_owned_calls() {
             show(
                 move |r| r.get(visible),
                 |_| {
-                    el().w(100).h(32).role(Role::Button).test_id("call-module").on_press(|w| {
+                    hstack().width(100).height(32).role(Role::Button).test_id("call-module").on_tap(|w| {
                         w.call_module(Deferred, |_, _| panic!("retired view received a late reply"));
                     })
                 },
@@ -439,7 +439,7 @@ fn closing_a_window_cancels_its_running_module_task() {
     let module = SchedulingModule::default();
     let mut driver = HeadlessDriver::default();
     let window = driver
-        .launch(AppDefinition::new().with_module(module.clone()).window(WindowDefinition::new(WindowOptions::default(), |_| el())))
+        .launch(AppDefinition::new().with_module(module.clone()).window(WindowDefinition::new(WindowOptions::default(), |_| hstack())))
         .unwrap()[0];
     let delay = Duration::from_millis(10);
     let ticket = driver
@@ -641,13 +641,13 @@ fn lifecycle_fans_out_deterministically_to_modules_and_live_scopes() {
                         move |r| r.get(visible),
                         move |b| {
                             b.on_lifecycle(move |w, event| log_lifecycle(w, log, "child", event));
-                            el()
+                            hstack()
                         },
                     )
                 }))
                 .window(WindowDefinition::new(WindowOptions::default(), move |b| {
                     b.on_lifecycle(move |w, event| log_lifecycle(w, log, "second window", event));
-                    el()
+                    hstack()
                 })),
         )
         .unwrap();

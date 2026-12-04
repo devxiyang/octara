@@ -3,7 +3,7 @@
 
 use crate::api::{Api, Kind};
 use octara_core::model::diagnostics::{Code, Severity, codes};
-use octara_core::model::motion::Spring;
+use octara_core::model::motion::Animation;
 use octara_core::model::theme::{Color, ColorToken, Theme};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -127,8 +127,8 @@ fn backticked_names(text: &str) -> Vec<&str> {
 impl Catalog {
     pub fn build(api: &Api) -> Catalog {
         let mut entries: Vec<Entry> = Vec::new();
-        let light = Theme::light();
-        let dark = Theme::dark();
+        let light = Theme::system(octara::ColorScheme::Light);
+        let dark = Theme::system(octara::ColorScheme::Dark);
 
         for (item, root) in api.crates.iter().flat_map(|c| c.items.iter().map(move |i| (i, &c.root))) {
             // A code's static is the code's own entry (below).
@@ -144,11 +144,18 @@ impl Catalog {
                 facts.insert("light".into(), hex(light.get(*t)));
                 facts.insert("dark".into(), hex(dark.get(*t)));
             }
-            if parent == "octara_core::model::motion::Spring"
-                && let Some((_, s)) = Spring::NAMED.iter().find(|(n, _)| *n == name)
-            {
-                facts.insert("duration".into(), format!("{} s", s.duration));
-                facts.insert("bounce".into(), format!("{}", s.bounce));
+            if parent == "octara_core::model::motion::Animation" {
+                let preset = match name {
+                    "interactive" => Animation::interactive(),
+                    "snappy" => Animation::snappy(),
+                    "smooth" => Animation::smooth(),
+                    "bouncy" => Animation::bouncy(),
+                    _ => Animation::none(),
+                };
+                if let Some(spring) = preset.spring_parameters() {
+                    facts.insert("duration".into(), format!("{} s", spring.duration));
+                    facts.insert("bounce".into(), spring.bounce.to_string());
+                }
             }
             if !item.target.is_empty() {
                 facts.insert("target".into(), item.target.clone());

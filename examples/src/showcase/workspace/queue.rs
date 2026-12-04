@@ -1,8 +1,8 @@
 use super::{panel, subheading};
 use crate::showcase::menus::action;
 use octara::prelude::*;
-use octara_kit::icons::{CHECK, DOTS_SIX_VERTICAL, DOTS_THREE};
-use octara_kit::{ContextMenuState, MenuState, ToastOptions, ToastQueue, context_menu, headless, icon_button};
+use octara_kit::icons::{DOTS_SIX_VERTICAL, DOTS_THREE};
+use octara_kit::{ContextMenuState, MenuState, ToastOptions, ToastQueue, context_menu, icon_button};
 
 const CHECKS: [(&str, &str); 3] = [("smoke", "Run smoke tests"), ("notes", "Review release notes"), ("sign-off", "Collect sign-off")];
 
@@ -14,12 +14,12 @@ pub(super) fn view(b: &mut BuildCx<'_>, toasts: ToastQueue<String>) -> El {
         MenuState::new(b, open, |_| Menu { name: "Queue actions".into(), items: vec![action("queue.reset", "Reset review order", None)] });
     let actions = context_menu(ContextMenuState::new(b, menu))
         .test_id("queue-actions")
-        .trigger(icon_button(DOTS_THREE).label("Queue actions").on_press(move |w| w.set(open, true)).build())
+        .trigger(icon_button(DOTS_THREE).label("Queue actions").on_tap(move |w| w.set(open, true)).build())
         .build(b);
     panel()
         .test_id("review-queue")
-        .p(sp(3.0))
-        .gap(sp(2.0))
+        .padding(spacing_steps(3.0))
+        .spacing(spacing_steps(2.0))
         .on_command("queue.reset", move |w| {
             for (position, (key, _)) in CHECKS.iter().enumerate() {
                 w.move_row(checks, key, position);
@@ -27,16 +27,16 @@ pub(super) fn view(b: &mut BuildCx<'_>, toasts: ToastQueue<String>) -> El {
             toasts.push(w, "Review order reset".into(), ToastOptions::default());
         })
         .child(
-            row()
-                .align(AlignItems::Center)
-                .justify(JustifyContent::SpaceBetween)
+            hstack()
+                .align(octara::Align::Center)
+                .distribute(octara::Distribute::Between)
                 .wrap(FlexWrap::Wrap)
-                .gap(sp(2.0))
+                .spacing(spacing_steps(2.0))
                 .child(subheading("Review queue"))
-                .child(row().align(AlignItems::Center).gap(sp(2.0)).child(notify_on_move(notify)).child(actions)),
+                .child(hstack().align(octara::Align::Center).spacing(spacing_steps(2.0)).child(notify_on_move(notify)).child(actions)),
         )
-        .child(text("Drag to prioritize, or use Space, ↑/↓ and Enter.").text_size(FontSizeToken::Xs).text_color(ColorToken::TextMuted))
-        .child(col().role(Role::List).gap(sp(1.0)).child(each(checks, move |b, &key, item| {
+        .child(text("Drag to prioritize, or use Space, ↑/↓ and Enter.").font(Font::Caption).foreground(ColorToken::LabelSecondary))
+        .child(vstack().role(Role::List).spacing(spacing_steps(1.0)).child(each(checks, move |b, &key, item| {
             let label = b.sample(item);
             check_row(b, checks, key, label, notify, toasts)
         })))
@@ -52,23 +52,23 @@ fn check_row(
 ) -> El {
     const KIND: &str = "release-workspace.check";
     let hover = b.signal(None);
-    row()
+    hstack()
         .test_id(format!("queue-{key}"))
         .label(label)
         .role(Role::ListItem)
         .position(Position::Relative)
-        .align(AlignItems::Center)
-        .gap(sp(2.0))
-        .px(sp(2.0))
-        .min_h(32.0)
-        .rounded(RadiusToken::Md)
+        .align(octara::Align::Center)
+        .spacing(spacing_steps(2.0))
+        .padding(octara::Edges::horizontal(spacing_steps(2.0)))
+        .min_height(32.0)
+        .corner_radius(RadiusToken::Medium)
         .border(1)
         .border_color(ColorToken::Border)
-        .when(When::Touch, |p| p.min_h(44.0))
-        .when(State::HOVER, |p| p.bg(ColorToken::SurfaceHover))
-        .when(State::FOCUS_VISIBLE, |p| p.border_color(ColorToken::Focus))
-        .when(State::DRAGGING, |p| p.opacity(0.55))
-        .when(State::DROP_HOVER, |p| p.bg(ColorToken::SurfacePressed))
+        .for_input_mode(InputMode::Touch, |p| p.min_height(44.0))
+        .for_state(State::HOVER, |p| p.background(ColorToken::FillHover))
+        .for_state(State::FOCUS_VISIBLE, |p| p.border_color(ColorToken::Focus))
+        .for_state(State::DRAGGING, |p| p.opacity(0.55))
+        .for_state(State::DROP_HOVER, |p| p.background(ColorToken::FillPressed))
         .draggable(DragPayload::new(KIND, key).preview_label(label))
         .drop_target([KIND], DropAxis::Vertical, move |w, drop| {
             let order = w.keys(checks);
@@ -92,16 +92,16 @@ fn check_row(
             w.set_if_changed(hover, event.position);
         })
         .reorder_keys()
-        .child(icon(DOTS_SIX_VERTICAL.into()).size(16.0).text_color(ColorToken::TextMuted).a11y_hidden())
-        .child(text(label).text_size(FontSizeToken::Sm).select_none())
+        .child(icon(DOTS_SIX_VERTICAL.into()).size(16.0).foreground(ColorToken::LabelSecondary).a11y_hidden())
+        .child(text(label).font(Font::Subheadline).select_none())
         .children([DropPosition::Before, DropPosition::After].map(|position| {
-            let indicator = el()
+            let indicator = hstack()
                 .position(Position::Absolute)
                 .left(0.0)
                 .right(0.0)
-                .h(2.0)
-                .rounded(RadiusToken::Md)
-                .bg(ColorToken::Accent)
+                .height(2.0)
+                .corner_radius(RadiusToken::Medium)
+                .background(ColorToken::Accent)
                 .a11y_hidden()
                 .style_with(move |r, p| p.display(if r.get(hover) == Some(position) { Display::Flex } else { Display::None }));
             if position == DropPosition::Before { indicator.top(0.0) } else { indicator.bottom(0.0) }
@@ -109,36 +109,5 @@ fn check_row(
 }
 
 fn notify_on_move(notify: Signal<bool>) -> El {
-    let mark = el()
-        .size(18.0)
-        .align(AlignItems::Center)
-        .justify(JustifyContent::Center)
-        .border(1)
-        .rounded(RadiusToken::Sm)
-        .style_with(move |r, p| {
-            if r.get(notify) {
-                p.border_color(ColorToken::Accent).bg(ColorToken::Accent)
-            } else {
-                p.border_color(ColorToken::Border).bg(ColorToken::Surface)
-            }
-        })
-        .child(show(move |r| r.get(notify), |_| icon(CHECK.into()).size(12.0).text_color(ColorToken::AccentText)))
-        .a11y_hidden();
-    headless::input::checkbox::CheckboxState::controlled(notify.into()).checkbox(
-        row()
-            .test_id("queue-notify")
-            .label("Notify on move")
-            .align(AlignItems::Center)
-            .gap(sp(2.0))
-            .px(sp(2.0))
-            .min_h(28.0)
-            .rounded(Radius::Full)
-            .border(1)
-            .border_color(ColorToken::Border)
-            .when(When::Touch, |p| p.min_h(44.0))
-            .when(State::HOVER, |p| p.bg(ColorToken::SurfaceHover))
-            .when(State::FOCUS_VISIBLE, |p| p.border_color(ColorToken::Focus))
-            .child(mark)
-            .child(text("Notify on move").text_size(FontSizeToken::Xs).select_none()),
-    )
+    octara_kit::checkbox(notify.into()).label("Notify on move").test_id("queue-notify").build()
 }

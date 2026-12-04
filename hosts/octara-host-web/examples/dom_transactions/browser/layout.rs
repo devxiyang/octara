@@ -21,7 +21,7 @@ pub fn run_dom_calc_lengths() -> Result<(), JsValue> {
     let surface = document.create_element("div")?.dyn_into::<HtmlElement>()?;
     document.body().unwrap().append_child(&surface)?;
     let app = WebApp::mount(surface.clone(), |_| {
-        col().w(240).h(160).child(el().w(Length::calc(1.0, -24.0)).h(calc(0.5, 8.0)).test_id("calculated-lengths"))
+        vstack().width(240).height(160).child(hstack().width(Length::calc(1.0, -24.0)).height(calc(0.5, 8.0)).test_id("calculated-lengths"))
     })?;
 
     let child = element(&surface, "calculated-lengths");
@@ -43,9 +43,9 @@ pub fn run_dom_paragraph_wrapping() -> Result<(), JsValue> {
     let surface = document.create_element("div")?.dyn_into::<HtmlElement>()?;
     document.body().unwrap().append_child(&surface)?;
     let app = WebApp::mount(surface.clone(), |_| {
-        col().child((
-            text("A short heading for narrow displays").w(90).max_lines(2).text_wrap(TextWrap::Balance).test_id("balance"),
-            text("Body text wraps across the available width.").w(90).max_lines(3).text_wrap(TextWrap::Pretty).test_id("pretty"),
+        vstack().child((
+            text("A short heading for narrow displays").width(90).line_limit(2).text_wrap(TextWrap::Balance).test_id("balance"),
+            text("Body text wraps across the available width.").width(90).line_limit(3).text_wrap(TextWrap::Pretty).test_id("pretty"),
         ))
     })?;
 
@@ -130,39 +130,37 @@ pub fn run_dom_containment() -> Result<(), JsValue> {
             let containment = build.signal(Some(Contain::CONTENT));
             let height = build.signal(88);
             signals.set(Some((containment, height)));
-            let growing_child = || el().w(140).shrink(0.0).style_with(move |read, patch| patch.h(read.get(height)));
-            let sizing = row().align(AlignItems::Start).child((
-                col().test_id("contain-strict").contain_strict().w(80).h(42).child(growing_child().test_id("contain-growing")),
-                col().test_id("contain-size").contain(Contain::SIZE).w(80).child(growing_child()),
-                col().test_id("contain-control").w(80).child(growing_child()),
+            let growing_child = || hstack().width(140).shrink(0.0).style_with(move |read, patch| patch.height(read.get(height)));
+            let sizing = hstack().align(octara::Align::Start).child((
+                vstack().test_id("contain-strict").contain_strict().width(80).height(42).child(growing_child().test_id("contain-growing")),
+                vstack().test_id("contain-size").contain(Contain::SIZE).width(80).child(growing_child()),
+                vstack().test_id("contain-control").width(80).child(growing_child()),
             ));
-            let content = col()
+            let content = vstack()
                 .test_id("contain-content")
-                .w(100)
-                .h(50)
-                .ml(40)
-                .mt(12)
+                .width(100)
+                .height(50)
                 .style_with(move |read, patch| match read.get(containment) {
                     Some(Contain::CONTENT) => patch.contain_content(),
                     Some(contain) => patch.contain(contain),
                     None => patch,
                 })
                 .child((
-                    el().test_id("contain-overflow").w(140).h(16).bg(rgb(0x397bd6)),
-                    el().test_id("contain-absolute").position(Position::Absolute).left(12).top(22).size(8).overlay_part(
+                    hstack().test_id("contain-overflow").width(140).height(16).background(rgb(0x397bd6)),
+                    hstack().test_id("contain-absolute").position(Position::Absolute).left(12).top(22).size(8).overlay_part(
                         Placement::BELOW,
                         |_| true,
-                        |_| el().test_id("contain-overlay").size(8),
+                        |_| hstack().test_id("contain-overlay").size(8),
                     ),
-                    el().test_id("contain-fixed").position(Position::Fixed).left(24).top(28).size(8),
+                    hstack().test_id("contain-fixed").position(Position::Fixed).left(24).top(28).size(8),
                 ));
-            col().test_id("contain-stage").position(Position::Relative).w_full().child((
-                content,
+            vstack().test_id("contain-stage").position(Position::Relative).fill_width().child((
+                vstack().padding(octara::Edges::left(40)).padding(octara::Edges::top(12)).child(content),
                 sizing,
-                el().test_id("contain-layout").contain(Contain::LAYOUT),
-                el().test_id("contain-paint").contain(Contain::PAINT),
-                el().test_id("contain-layout-size").contain(Contain::LAYOUT | Contain::SIZE),
-                el().test_id("contain-size-paint").contain(Contain::SIZE | Contain::PAINT),
+                hstack().test_id("contain-layout").contain(Contain::LAYOUT),
+                hstack().test_id("contain-paint").contain(Contain::PAINT),
+                hstack().test_id("contain-layout-size").contain(Contain::LAYOUT | Contain::SIZE),
+                hstack().test_id("contain-size-paint").contain(Contain::SIZE | Contain::PAINT),
             ))
         }
     })?;
@@ -235,6 +233,105 @@ pub fn run_dom_containment() -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen]
+pub fn run_dom_glass_opacity() -> Result<(), JsValue> {
+    use octara_core::model::{
+        theme::{Color, ColorScheme, ColorToken, Fill, Material},
+        window::SystemPreferences,
+    };
+
+    let browser = web_sys::window().unwrap();
+    let document = browser.document().unwrap();
+    let surface = document.create_element("div")?.dyn_into::<HtmlElement>()?;
+    document.body().unwrap().append_child(&surface)?;
+    let mut engine = DomEngine::new(surface.clone())?;
+    let theme = Theme::system(ColorScheme::Dark);
+    let mut tree = Tree::new(TreeId::new([6, 1], 9), theme.clone());
+    let mut delta = tree.initial_delta();
+    delta.merge(tree.set_system_preferences(&SystemPreferences { glass_opacity: 0.25, ..Default::default() }));
+    let mut tx = tree.transaction();
+    let panels = ["host-glass", "scoped-glass", "direct-glass"].map(|name| {
+        let node = tx.create(NodeSpec::new(NodeContent::Box));
+        tx.change(node, NodeChange::TestId(Some(name.into())));
+        let translucent = Color::WHITE.with_alpha(0.25);
+        let background = if name != "host-glass" {
+            octara_core::model::theme::linear_gradient(
+                90.0,
+                octara_core::model::theme::linear_color_stop(translucent, 0.0),
+                octara_core::model::theme::linear_color_stop(Color::BLACK.with_alpha(0.25), 1.0),
+            )
+        } else {
+            Fill::Solid(translucent.into())
+        };
+        let mut props = vec![StyleProp::Width(48.into()), StyleProp::Height(48.into()), StyleProp::background(Some(background))];
+        if name == "direct-glass" {
+            use octara::tree::tables::{CustomPaintBinding, PaintSlot};
+            use octara_core::model::{backdrop::BackdropFilter, custom::BackdropEffect, paint::PaintInput};
+            tx.change(
+                node,
+                NodeChange::Paint(Box::new(PaintSlot {
+                    custom: Some(CustomPaintBinding {
+                        program: BackdropEffect::Builtin(BackdropFilter { tint: translucent, ..BackdropFilter::liquid_glass(16.0) }).into(),
+                        input: PaintInput::from([0.0; 4]),
+                        mount: Default::default(),
+                    }),
+                    transition: None,
+                })),
+            );
+        } else {
+            props.push(StyleProp::Material(Material::GlassRegular));
+        }
+        tx.change(node, style(props));
+        tx.place(tree.node_ref(tree.root()), usize::MAX, node);
+        node
+    });
+    let local = theme.clone().override_with(|theme| theme.set_glass_opacity(0.5));
+    tx.change(panels[1], NodeChange::Theme(Some(Box::new(local))));
+    let (receipt, created) = tree.apply(tx.finish()).unwrap();
+    delta.merge(created);
+    settle(&mut engine, &mut tree, delta);
+
+    let host = element(&surface, "host-glass");
+    let scoped = element(&surface, "scoped-glass");
+    let backdrop = |element| browser.get_computed_style(element)?.unwrap().get_property_value("backdrop-filter");
+    assert!(backdrop(&host)?.contains("blur("));
+    assert!(backdrop(&scoped)?.contains("blur("));
+    let background = |element| browser.get_computed_style(element)?.unwrap().get_property_value("background-color");
+    assert_ne!(background(&host)?, background(&scoped)?);
+    let local_tint = background(&scoped)?;
+
+    let direct = element(&surface, "direct-glass");
+    assert!(backdrop(&direct)?.contains("blur("));
+    assert!(browser.get_computed_style(&direct)?.unwrap().get_property_value("background-image")?.contains("linear-gradient"));
+    let delta = tree.set_system_preferences(&SystemPreferences { reduced_transparency: true, glass_opacity: 0.25, ..Default::default() });
+    settle(&mut engine, &mut tree, delta);
+    let [r, g, b, _] = theme.get(ColorToken::Elevated).to_rgba8().to_u8_array();
+    for panel in [&host, &scoped, &direct] {
+        let css = browser.get_computed_style(panel)?.unwrap();
+        assert_eq!(css.get_property_value("backdrop-filter")?, "none");
+        assert_eq!(css.get_property_value("background-image")?, "none");
+        let expected = if panel == &direct { "rgb(255, 255, 255)".into() } else { format!("rgb({r}, {g}, {b})") };
+        assert_eq!(background(panel)?, expected);
+    }
+
+    let delta = tree.set_system_preferences(&SystemPreferences { glass_opacity: 0.999, ..Default::default() });
+    settle(&mut engine, &mut tree, delta);
+    assert_eq!(backdrop(&host)?, "none");
+    assert!(backdrop(&scoped)?.contains("blur("));
+    assert_eq!(background(&scoped)?, local_tint);
+
+    let [r, g, b, _] = theme.get(ColorToken::Elevated).to_rgba8().to_u8_array();
+    let opaque = theme.override_with(|theme| theme.set_glass_opacity(1.0));
+    let mut tx = tree.transaction();
+    tx.change(tree.node_ref(receipt.node(panels[1]).unwrap()), NodeChange::Theme(Some(Box::new(opaque))));
+    let (_, delta) = tree.apply(tx.finish()).unwrap();
+    settle(&mut engine, &mut tree, delta);
+    assert_eq!(backdrop(&scoped)?, "none");
+    assert_eq!(background(&scoped)?, format!("rgb({r}, {g}, {b})"));
+    surface.remove();
+    Ok(())
+}
+
+#[wasm_bindgen]
 pub fn run_dom_direction() -> Result<(), JsValue> {
     use octara_core::model::window::SystemPreferences;
 
@@ -277,9 +374,12 @@ pub fn run_dom_direction() -> Result<(), JsValue> {
     assert_eq!(computed.get_property_value("direction")?, "rtl");
     assert_eq!(computed.get_property_value("padding-left")?, "0px");
     assert_eq!(computed.get_property_value("padding-right")?, "11px");
-    assert_eq!(computed.get_property_value("font-size")?, "24px");
+    assert_eq!(computed.get_property_value("font-size")?, "19.5px");
     let mut tx = tree.transaction();
-    tx.change(tree.node_ref(container), style([StyleProp::Display(Display::Grid), StyleProp::Width(180.into()), StyleProp::GridCols(2)]));
+    tx.change(
+        tree.node_ref(container),
+        style([StyleProp::Display(Display::Grid), StyleProp::Width(180.into()), StyleProp::GridColumns(2)]),
+    );
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     settle(&mut engine, &mut tree, delta);
     assert_eq!([first.get_bounding_client_rect().left(), second.get_bounding_client_rect().left()], before);
@@ -317,7 +417,7 @@ pub async fn run_dom_text_scale() -> Result<(), JsValue> {
     for _ in 0..3 {
         next_frame().await?;
     }
-    assert_eq!(font_size()?, "16px");
+    assert_eq!(font_size()?, "13px");
     let viewport = app.viewport();
     let wait_for_font = async |expected| {
         for _ in 0..12 {
@@ -332,9 +432,9 @@ pub async fn run_dom_text_scale() -> Result<(), JsValue> {
     };
 
     root.style().set_property("font-size", "20px")?;
-    wait_for_font("20px").await?;
+    wait_for_font("16.25px").await?;
     sheet.set_text_content(Some(":root { font-size: 24px !important; }"));
-    wait_for_font("24px").await?;
+    wait_for_font("19.5px").await?;
 
     drop(app);
     assert_eq!(body.child_element_count(), body_children);

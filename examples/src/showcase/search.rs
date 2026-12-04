@@ -36,8 +36,12 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
     );
     section("Async search")
         .child(
-            search_field(query.into()).input_id("query").label("Search").on_submit(move |w| w.update(refresh, |value| *value += 1)).w(260),
+            search_field(query.into())
+                .input_id("query")
+                .label("Search")
+                .on_submit(move |w| w.update(refresh, |value| *value += 1))
+                .width(260),
         )
         .child(text(result).role(Role::Status).live(Live::Polite))
-        .child(button("Search again").on_press(move |w| w.update(refresh, |value| *value += 1)))
+        .child(button("Search again").on_tap(move |w| w.update(refresh, |value| *value += 1)))
 }

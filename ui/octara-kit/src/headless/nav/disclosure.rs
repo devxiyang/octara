@@ -1,6 +1,6 @@
 //! Expandable content in the document flow.
 
-use crate::headless::{Control, core::id::Id};
+use crate::headless::{core::control::Control, core::id::Id};
 use octara::prelude::*;
 
 /// Controls the visibility of one in-flow panel.
@@ -31,7 +31,7 @@ impl DisclosureState {
             .expanded(self.open)
             .controls(self.id.part("panel"))
             .behavior_first(|behavior| {
-                behavior.on_press(move |write| {
+                behavior.on_tap(move |write| {
                     let open = write.read(|read| self.is_open(read));
                     self.set_open(write, !open);
                 })

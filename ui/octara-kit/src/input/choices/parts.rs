@@ -1,7 +1,7 @@
-use crate::headless::{Choice, Collection, ComboboxState, SelectionModel};
+use crate::headless::{SelectionModel, core::collection::Choice, core::collection::Collection, input::select_search::SelectSearch};
 use crate::{
     KitLocale,
-    action::button::{ButtonVariant, Size},
+    action::button::{ButtonVariant, ControlSize},
     input::test_part,
     overlay::popover::PopupOptions,
     theme::parts::{button_part, option_list, option_row, popup_surface},
@@ -46,12 +46,22 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> PickerParts<K, T> {
         self.render = Some(Box::new(move || Box::new(render.clone())));
     }
 
-    pub fn render(&self, collection: Collection<K, T>) -> RenderRow<K, T> {
+    pub fn render(&self, collection: Collection<K, T>, selection: SelectionModel<K>) -> RenderRow<K, T> {
         match &self.render {
             Some(render) => render(),
             None => Box::new(move |_, key, _| {
                 let key = key.clone();
-                option_caption(move |r| collection.label(r, &key).unwrap_or_default())
+                let label_key = key.clone();
+                hstack()
+                    .align(Align::Center)
+                    .spacing(8)
+                    .child(option_caption(move |r| collection.label(r, &label_key).unwrap_or_default()).grow(1.0))
+                    .child(
+                        icon(crate::icons::CHECK.into())
+                            .size(12)
+                            .a11y_hidden()
+                            .opacity(move |read: &mut ReadCx<'_>| if selection.contains(read, &key) { 1.0_f32 } else { 0.0_f32 }),
+                    )
             }),
         }
     }
@@ -72,27 +82,31 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> PickerParts<K, T> {
         });
         let trigger = match self.trigger.take() {
             Some(trigger) => trigger(caption),
-            None => button_part(row().gap(sp(2.0)).child(option_caption(move |r| r.get(caption))), Size::Md, ButtonVariant::Secondary),
+            None => button_part(
+                hstack().spacing(spacing_steps(2.0)).child(option_caption(move |r| r.get(caption))),
+                ControlSize::Regular,
+                ButtonVariant::Secondary,
+            ),
         };
-        test_part(trigger, self.id.as_deref(), "").label(label.to_owned()).a11y_value(caption).min_w(0)
+        test_part(trigger, self.id.as_deref(), "").label(label.to_owned()).a11y_value(caption).min_width(0)
     }
 
     pub fn panel(&self, trigger_width: Option<ReadSignal<Option<f32>>>) -> El {
-        let panel = test_part(popup_surface(col()), self.id.as_deref(), "popover");
+        let panel = test_part(popup_surface(vstack()), self.id.as_deref(), "popover");
         self.popup.surface(panel, trigger_width).style_patch(&self.panel_style)
     }
 }
 
 pub(super) fn picker_list(id: Option<&str>, label: &str) -> El {
     // Keyboard navigation must mount the new active row in the current cycle.
-    option_list(test_part(col(), id, "list").label(label.to_owned())).motion_instant()
+    option_list(test_part(vstack(), id, "list").label(label.to_owned())).animation(Animation::none())
 }
 
-pub(crate) fn combobox_options<K: Clone + Eq + Hash + Display + 'static, T: 'static>(
+pub(crate) fn search_options<K: Clone + Eq + Hash + Display + 'static, T: 'static>(
     b: &mut BuildCx<'_>,
     id: Option<&str>,
     label: &str,
-    state: ComboboxState<K, T>,
+    state: SelectSearch<K, T>,
     virtualized: Option<VirtualOptions<K, T>>,
     style_row: &StylePatch,
     render: impl FnMut(&mut BuildCx<'_>, &K, RowSignal<T>) -> El + 'static,
@@ -106,21 +120,21 @@ pub(crate) fn combobox_options<K: Clone + Eq + Hash + Display + 'static, T: 'sta
     };
     let id = id.map(str::to_owned);
     let no_results = KitLocale::get(b).no_results;
-    col().shrink(1.0).min_h(0).child(list).child(show(
+    vstack().shrink(1.0).min_height(0).child(list).child(show(
         move |r| r.len(collection.rows()) == 0,
         move |_| {
             test_part(text(no_results), id.as_deref(), "empty")
-                .min_w(0)
-                .px(sp(3.0))
-                .py(sp(2.0))
-                .text_size(FontSizeToken::Sm)
-                .text_color(ColorToken::TextMuted)
+                .min_width(0)
+                .padding(octara::Edges::horizontal(spacing_steps(3.0)))
+                .padding(octara::Edges::vertical(spacing_steps(2.0)))
+                .font(Font::Subheadline)
+                .foreground(ColorToken::LabelSecondary)
         },
     ))
 }
 
 fn option_caption(caption: impl FnMut(&mut ReadCx<'_>) -> String + 'static) -> El {
-    text(caption).min_w(0).tabular_nums(true).text_overflow(TextOverflow::Ellipsis)
+    text(caption).min_width(0).monospaced_digits(true).text_overflow(TextOverflow::Ellipsis)
 }
 
 /// Renders the label of a Headless choice as an option row.
@@ -141,7 +155,7 @@ pub(super) fn styled_options<K: Clone + Eq + Hash + Display + 'static, T: 'stati
         let option = if let Some(id) = &id { option.test_id(format!("{id}-option-{key}")) } else { option };
         let key = key.clone();
         option_row(option)
-            .style_with(move |r, p| if collection.active(r).as_ref() == Some(&key) { p.bg(ColorToken::SurfacePressed) } else { p })
+            .style_with(move |r, p| if collection.active(r).as_ref() == Some(&key) { p.background(ColorToken::FillPressed) } else { p })
             .style_patch(&style_row)
     }
 }
@@ -181,8 +195,8 @@ macro_rules! picker_methods {
         }
 
         /// Sets the motion of the popup surface.
-        pub fn motion(self, motion: MotionToken) -> Self {
-            self.style_panel(|style| style.motion(motion))
+        pub fn animation(self, motion: Animation) -> Self {
+            self.style_panel(|style| style.animation(motion))
         }
 
         pub fn style_panel(mut self, style: impl FnOnce(StylePatch) -> StylePatch) -> Self {

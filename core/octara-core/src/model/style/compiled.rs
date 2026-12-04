@@ -1,6 +1,6 @@
 //! Typed static style presets.
 
-use super::{StyleProp, When};
+use super::{StyleCondition, StyleProp};
 
 /// A typed reusable preset with separate declarations for geometry, paint and text.
 ///
@@ -15,7 +15,7 @@ pub struct CompiledStyle {
     pub layout: &'static [StyleProp],
     pub visual: &'static [StyleProp],
     pub text: &'static [StyleProp],
-    pub overrides: &'static [(When, &'static [StyleProp])],
+    pub overrides: &'static [(StyleCondition, &'static [StyleProp])],
 }
 
 impl CompiledStyle {
@@ -24,7 +24,7 @@ impl CompiledStyle {
         layout: &'static [StyleProp],
         visual: &'static [StyleProp],
         text: &'static [StyleProp],
-        overrides: &'static [(When, &'static [StyleProp])],
+        overrides: &'static [(StyleCondition, &'static [StyleProp])],
     ) -> Self {
         Self { layout_hash: hashes[0], visual_hash: hashes[1], text_hash: hashes[2], layout, visual, text, overrides }
     }

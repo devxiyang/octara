@@ -87,13 +87,10 @@ fn boxes(window: &WindowRuntime) -> Vec<BoxModel> {
             let layout = window.geometry(node)?;
             let border = window.devtools_node_bounds(node).unwrap_or(layout.rect);
             let details = window.devtools_layout(node);
-            let outer = details.margin;
-            let margin = inset(border, Edges::from([-outer.top, -outer.right, -outer.bottom, -outer.left]));
             let padding = inset(border, layout.border);
             let content = inset(padding, layout.padding);
             Some(BoxModel {
                 target: tree.guard(node),
-                margin,
                 border,
                 padding,
                 content,

@@ -28,8 +28,8 @@ fn painted_capture_reuses_the_provider_across_windows_failure_and_resize() {
         Ok(Picture::new(width, height, rgba).unwrap())
     });
     let mut driver = HeadlessDriver::default().with_capture(provider);
-    let first = driver.app_mut().open_window(options(20.0, 15.0, 1.0), |_| el().size(8).bg(rgb(0xff0040))).unwrap();
-    let second = driver.app_mut().open_window(options(31.0, 11.0, 1.5), |_| el().size(8).bg(rgb(0xff0040))).unwrap();
+    let first = driver.app_mut().open_window(options(20.0, 15.0, 1.0), |_| hstack().size(8).background(rgb(0xff0040))).unwrap();
+    let second = driver.app_mut().open_window(options(31.0, 11.0, 1.5), |_| hstack().size(8).background(rgb(0xff0040))).unwrap();
     let request = |window, source, settle_ms| AgentRequest::new(Some(window), AgentCommand::Capture { source, settle_ms });
 
     let first_capture = driver.execute(request(first, CaptureSource::Painted, 0)).capture.unwrap();

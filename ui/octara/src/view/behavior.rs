@@ -72,7 +72,7 @@ impl Behavior {
         self.with_handler(Handler::Event(kind, Box::new(f)))
     }
 
-    pub fn on_press(self, f: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
+    pub fn on_tap(self, f: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
         self.with_handler(Handler::Action(HandlerKind::Press, Box::new(f)))
     }
 
@@ -81,7 +81,7 @@ impl Behavior {
     }
 
     /// Observes entry and departure of the pointer in the window's live scope.
-    pub fn on_hover_change(self, f: impl Fn(&mut WriteCx<'_>, bool) + 'static) -> Self {
+    pub fn on_hover(self, f: impl Fn(&mut WriteCx<'_>, bool) + 'static) -> Self {
         self.with_handler(Handler::Hover(Box::new(f)))
     }
 

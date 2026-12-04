@@ -14,7 +14,8 @@ fn mock_records_pcm_and_updates_the_meter() {
     let control = microphone.control();
     let mut driver = HeadlessDriver::default();
     driver.launch(AppDefinition::new().with_module(microphone)).unwrap();
-    let (status, session) = driver.app_mut().build(|build| (build.context::<AudioHandle>().unwrap().status(), build.signal(None))).unwrap();
+    let (status, session) =
+        driver.app_mut().build(|build| (build.env_key::<crate::audio::AudioHandleKey>().unwrap().status(), build.signal(None))).unwrap();
     driver
         .app_mut()
         .update(|write| {
@@ -53,7 +54,8 @@ fn mock_playback_finishes_and_redacts_calls() {
     let control = playback.control();
     let mut driver = HeadlessDriver::default();
     driver.launch(AppDefinition::new().with_module(playback)).unwrap();
-    let (status, session) = driver.app_mut().build(|build| (build.context::<AudioHandle>().unwrap().status(), build.signal(None))).unwrap();
+    let (status, session) =
+        driver.app_mut().build(|build| (build.env_key::<crate::audio::AudioHandleKey>().unwrap().status(), build.signal(None))).unwrap();
     let observations = Arc::new(Mutex::new(Vec::new()));
     let captured = observations.clone();
     driver.app_mut().runtime_mut().set_module_observer(Some(Box::new(move |entry| captured.lock().unwrap().push(entry))));

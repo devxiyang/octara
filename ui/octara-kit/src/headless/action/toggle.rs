@@ -1,6 +1,8 @@
 //! Toggle buttons with a scope-owned or external pressed value.
 
-use crate::headless::{Control, input::checkbox::checkable};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use crate::headless::core::control::Control;
+use crate::headless::input::checkbox::checkable;
 use octara::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -9,6 +11,7 @@ pub struct ToggleState {
 }
 
 impl ToggleState {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn new(build: &mut BuildCx<'_>, pressed: impl Into<Control<bool>>) -> Self {
         Self::controlled(pressed.into().bind(build))
     }
@@ -16,10 +19,6 @@ impl ToggleState {
     /// Uses an existing binding directly.
     pub fn controlled(pressed: Binding<bool>) -> Self {
         Self { pressed }
-    }
-
-    pub fn pressed(self) -> Binding<bool> {
-        self.pressed
     }
 
     pub fn button<C>(self, element: El<C>) -> El<C> {

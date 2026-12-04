@@ -55,15 +55,22 @@ impl<T: CheckValue> Checkbox<T> {
     #[track_caller]
     pub fn build(self) -> El {
         let value = self.value;
-        let visual = el()
-            .size(sp(4.0))
-            .items_center()
-            .justify_center()
-            .rounded(RadiusToken::Sm)
+        let visual = hstack()
+            .size(spacing_steps(4.0))
+            .align(octara::Align::Center)
+            .distribute(octara::Distribute::Center)
+            .corner_radius(RadiusToken::Small)
             .border(1.0)
             .border_color(ColorToken::Border)
-            .bg(ColorToken::Background)
-            .when(State::CHECKED, |style| style.bg(ColorToken::Accent).border_color(ColorToken::Accent))
+            .background(ColorToken::Canvas)
+            .style_in_env(move |read, env, style| {
+                if read.get(value).checked() == Checked::Unchecked {
+                    return style;
+                }
+                let color = if read.get(env.appears_active) { ColorToken::Accent } else { ColorToken::LabelTertiary };
+                style.background(color).border_color(color)
+            })
+            .animation(Animation::fade(0.16))
             .checked(move |read: &mut ReadCx<'_>| read.get(value).checked() != Checked::Unchecked)
             .child(keyed(
                 move |read| match read.get(value).checked() {
@@ -87,20 +94,24 @@ fn checkbox_mark(_: &mut BuildCx<'_>, mark: &&str) -> Option<El> {
         "mixed" => icons::MINUS,
         _ => return None,
     };
-    Some(icon(glyph.into()).size(sp(3.0)).text_color(ColorToken::AccentText).motion_tactile().enter_from(0.6, Vec2::default()))
+    Some(icon(glyph.into()).size(spacing_steps(3.0)).foreground(ColorToken::OnAccent).animation(Animation::interactive()).transition(
+        Transition::asymmetric(
+            TransitionPhase::new(Animation::spring(0.24, 0.16), 0.6, TransitionOffset::None),
+            Transition::scale(0.6).remove,
+        ),
+    ))
 }
 
 pub(super) fn toggle_target(visual: El) -> El {
-    focus_outline(el())
+    focus_outline(hstack())
         .child(visual.a11y_hidden())
-        .items_center()
-        .justify_center()
+        .align(octara::Align::Center)
+        .distribute(octara::Distribute::Center)
         .border_color(Color::TRANSPARENT)
-        .rounded_concentric()
-        .motion_tactile()
-        .pressed(|style| style.transform_3d(Transform3D::default().scale(0.97, 0.97, 1.0)))
-        .when(When::ReducedMotion, |style| style.transform_3d(None))
-        .when(When::Touch, |style| style.min_w(TOUCH_TARGET).min_h(TOUCH_TARGET))
+        .shape(Shape::Concentric)
+        .animation(Animation::interactive())
+        .pressed(|style| style.transform_3d(Transform3D::default().scale(0.92, 0.92, 1.0)))
+        .for_input_mode(InputMode::Touch, |style| style.min_width(TOUCH_TARGET).min_height(TOUCH_TARGET))
 }
 
 impl_styled!([T: CheckValue] Checkbox<T>);

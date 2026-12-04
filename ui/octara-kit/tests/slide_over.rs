@@ -2,7 +2,7 @@
 
 use octara::{HostReply, Input, InteractionEvent, PointerId, PointerKind, prelude::*};
 use octara_inspect::HeadlessDriver;
-use octara_kit::{BottomSheetState, DialogState, DrawerSide, DrawerState, dialog, drawer, sheet};
+use octara_kit::{DialogState, SheetEdge, SheetState, dialog, sheet};
 use std::time::Duration;
 
 #[test]
@@ -13,16 +13,16 @@ fn themed_slide_overs_follow_window_edges_and_the_sheet_scrim_dismisses() {
     let id = driver
         .app_mut()
         .open_window(WindowOptions { viewport, ..Default::default() }, move |build| {
-            col().size(rel(1.0)).child((
-                sheet(BottomSheetState::new(build, sheet_open, 160.0))
+            vstack().size(fraction(1.0)).child((
+                sheet(SheetState::new(build, sheet_open, SheetEdge::Bottom, 160.0))
                     .test_id("sheet")
                     .title("Filters")
-                    .height(160.0)
+                    .extent(160.0)
                     .content(|_| text("Filters go here")),
-                drawer(DrawerState::new(build, drawer_open, DrawerSide::Right, 160.0))
+                sheet(SheetState::new(build, drawer_open, SheetEdge::Trailing, 160.0))
                     .test_id("drawer")
                     .title("Details")
-                    .width(160.0)
+                    .extent(160.0)
                     .content(|_| text("A selected item")),
             ))
         })
@@ -62,12 +62,12 @@ fn adaptive_dialog_keeps_its_panel_on_resize_and_dismisses_with_a_swipe() {
     let id = driver
         .app_mut()
         .open_window(WindowOptions { viewport: wide, ..Default::default() }, move |_| {
-            col().size(rel(1.0)).child(
+            vstack().size(fraction(1.0)).child(
                 dialog(DialogState::controlled(open.into()))
                     .test_id("adaptive")
                     .title("Filters")
                     .adaptive_sheet(true)
-                    .content(|_| col().h(160).child("Filters go here")),
+                    .content(|_| vstack().height(160).child("Filters go here")),
             )
         })
         .unwrap();
@@ -75,7 +75,7 @@ fn adaptive_dialog_keeps_its_panel_on_resize_and_dismisses_with_a_swipe() {
         let window = driver.app().runtime().window(id).unwrap();
         let [panel] = window.tree().test_ids("adaptive") else { panic!("expected one centered dialog") };
         assert!(window.geometry(*panel).unwrap().rect.x > 0.0);
-        assert!(window.tree().visual(*panel).translation.is_none());
+        assert_eq!(window.tree().visual(*panel).translation.unwrap().offset(0.0), Vec2::default());
         *panel
     };
 
@@ -88,10 +88,13 @@ fn adaptive_dialog_keeps_its_panel_on_resize_and_dismisses_with_a_swipe() {
         assert_eq!(rect.w, compact.size.width);
         assert_eq!(rect.bottom(), compact.unobscured_size().height);
         let [handle] = window.tree().test_ids("adaptive-handle") else { panic!("expected a sheet handle") };
-        let handle = window.geometry(*handle).unwrap().rect;
-        let start = point(handle.x + 30.0, handle.y + 12.0);
+        let expected = *handle;
+        let handle = window.geometry(expected).unwrap().rect;
+        let start = point(rect.x + handle.x + 30.0, rect.y + handle.y + 12.0);
         let end = point(start.x, start.y + rect.h * 0.60);
-        (start, end, window.hit_test(start).expect("the sheet handle can be grabbed"))
+        let hit = window.hit_test(start).expect("the sheet handle can be grabbed");
+        assert_eq!(hit.hit.node(), Some(expected), "expected the header at {start:?}; panel {rect:?}, header {handle:?}");
+        (start, end, hit)
     };
     let id_pointer = PointerId(1);
     let mods = Modifiers::empty();

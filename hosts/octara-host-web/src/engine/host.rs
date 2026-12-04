@@ -38,7 +38,7 @@ impl HostEngine for DomEngine {
             .map_err(|error| ProjectError(error.as_string().unwrap_or_else(|| format!("DOM projection failed: {error:?}"))))
     }
 
-    fn commit(&mut self, _: &mut octara::tree::Tree, _: octara::WindowViewport, _: std::time::Duration) -> CommitOutput {
+    fn commit(&mut self, _: &mut octara::tree::Tree, _: octara::WindowViewport, now: std::time::Duration) -> CommitOutput {
         let _guard = self.dom.project_guard();
         if self.pending.is_none() {
             return CommitOutput::default();
@@ -79,9 +79,13 @@ impl HostEngine for DomEngine {
         {
             let _ = active.blur();
         }
+        if pending.reduced_motion == Some(true) {
+            self.reduce_active_exits(now);
+        }
         self.publish_exits(pending.exits);
         self.publish_reveals(pending.reveals);
         self.publish_flips(pending.flips);
+        self.publish_scroll_edges(pending.scroll_edges);
         self.viewport = pending.viewport;
         self.modal = pending.modal;
         self.focus = pending.focus;

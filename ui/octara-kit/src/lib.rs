@@ -4,6 +4,11 @@
 //! `Styled` and pass the builder directly into a view. Kit delegates behavior to
 //! [headless] and composes it with the current window theme.
 
+#[cfg(test)]
+extern crate self as octara_kit;
+#[cfg(all(test, feature = "themed", not(target_arch = "wasm32")))]
+mod tests;
+
 #[cfg(feature = "themed")]
 use octara::prelude::{ReadCx, RowSignal};
 
@@ -30,13 +35,24 @@ pub mod overlay;
 pub mod theme;
 
 #[cfg(feature = "headless")]
-pub use crate::headless::{Pane, SplitPaneOptions, SplitPaneState, SplitPaneValue};
+pub use crate::headless::{
+    core::{
+        close::close_button,
+        collection::{Choice, Collection},
+        control::Control,
+        numeric::Range,
+    },
+    data::{
+        split_pane::{Pane, SplitPaneOptions, SplitPaneState, SplitPaneValue},
+        tree_view::TreeItem,
+    },
+    gesture::SwipeDirection,
+    nav::tabs::{Activation, Orientation},
+};
 
 #[cfg(feature = "themed")]
 pub use action::{
-    Tone,
-    button::{Button, ButtonVariant, Size, button},
-    button_group::{ButtonGroup, button_group},
+    button::{Button, ButtonVariant, ControlSize, button},
     icon_button::{IconButton, icon_button},
     toggle_button::{ToggleButton, toggle_button},
 };
@@ -45,17 +61,11 @@ pub use data::*;
 #[cfg(feature = "themed")]
 pub use input::{
     checkbox::{Checkbox, checkbox},
-    choices::{Combobox, ComboboxState, ListboxState, Select, choice_row, combobox, select},
-    file_dropzone::{FileDropzone, file_dropzone},
-    form::{FieldError, Form, FormDefinition, FormField, FormState, FormSubmit, ValidatedField, form, form_field, form_submit},
-    forms::{Field, FieldInfo, Fieldset, RadioGroup, field, fieldset, radio_group},
-    password_field::{PasswordField, password_field},
-    pickers::{
-        ClockTime, ColorPicker, Date, DateOrder, DatePicker, InvalidHexColor, PickerLocale, Rgba8, TimeFormat, TimePicker, Weekday,
-        color_picker, date_picker, time_picker,
-    },
-    range::{NumberField, Slider, number_field, slider},
+    choices::{ListboxState, Select, SelectSearch, SelectSource, choice_row, select},
+    forms::{FormRow, FormRowInfo, FormSection, RadioGroup, form_row, form_section, radio_group},
+    range::{Slider, slider},
     search_field::{SearchField, search_field},
+    secure_field::{SecureField, secure_field},
     switch::{Switch, switch},
     text_area::{TextArea, text_area},
     text_field::{TextField, text_field},
@@ -65,7 +75,7 @@ pub use nav::*;
 #[cfg(feature = "themed")]
 pub use overlay::*;
 #[cfg(feature = "themed")]
-pub use theme::locale::KitLocale;
+pub use theme::locale::{KitLocale, KitLocaleKey};
 
 #[cfg(feature = "themed")]
 pub(crate) use action::button::TOUCH_TARGET;

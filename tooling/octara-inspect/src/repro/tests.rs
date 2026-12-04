@@ -6,7 +6,7 @@ use crate::{
 use octara::{
     module::{ModuleCall, ModuleError, ModuleId},
     prelude::*,
-    runtime::{Input, app::DeterministicRandom},
+    runtime::Input,
 };
 use octara_core::model::{
     input::{
@@ -33,6 +33,11 @@ impl ModuleCall for ReadValue {
     }
 }
 
+struct HeadingKey;
+impl EnvKey for HeadingKey {
+    type Value = Signal<String>;
+}
+
 fn definition(native_reply: Option<u64>) -> AppDefinition {
     let viewport = WindowViewport { size: Size::new(180.0, 100.0), scale: 1.25, ..Default::default() };
     AppDefinition::new()
@@ -41,7 +46,7 @@ fn definition(native_reply: Option<u64>) -> AppDefinition {
             app.runtime_mut().init_deterministic_random(0x627c);
             app.build(|cx| {
                 let heading = cx.persisted("heading", || "New".to_owned());
-                cx.provide(heading);
+                cx.provide_env::<HeadingKey>(heading);
             })?;
             if let Some(value) = native_reply {
                 app.runtime_mut().stub_module_call::<ReadValue>(move |_| Ok(value));
@@ -49,13 +54,13 @@ fn definition(native_reply: Option<u64>) -> AppDefinition {
             Ok(())
         })
         .window(WindowDefinition::new(WindowOptions { viewport, persistence_key: Some("fixture".into()), ..Default::default() }, |cx| {
-            let random = cx.context::<DeterministicRandom>().unwrap();
-            let heading = cx.context::<Signal<String>>().unwrap();
+            let random = cx.deterministic_random().unwrap();
+            let heading = cx.env_key::<HeadingKey>().unwrap();
             let initial = cx.persisted("label", || "Initial".to_owned());
             let answer = cx.signal(0u64);
             let width = 20 + (random.next_u64() % 30) as i32;
-            col()
-                .child(el().w(width).h(20).bg(rgb(0x0a55fd)).test_id("action").on_press(move |w| {
+            vstack()
+                .child(hstack().width(width).height(20).background(rgb(0x0a55fd)).test_id("action").on_tap(move |w| {
                     let noise = random.next_u64() & 31;
                     w.call_module(ReadValue, move |w, result| {
                         if let Ok(value) = result {

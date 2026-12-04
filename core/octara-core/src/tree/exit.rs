@@ -1,7 +1,7 @@
 //! Visual exit participation and logical retirement of mounted subtrees.
 
 use crate::model::identity::EntityMap;
-use crate::model::motion::Curve;
+use crate::model::motion::Animation;
 use crate::model::style::State;
 use crate::tree::{DirtyBitmap, ExitTicket, NodeFlags, NodeId, RetiredNode, Retirement, Tree, TreeDelta};
 use rustc_hash::FxHashSet;
@@ -51,6 +51,7 @@ impl Tree {
             self.destroy_subtree(root, delta);
             return;
         }
+        let action = delta.animations.get(&root).copied();
         let mut count = 0;
         for node in nodes {
             if self.node(node).is_none() {
@@ -70,7 +71,13 @@ impl Tree {
             }
 
             let parent = self.physical_parent(node);
+            if let Some(key) = self.visual(node).matched_geometry {
+                delta.matched_departures.insert(node, key);
+            }
             if self.exit_participant(node, requests) {
+                if let Some(action) = action {
+                    delta.animations.entry(node).or_insert(action);
+                }
                 self.pending_exits.insert(node, root);
                 count += 1;
                 let ticket = ExitTicket { tree: self.id(), node };
@@ -96,44 +103,50 @@ impl Tree {
 
     fn exit_participant(&self, node: NodeId, requests: &EntityMap<Retirement>) -> bool {
         !self.is_parked(node)
-            && (requests.contains_key(node)
-                || self.overlay(node).is_some_and(|slot| slot.mount.is_some())
-                || (self.style(node).is_some_and(|style| style.opacity_motion_authored) && self.has_exit_motion(node)))
+            && (requests.contains_key(node) || self.overlay(node).is_some_and(|slot| slot.mount.is_some()) || self.has_exit_motion(node))
     }
 
     fn has_exit_motion(&self, node: NodeId) -> bool {
-        let duration = match self.visual(node).motion.opacity {
-            Curve::Instant => return false,
-            Curve::Fade(duration) | Curve::EaseOut(duration) => duration,
-            Curve::Spring(spring) => spring.duration,
-        };
-        duration.is_finite() && duration > 0.0
+        self.visual(node).transition.is_some_and(|transition| transition.remove.animation != Animation::None)
     }
 
-    pub(crate) fn cancel_replaced_overlay_exits(&mut self, delta: &mut TreeDelta) {
+    pub(crate) fn cancel_replaced_exits(&mut self, delta: &mut TreeDelta) {
         if self.exit_roots.is_empty() {
             return;
         }
-        let mounts: FxHashSet<_> = delta
+        let slots: rustc_hash::FxHashMap<_, _> = delta
             .overlay_dirty
             .iter()
             .filter(|&node| self.is_live(node))
-            .filter_map(|node| self.overlay(node)?.mount.map(|mount| (mount.owner, mount.order)))
+            .filter_map(|node| self.overlay(node)?.mount.map(|mount| ((mount.owner, mount.order), node)))
             .collect();
-        if mounts.is_empty() {
-            return;
+        let mut replacements: Vec<_> = if slots.is_empty() {
+            Vec::new()
+        } else {
+            self.overlay_index
+                .iter()
+                .filter(|&old| self.nodes[old].flags.contains(NodeFlags::EXITING))
+                .filter_map(|old| {
+                    let mount = self.overlay(old)?.mount?;
+                    Some((old, *slots.get(&(mount.owner, mount.order))?))
+                })
+                .collect()
+        };
+        for (old, _) in self.pending_exits.iter() {
+            let keyed = self
+                .physical_parent(old)
+                .zip(self.provenance(old).and_then(|provenance| provenance.row_key.as_ref()))
+                .and_then(|(parent, key)| self.row_child(parent, key));
+            if let Some(new) = keyed.filter(|&new| new != old) {
+                replacements.push((old, new));
+            }
         }
-        let mut stale: Vec<_> = self
-            .overlay_index
-            .iter()
-            .filter(|&node| {
-                self.nodes[node].flags.contains(NodeFlags::EXITING)
-                    && self.overlay(node).and_then(|slot| slot.mount).is_some_and(|mount| mounts.contains(&(mount.owner, mount.order)))
-            })
-            .collect();
-        stale.sort_unstable();
-        for node in stale {
-            self.destroy_subtree(node, delta);
+        replacements.sort_unstable();
+        for (old, new) in replacements {
+            if self.node(old).is_some() {
+                delta.exit_reentries.push((old, new));
+                self.destroy_subtree(old, delta);
+            }
         }
     }
 
@@ -204,7 +217,7 @@ mod tests {
 
     fn fade() -> NodeChange {
         NodeChange::Style(Box::new(AuthoredStyle {
-            base: [StyleProp::OpacityMotion(Curve::Fade(0.2))].into_iter().collect(),
+            base: [StyleProp::Transition(std::sync::Arc::new(crate::model::motion::Transition::fade()))].into_iter().collect(),
             ..Default::default()
         }))
     }

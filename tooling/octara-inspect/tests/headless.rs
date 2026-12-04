@@ -21,6 +21,9 @@ mod tooltip;
 #[path = "headless/gestures.rs"]
 mod gestures;
 
+#[path = "headless/glass.rs"]
+mod glass;
+
 #[path = "headless/printing.rs"]
 mod printing;
 
@@ -33,7 +36,7 @@ use octara_core::model::{
     ask::{ServiceId, ServiceOutcome, ServiceRequest},
     capture::CaptureSource,
     input::{EditorEvent, HostReply, InteractionEvent, PointerId, PointerKind, TextEdit},
-    motion::Curve,
+    motion::Animation,
     semantics::{A11yAction, TextPosition},
     style::{Overflow, StyleProp},
 };
@@ -86,9 +89,9 @@ fn pointer_moves_within_the_current_hover_keep_the_logical_frame() {
         .app_mut()
         .open_window(options(), move |_| {
             let observed = observed.clone();
-            col()
-                .child(el().w(40).h(40).test_id("first").on_hover_change(move |_, active| observed.borrow_mut().push(active)))
-                .child(el().w(40).h(40).test_id("second"))
+            vstack()
+                .child(hstack().width(40).height(40).test_id("first").on_hover(move |_, active| observed.borrow_mut().push(active)))
+                .child(hstack().width(40).height(40).test_id("second"))
         })
         .unwrap();
 
@@ -119,7 +122,7 @@ fn pointer_moves_within_the_current_hover_keep_the_logical_frame() {
 #[test]
 fn painted_capture_reports_when_no_gpu_provider_is_installed() {
     let mut driver = driver();
-    let window = driver.app_mut().open_window(options(), |_| el().bg(rgb(0x0066ff))).unwrap();
+    let window = driver.app_mut().open_window(options(), |_| hstack().background(rgb(0x0066ff))).unwrap();
     let receipt = run(&mut driver, window, AgentCommand::Capture { source: CaptureSource::Painted, settle_ms: 0 });
     assert_eq!(receipt.code.as_deref(), Some("CAPTURE_UNAVAILABLE"));
     assert!(receipt.capture.is_none());
@@ -135,8 +138,8 @@ fn authored_external_texture_updates_the_retained_image_without_loading_pixels()
         .app_mut()
         .open_window(options(), move |_| {
             image_source(move |r: &mut ReadCx<'_>| ImageSource::External(r.get(texture)))
-                .w(100)
-                .h(80)
+                .width(100)
+                .height(80)
                 .object_fit(ObjectFit::Contain)
                 .test_id("external")
         })
@@ -176,28 +179,56 @@ fn authored_external_texture_updates_the_retained_image_without_loading_pixels()
 }
 
 #[test]
+fn overlay_stack_places_children_in_one_cell_and_dividers_follow_parent_axis() {
+    let mut driver = driver();
+    let id = driver
+        .app_mut()
+        .open_window(options(), |_| {
+            vstack().child((
+                zstack()
+                    .width(60)
+                    .height(40)
+                    .child((hstack().size(10).test_id("overlay-first"), hstack().size(12).test_id("overlay-second"))),
+                hstack().width(60).height(24).child(divider().test_id("vertical-divider")),
+                vstack().width(60).height(24).child(divider().test_id("horizontal-divider")),
+            ))
+        })
+        .unwrap();
+    let window = driver.app().runtime().window(id).unwrap();
+    let geometry = |key| window.geometry(window.tree().test_ids(key)[0]).unwrap().rect;
+    let first = geometry("overlay-first");
+    let second = geometry("overlay-second");
+    assert_eq!((first.x, first.y), (second.x, second.y));
+    let vertical = geometry("vertical-divider");
+    assert_eq!((vertical.w, vertical.h), (1.0, 24.0));
+    let horizontal = geometry("horizontal-divider");
+    assert_eq!((horizontal.w, horizontal.h), (60.0, 1.0));
+}
+
+#[test]
 fn locale_and_text_scale_reach_logical_portals_and_update_native_layout() {
     let mut driver = driver();
     let window = driver
         .app_mut()
         .open_window(options(), |_| {
-            row()
-                .child(el().portal(
+            hstack()
+                .child(hstack().portal(
                     |_| true,
                     |_| {
-                        col().child(
+                        vstack().child(
                             text("View 42")
                                 .test_id("portal-text")
-                                .ms(12)
-                                .ps(6)
-                                .border_e(2)
-                                .text_size(16)
-                                .line_height(LineHeight::Len(px(20.0))),
+                                .padding_start(6)
+                                .border_end(2)
+                                .font_size(16)
+                                .line_height(LineHeight::Len(logical_pixels(20.0))),
                         )
                     },
                 ))
                 .child(
-                    el().text_direction(Direction::Ltr).portal(|_| true, |_| col().child(text("Fixed direction").test_id("fixed").ms(7))),
+                    hstack()
+                        .text_direction(Direction::Ltr)
+                        .portal(|_| true, |_| vstack().child(text("Fixed direction").test_id("fixed").padding_start(7))),
                 )
         })
         .unwrap();
@@ -205,7 +236,7 @@ fn locale_and_text_scale_reach_logical_portals_and_update_native_layout() {
     let fixed = target(&driver, window, "fixed").node().unwrap();
     let tree = driver.app().runtime().window(window).unwrap().tree();
     assert_eq!(tree.text_style(portal).direction, Direction::Ltr);
-    assert_eq!(tree.layout_style(portal).margin.left, Some(LayoutLength::Px(12.0)));
+    assert_eq!(tree.layout_style(portal).padding.left, LayoutLength::Px(6.0));
 
     let prefs = SystemPreferences { locale: "fa-IR".into(), text_scale: 1.5, ..SystemPreferences::default() };
     driver.dispatch(window, Input::Host(HostReply::SystemPreferencesChanged(prefs))).unwrap();
@@ -215,11 +246,10 @@ fn locale_and_text_scale_reach_logical_portals_and_update_native_layout() {
     assert_eq!(tree.text_style(portal).direction, Direction::Rtl);
     assert_eq!(tree.text_style(portal).font_size, 24.0);
     assert_eq!(tree.text_style(portal).line_height, 30.0);
-    assert_eq!(tree.layout_style(portal).margin.right, Some(LayoutLength::Px(12.0)));
     assert_eq!((layout.padding.left, layout.padding.right), (0.0, 6.0));
     assert_eq!((layout.border.left, layout.border.right), (2.0, 0.0));
     assert_eq!(tree.text_style(fixed).direction, Direction::Ltr);
-    assert_eq!(tree.layout_style(fixed).margin.left, Some(LayoutLength::Px(7.0)));
+    assert_eq!(tree.layout_style(fixed).padding.left, LayoutLength::Px(7.0));
 }
 
 #[test]
@@ -229,8 +259,8 @@ fn tri_state_and_description_are_observed_on_the_authoring_node() {
     let window = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col()
-                .child(el().test_id("check").role(Role::CheckBox).checked(checked).described_by("description"))
+            vstack()
+                .child(hstack().test_id("check").role(Role::CheckBox).checked(checked).described_by("description"))
                 .child(text("Changes apply to all rows").test_id("description").role(Role::Tooltip))
         })
         .unwrap();
@@ -267,17 +297,20 @@ fn reopening_an_exiting_overlay_rejects_old_agent_targets_and_completion() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            el().w(80).h(30).focusable().test_id("exit-opener").overlay(
+            hstack().width(80).height(30).focusable().test_id("exit-opener").overlay(
                 Placement::BELOW,
                 move |r| r.get(open),
                 move |_| {
-                    col()
-                        .w(120)
-                        .h(50)
-                        .style(StyleProp::OpacityMotion(Curve::Fade(0.5)))
-                        .bg(rgb(0x123456))
+                    vstack()
+                        .width(120)
+                        .height(50)
+                        .style(StyleProp::Transition(std::sync::Arc::new(Transition::asymmetric(
+                            Transition::fade().insert,
+                            TransitionPhase::new(Animation::EaseInOut(0.5), 1.0, TransitionOffset::None),
+                        ))))
+                        .background(rgb(0x123456))
                         .layer(LayerPolicy::modal(), move |w| w.set(open, false))
-                        .child(el().h(30).focusable().autofocus().test_id("exit-target"))
+                        .child(hstack().height(30).focusable().autofocus().test_id("exit-target"))
                         .test_id("exit-panel")
                 },
             )
@@ -288,6 +321,7 @@ fn reopening_an_exiting_overlay_rejects_old_agent_targets_and_completion() {
     driver.app_mut().update(|w| w.set(open, true)).unwrap();
     let old = target(&driver, id, "exit-target");
     let old_panel = target(&driver, id, "exit-panel").node().unwrap();
+    driver.advance_to(std::time::Duration::from_millis(200)).unwrap();
     assert_eq!(observe(&mut driver, id).focus, Some(old));
 
     driver.app_mut().update(|w| w.set(open, false)).unwrap();
@@ -322,9 +356,9 @@ fn cjk_ime_keeps_the_renamed_file_session_across_reorder_and_rejects_retired_tar
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col().test_id("files").child(each(list, move |_, key, name| {
+            vstack().test_id("files").child(each(list, move |_, key, name| {
                 let key = *key;
-                col().h(40).test_id(format!("row-{key}")).child(
+                vstack().height(40).test_id(format!("row-{key}")).child(
                     input()
                         .test_id(format!("rename-{key}"))
                         .value(bind(move |r| r.try_get(name).unwrap_or_default()))
@@ -389,10 +423,10 @@ fn touch_scroll_consumption_flows_through_panel_list_and_panel_remainder() {
     let id = driver
         .app_mut()
         .open_window(options, move |_| {
-            col().h(124).child(el().style_with(move |r, style| style.h(f64::from(r.get(panel))))).child(
-                col()
+            vstack().height(124).child(hstack().style_with(move |r, style| style.height(f64::from(r.get(panel))))).child(
+                vstack()
                     .test_id("list")
-                    .style_with(move |r, style| style.h(124.0 - f64::from(r.get(panel))))
+                    .style_with(move |r, style| style.height(124.0 - f64::from(r.get(panel))))
                     .overflow_y(Overflow::Scroll)
                     .shrink(0.0)
                     .handle(HandlerKind::TouchScrollPre, move |w, event| {
@@ -411,7 +445,7 @@ fn touch_scroll_consumption_flows_through_panel_list_and_panel_remainder() {
                         w.update(post, |total| *total += available.y);
                         HandlerOutcome { consumed: true, scroll: available }
                     })
-                    .child(el().test_id("content").h(180).shrink(0.0)),
+                    .child(hstack().test_id("content").height(180).shrink(0.0)),
             )
         })
         .unwrap();
@@ -450,21 +484,21 @@ fn modal_traps_focus_and_outside_touch_restores_opener() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col()
-                .child(el().w(120).h(30).focusable().test_id("opener").on_press(move |w| w.set(open, true)).overlay(
+            vstack()
+                .child(hstack().width(120).height(30).focusable().test_id("opener").on_tap(move |w| w.set(open, true)).overlay(
                     Placement::BELOW,
                     move |r| r.get(open),
                     move |_| {
-                        col()
+                        vstack()
                             .test_id("dialog")
-                            .w(120)
-                            .h(90)
+                            .width(120)
+                            .height(90)
                             .layer(LayerPolicy::modal(), move |w| w.set(open, false))
-                            .child(input().h(30).autofocus().test_id("dialog-editor"))
-                            .child(el().h(30).focusable().test_id("dialog-close"))
+                            .child(input().height(30).autofocus().test_id("dialog-editor"))
+                            .child(hstack().height(30).focusable().test_id("dialog-close"))
                     },
                 ))
-                .child(el().w(120).h(30).focusable().test_id("background"))
+                .child(hstack().width(120).height(30).focusable().test_id("background"))
         })
         .unwrap();
     let opener = target(&driver, id, "opener");
@@ -525,15 +559,15 @@ fn virtual_reveal_and_offscreen_copy_preserve_exact_utf8_and_document_order() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col()
+            vstack()
                 .test_id("document")
-                .h(60)
+                .height(60)
                 .overflow_y(Overflow::Scroll)
                 .selectable(true)
                 .child(virtual_each_with_copy(
                     list,
                     VirtualOptions { estimated_row_height: 20.0, prefetch_viewports: 0.0, ..Default::default() },
-                    |_, key, item| text(bind(move |r| r.try_get(item).unwrap_or_default())).h(20).test_id(format!("line-{key}")),
+                    |_, key, item| text(bind(move |r| r.try_get(item).unwrap_or_default())).height(20).test_id(format!("line-{key}")),
                     |_, value| VirtualRowText { plain: value.clone(), markdown: None },
                 ))
                 .on_command("reveal-42", |w| w.reveal_row("document", 42_u64))
@@ -592,10 +626,10 @@ fn flattened_smart_copy_keeps_group_source_across_an_unmounted_block() {
         .app_mut()
         .open_window(options(), move |b| {
             let list = rows.read_only().flat_map(b, |blocks| blocks.clone());
-            col()
+            vstack()
                 .test_id("grouped")
-                .h(80)
-                .scroll_y()
+                .height(80)
+                .scroll(octara::Axis::Vertical)
                 .selectable(true)
                 .on_context_menu(move |_, menu| {
                     captured.replace(menu.items.clone());
@@ -608,7 +642,7 @@ fn flattened_smart_copy_keeps_group_source_across_an_unmounted_block() {
                         .markdown_copy(),
                     |_, &(turn, block), item| {
                         text(bind(move |r| r.try_get(item).map(|row| row.plain).unwrap_or_default()))
-                            .h(20)
+                            .height(20)
                             .test_id(format!("block-{turn}-{block}"))
                     },
                     |_, row| row.clone(),
@@ -646,7 +680,7 @@ fn editor_window(driver: &mut HeadlessDriver, secure: bool) -> WindowId {
         .app_mut()
         .open_window(options(), move |cx| {
             let value = cx.signal("initial".to_owned());
-            col().child(input().secure(secure).value(value).test_id("field").on_input(move |w, text| w.set(value, text.into())))
+            vstack().child(input().secure(secure).value(value).test_id("field").on_input(move |w, text| w.set(value, text.into())))
         })
         .unwrap();
     let field = target(driver, id, "field");
@@ -828,10 +862,17 @@ fn per_corner_styles_compose_and_descendant_z_indices_stay_local() {
     let window = driver
         .app_mut()
         .open_window(options(), |_| {
-            let bounded = || el().absolute().top(0).left(0).w(sp(20.0)).h(sp(16.0));
-            el().child((
-                bounded().z(-5).child(bounded().z(i32::MAX).bg(palette::BLUE.s500).test_id("nested")),
-                bounded().rounded(6).rounded_b(8).rounded_tl(12).rounded_r(RadiusToken::None).z(10).bg(palette::RED.s500).test_id("top"),
+            let bounded = || hstack().absolute().top(0).left(0).width(spacing_steps(20.0)).height(spacing_steps(16.0));
+            hstack().child((
+                bounded().z_index(-5).child(bounded().z_index(i32::MAX).background(rgb(0x3b82f6)).test_id("nested")),
+                bounded()
+                    .corner_radius(6)
+                    .corner_radius_bottom(8)
+                    .corner_radius_top_left(12)
+                    .corner_radius_right(RadiusToken::None)
+                    .z_index(10)
+                    .background(rgb(0xef4444))
+                    .test_id("top"),
             ))
         })
         .unwrap();
@@ -848,7 +889,7 @@ fn text_reveal_replays_to_identical_clock_receipts() {
         driver
             .app_mut()
             .open_window(options(), |_| {
-                col().child(text("Aé • Octara").text_reveal(TextReveal::new(
+                vstack().child(text("Aé • Octara").text_reveal(TextReveal::new(
                     TextRevealKind::Gradient { trail_bytes: 6, tint: Some(Color::WHITE.into()), glide_bytes_per_sec: 48.0 },
                     "Aé • Octara".len(),
                     false,
@@ -884,7 +925,7 @@ fn rich_link_dispatches_hover_press_and_secondary_with_context_copy_formats() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col()
+            vstack()
                 .selectable(true)
                 .test_id("document")
                 .on_link(move |w, event| {
@@ -961,7 +1002,7 @@ fn rich_links_receive_modifiers_except_when_shift_extends_document_selection() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col()
+            vstack()
                 .selectable(true)
                 .test_id("document")
                 .on_link(move |write, event| {

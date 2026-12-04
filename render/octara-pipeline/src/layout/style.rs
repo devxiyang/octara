@@ -61,6 +61,7 @@ pub(super) struct StyleOverride {
     pub(super) overflow: [Overflow; 2],
     pub(super) contain: Contain,
     pub(super) virtual_slot: bool,
+    pub(super) overlay_item: bool,
 }
 
 impl StyleOverride {
@@ -75,6 +76,7 @@ impl StyleOverride {
             overflow: [layout.overflow_x, layout.overflow_y],
             contain: layout.contain,
             virtual_slot: false,
+            overlay_item: false,
         }
     }
 }
@@ -185,11 +187,6 @@ impl taffy::CoreStyle for OctaraStyleRef<'_> {
 
     fn aspect_ratio(&self) -> Option<f32> {
         self.layout.aspect_ratio
-    }
-
-    fn margin(&self) -> taffy::Rect<taffy::LengthPercentageAuto> {
-        let margin = if self.values.virtual_slot { Edges::default() } else { self.layout.margin };
-        edges(margin, |value| self.length_or_auto(value))
     }
 
     fn padding(&self) -> taffy::Rect<taffy::LengthPercentage> {
@@ -359,10 +356,16 @@ impl taffy::GridContainerStyle for OctaraStyleRef<'_> {
 
 impl taffy::GridItemStyle for OctaraStyleRef<'_> {
     fn grid_row(&self) -> taffy::Line<taffy::GridPlacement<String>> {
+        if self.values.overlay_item {
+            return grid_range(GridRange { start: GridPos::Line(1), end: GridPos::Line(2) });
+        }
         grid_range(self.layout.grid_row)
     }
 
     fn grid_column(&self) -> taffy::Line<taffy::GridPlacement<String>> {
+        if self.values.overlay_item {
+            return grid_range(GridRange { start: GridPos::Line(1), end: GridPos::Line(2) });
+        }
         grid_range(self.layout.grid_column)
     }
 

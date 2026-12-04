@@ -71,9 +71,9 @@ impl IconButton {
         self
     }
 
-    pub fn on_press(mut self, press: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
+    pub fn on_tap(mut self, press: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
         self.has_press = true;
-        self.configure(move |element| element.on_press(press))
+        self.configure(move |element| element.on_tap(press))
     }
 
     fn configure(mut self, configure: impl FnOnce(El) -> El + 'static) -> Self {
@@ -98,24 +98,23 @@ impl IconButton {
         if self.has_press
             && let Some(token) = self.haptic
         {
-            element = element.on_press(move |write| emit_haptic(write, token));
+            element = element.on_tap(move |write| emit_haptic(write, token));
         }
         self.root.apply(element)
     }
 }
 
 pub(crate) fn icon_target() -> El {
-    tactile(button_root(el()))
-        .items_center()
-        .justify_center()
-        .size(sp(7.0))
-        .shrink_0()
-        .when(When::Touch, |p| p.min_w(TOUCH_TARGET).min_h(TOUCH_TARGET))
-        .rounded(RadiusToken::Md)
-        .border_color(Color::TRANSPARENT)
-        .text_color(ColorToken::TextMuted)
-        .when(State::HOVER, |p| p.bg(ColorToken::SurfaceHover).text_color(ColorToken::Text))
-        .when(State::PRESSED, |p| p.bg(ColorToken::SurfacePressed))
+    tactile(button_root(hstack()), Some(0.92), true)
+        .align(octara::Align::Center)
+        .distribute(octara::Distribute::Center)
+        .size(spacing_steps(7.0))
+        .fixed()
+        .for_input_mode(InputMode::Touch, |p| p.min_width(TOUCH_TARGET).min_height(TOUCH_TARGET))
+        .shape(Shape::Capsule)
+        .foreground(ColorToken::LabelSecondary)
+        .for_state(State::HOVER, |p| p.background(ColorToken::FillHover).foreground(ColorToken::Label).animation(Animation::fade(0.05)))
+        .for_state(State::PRESSED, |p| p.background(ColorToken::FillPressed))
 }
 
 impl_styled!(IconButton);

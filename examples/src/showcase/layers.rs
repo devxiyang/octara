@@ -9,27 +9,39 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
     let faded = cx.signal(true);
     section("Group opacity")
         .child(
-            row().gap(sp(6.0)).align(AlignItems::Center).child(
-                el().w(150)
-                    .h(90)
+            hstack().spacing(spacing_steps(6.0)).align(octara::Align::Center).child(
+                hstack()
+                    .width(150)
+                    .height(90)
                     .opacity(move |r: &mut ReadCx<'_>| if r.get(faded) { 0.5_f32 } else { 1.0 })
                     .child(
-                        el().position(Position::Absolute)
-                            .top(sp(0.0))
-                            .left(sp(0.0))
-                            .size(sp(16.0))
-                            .rounded(RadiusToken::Lg)
-                            .bg(rgb(0xef4444)),
+                        hstack()
+                            .position(Position::Absolute)
+                            .top(spacing_steps(0.0))
+                            .left(spacing_steps(0.0))
+                            .size(spacing_steps(16.0))
+                            .corner_radius(RadiusToken::Large)
+                            .background(rgb(0xef4444)),
                     )
-                    .child(el().position(Position::Absolute).top(26.0).left(40.0).size(sp(16.0)).rounded(Radius::Full).bg(rgb(0x3b82f6)))
-                    .child(text("Layer").position(Position::Absolute).bottom(sp(0.0)).right(sp(0.0)).text_weight(600)),
+                    .child(
+                        hstack()
+                            .position(Position::Absolute)
+                            .top(26.0)
+                            .left(40.0)
+                            .size(spacing_steps(16.0))
+                            .corner_radius(Radius::Full)
+                            .background(rgb(0x3b82f6)),
+                    )
+                    .child(
+                        text("Layer").position(Position::Absolute).bottom(spacing_steps(0.0)).right(spacing_steps(0.0)).font_weight(600),
+                    ),
             ),
         )
         .child(
-            row()
-                .gap(sp(2.0))
-                .align(AlignItems::Center)
+            hstack()
+                .spacing(spacing_steps(2.0))
+                .align(octara::Align::Center)
                 .child(switch(faded.into()).label("Half opacity"))
-                .child(text("Half opacity").text_size(FontSizeToken::Sm)),
+                .child(text("Half opacity").font(Font::Subheadline)),
         )
 }

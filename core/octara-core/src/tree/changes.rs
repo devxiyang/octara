@@ -15,7 +15,7 @@ impl Tree {
         let sensitivity_changed = matches!(
             change,
             NodeChange::Style(_)
-                | NodeChange::ThemePatch(_)
+                | NodeChange::Theme(_)
                 | NodeChange::Text(_)
                 | NodeChange::RichText(_)
                 | NodeChange::SpliceText { .. }
@@ -47,25 +47,24 @@ impl Tree {
                     authored: AuthoredStyle::default(),
                     inherited: from,
                     inherited_from: from,
-                    opacity_motion_authored: false,
                     scroll_policy: None,
                 });
                 style.sensitivity = sensitivity::authored(&authored) | compiled;
                 style.authored = *authored;
                 style_roots.insert(node);
             }
-            NodeChange::ThemePatch(patch) => {
-                if self.theme_patch(node) == patch.as_deref() {
+            NodeChange::Theme(patch) => {
+                if self.authored_theme(node) == patch.as_deref() {
                     return;
                 }
                 if let Some(scope) = self.tables.theme_scopes.get_mut(node) {
                     scope.base_revision = None;
                 }
-                self.nodes[node].present.set(TableMask::THEME_PATCHES, patch.is_some());
+                self.nodes[node].present.set(TableMask::AUTHORED_THEMES, patch.is_some());
                 if let Some(patch) = patch {
-                    self.tables.theme_patches.insert(node, *patch);
+                    self.tables.authored_themes.insert(node, *patch);
                 } else {
-                    self.tables.theme_patches.remove(node);
+                    self.tables.authored_themes.remove(node);
                 }
                 theme_roots.insert(node);
             }

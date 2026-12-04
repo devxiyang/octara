@@ -4,12 +4,12 @@ use crate::chat::{Chat, Options, Queued};
 use crate::model::{Author, Message, MessageId, Part, PartId, Status, Thread, ThreadId, ToolState};
 use crate::rich;
 use octara::prelude::*;
-use octara_kit::headless::{Choice, ContextMenuState, DialogState, MenuState, core::close::close_button};
 use octara_kit::icons;
 use octara_kit::theme::parts::{editor_style, focus_outline};
+use octara_kit::{Choice, ContextMenuState, DialogState, MenuState, close_button};
 use octara_kit::{
-    ToastOptions, ToastQueue, Tone, alert_dialog, button, callout, chip, dialog, disclosure, icon_button, list, list_header, spinner,
-    splitter, text_field, toast_viewport,
+    ToastOptions, ToastQueue, alert_dialog, button, dialog, disclosure, icon_button, list, list_header, spinner, splitter, text_field,
+    toast_viewport,
 };
 use octara_markdown::{
     CachedBlock, CachedDocument, Completion, DocumentPrefetch, MarkdownComposer, MarkdownTheme, ParseOptions, StreamingDocumentStore,
@@ -25,7 +25,7 @@ use std::sync::Arc;
 mod settings_panel;
 use settings_panel::{model_picker, settings_dialog};
 
-const FULL: Length = rel(1.0);
+const FULL: Length = fraction(1.0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -41,14 +41,13 @@ pub fn root(b: &mut BuildCx<'_>, options: Options) -> View {
 /// Builds the product UI in the same owner as its controller.
 #[ui]
 pub fn view(b: &mut BuildCx<'_>, chat: Chat) -> View {
-    let streams = TranscriptStreams::default();
-    b.provide(streams.clone());
+    let streams: TranscriptStreams = b.window_resource();
     b.watch(move |read| read.get(chat.answering), move |_, active, _| streams.0.borrow_mut().retain(|thread, _| active.contains(thread)));
     let width = b.signal(260.0_f32);
     let nav = b.navigator(Page::Conversation);
     let toasts = ToastQueue::new(b);
-    let breakpoint = b.breakpoint();
-    let compact = b.memo(move |r| r.get(breakpoint) == Breakpoint::Compact);
+    let size_class = b.env().size_class;
+    let compact = b.memo(move |r| r.get(size_class) == SizeClass::Compact);
     let nav_model = b.binding(
         move |r| r.get(compact) && nav.current(r) == Page::Conversations,
         move |w, open| {
@@ -62,10 +61,10 @@ pub fn view(b: &mut BuildCx<'_>, chat: Chat) -> View {
         },
     );
     chat_commands(b);
-    row()
+    hstack()
         .test_id("panes")
-        .size_full()
-        .bg_background()
+        .fill()
+        .background(ColorToken::Canvas)
         .on_command("chat.new", move |w| {
             chat.new_chat(w);
             if nav.pop_to_root(w) {
@@ -96,7 +95,7 @@ pub fn view(b: &mut BuildCx<'_>, chat: Chat) -> View {
 fn desktop_sidebar(b: &mut BuildCx<'_>, chat: Chat, nav: Navigator<Page>, width: Signal<f32>) -> (El, El) {
     let pane_width = b.binding(move |r| r.get(width), move |w, next: f32| w.set(width, next.clamp(180.0, 420.0)));
     (
-        sidebar(b, chat, nav).h_full().shrink_0().style_with(move |r, p| p.w(r.get(width))),
+        sidebar(b, chat, nav).fill_height().fixed().style_with(move |r, p| p.width(r.get(width))),
         splitter(pane_width).test_id("panes-divider").build(b),
     )
 }
@@ -112,7 +111,7 @@ fn compact_sidebar(chat: Chat, nav: Navigator<Page>, open: Binding<bool>) -> Vie
                 .on_command("navigation.back", move |w| {
                     nav.pop(w);
                 })
-                .style_with(move |r, p| p.h((r.get(viewport).unobscured_size().height - 128.0).max(120.0)))
+                .style_with(move |r, p| p.height((r.get(viewport).unobscured_size().height - 128.0).max(120.0)))
         })
         .into_view()
 }
@@ -190,40 +189,46 @@ fn sidebar(b: &mut BuildCx<'_>, chat: Chat, nav: Navigator<Page>) -> El {
             (None, None) => {}
         },
     );
-    col()
+    vstack()
         .test_id("sidebar")
-        .bg(ColorToken::Surface)
+        .background(ColorToken::Surface)
         .child(
-            row()
-                .align(AlignItems::Center)
-                .gap(sp(3.0))
-                .h(72.0)
+            hstack()
+                .align(octara::Align::Center)
+                .spacing(spacing_steps(3.0))
+                .height(72.0)
                 .shrink(0.0)
-                .px(sp(5.0))
+                .padding(octara::Edges::horizontal(spacing_steps(5.0)))
                 .child(brand(32.0))
-                .child(text("octara").text_size(FontSizeToken::Xl).text_weight(600)),
+                .child(text("octara").font(Font::Title2).font_weight(600)),
         )
         .child(
-            button("New conversation")
-                .lg()
-                .build()
-                .test_id("new-chat")
-                .label("New chat")
-                .h(40.0)
-                .shrink(0.0)
-                .mx(sp(3.0))
-                .mb(sp(4.0))
-                .bg(ColorToken::Background)
-                .on_press(|w| w.request_command("chat.new")),
+            vstack().padding(octara::Edges::horizontal(spacing_steps(3.0))).padding(octara::Edges::bottom(spacing_steps(4.0))).child(
+                button("New conversation")
+                    .control_size(octara_kit::ControlSize::Large)
+                    .build()
+                    .test_id("new-chat")
+                    .label("New chat")
+                    .height(40.0)
+                    .shrink(0.0)
+                    .background(ColorToken::Canvas)
+                    .on_tap(|w| w.request_command("chat.new")),
+            ),
         )
-        .child(text("Your conversations").text_size(FontSizeToken::Xs).text_color(ColorToken::TextMuted).px(sp(5.0)).pb(sp(2.0)))
+        .child(
+            text("Your conversations")
+                .font(Font::Caption)
+                .foreground(ColorToken::LabelSecondary)
+                .padding(octara::Edges::horizontal(spacing_steps(5.0)))
+                .padding(octara::Edges::bottom(spacing_steps(2.0))),
+        )
         .child(
             list()
                 .test_id("threads")
                 .label("Conversations")
                 .grow(1.0)
-                .min_h(0.0)
-                .px(sp(2.0))
+                .min_height(0.0)
+                .padding(octara::Edges::horizontal(spacing_steps(2.0)))
                 .overflow_y(Overflow::Scroll)
                 .observe_scroll(scroll)
                 .child(virtual_each(
@@ -236,29 +241,34 @@ fn sidebar(b: &mut BuildCx<'_>, chat: Chat, nav: Navigator<Page>) -> El {
                 )),
         )
         .child(
-            row()
-                .align(AlignItems::Center)
-                .gap(sp(3.0))
-                .p(sp(4.0))
+            hstack()
+                .align(octara::Align::Center)
+                .spacing(spacing_steps(3.0))
+                .padding(spacing_steps(4.0))
                 .shrink(0.0)
-                .child(icon(icons::HARD_DRIVE.into()).size(sp(4.0)).a11y_hidden())
+                .child(icon(icons::HARD_DRIVE.into()).size(spacing_steps(4.0)).a11y_hidden())
                 .child(
                     text(if chat.has_store(b) { "History saved on this device" } else { "History kept for this session" })
-                        .text_size(FontSizeToken::Xs)
-                        .text_color(ColorToken::TextMuted),
+                        .font(Font::Caption)
+                        .foreground(ColorToken::LabelSecondary),
                 ),
         )
 }
 
 fn brand(size: f32) -> El {
-    el().size(size)
+    hstack()
+        .size(size)
         .shrink(0.0)
-        .align(AlignItems::Center)
-        .justify(JustifyContent::Center)
-        .rounded(RadiusToken::Lg)
-        .bg(ColorToken::Accent)
-        .child(icon(icons::SPARKLE.into()).size(sp(4.0)).text_color(ColorToken::AccentText))
+        .align(octara::Align::Center)
+        .distribute(octara::Distribute::Center)
+        .corner_radius(RadiusToken::Large)
+        .background(ColorToken::Accent)
+        .child(icon(icons::SPARKLE.into()).size(spacing_steps(4.0)).foreground(ColorToken::OnAccent))
         .a11y_hidden()
+}
+
+fn thread_menu_action(id: &str, label: &str) -> MenuItem {
+    MenuItem::Action { id: id.to_owned(), label: label.to_owned(), enabled: true, checked: None, shortcut: None }
 }
 
 fn thread_row(
@@ -270,18 +280,27 @@ fn thread_row(
     requested_focus: Signal<Option<ThreadId>>,
 ) -> El {
     let open = b.signal(false);
-    let actions = b.list_from([("rename", Choice::new("Rename")), ("delete", Choice::new("Delete…"))]);
-    let menu = MenuState::new(b, open, actions);
+    let rename_command = format!("chat.thread.rename.{id}");
+    let delete_command = format!("chat.thread.delete.{id}");
+    let menu = MenuState::new(b, open, {
+        let rename = rename_command.clone();
+        let delete = delete_command.clone();
+        move |_| Menu {
+            name: "Conversation".into(),
+            items: vec![thread_menu_action(&rename, "Rename"), thread_menu_action(&delete, "Delete…")],
+        }
+    });
     let context_menu = ContextMenuState::new(b, menu);
     let menu_group = LayerGroupId::new();
     let confirm = b.signal(false);
     let thread = b.row_signal(chat.threads, id);
     let title = b.memo(move |r| r.try_with(thread, |thread| thread.title.clone()).unwrap_or_default());
-    row()
-        .gap(sp(1.0))
-        .align(AlignItems::Center)
-        .min_w(0.0)
-        .min_h(34.0)
+    hstack()
+        .layer_group(menu_group)
+        .spacing(spacing_steps(1.0))
+        .align(octara::Align::Center)
+        .min_width(0.0)
+        .min_height(34.0)
         .child(keyed(
             move |r| r.get(chat.renaming) == Some(id),
             move |b, editing| {
@@ -294,7 +313,7 @@ fn thread_row(
                         .label("Conversation name")
                         .submit_on_enter()
                         .grow(1.0)
-                        .min_w(0.0)
+                        .min_width(0.0)
                         .on_submit(move |w| {
                             let title = w.get(draft);
                             chat.rename(w, id, &title);
@@ -319,19 +338,19 @@ fn thread_row(
                         .build()
                         .test_id(format!("thread-{id}"))
                         .selected(move |r: &mut ReadCx<'_>| chat.active_thread(r) == Some(id))
-                        .justify(JustifyContent::Start)
+                        .distribute(octara::Distribute::Start)
                         .grow(1.0)
-                        .min_w(0.0)
-                        .h(34.0)
-                        .max_lines(1)
+                        .min_width(0.0)
+                        .height(34.0)
+                        .line_limit(1)
                         .overflow_x(Overflow::Hidden)
-                        .style_with(move |r, p| if chat.active_thread(r) == Some(id) { p.bg(ColorToken::Background) } else { p })
+                        .style_with(move |r, p| if chat.active_thread(r) == Some(id) { p.background(ColorToken::Canvas) } else { p })
                         .on_focus(move |w| {
                             if w.get(requested_focus) == Some(id) {
                                 w.set(requested_focus, None);
                             }
                         })
-                        .on_press(move |w| {
+                        .on_tap(move |w| {
                             chat.open(w, id);
                             nav.pop_to_root(w);
                             w.request_command_after_commit("chat.focus_composer");
@@ -360,41 +379,14 @@ fn thread_row(
                             }
                             true
                         });
-                    context_menu
-                        .trigger(trigger, Placement::BELOW.fit(true), None, move |_| {
-                            menu.items(
-                                col()
-                                    .test_id(format!("thread-menu-{id}-popover"))
-                                    .layer_group(menu_group)
-                                    .gap(sp(1.0))
-                                    .p(sp(2.0))
-                                    .rounded(RadiusToken::Md)
-                                    .border(1.0)
-                                    .border_color(ColorToken::Border)
-                                    .bg(ColorToken::Surface)
-                                    .shadow(ShadowToken::Lg)
-                                    .child(
-                                        menu.item(
-                                            button("Rename")
-                                                .ghost()
-                                                .build()
-                                                .test_id(format!("thread-rename-{id}"))
-                                                .on_press(move |w| w.set(chat.renaming, Some(id))),
-                                            &"rename",
-                                        ),
-                                    )
-                                    .child(
-                                        menu.item(
-                                            button("Delete…")
-                                                .ghost()
-                                                .build()
-                                                .test_id(format!("thread-delete-{id}"))
-                                                .on_press(move |w| w.set(confirm, true)),
-                                            &"delete",
-                                        ),
-                                    ),
-                            )
-                        })
+                    octara_kit::context_menu(context_menu)
+                        .test_id(format!("thread-{id}"))
+                        .placement(Placement::BELOW.fit(true))
+                        .trigger(
+                            trigger
+                                .on_command(rename_command.clone(), move |w| w.set(chat.renaming, Some(id)))
+                                .on_command(delete_command.clone(), move |w| w.set(confirm, true)),
+                        )
                         .into_view()
                 }
             },
@@ -407,7 +399,7 @@ fn thread_row(
                 .test_id(format!("thread-menu-{id}"))
                 .layer_group(menu_group)
                 .expanded(open)
-                .on_press(move |w| {
+                .on_tap(move |w| {
                     let next = !w.get(open);
                     menu.set_open(w, next);
                 }),
@@ -418,16 +410,18 @@ fn thread_row(
                 .title("Delete conversation?")
                 .description("The conversation and its messages will be deleted.")
                 .content(move |_| {
-                    col().gap(sp(2.0)).child(text(title)).child(
-                        row().gap(sp(2.0)).justify(JustifyContent::End).child(close_button(button("Cancel").build().autofocus())).child(
-                            close_button(
+                    vstack().spacing(spacing_steps(2.0)).child(text(title)).child(
+                        hstack()
+                            .spacing(spacing_steps(2.0))
+                            .distribute(octara::Distribute::End)
+                            .child(close_button(button("Cancel").build().autofocus()))
+                            .child(close_button(
                                 button("Delete")
                                     .destructive()
                                     .build()
                                     .test_id(format!("confirm-delete-{id}"))
-                                    .on_press(move |w| chat.delete(w, id)),
-                            ),
-                        ),
+                                    .on_tap(move |w| chat.delete(w, id)),
+                            )),
                     )
                 }),
         )
@@ -439,11 +433,11 @@ fn conversation(b: &mut BuildCx<'_>, chat: Chat, listing: Binding<bool>, compact
     let choices = chat.model_choices(b);
     let no_models = choices.is_empty();
     let choices = b.list_from(choices.into_iter().map(|(id, label)| (id, Choice::new(label)))).read_only();
-    col().test_id("conversation").h_full().grow(1.0).basis(0).min_w_0().child((
+    vstack().test_id("conversation").fill_height().grow(1.0).basis(0).min_width(0).child((
         conversation_header(chat, listing, compact, settings_open, choices, no_models),
-        el().relative().grow(1.0).basis(0).min_h_0().min_w_0().child((
+        hstack().relative().grow(1.0).basis(0).min_height(0).min_width(0).child((
             keyed(move |r| chat.active_thread(r).unwrap_or(0), move |b, thread| transcript(b, chat, *thread, compact, toasts)),
-            toast_viewport(toasts).test_id("chat-toasts").top(sp(4.0)).bottom(Length::Auto),
+            toast_viewport(toasts).test_id("chat-toasts").top(spacing_steps(4.0)).bottom(Length::Auto),
         )),
         composer(b, chat, no_models),
         settings_dialog(chat, settings_open, choices),
@@ -459,29 +453,36 @@ fn conversation_header(
     choices: ReadList<String, Choice>,
     no_models: bool,
 ) -> El {
-    row().test_id("conversation-header").items_center().gap_2().h(64).shrink_0().px_4().child((
-        show(
-            move |r| r.get(compact),
-            move |_| {
-                icon_button(icons::LIST).label("Conversations").build().test_id("conversations").on_press(move |w| w.set(listing, true))
-            },
-        ),
-        text(move |r: &mut ReadCx<'_>| {
-            chat.active_thread(r)
-                .and_then(|id| r.with_row(chat.threads, &id, |t| t.map(|t| t.title.clone())))
-                .unwrap_or_else(|| "New chat".into())
-        })
-        .test_id("title")
-        .role(Role::Heading)
-        .level(1)
-        .max_lines(1)
-        .text_weight(500)
-        .text_sm()
-        .grow(1.0)
-        .min_w_0(),
-        model_picker(chat, compact, choices, no_models),
-        icon_button(icons::GEAR).label("Settings").build().test_id("settings-open").on_press(move |w| w.set(settings_open, true)),
-    ))
+    hstack()
+        .test_id("conversation-header")
+        .align(octara::Align::Center)
+        .spacing(spacing_steps(2.0))
+        .height(64)
+        .fixed()
+        .padding(octara::Edges::horizontal(spacing_steps(4.0)))
+        .child((
+            show(
+                move |r| r.get(compact),
+                move |_| {
+                    icon_button(icons::LIST).label("Conversations").build().test_id("conversations").on_tap(move |w| w.set(listing, true))
+                },
+            ),
+            text(move |r: &mut ReadCx<'_>| {
+                chat.active_thread(r)
+                    .and_then(|id| r.with_row(chat.threads, &id, |t| t.map(|t| t.title.clone())))
+                    .unwrap_or_else(|| "New chat".into())
+            })
+            .test_id("title")
+            .role(Role::Heading)
+            .level(1)
+            .line_limit(1)
+            .font_weight(500)
+            .font(octara::Font::Subheadline)
+            .grow(1.0)
+            .min_width(0),
+            model_picker(chat, compact, choices, no_models),
+            icon_button(icons::GEAR).label("Settings").build().test_id("settings-open").on_tap(move |w| w.set(settings_open, true)),
+        ))
 }
 
 fn transcript(b: &mut BuildCx<'_>, chat: Chat, thread: ThreadId, compact: ReadSignal<bool>, toasts: ToastQueue<String>) -> El {
@@ -491,18 +492,18 @@ fn transcript(b: &mut BuildCx<'_>, chat: Chat, thread: ThreadId, compact: ReadSi
     let loader = DocumentPrefetch::for_build(b, theme, ParseOptions::default());
     let streams: TranscriptStreams = b.window_resource();
     let prepared = prepare_transcript(b, messages, &loader);
-    col()
+    vstack()
         .size(FULL)
-        .min_h(0.0)
-        .min_w(0.0)
+        .min_height(0.0)
+        .min_width(0.0)
         .child(keyed(
             move |read| read.with(prepared, Option::is_some),
             move |b, &ready| {
                 if !ready {
-                    return col()
+                    return vstack()
                         .grow(1.0)
-                        .align(AlignItems::Center)
-                        .justify(JustifyContent::Center)
+                        .align(octara::Align::Center)
+                        .distribute(octara::Distribute::Center)
                         .child(text("Preparing transcript…").role(Role::Status));
                 }
                 let documents = b.sample(prepared).expect("prepared transcript");
@@ -590,7 +591,7 @@ fn transcript_port(
     toasts: ToastQueue<String>,
 ) -> El {
     let geometry = b.signal(None::<LayoutBox>);
-    let spacing = b.window_text_defaults().map_or(4.0, |(theme, _)| theme.spacing);
+    let spacing = b.window_text_defaults().map_or(4.0, |(theme, _)| theme.metrics.spacing);
     let options = VirtualOptions { estimated_row_height: 88.0, ..VirtualOptions::default() }
         .measure_height(move |_, block: &TranscriptBlock, width| block.estimated_height(width, spacing))
         .logical_group(|(message, key): &(MessageId, TranscriptKey)| {
@@ -603,20 +604,20 @@ fn transcript_port(
         .markdown_copy();
     #[cfg(not(target_family = "wasm"))]
     let options = transcript_prefetch(options, blocks, geometry, compact);
-    let port = transcript_copy_menu(b, col());
-    col()
-        .w(FULL)
+    let port = transcript_copy_menu(b, vstack());
+    vstack()
+        .width(FULL)
         .grow(1.0)
-        .min_h(0.0)
-        .min_w(0.0)
+        .min_height(0.0)
+        .min_width(0.0)
         .child(
             port.test_id("transcript")
                 .label("Transcript")
                 .observe_geometry(geometry)
-                .w(FULL)
+                .width(FULL)
                 .grow(1.0)
                 .basis(0.0)
-                .min_h(0.0)
+                .min_height(0.0)
                 .overflow_y(Overflow::Scroll)
                 .follow_tail()
                 .selectable(true)
@@ -637,7 +638,7 @@ fn transcript_port(
                     .test_id("jump")
                     .align_self(AlignItems::Center)
                     .preserve_focus_on_press()
-                    .on_press(|w| w.scroll_to_end("transcript"))
+                    .on_tap(|w| w.scroll_to_end("transcript"))
             },
         ))
 }
@@ -668,12 +669,12 @@ fn transcript_copy_menu(b: &mut BuildCx<'_>, port: El) -> El {
         move |read| read.with(menu, Option::is_some),
         move |build| {
             let items = build.read(|read| read.with(menu, |menu| menu.as_ref().map(|(_, items)| items.clone()).unwrap_or_default()));
-            col()
+            vstack()
                 .test_id("transcript-copy-menu")
                 .role(Role::Menu)
-                .p(sp(1.0))
-                .rounded(RadiusToken::Md)
-                .bg(ColorToken::Surface)
+                .padding(spacing_steps(1.0))
+                .corner_radius(RadiusToken::Medium)
+                .background(ColorToken::Surface)
                 .focus_group(FocusGroup::vertical())
                 .focusable()
                 .autofocus()
@@ -684,39 +685,43 @@ fn transcript_copy_menu(b: &mut BuildCx<'_>, port: El) -> El {
                     write.set(menu, None);
                     true
                 })
-                .child(col().children(items.into_iter().map(|(format, value)| {
+                .child(vstack().children(items.into_iter().map(|(format, value)| {
                     let (id, label) = match format {
                         CopyFormat::Plain => ("transcript-copy-plain", "Copy"),
                         _ => ("transcript-copy-markdown", "Copy Markdown"),
                     };
-                    button(label).sm().build().test_id(id).role(Role::MenuItem).on_press(move |write| {
-                        write.set(menu, None);
-                        write
-                            .request_service(ServiceRequest::WriteClipboard { items: vec![ClipboardItem::Text(value.clone())] }, |_, _| {});
-                    })
+                    button(label).control_size(octara_kit::ControlSize::Small).build().test_id(id).role(Role::MenuItem).on_tap(
+                        move |write| {
+                            write.set(menu, None);
+                            write.request_service(
+                                ServiceRequest::WriteClipboard { items: vec![ClipboardItem::Text(value.clone())] },
+                                |_, _| {},
+                            );
+                        },
+                    )
                 })))
         },
     )
 }
 
 fn welcome(draft: Signal<String>, compact: ReadSignal<bool>) -> El {
-    col()
-        .w(FULL)
-        .max_w(760.0)
+    vstack()
+        .width(FULL)
+        .max_width(760.0)
         .align_self(AlignItems::Center)
         .grow(1.0)
-        .align(AlignItems::Center)
-        .justify(JustifyContent::Center)
-        .gap(sp(4.0))
-        .p(sp(5.0))
+        .align(octara::Align::Center)
+        .distribute(octara::Distribute::Center)
+        .spacing(spacing_steps(4.0))
+        .padding(spacing_steps(5.0))
         .child(brand(48.0))
-        .child(text("What would you like to explore?").text_size(FontSizeToken::Xl2).text_weight(500))
+        .child(text("What would you like to explore?").font(Font::Title1).font_weight(500))
         .child(show(
             move |r| !r.get(compact),
             move |_| {
-                row()
-                    .w(FULL)
-                    .gap(sp(2.0))
+                hstack()
+                    .width(FULL)
+                    .spacing(spacing_steps(2.0))
                     .wrap(FlexWrap::Wrap)
                     .child(starter(
                         draft,
@@ -745,20 +750,20 @@ fn welcome(draft: Signal<String>, compact: ReadSignal<bool>) -> El {
 }
 
 fn starter(draft: Signal<String>, id: &str, symbol: icons::PhosphorIcon, title: &str, prompt: &'static str) -> El {
-    focus_outline(octara_kit::headless::action::interactive::button(col()))
-        .motion_tactile()
+    focus_outline(vstack().track_interaction().role(Role::Button).focusable())
+        .animation(Animation::interactive())
         .test_id(id)
         .label(title)
         .grow(1.0)
-        .min_w(140.0)
-        .p(sp(4.0))
-        .gap(sp(2.0))
-        .align(AlignItems::Start)
-        .rounded(RadiusToken::Lg)
-        .bg(ColorToken::Surface)
-        .child(icon(symbol.into()).size(sp(4.0)).text_color(ColorToken::Accent).a11y_hidden())
-        .child(text(title).text_size(FontSizeToken::Sm))
-        .on_press(move |w| {
+        .min_width(140.0)
+        .padding(spacing_steps(4.0))
+        .spacing(spacing_steps(2.0))
+        .align(octara::Align::Start)
+        .corner_radius(RadiusToken::Large)
+        .background(ColorToken::Surface)
+        .child(icon(symbol.into()).size(spacing_steps(4.0)).foreground(ColorToken::Accent).a11y_hidden())
+        .child(text(title).font(Font::Subheadline))
+        .on_tap(move |w| {
             w.set(draft, prompt.into());
             w.focus("composer");
         })
@@ -908,7 +913,7 @@ fn transcript_prefetch(
                     for (user, block) in work {
                         let block = block.with_theme(&markdown_theme);
                         block.warm_highlights();
-                        let width = transcript_text_width(width, theme.spacing, user);
+                        let width = transcript_text_width(width, theme.metrics.spacing, user);
                         for text in block.text_descriptions() {
                             pre_shaper.pre_shape(&text.request(style, &theme, Some(width)));
                         }
@@ -964,7 +969,7 @@ fn transcript_row(
                 .unwrap_or(Status::Done)
             });
             let actions = if user { row_actions(chat, id, toasts).into_view() } else { answer_actions(chat, id, status, toasts) };
-            col()
+            vstack()
                 .test_id(format!("msg-{id}"))
                 .role(Role::Group)
                 .label(if user { "Your message" } else { "Assistant" })
@@ -973,25 +978,37 @@ fn transcript_row(
         }
     };
     let actions = key == TranscriptKey::Actions;
-    col().w(FULL).max_w(800.0).align_self(AlignItems::Center).px(sp(4.0)).py(sp(1.0)).child(
-        col()
-            .w(if user && !actions { rel(0.82) } else { FULL })
-            .align_self(if user { AlignItems::End } else { AlignItems::Stretch })
-            .min_w(0.0)
-            .style_with(move |_, p| if user && !actions { p.bg(ColorToken::Surface).rounded(RadiusToken::Lg).p(sp(3.0)) } else { p })
-            .child(content),
-    )
+    vstack()
+        .width(FULL)
+        .max_width(800.0)
+        .align_self(AlignItems::Center)
+        .padding(octara::Edges::horizontal(spacing_steps(4.0)))
+        .padding(octara::Edges::vertical(spacing_steps(1.0)))
+        .child(
+            vstack()
+                .width(if user && !actions { fraction(0.82) } else { FULL })
+                .align_self(if user { AlignItems::End } else { AlignItems::Stretch })
+                .min_width(0.0)
+                .style_with(move |_, p| {
+                    if user && !actions {
+                        p.background(ColorToken::Surface).corner_radius(RadiusToken::Large).padding(spacing_steps(3.0))
+                    } else {
+                        p
+                    }
+                })
+                .child(content),
+        )
 }
 
 fn row_actions(chat: Chat, id: MessageId, toasts: ToastQueue<String>) -> El {
-    row()
-        .justify(JustifyContent::End)
+    hstack()
+        .distribute(octara::Distribute::End)
         .child(copy_message(chat, id, "Copy message", toasts))
-        .child(icon_button(icons::PENCIL).label("Edit message").build().test_id(format!("edit-{id}")).on_press(move |w| chat.edit(w, id)))
+        .child(icon_button(icons::PENCIL).label("Edit message").build().test_id(format!("edit-{id}")).on_tap(move |w| chat.edit(w, id)))
 }
 
 fn copy_message(chat: Chat, id: MessageId, label: &str, toasts: ToastQueue<String>) -> El {
-    icon_button(icons::COPY).label(label).build().test_id(format!("copy-{id}")).on_press(move |w| {
+    icon_button(icons::COPY).label(label).build().test_id(format!("copy-{id}")).on_tap(move |w| {
         if let Some(text) = w.with_row(chat.messages, &id, |m| m.map(Message::text)) {
             w.request_service(ServiceRequest::WriteClipboard { items: vec![ClipboardItem::Text(text)] }, move |w, outcome| {
                 let message =
@@ -1012,36 +1029,37 @@ fn answer_actions(chat: Chat, id: MessageId, status: ReadSignal<Status>, toasts:
         },
         move |_, state| {
             if *state == "streaming" {
-                return row()
-                    .align(AlignItems::Center)
-                    .gap(sp(2.0))
+                return hstack()
+                    .align(octara::Align::Center)
+                    .spacing(spacing_steps(2.0))
                     .test_id(format!("streaming-{id}"))
                     .child(spinner())
-                    .child(text("Answering…").text_size(FontSizeToken::Sm).text_color(ColorToken::TextMuted));
+                    .child(text("Answering…").font(Font::Subheadline).foreground(ColorToken::LabelSecondary));
             }
-            let mut actions = col().gap(sp(1.0)).select_none();
+            let mut actions = vstack().spacing(spacing_steps(1.0)).select_none();
             if *state == "failed" {
                 actions = actions.child(
-                    callout(move |r: &mut ReadCx<'_>| match r.get(status) {
+                    text(move |r: &mut ReadCx<'_>| match r.get(status) {
                         Status::Failed(reason) => reason,
                         _ => String::new(),
                     })
-                    .tone(Tone::Warning)
+                    .foreground(ColorToken::Warning)
+                    .role(Role::Status)
                     .test_id(format!("failure-{id}")),
                 );
             }
             if *state == "stopped" {
                 actions = actions
-                    .child(text("Stopped").test_id(format!("stopped-{id}")).text_size(FontSizeToken::Xs).text_color(ColorToken::TextMuted));
+                    .child(text("Stopped").test_id(format!("stopped-{id}")).font(Font::Caption).foreground(ColorToken::LabelSecondary));
             }
             actions.child(
-                row().gap(sp(1.0)).child(copy_message(chat, id, "Copy answer", toasts)).child(
+                hstack().spacing(spacing_steps(1.0)).child(copy_message(chat, id, "Copy answer", toasts)).child(
                     icon_button(icons::ARROWS_CLOCKWISE)
                         .label(if *state == "failed" { "Retry" } else { "Regenerate" })
                         .build()
                         .test_id(format!("regenerate-{id}"))
                         .disabled(move |r: &mut ReadCx<'_>| !chat.has_model(r))
-                        .on_press(move |w| chat.regenerate(w, id)),
+                        .on_tap(move |w| chat.regenerate(w, id)),
                 ),
             )
         },
@@ -1075,7 +1093,7 @@ fn render_part(b: &mut BuildCx<'_>, id: MessageId, part: PartId, message: Messag
                     });
                     markdown(b, source)
                         .test_id(format!("reasoning-text-{id}-{part}"))
-                        .theme_patch(ThemePatch::default().color(ColorToken::Text, ColorToken::TextMuted))
+                        .theme(|theme| theme.set_color(ColorToken::Label, theme.get(ColorToken::LabelSecondary)))
                 })
                 .build(b)
         }
@@ -1098,11 +1116,11 @@ fn render_part(b: &mut BuildCx<'_>, id: MessageId, part: PartId, message: Messag
                     })
                 }))
                 .content(move |b| {
-                    col()
-                        .p(sp(2.0))
-                        .gap(sp(2.0))
-                        .bg(ColorToken::Surface)
-                        .rounded(RadiusToken::Md)
+                    vstack()
+                        .padding(spacing_steps(2.0))
+                        .spacing(spacing_steps(2.0))
+                        .background(ColorToken::Surface)
+                        .corner_radius(RadiusToken::Medium)
                         .child(
                             text(stream_text(b, move |r| {
                                 part_value(r, message, part, |p| match p {
@@ -1127,13 +1145,16 @@ fn render_part(b: &mut BuildCx<'_>, id: MessageId, part: PartId, message: Messag
                 })
                 .build(b)
         }
-        PartKind::File => chip(move |r: &mut ReadCx<'_>| {
+        PartKind::File => text(move |r: &mut ReadCx<'_>| {
             part_value(r, message, part, |p| match p {
                 Some(Part::File(file)) => file.name.clone(),
                 _ => String::new(),
             })
         })
-        .build(b),
+        .font(Font::Caption)
+        .padding(6)
+        .shape(Shape::Capsule)
+        .background(ColorToken::Fill),
     }
 }
 
@@ -1163,8 +1184,8 @@ fn composer(b: &mut BuildCx<'_>, chat: Chat, no_models: bool) -> El {
         .test_id("composer")
         .label("Message")
         .placeholder("Ask anything…")
-        .w(FULL)
-        .text_size(FontSizeToken::Base)
+        .width(FULL)
+        .font(Font::Body)
         .rows(1, 8)
         .submit_on_enter()
         .on_submit(move |w| chat.send(w))
@@ -1188,8 +1209,21 @@ fn composer(b: &mut BuildCx<'_>, chat: Chat, no_models: bool) -> El {
             _ => {}
         },
     );
-    let area = col().w_full().max_w(800).align_self(AlignItems::Center).shrink_0().px_4().pb(sp(4.0)).gap_2();
-    let panel = col().gap_2().p_3().rounded_2xl().border(1).border_color(ColorToken::Border).bg_background();
+    let area = vstack()
+        .fill_width()
+        .max_width(800)
+        .align_self(AlignItems::Center)
+        .fixed()
+        .padding(octara::Edges::horizontal(spacing_steps(4.0)))
+        .padding(octara::Edges::bottom(spacing_steps(4.0)))
+        .spacing(spacing_steps(2.0));
+    let panel = vstack()
+        .spacing(spacing_steps(2.0))
+        .padding(spacing_steps(3.0))
+        .corner_radius(RadiusToken::Panel)
+        .border(1)
+        .border_color(ColorToken::Border)
+        .background(ColorToken::Canvas);
     area.test_id("composer-area").on_file_drop(move |w, files| chat.attach_dropped(w, files)).child((
         keyed(move |r| chat.active_thread(r).unwrap_or(0), move |b, thread| queued_messages(b, chat, *thread)),
         show(
@@ -1199,8 +1233,8 @@ fn composer(b: &mut BuildCx<'_>, chat: Chat, no_models: bool) -> El {
                     .test_id("model-status")
                     .role(Role::Status)
                     .live(Live::Polite)
-                    .text_xs()
-                    .text_muted()
+                    .font(octara::Font::Caption)
+                    .foreground(ColorToken::LabelSecondary)
             },
         ),
         panel.child((
@@ -1215,45 +1249,63 @@ fn composer(b: &mut BuildCx<'_>, chat: Chat, no_models: bool) -> El {
 #[ui]
 fn queued_messages(b: &mut BuildCx<'_>, chat: Chat, thread: ThreadId) -> El {
     let queue = chat.queue.read_only().filter(b, move |q| q.thread == thread);
-    col().gap_2().max_h(168).overflow_y(Overflow::Scroll).child(each(queue, move |b, id, q| queued_row(b, chat, *id, q)))
+    vstack()
+        .spacing(spacing_steps(2.0))
+        .max_height(168)
+        .overflow_y(Overflow::Scroll)
+        .child(each(queue, move |b, id, q| queued_row(b, chat, *id, q)))
 }
 
 #[ui]
 fn edit_banner(chat: Chat) -> El {
-    row().items_center().child((
-        text("Editing message").grow(1.0).text_sm(),
-        button("Cancel edit").sm().ghost().build().test_id("cancel-edit").on_press(move |w| chat.cancel_edit(w)),
+    hstack().align(octara::Align::Center).child((
+        text("Editing message").grow(1.0).font(octara::Font::Subheadline),
+        button("Cancel edit")
+            .control_size(octara_kit::ControlSize::Small)
+            .ghost()
+            .build()
+            .test_id("cancel-edit")
+            .on_tap(move |w| chat.cancel_edit(w)),
     ))
 }
 
 #[ui]
 fn attachments(chat: Chat) -> El {
-    row().gap_1().flex_wrap().child(each(chat.files, move |b, id, file| {
+    hstack().spacing(spacing_steps(1.0)).wrap(FlexWrap::Wrap).child(each(chat.files, move |b, id, file| {
         let id = *id;
         let name = b.read(|r| r.with(file, |file| file.name.clone()));
-        chip(name.clone())
-            .remove_item(name)
-            .configure_remove(move |remove| remove.test_id(format!("remove-file-{id}")).on_press(move |w| chat.detach(w, id)))
-            .build(b)
+        hstack()
+            .spacing(4)
+            .align(Align::Center)
+            .shape(Shape::Capsule)
+            .padding(Edges::left(8))
+            .background(ColorToken::Fill)
+            .child(text(name.clone()).font(Font::Caption))
+            .child(
+                icon_button(icons::X)
+                    .label(format!("Remove {name}"))
+                    .test_id(format!("remove-file-{id}"))
+                    .on_tap(move |w| chat.detach(w, id)),
+            )
             .test_id(format!("file-{id}"))
     }))
 }
 
 #[ui]
 fn composer_toolbar(chat: Chat) -> El {
-    row().items_center().gap_2().child((
+    hstack().align(octara::Align::Center).spacing(spacing_steps(2.0)).child((
         icon_button(icons::PAPERCLIP)
             .label("Attach files")
             .build()
             .test_id("attach")
             .tooltip("Choose files or drop them on the composer. File contents stay on this device.")
-            .on_press(move |w| attach_files(chat, w)),
-        text("@ mentions · / commands · Enter to send").text_xs().text_muted(),
+            .on_tap(move |w| attach_files(chat, w)),
+        text("@ mentions · / commands · Enter to send").font(octara::Font::Caption).foreground(ColorToken::LabelSecondary),
         spacer().grow(1.0),
         show(
             move |r| chat.active_thread(r).is_some_and(|id| chat.is_answering(r, id)),
             move |_| {
-                icon_button(icons::SQUARE).label("Stop").build().test_id("stop").on_press(move |w| {
+                icon_button(icons::SQUARE).label("Stop").build().test_id("stop").on_tap(move |w| {
                     if let Some(thread) = w.get(chat.current) {
                         chat.stop(w, thread);
                     }
@@ -1264,12 +1316,12 @@ fn composer_toolbar(chat: Chat) -> El {
             .label("Send")
             .build()
             .test_id("send")
-            .bg_accent()
-            .text_color(ColorToken::AccentText)
-            .hover(|s| s.bg_accent_hover().text_color(ColorToken::AccentText))
-            .rounded_full()
+            .background(ColorToken::Accent)
+            .foreground(ColorToken::OnAccent)
+            .hover(|s| s.background(ColorToken::AccentHover).foreground(ColorToken::OnAccent))
+            .shape(Shape::Capsule)
             .disabled(move |r: &mut ReadCx<'_>| !chat.can_send(r))
-            .on_press(move |w| chat.send(w)),
+            .on_tap(move |w| chat.send(w)),
     ))
 }
 
@@ -1308,25 +1360,25 @@ fn queued_row(b: &mut BuildCx<'_>, chat: Chat, id: u64, queued: RowSignal<Queued
     let choices = chat.model_choices(b);
     let model =
         b.memo(move |r| r.try_with(queued, |q| choices.iter().find(|(id, _)| *id == q.model_id).map(|(_, name)| name.clone())).flatten());
-    row()
+    hstack()
         .test_id(format!("queued-{id}"))
-        .align(AlignItems::Center)
-        .gap(sp(2.0))
-        .p(sp(2.0))
-        .bg(ColorToken::Surface)
-        .rounded(RadiusToken::Md)
+        .align(octara::Align::Center)
+        .spacing(spacing_steps(2.0))
+        .padding(spacing_steps(2.0))
+        .background(ColorToken::Surface)
+        .corner_radius(RadiusToken::Medium)
         .child(
-            col()
+            vstack()
                 .grow(1.0)
-                .min_w(0.0)
+                .min_width(0.0)
                 .child(
                     text(move |r: &mut ReadCx<'_>| format!("Queued · {}", r.get(model).as_deref().unwrap_or("Model unavailable")))
                         .test_id(format!("queued-model-{id}"))
-                        .text_size(FontSizeToken::Xs)
-                        .text_color(ColorToken::TextMuted)
-                        .max_lines(1),
+                        .font(Font::Caption)
+                        .foreground(ColorToken::LabelSecondary)
+                        .line_limit(1),
                 )
-                .child(text(move |r: &mut ReadCx<'_>| r.try_with(queued, |q| q.text.clone()).unwrap_or_default()).max_lines(1)),
+                .child(text(move |r: &mut ReadCx<'_>| r.try_with(queued, |q| q.text.clone()).unwrap_or_default()).line_limit(1)),
         )
         .child(
             icon_button(icons::ARROW_UP)
@@ -1334,20 +1386,20 @@ fn queued_row(b: &mut BuildCx<'_>, chat: Chat, id: u64, queued: RowSignal<Queued
                 .build()
                 .test_id(format!("send-now-{id}"))
                 .disabled(move |r: &mut ReadCx<'_>| r.get(model).is_none())
-                .on_press(move |w| chat.send_now(w, id)),
+                .on_tap(move |w| chat.send_now(w, id)),
         )
         .child(
             icon_button(icons::PENCIL)
                 .label("Edit queued message")
                 .build()
                 .test_id(format!("edit-queued-{id}"))
-                .on_press(move |w| chat.edit_queued(w, id)),
+                .on_tap(move |w| chat.edit_queued(w, id)),
         )
         .child(
             icon_button(icons::X)
                 .label("Remove queued message")
                 .build()
                 .test_id(format!("unqueue-{id}"))
-                .on_press(move |w| chat.unqueue(w, id)),
+                .on_tap(move |w| chat.unqueue(w, id)),
         )
 }

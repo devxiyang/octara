@@ -1,9 +1,9 @@
 //! `octara vocab` and `octara explain`: the catalog answers from the API read from the source and
 //! the model's tables, and the binary prints it as text and JSON.
 
-use octara_cli::api::{self, Kind};
+use octara_cli::api;
 use octara_cli::catalog::Catalog;
-use octara_core::model::motion::Spring;
+
 use octara_core::model::theme::{Color, ColorToken, Theme};
 use std::process::Command;
 
@@ -19,14 +19,14 @@ fn run(args: &[&str]) -> (bool, String) {
 #[test]
 fn lookups_take_paths_suffixes_and_prelude_names() {
     let cat = catalog();
-    let found = cat.lookup("el");
-    assert_eq!(found.matches[0].path, "octara::el", "the prelude lists the constructor");
+    let found = cat.lookup("hstack");
+    assert_eq!(found.matches[0].path, "octara::hstack", "the prelude lists the constructor");
     assert!(found.matches[0].prelude);
-    assert_eq!(cat.lookup("Styled::p").matches[0].path, "octara::Styled::p");
+    assert_eq!(cat.lookup("Styled::padding").matches[0].path, "octara::Styled::padding");
     assert_eq!(cat.lookup("octara::prelude::Spring").matches[0].path, "octara_core::model::motion::Spring");
-    assert_eq!(cat.lookup("octara::prelude::Spring::SNAP").matches[0].path, "octara_core::model::motion::Spring::SNAP");
-    assert!(cat.lookup(".on_press()").matches.iter().any(|item| item.path == "octara::El::on_press"), "a written call is found too");
-    assert!(cat.lookup("El::bg").matches[0].prelude, "members of prelude types are in reach");
+    assert_eq!(cat.lookup("octara::prelude::Animation::interactive").matches[0].path, "octara_core::model::motion::Animation::interactive");
+    assert!(cat.lookup(".on_tap()").matches.iter().any(|item| item.path == "octara::El::on_tap"), "a written call is found too");
+    assert!(cat.lookup("El::background").matches[0].prelude, "members of prelude types are in reach");
     assert!(!cat.lookup("style").similar.is_empty());
 }
 
@@ -38,8 +38,8 @@ fn model_tables_are_merged_in() {
         let c = c.to_rgba8();
         format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
     };
-    assert_eq!(accent.facts["light"], hex(Theme::light().get(ColorToken::Accent)));
-    assert_eq!(accent.facts["dark"], hex(Theme::dark().get(ColorToken::Accent)));
+    assert_eq!(accent.facts["light"], hex(Theme::system(octara::ColorScheme::Light).get(ColorToken::Accent)));
+    assert_eq!(accent.facts["dark"], hex(Theme::system(octara::ColorScheme::Dark).get(ColorToken::Accent)));
     for t in ColorToken::BUILTIN {
         assert!(cat.get(&format!("octara_core::model::theme::ColorToken::{t:?}")).unwrap().facts.contains_key("light"), "{t:?}");
     }
@@ -48,20 +48,11 @@ fn model_tables_are_merged_in() {
 }
 
 #[test]
-fn every_named_spring_is_in_the_table() {
-    // `Spring::NAMED` is written by hand next to the constants; the API sees every constant.
-    let api = api::load();
-    let consts: Vec<&str> = api
-        .items()
-        .filter(|i| i.kind == Kind::AssocConst && i.path.starts_with("octara_core::model::motion::Spring::"))
-        .map(|i| i.path.rsplit("::").next().unwrap())
-        .filter(|n| *n != "NAMED")
-        .collect();
-    assert!(!consts.is_empty());
-    for c in consts {
-        assert!(Spring::NAMED.iter().any(|(n, _)| *n == c), "Spring::{c} is missing from Spring::NAMED");
-    }
-    assert_eq!(catalog().get("octara_core::model::motion::Spring::POP").unwrap().facts["bounce"], "0.15");
+fn animation_catalog_includes_spring_presets() {
+    let catalog = catalog();
+    let bouncy = catalog.get("octara_core::model::motion::Animation::bouncy").unwrap();
+    assert_eq!(bouncy.facts["bounce"], "0.16");
+    assert_eq!(bouncy.facts["duration"], "0.3 s");
 }
 
 #[test]
@@ -79,15 +70,15 @@ fn diagnostics_are_found_in_messages_and_reference_known_entries() {
 #[test]
 fn a_type_lists_its_members() {
     let styled = catalog().get("octara::Styled").cloned().unwrap();
-    for name in ["p", "gap", "text_size", "text_overflow", "rounded", "shadow"] {
+    for name in ["padding", "spacing", "font", "text_overflow", "clip_shape", "shadow"] {
         assert!(styled.members.iter().any(|member| member == name), "missing style method {name}");
     }
 }
 
 #[test]
 fn the_binary_prints_text_and_json() {
-    let (ok, text) = run(&["vocab", "Spring::SNAP"]);
-    assert!(ok && text.contains("duration: 0.25 s"), "{text}");
+    let (ok, text) = run(&["vocab", "Animation::interactive"]);
+    assert!(ok && text.contains("duration: 0.15 s"), "{text}");
     let (ok, json) = run(&["vocab", "AgentRequest", "--json"]);
     assert!(ok);
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();

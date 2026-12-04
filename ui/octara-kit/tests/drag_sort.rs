@@ -85,23 +85,27 @@ fn pointer_transfer_owns_capture_and_provides_a_caller_ghost() {
             .open_window(WindowOptions::default(), move |build| {
                 let preview = drag.preview(build);
                 build.watch(move |read| read.get(preview), move |write, next, _| write.set(preview_value, next.clone()));
-                col().child((
-                    show(move |read| read.get(visible), move |build| drag.attach(build, el().test_id("source").w(80).h(40))),
-                    Droppable::new(&["task"], DropAxis::Vertical).attach(el().test_id("drop").w(80).h(40), move |write, drop| {
-                        write.update(drops, |events: &mut Vec<DropEvent>| events.push(drop.clone()));
-                    }),
+                vstack().child((
+                    show(move |read| read.get(visible), move |build| drag.attach(build, hstack().test_id("source").width(80).height(40))),
+                    Droppable::new(&["task"], DropAxis::Vertical).attach(
+                        hstack().test_id("drop").width(80).height(40),
+                        move |write, drop| {
+                            write.update(drops, |events: &mut Vec<DropEvent>| events.push(drop.clone()));
+                        },
+                    ),
                     drag_ghost(preview, move |_, preview| {
-                        el().test_id("ghost")
+                        hstack()
+                            .test_id("ghost")
                             .absolute()
                             .left(0)
                             .top(0)
-                            .w(80)
-                            .h(40)
+                            .width(80)
+                            .height(40)
                             .transform_3d(move |read: &mut ReadCx<'_>| {
                                 let at = read.get(preview)?.pointer?.position;
                                 Some(Transform3D::default().translate(at.x, at.y, 0.0))
                             })
-                            .child(el().test_id("ghost-child").w(80).h(40).focusable())
+                            .child(hstack().test_id("ghost-child").width(80).height(40).focusable())
                     }),
                 ))
             })
@@ -174,7 +178,7 @@ fn sortable_keeps_row_identity_and_focus_through_keyboard_and_pointer_reorders()
         .open_window(WindowOptions::default(), move |build| {
             let preview = sortable.preview(build);
             build.watch(move |read| read.get(preview), move |write, next, _| write.set(preview_value, next.clone()));
-            col().child(each(rows, move |build, name, _| sortable.item(build, el().test_id(*name).w(80).h(40), name)))
+            vstack().child(each(rows, move |build, name, _| sortable.item(build, hstack().test_id(*name).width(80).height(40), name)))
         })
         .unwrap();
     let mut f = Fixture { driver, window };
@@ -203,8 +207,7 @@ fn sortable_keeps_row_identity_and_focus_through_keyboard_and_pointer_reorders()
     assert_eq!(f.update(|write| write.keys(rows)), ["two", "three", "one"]);
     assert_eq!(f.update(|write| write.get_row(rows, &"one")), Some(1));
     assert_eq!([f.node("one"), f.node("two"), f.node("three")], [one, two, three]);
-    assert_eq!(f.runtime().tree().visual(one).motion.flip, FlipMode::Clip);
-    assert_ne!(f.runtime().tree().visual(one).motion.layout, Curve::Instant);
+    assert_ne!(f.runtime().tree().visual(one).layout_animation, Animation::None);
     assert!(f.driver.app().runtime().next_deadline().is_some());
     assert_eq!(f.hit(10.0, 10.0), Some(one));
     f.driver.advance_to(Duration::from_secs(1)).unwrap();

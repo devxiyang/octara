@@ -33,7 +33,7 @@ impl Harness {
     }
 
     fn from_models(models: Vec<ModelEntry>) -> Self {
-        Self { session: Session::new(Options { models, ..Options::default() }, |_, _| col().size(rel(1.0)).into()) }
+        Self { session: Session::new(Options { models, ..Options::default() }, |_, _| vstack().size(fraction(1.0)).into()) }
     }
 
     fn act(&self, action: impl FnOnce(&Chat, &mut WriteCx<'_>)) {
@@ -351,7 +351,7 @@ fn closing_the_chat_scope_cancels_an_inflight_socket_with_the_app_still_alive() 
     let survivor = {
         let mut driver = h.session.driver.borrow_mut();
         let app = driver.app_mut();
-        let survivor = app.open_window(WindowOptions::default(), |_| col().size(rel(1.0))).unwrap();
+        let survivor = app.open_window(WindowOptions::default(), |_| vstack().size(fraction(1.0))).unwrap();
         app.close_window(h.session.window).unwrap();
         survivor
     };

@@ -328,24 +328,15 @@ fn release_workspace_filters_and_sorts_the_table_and_retains_the_review_draft() 
     let filtered = observe(&mut driver, window);
     assert_eq!(node(&filtered, "workspace-filter").text.as_deref(), Some("Web releases"));
     assert!(!filtered.nodes.iter().any(|row| row.test_id.as_deref() == Some("release-studio") && row.shown));
-    let header =
-        filtered.nodes.iter().find(|item| item.role == Some(Role::ColumnHeader) && item.label.as_deref() == Some("Release")).unwrap();
-    let sort = filtered.nodes.iter().find(|item| item.role == Some(Role::Button) && item.parent == Some(header.target)).unwrap();
     let portal = node(&filtered, "release-portal").target;
-    let receipt = act(&mut driver, window, sort.target, AgentAction::Accessibility { action: A11yAction::Press });
-    assert!(receipt.ok && receipt.handled == Some(true), "{receipt:?}");
+    press(&mut driver, window, "workspace-sort");
     let sorted = observe(&mut driver, window);
-    let row = node(&sorted, "release-portal");
-    assert_eq!(row.target, portal);
-    let row_y =
-        |cell: &NodeSnapshot| sorted.nodes.iter().find(|parent| Some(parent.target) == cell.parent).unwrap().slot_origin.unwrap().0.y;
-    assert!(row_y(node(&sorted, "release-billing")) < row_y(row));
+    assert_eq!(node(&sorted, "release-portal").target, portal);
+    let runtime = driver.app().runtime().window(window).unwrap();
+    let y = |id| runtime.geometry(runtime.tree().test_ids(id)[0]).unwrap().rect.y;
+    assert!(y("release-billing") < y("release-portal"));
 
-    press(&mut driver, window, "workspace-commands");
-    input(&mut driver, window, "workspace-palette-search", "selected");
-    assert!(
-        driver.dispatch(window, Input::Interaction(InteractionEvent::Key(KeyEvent::new(Key::Enter, Modifiers::empty())))).unwrap().handled
-    );
+    press(&mut driver, window, "workspace-review");
     assert_eq!(node(&observe(&mut driver, window), "review-release-name").text.as_deref(), Some("Portal 3.2"));
     input(&mut driver, window, "review-draft", "Check the migration notes");
     let draft = node(&observe(&mut driver, window), "review-draft").target;
@@ -357,6 +348,30 @@ fn release_workspace_filters_and_sorts_the_table_and_retains_the_review_draft() 
     let reopened = observe(&mut driver, window);
     assert_eq!(node(&reopened, "review-draft").target, draft);
     assert_eq!(node(&reopened, "review-draft").value.as_deref(), Some("Check the migration notes"));
+}
+
+#[test]
+fn reopening_the_same_menu_item_has_its_own_confirmation_deadline() {
+    let (mut driver, window) = launch(|b| showcase::page(b, "workspace").unwrap());
+    let press_item = |driver: &mut HeadlessDriver| {
+        accessible(driver, window, "queue-actions", A11yAction::ShowContextMenu);
+        press(driver, window, "queue-actions-action-queue.reset");
+    };
+    press_item(&mut driver);
+    let first = driver.app().runtime().now();
+    driver.dispatch(window, Input::Interaction(InteractionEvent::Key(KeyEvent::new(Key::Escape, Modifiers::empty())))).unwrap();
+    driver.advance_to(first + Duration::from_millis(30)).unwrap();
+    press_item(&mut driver);
+    let item_is_live = |driver: &mut HeadlessDriver| {
+        observe(driver, window)
+            .nodes
+            .iter()
+            .any(|node| node.test_id.as_deref() == Some("queue-actions-action-queue.reset") && node.interactive)
+    };
+    driver.advance_to(first + Duration::from_millis(61)).unwrap();
+    assert!(item_is_live(&mut driver), "the original timer closed the reopened menu");
+    driver.advance_to(first + Duration::from_millis(91)).unwrap();
+    assert!(!item_is_live(&mut driver), "the new confirmation should close the menu");
 }
 
 #[test]
@@ -385,6 +400,17 @@ fn release_workspace_reorders_keyed_checks_and_announces_menu_actions() {
     assert_eq!(node(&reset, "queue-smoke").target, smoke);
     assert!(node(&reset, "queue-smoke").geometry.unwrap().rect.y < node(&reset, "queue-notes").geometry.unwrap().rect.y);
     assert!(reset.nodes.iter().any(|node| node.text.as_deref() == Some("Review order reset") && node.shown));
+
+    // Dismissing during the confirmation flash must neither prevent nor repeat the action.
+    driver.dispatch(window, Input::Interaction(InteractionEvent::Key(KeyEvent::new(Key::Escape, Modifiers::empty())))).unwrap();
+    let closed = observe(&mut driver, window);
+    assert!(!closed.nodes.iter().any(|node| node.test_id.as_deref() == Some("queue-actions-menu") && node.interactive));
+    let pressed_at = driver.app().runtime().now();
+    driver.advance_to(pressed_at + Duration::from_millis(60)).unwrap();
+    assert_eq!(
+        observe(&mut driver, window).nodes.iter().filter(|node| node.text.as_deref() == Some("Review order reset") && node.shown).count(),
+        1
+    );
     driver.advance_to(Duration::from_secs(6)).unwrap();
     assert!(!observe(&mut driver, window).nodes.iter().any(|node| node.text.as_deref() == Some("Review order reset") && node.shown));
 

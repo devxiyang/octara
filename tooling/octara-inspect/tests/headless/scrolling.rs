@@ -3,7 +3,7 @@ use octara::NodeId;
 use octara::prelude::*;
 use octara_core::model::{
     input::{HostReply, WheelPhase, WheelStage},
-    motion::{Curve, Spring},
+    motion::{Animation, Spring},
 };
 use octara_core::tree::arbiter::ScrollbarAxis;
 use octara_pipeline::{DrawObservation, DrawRole};
@@ -39,12 +39,12 @@ fn fluent_anchors_compose_with_the_authored_scroll_policy() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col().child((
-                el().test_id("follow").scroll_policy(policy).follow_tail(),
-                el().test_id("full").follow_tail().scroll_policy(policy),
-                el().test_id("disabled").scroll_policy(policy).maintain_scroll_anchor(false),
-                el().test_id("overflow").follow_tail().scroll_y(),
-                el().test_id("plain").follow_tail(),
+            vstack().child((
+                hstack().test_id("follow").scroll_policy(policy).follow_tail(),
+                hstack().test_id("full").follow_tail().scroll_policy(policy),
+                hstack().test_id("disabled").scroll_policy(policy).maintain_scroll_anchor(false),
+                hstack().test_id("overflow").follow_tail().scroll(octara::Axis::Vertical),
+                hstack().test_id("plain").follow_tail(),
             ))
         })
         .unwrap();
@@ -66,13 +66,13 @@ fn horizontal_touch_reports_two_dimensional_overscroll_and_rebound() {
     let id = driver
         .app_mut()
         .open_window(WindowOptions { touch: true, ..options() }, move |_| {
-            row()
-                .w(120)
-                .h(100)
+            hstack()
+                .width(120)
+                .height(100)
                 .scroll_policy(ScrollPolicy { axes: ScrollAxes::X, overscroll: OverscrollBehavior::Bounce, ..Default::default() })
                 .observe_scroll_state(state)
                 .on_overscroll(move |w, value| w.set(event, Some(value)))
-                .child(el().w(240).h(100).shrink(0.0))
+                .child(hstack().width(240).height(100).shrink(0.0))
         })
         .unwrap();
     let start = Point::new(30.0, 30.0);
@@ -107,14 +107,16 @@ fn frame_wheel_batch_retests_each_sample_as_a_nested_scrollport_moves() {
     let id = driver
         .app_mut()
         .open_window(options(), |_| {
-            col()
+            vstack()
                 .test_id("outer")
-                .w(120)
-                .h(100)
+                .width(120)
+                .height(100)
                 .scroll_policy(instant_wheel())
-                .child(el().h(80).shrink(0.0))
-                .child(col().test_id("inner").h(60).shrink(0.0).scroll_policy(instant_wheel()).child(el().h(180).shrink(0.0)))
-                .child(el().h(140).shrink(0.0))
+                .child(hstack().height(80).shrink(0.0))
+                .child(
+                    vstack().test_id("inner").height(60).shrink(0.0).scroll_policy(instant_wheel()).child(hstack().height(180).shrink(0.0)),
+                )
+                .child(hstack().height(140).shrink(0.0))
         })
         .unwrap();
     let outer = node(&driver, id, "outer");
@@ -143,24 +145,28 @@ fn frame_wheel_batch_retests_after_geometry_feedback_outside_the_scrollport() {
         let id = driver
             .app_mut()
             .open_window(options(), move |_| {
-                let port = col()
+                let port = vstack()
                     .test_id("port")
-                    .w(120)
-                    .h(60)
+                    .width(120)
+                    .height(60)
                     .shrink(0.0)
                     .scroll_policy(instant_wheel())
                     .observe_scroll(scroll)
-                    .child(el().h(150).shrink(0.0));
+                    .child(hstack().height(150).shrink(0.0));
                 // The first sample grows the probe. Its geometry moves the port away from the pointer.
-                let probe = el().shrink(0.0).style_with(move |r, style| style.h(if r.get(scroll).y > 0.0 { 60 } else { 20 }));
-                let area = col().shrink(0.0).child(port);
+                let probe = hstack().shrink(0.0).style_with(move |r, style| style.height(if r.get(scroll).y > 0.0 { 60 } else { 20 }));
+                let area = vstack().shrink(0.0).child(port);
                 let (area, base_height) = if observe_ancestor {
                     (area.child(probe).observe_geometry(geometry), 80.0)
                 } else {
                     (area.child(probe.observe_geometry(geometry)), 20.0)
                 };
-                col()
-                    .child(el().shrink(0.0).style_with(move |r, style| style.h(r.get(geometry).map_or(0.0, |b| b.rect.h - base_height))))
+                vstack()
+                    .child(
+                        hstack()
+                            .shrink(0.0)
+                            .style_with(move |r, style| style.height(r.get(geometry).map_or(0.0, |b| b.rect.h - base_height))),
+                    )
                     .child(area)
             })
             .unwrap();
@@ -184,22 +190,22 @@ fn keyboard_focus_reveals_nested_scrollports_and_respects_a_request() {
     let id = driver
         .app_mut()
         .open_window(options(), |_| {
-            col()
+            vstack()
                 .test_id("outer")
-                .w(120)
-                .h(80)
-                .scroll_y()
-                .child(el().test_id("start").h(130).shrink(0.0).focusable())
+                .width(120)
+                .height(80)
+                .scroll(octara::Axis::Vertical)
+                .child(hstack().test_id("start").height(130).shrink(0.0).focusable())
                 .child(
-                    col()
+                    vstack()
                         .test_id("inner")
-                        .h(60)
+                        .height(60)
                         .shrink(0.0)
-                        .scroll_y()
-                        .child(el().h(120).shrink(0.0))
-                        .child(el().test_id("target").h(20).shrink(0.0).focusable()),
+                        .scroll(octara::Axis::Vertical)
+                        .child(hstack().height(120).shrink(0.0))
+                        .child(hstack().test_id("target").height(20).shrink(0.0).focusable()),
                 )
-                .child(el().h(140).shrink(0.0))
+                .child(hstack().height(140).shrink(0.0))
         })
         .unwrap();
     let outer = node(&driver, id, "outer");
@@ -232,11 +238,11 @@ fn keyboard_focus_reveals_a_new_inline_link_using_current_text_layout() {
     let id = driver
         .app_mut()
         .open_window(options(), |_| {
-            col()
+            vstack()
                 .test_id("port")
-                .w(220)
-                .h(45)
-                .scroll_y()
+                .width(220)
+                .height(45)
+                .scroll(octara::Axis::Vertical)
                 .child(text(rich().text("one\ntwo\nthree\nfour\nfive\n").link("end", "#end")).test_id("rich-text").shrink(0.0))
         })
         .unwrap();
@@ -255,14 +261,14 @@ fn programmatic_scroll_precedes_follow_tail_when_the_range_changes_in_the_same_c
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col()
+            vstack()
                 .test_id("port")
-                .w(120)
-                .h(80)
-                .scroll_y()
+                .width(120)
+                .height(80)
+                .scroll(octara::Axis::Vertical)
                 .follow_tail()
-                .child(el().test_id("old-content").h(180).shrink(0.0))
-                .child(el().shrink(0.0).style_with(move |r, style| style.h(r.get(height) - 180)))
+                .child(hstack().test_id("old-content").height(180).shrink(0.0))
+                .child(hstack().shrink(0.0).style_with(move |r, style| style.height(r.get(height) - 180)))
         })
         .unwrap();
     let port = node(&driver, id, "port");
@@ -287,14 +293,14 @@ fn a_scroll_to_end_glide_keeps_follow_tail_alive_until_it_arrives() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col()
+            vstack()
                 .test_id("port")
-                .w(120)
-                .h(80)
+                .width(120)
+                .height(80)
                 .scroll_policy(ScrollPolicy { anchor: ScrollAnchorPolicy::FollowTail { threshold_px: 1.0 }, ..instant_wheel() })
                 .observe_scroll(observed)
-                .style(StyleProp::LayoutMotion(Curve::Spring(Spring::GLIDE)))
-                .child(el().test_id("long-row").h(320).shrink(0.0).bg(rgb(0x224466)))
+                .style(StyleProp::LayoutAnimation(Animation::Spring(Spring::new(0.34, 0.0))))
+                .child(hstack().test_id("long-row").height(320).shrink(0.0).background(rgb(0x224466)))
         })
         .unwrap();
     let port = node(&driver, id, "port");
@@ -344,13 +350,11 @@ fn virtual_anchor_preserves_identity_and_uses_measured_row_changes_once() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col().test_id("virtual-port").w(120).h(70).scroll_y().maintain_scroll_anchor(true).child(virtual_each(
-                rows,
-                VirtualOptions { estimated_row_height: 20.0, ..Default::default() },
-                |_, &key, row| {
-                    el().test_id(format!("row-{key}")).style_with(move |r, style| style.h(i32::from(r.try_get(row).unwrap_or(20))))
-                },
-            ))
+            vstack().test_id("virtual-port").width(120).height(70).scroll(octara::Axis::Vertical).maintain_scroll_anchor(true).child(
+                virtual_each(rows, VirtualOptions { estimated_row_height: 20.0, ..Default::default() }, |_, &key, row| {
+                    hstack().test_id(format!("row-{key}")).style_with(move |r, style| style.height(i32::from(r.try_get(row).unwrap_or(20))))
+                }),
+            )
         })
         .unwrap();
     let port = node(&driver, id, "virtual-port");
@@ -394,18 +398,21 @@ fn virtual_width_oracle_opens_at_end_and_keeps_the_host_sampled_row_on_resize() 
         .open_window(WindowOptions { viewport: viewport(120.0), ..options() }, {
             let mounts = mounts.clone();
             move |_| {
-                col().w(rel(1.0)).h(75).scroll_y().follow_tail().test_id("virtual-port").child(virtual_each(
-                    rows,
-                    VirtualOptions { prefetch_viewports: 0.0, ..Default::default() }
-                        .extent_cache(cache)
-                        .measure_height(|_, ratio, width| width / ratio),
-                    move |_, &key, row| {
-                        mounts.borrow_mut().push(key);
-                        el().w(rel(1.0))
-                            .style_with(move |r, style| style.aspect_ratio(r.try_get(row).unwrap_or(4.0)))
-                            .test_id(format!("row-{key}"))
-                    },
-                ))
+                vstack().width(fraction(1.0)).height(75).scroll(octara::Axis::Vertical).follow_tail().test_id("virtual-port").child(
+                    virtual_each(
+                        rows,
+                        VirtualOptions { prefetch_viewports: 0.0, ..Default::default() }
+                            .extent_cache(cache)
+                            .measure_height(|_, ratio, width| width / ratio),
+                        move |_, &key, row| {
+                            mounts.borrow_mut().push(key);
+                            hstack()
+                                .width(fraction(1.0))
+                                .style_with(move |r, style| style.aspect_ratio(r.try_get(row).unwrap_or(4.0)))
+                                .test_id(format!("row-{key}"))
+                        },
+                    ),
+                )
             }
         })
         .unwrap();
@@ -457,7 +464,7 @@ fn virtual_prefetch_mounts_visible_rows_first_and_resumes_on_frame_ticks() {
         .open_window(options(), {
             let mounts = mounts.clone();
             move |_| {
-                col().w(120).h(50).scroll_y().test_id("virtual-port").child(virtual_each(
+                vstack().width(120).height(50).scroll(octara::Axis::Vertical).test_id("virtual-port").child(virtual_each(
                     rows,
                     VirtualOptions {
                         estimated_row_height: 20.0,
@@ -467,7 +474,7 @@ fn virtual_prefetch_mounts_visible_rows_first_and_resumes_on_frame_ticks() {
                     },
                     move |_, &key, _| {
                         mounts.borrow_mut().push(key);
-                        el().h(20).test_id(format!("row-{key}"))
+                        hstack().height(20).test_id(format!("row-{key}"))
                     },
                 ))
             }
@@ -503,7 +510,7 @@ fn virtual_parked_rows_resume_by_identity_and_cache_restores_the_latest_scroll()
         .open_window(options(), {
             let estimates = estimates.clone();
             move |_| {
-                col().w(120).h(75).scroll_y().test_id("virtual-port").child(show(
+                vstack().width(120).height(75).scroll(octara::Axis::Vertical).test_id("virtual-port").child(show(
                     move |r| r.get(mounted),
                     move |_| {
                         let estimates = estimates.clone();
@@ -521,7 +528,9 @@ fn virtual_parked_rows_resume_by_identity_and_cache_restores_the_latest_scroll()
                                 20.0
                             }),
                             |_, &key, row| {
-                                el().style_with(move |r, style| style.h(r.try_get(row).unwrap_or(20))).test_id(format!("row-{key}"))
+                                hstack()
+                                    .style_with(move |r, style| style.height(r.try_get(row).unwrap_or(20)))
+                                    .test_id(format!("row-{key}"))
                             },
                         )
                     },
@@ -583,13 +592,13 @@ fn virtual_cache_restores_a_browsing_position_on_a_new_follow_tail_port() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col().child(show(
+            vstack().child(show(
                 move |r| r.get(mounted),
                 move |_| {
-                    col().w(120).h(75).scroll_y().follow_tail().test_id("virtual-port").child(virtual_each(
+                    vstack().width(120).height(75).scroll(octara::Axis::Vertical).follow_tail().test_id("virtual-port").child(virtual_each(
                         rows,
                         VirtualOptions { estimated_row_height: 20.0, ..Default::default() }.extent_cache(cache),
-                        |_, &key, _| el().h(20).test_id(format!("row-{key}")),
+                        |_, &key, _| hstack().height(20).test_id(format!("row-{key}")),
                     ))
                 },
             ))
@@ -625,10 +634,10 @@ fn virtual_auto_height_scrollport_bootstraps_from_its_sparse_extent() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col().child(col().w(120).max_h(75).scroll_y().test_id("virtual-port").child(virtual_each(
+            vstack().child(vstack().width(120).max_height(75).scroll(octara::Axis::Vertical).test_id("virtual-port").child(virtual_each(
                 rows,
                 VirtualOptions { estimated_row_height: 20.0, ..Default::default() },
-                |_, &key, _| el().h(20).test_id(format!("row-{key}")),
+                |_, &key, _| hstack().height(20).test_id(format!("row-{key}")),
             )))
         })
         .unwrap();
@@ -645,12 +654,23 @@ fn virtual_fast_thumb_placeholders_hydrate_on_a_frame_after_the_gesture() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col().w(120).h(75).scroll_y().scrollbar(ScrollbarVisibility::Always).test_id("virtual-port").child(virtual_each(
-                rows,
-                VirtualOptions { estimated_row_height: 20.0, prefetch_viewports: 0.0, fast_fling_threshold: 100.0, ..Default::default() }
-                    .placeholder(|_, &key, _| el().test_id(format!("placeholder-{key}"))),
-                |_, &key, _| el().h(20).test_id(format!("row-{key}")),
-            ))
+            vstack()
+                .width(120)
+                .height(75)
+                .scroll(octara::Axis::Vertical)
+                .scrollbar(ScrollbarVisibility::Always)
+                .test_id("virtual-port")
+                .child(virtual_each(
+                    rows,
+                    VirtualOptions {
+                        estimated_row_height: 20.0,
+                        prefetch_viewports: 0.0,
+                        fast_fling_threshold: 100.0,
+                        ..Default::default()
+                    }
+                    .placeholder(|_, &key, _| hstack().test_id(format!("placeholder-{key}"))),
+                    |_, &key, _| hstack().height(20).test_id(format!("row-{key}")),
+                ))
         })
         .unwrap();
     let port = node(&driver, id, "virtual-port");
@@ -702,14 +722,16 @@ fn trackpad_momentum_stays_with_the_original_port_until_the_next_gesture() {
     let id = driver
         .app_mut()
         .open_window(options(), |_| {
-            col()
+            vstack()
                 .test_id("outer")
-                .w(120)
-                .h(100)
-                .scroll_y()
-                .child(el().h(80).shrink(0.0))
-                .child(col().test_id("inner").h(60).shrink(0.0).scroll_y().child(el().h(220).shrink(0.0)))
-                .child(el().h(300).shrink(0.0))
+                .width(120)
+                .height(100)
+                .scroll(octara::Axis::Vertical)
+                .child(hstack().height(80).shrink(0.0))
+                .child(
+                    vstack().test_id("inner").height(60).shrink(0.0).scroll(octara::Axis::Vertical).child(hstack().height(220).shrink(0.0)),
+                )
+                .child(hstack().height(300).shrink(0.0))
         })
         .unwrap();
     let outer = node(&driver, id, "outer");
@@ -719,6 +741,11 @@ fn trackpad_momentum_stays_with_the_original_port_until_the_next_gesture() {
     wheel(&mut driver, id, prefix, 0.0, WheelPhase::Direct(WheelStage::Start));
     wheel(&mut driver, id, prefix, 20.0, WheelPhase::Direct(WheelStage::Move));
     wheel(&mut driver, id, prefix, 0.0, WheelPhase::Direct(WheelStage::End));
+    driver.advance_to(Duration::from_millis(20)).unwrap();
+    assert_eq!(
+        driver.app().runtime().window(id).unwrap().tree().scroll(outer).unwrap().activity,
+        octara_core::model::scroll::ScrollActivity::DirectDrag
+    );
     let state = driver.app().runtime().window(id).unwrap();
     assert!(state.tree().is_within(state.hit_test(nested).unwrap().hit.node().unwrap(), inner));
     wheel(&mut driver, id, nested, 10.0, WheelPhase::Momentum(WheelStage::Start));
@@ -731,6 +758,12 @@ fn trackpad_momentum_stays_with_the_original_port_until_the_next_gesture() {
     wheel(&mut driver, id, nested, 12.0, WheelPhase::Direct(WheelStage::Move));
     assert_eq!(offset(&driver, id, outer).y, 40.0);
     assert_eq!(offset(&driver, id, inner).y, 12.0);
+    wheel(&mut driver, id, nested, 0.0, WheelPhase::Direct(WheelStage::End));
+    driver.advance_to(Duration::from_millis(80)).unwrap();
+    assert_eq!(
+        driver.app().runtime().window(id).unwrap().tree().scroll(inner).unwrap().activity,
+        octara_core::model::scroll::ScrollActivity::Idle
+    );
 }
 
 #[test]
@@ -740,14 +773,15 @@ fn touch_fling_interrupt_rehits_the_point_on_the_analytic_trajectory() {
     let id = driver
         .app_mut()
         .open_window(WindowOptions { touch: true, ..options() }, move |_| {
-            let mut port = col().test_id("port").w(120).h(100).scroll_y();
+            let mut port = vstack().test_id("port").width(120).height(100).scroll(octara::Axis::Vertical);
             for i in 0..60 {
                 port = port.child(
-                    el().h(20)
+                    hstack()
+                        .height(20)
                         .shrink(0.0)
-                        .bg(rgb(0x120000 | (i as u32) << 8))
+                        .background(rgb(0x120000 | (i as u32) << 8))
                         .test_id(format!("row-{i}"))
-                        .on_press(move |w| w.set(pressed, Some(i))),
+                        .on_tap(move |w| w.set(pressed, Some(i))),
                 );
             }
             port
@@ -806,13 +840,13 @@ fn scrollbar_drag_keeps_its_progress_when_content_extent_changes() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col()
+            vstack()
                 .test_id("port")
-                .w(100)
-                .h(80)
-                .scroll_y()
+                .width(100)
+                .height(80)
+                .scroll(octara::Axis::Vertical)
                 .scrollbar(ScrollbarVisibility::Always)
-                .child(el().style_with(move |r, style| style.h(r.get(height))).shrink(0.0))
+                .child(hstack().style_with(move |r, style| style.height(r.get(height))).shrink(0.0))
         })
         .unwrap();
     let port = node(&driver, id, "port");
@@ -852,13 +886,13 @@ fn scroll_window_subscription_leaves_reactive_observers_idle_until_exit() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col()
+            vstack()
                 .test_id("port")
-                .w(120)
-                .h(80)
+                .width(120)
+                .height(80)
                 .scroll_policy(instant_wheel())
                 .observe_scroll_window(safe, observed)
-                .child(el().shrink(0.0).style_with(move |r, s| s.h(400.0 + f64::from(r.get(memo)))))
+                .child(hstack().shrink(0.0).style_with(move |r, s| s.height(400.0 + f64::from(r.get(memo)))))
         })
         .unwrap();
     let port = node(&driver, id, "port");
@@ -890,11 +924,11 @@ fn scrollbar_pages_drags_detaches_and_cancels_when_hidden() {
     let id = driver
         .app_mut()
         .open_window(options(), move |_| {
-            col()
+            vstack()
                 .test_id("port")
-                .w(100)
-                .h(80)
-                .scroll_y()
+                .width(100)
+                .height(80)
+                .scroll(octara::Axis::Vertical)
                 .follow_tail()
                 .style_with(move |r, style| {
                     style.style(StyleProp::Scrollbar(if r.get(visible) {
@@ -903,7 +937,7 @@ fn scrollbar_pages_drags_detaches_and_cancels_when_hidden() {
                         ScrollbarVisibility::Hidden
                     }))
                 })
-                .child(el().h(400).shrink(0.0))
+                .child(hstack().height(400).shrink(0.0))
         })
         .unwrap();
     let port = node(&driver, id, "port");
@@ -932,7 +966,9 @@ fn auto_scrollbar_supplies_hover_and_wheel_activity_to_the_frame() {
     let mut driver = driver();
     let id = driver
         .app_mut()
-        .open_window(options(), |_| col().test_id("port").w(100).h(80).scroll_policy(instant_wheel()).child(el().h(400).shrink(0.0)))
+        .open_window(options(), |_| {
+            vstack().test_id("port").width(100).height(80).scroll_policy(instant_wheel()).child(hstack().height(400).shrink(0.0))
+        })
         .unwrap();
     let port = node(&driver, id, "port");
     assert!(scrollbar(&mut driver, id, port).is_none());

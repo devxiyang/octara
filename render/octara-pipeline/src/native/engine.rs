@@ -106,11 +106,17 @@ impl HostEngine for NativeEngine {
             let text = self.text.take_layout_time();
             profile.record_layout(layout_time.saturating_sub(text), retire.saturating_add(text));
         }
-        let semantic_time = (!self.config.reduced_motion).then_some(now);
-        let motion_deadline = self.interaction.project(tree, &self.layout, semantic_time);
+        self.pending_animations.transactions.extend(delta.animations.iter().map(|(&node, &animation)| (node, animation)));
+        for (&node, &visual) in &delta.animation_origins {
+            self.pending_animations.origins.entry(node).or_insert(visual);
+        }
+        let semantic_time = (!self.config.reduced_motion && !self.layout.live_resize).then_some(now);
+        let submitted = self.submitted.as_deref().map(|(_, frame)| frame).filter(|frame| frame.stamp.tree == tree.id());
+        let motion_deadline = self
+            .interaction
+            .project(tree, &self.layout, delta, semantic_time, |node| submitted.and_then(|frame| frame.presented_geometry(node)));
         let paint_time = self.profile.is_some().then(CpuTimer::start);
         self.paint.stage(delta, &self.layout, &self.text);
-        let submitted = self.submitted.as_deref().map(|(_, frame)| frame).filter(|frame| frame.stamp.tree == tree.id());
         let (replies, retire_deadline) = self.paint.stage_retirement(tree, delta, submitted, sampled_at, self.config.reduced_motion);
         if let (Some(profile), Some(paint_time)) = (&mut self.profile, paint_time.and_then(CpuTimer::elapsed)) {
             profile.record_paint(paint_time);
@@ -149,6 +155,9 @@ impl HostEngine for NativeEngine {
         self.layout.commit_stage();
         self.query_cache.finish();
         self.interaction.commit();
+        std::mem::swap(&mut self.animations, &mut self.pending_animations);
+        self.pending_animations.transactions.clear();
+        self.pending_animations.origins.clear();
         if self.latest.as_ref().is_some_and(|latest| latest.tree != tree.id()) {
             *self.paint = sample::SampleCache::default();
         } else {
@@ -157,6 +166,10 @@ impl HostEngine for NativeEngine {
         self.text.commit_stage();
         #[cfg(feature = "a11y")]
         let accessibility = self.accessibility.commit();
+        #[cfg(feature = "a11y")]
+        if let Some(update) = &accessibility {
+            self.access.publish_logical(self.frame, update.clone());
+        }
         let epoch = self.advance_epoch();
         let (native_changes, measurements) = self.native.commit(epoch);
         self.pending_native_changes.extend(native_changes);
@@ -200,6 +213,8 @@ impl HostEngine for NativeEngine {
         self.query_cache.finish();
         self.interaction.rollback();
         self.paint.rollback();
+        self.pending_animations.transactions.clear();
+        self.pending_animations.origins.clear();
         self.text.rollback_stage();
         #[cfg(feature = "a11y")]
         self.accessibility.reset_staging();

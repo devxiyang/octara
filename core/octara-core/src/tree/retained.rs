@@ -245,6 +245,11 @@ impl Tree {
     }
 
     pub(super) fn clear_node(&mut self, node: NodeId, delta: &mut TreeDelta) {
+        if !self.is_parked(node)
+            && let Some(key) = self.visual(node).matched_geometry
+        {
+            delta.matched_departures.insert(node, key);
+        }
         self.forget_parked_owner(node);
         if let Some(parent) = self.physical_parent(node) {
             self.remove_row_index(parent, node);

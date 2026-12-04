@@ -1,7 +1,7 @@
 //! State and element parts for roving tabs and their panels.
 
 use crate::headless::{
-    Control,
+    core::control::Control,
     core::{
         collection::{RovingFocus, SelectionModel},
         id::Id,
@@ -74,7 +74,7 @@ impl<K: Clone + PartialEq + KeyDisplay + 'static> TabsState<K> {
             .controls(self.id.part(&format!("panel-{part}")))
             .selected(move |read: &mut ReadCx<'_>| self.is_selected(read, &selected_key))
             .focus_preferred(move |read: &mut ReadCx<'_>| self.is_selected(read, &preferred))
-            .behavior_first(|behavior| behavior.on_press(move |write| self.select(write, pressed.clone())))
+            .behavior_first(|behavior| behavior.on_tap(move |write| self.select(write, pressed.clone())))
             .on_focus(move |write| {
                 if self.activation == Activation::Automatic {
                     self.select(write, key.clone());

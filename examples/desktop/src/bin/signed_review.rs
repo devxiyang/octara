@@ -59,7 +59,7 @@ mod macos {
                 Accent::Jade => rgb(0x176345),
                 Accent::Violet => rgb(0x5a43a4),
             };
-            Theme::light().color(ColorToken::Accent, accent)
+            Theme::system(octara::ColorScheme::Light).color(ColorToken::Accent, accent)
         }
     }
 
@@ -140,65 +140,70 @@ mod macos {
                 });
             });
         };
-        let editor = col()
+        let editor = vstack()
             .test_id("review-editor")
-            .p(sp(4.0))
-            .gap(sp(3.0))
-            .rounded(RadiusToken::Lg)
-            .bg(ColorToken::Surface)
-            .child(text("Review note").text_weight(600).test_id("review-label"))
+            .padding(spacing_steps(4.0))
+            .spacing(spacing_steps(3.0))
+            .corner_radius(RadiusToken::Large)
+            .background(ColorToken::Surface)
+            .child(text("Review note").font_weight(600).test_id("review-label"))
             .child(
                 textarea()
                     .test_id("review-draft")
                     .labelled_by("review-label")
                     .placeholder("Write your notes for this release")
                     .rows(3, 4)
-                    .w(rel(1.0))
-                    .p(sp(3.0))
-                    .rounded(RadiusToken::Md)
+                    .width(fraction(1.0))
+                    .padding(spacing_steps(3.0))
+                    .corner_radius(RadiusToken::Medium)
                     .border(1)
                     .border_color(ColorToken::Border)
                     .value(draft)
                     .on_input(move |w, value| w.set(draft, value.to_owned())),
             )
             .child(
-                row()
-                    .gap(sp(3.0))
-                    .align(AlignItems::Center)
-                    .child(octara_kit::button("Save draft").test_id("review-save").disabled(saving).on_press(save))
+                hstack()
+                    .spacing(spacing_steps(3.0))
+                    .align(octara::Align::Center)
+                    .child(octara_kit::button("Save draft").test_id("review-save").disabled(saving).on_tap(save))
                     .child(
                         text(status)
                             .test_id("review-save-status")
                             .role(Role::Status)
                             .live(Live::Polite)
-                            .text_size(FontSizeToken::Sm)
-                            .text_color(ColorToken::TextMuted),
+                            .font(Font::Subheadline)
+                            .foreground(ColorToken::LabelSecondary),
                     ),
             );
-        let preview = col()
+        let preview = vstack()
             .test_id("review-preview")
-            .min_h(90)
-            .p(sp(4.0))
-            .gap(sp(3.0))
-            .rounded(RadiusToken::Lg)
+            .min_height(90)
+            .padding(spacing_steps(4.0))
+            .spacing(spacing_steps(3.0))
+            .corner_radius(RadiusToken::Large)
             .border(1)
             .border_color(ColorToken::Border)
-            .child(text("Draft preview").text_weight(600))
-            .child(text(draft).test_id("review-preview-text").text_color(ColorToken::TextMuted));
-        let header = row()
-            .gap(sp(3.0))
-            .align(AlignItems::Center)
+            .child(text("Draft preview").font_weight(600))
+            .child(text(draft).test_id("review-preview-text").foreground(ColorToken::LabelSecondary));
+        let header = hstack()
+            .spacing(spacing_steps(3.0))
+            .align(octara::Align::Center)
             .child(
                 text(presentation.title.clone())
                     .role(Role::Heading)
                     .test_id("review-title")
-                    .text_size(FontSizeToken::Xl2)
-                    .text_color(ColorToken::Accent)
-                    .text_weight(600),
+                    .font(Font::Title1)
+                    .foreground(ColorToken::Accent)
+                    .font_weight(600),
             )
-            .child(text(version.to_owned()).test_id("review-version").text_size(FontSizeToken::Sm).text_color(ColorToken::TextMuted));
-        let mut content =
-            col().size(rel(1.0)).p(sp(5.0)).gap(sp(4.0)).bg(ColorToken::Background).overflow_y(Overflow::Scroll).child(header);
+            .child(text(version.to_owned()).test_id("review-version").font(Font::Subheadline).foreground(ColorToken::LabelSecondary));
+        let mut content = vstack()
+            .size(fraction(1.0))
+            .padding(spacing_steps(5.0))
+            .spacing(spacing_steps(4.0))
+            .background(ColorToken::Canvas)
+            .overflow_y(Overflow::Scroll)
+            .child(header);
         if let Some(origin) = option_env!("OCTARA_REVIEW_UPDATE_ORIGIN") {
             content = content.child(update_controls(cx, store, origin));
         }
@@ -231,11 +236,11 @@ mod macos {
                 });
             });
         };
-        row()
-            .gap(sp(3.0))
-            .align(AlignItems::Center)
-            .child(octara_kit::button("Check for updates").test_id("review-check-update").disabled(checking).on_press(check))
-            .child(text(status).test_id("review-update-status").role(Role::Status).live(Live::Polite).text_size(FontSizeToken::Sm))
+        hstack()
+            .spacing(spacing_steps(3.0))
+            .align(octara::Align::Center)
+            .child(octara_kit::button("Check for updates").test_id("review-check-update").disabled(checking).on_tap(check))
+            .child(text(status).test_id("review-update-status").role(Role::Status).live(Live::Polite).font(Font::Subheadline))
     }
 
     fn policy() -> io::Result<Policy> {

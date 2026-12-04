@@ -1,7 +1,7 @@
 //! Controlled on/off switches.
 
-use super::checkbox::toggle_target;
 use crate::headless::input::switch::SwitchState;
+use crate::theme::parts::focus_outline;
 use crate::{
     action::button::control_methods,
     theme::{
@@ -72,27 +72,55 @@ impl Switch {
     #[track_caller]
     pub fn build(self) -> El {
         let value = self.value;
-        let thumb = el()
-            .size(sp(4.0))
-            .rounded(Radius::Full)
-            .bg(ColorToken::AccentText)
-            .motion_tactile()
-            .checked(bind(move |read| read.get(value)))
-            .when(State::CHECKED, |style| style.translate_x(sp(3.0)))
+        let thumb = hstack()
+            .size(16)
+            .shape(Shape::Capsule)
+            .background(ColorToken::OnAccent)
+            .animation(Animation::snappy())
+            .style(StyleProp::PressedAncestorScale([1.25, 1.0]))
+            .style_with(move |read, style| {
+                let enabled = read.get(value);
+                let pivot = if enabled { 1.0 } else { 0.0 };
+                let displacement = if enabled { 12.0 } else { 0.0 };
+                style.transform_3d(
+                    octara_core::model::style::Transform3D::default()
+                        .origin(octara_core::model::style::TransformOrigin {
+                            x: octara_core::model::style::LayoutLength::Pct(pivot),
+                            ..Default::default()
+                        })
+                        .translate(displacement, 0.0, 0.0),
+                )
+            })
             .style_patch(&self.thumb_style);
-        let track = el()
+        let track = hstack()
+            .text_direction(octara_core::model::style::Direction::Ltr)
             .child(thumb)
-            .w(sp(8.0))
-            .h(sp(5.0))
-            .p(sp(0.5))
-            .items_center()
-            .rounded(Radius::Full)
-            .bg(ColorToken::SurfacePressed)
-            .motion_color()
+            .width(spacing_steps(8.0))
+            .height(spacing_steps(5.0))
+            .padding(spacing_steps(0.5))
+            .align(octara::Align::Center)
+            .shape(Shape::Capsule)
+            .background(ColorToken::FillPressed)
+            .animation(Animation::fade(0.12))
             .checked(move |read: &mut ReadCx<'_>| read.get(value))
-            .when(State::CHECKED, |style| style.bg_accent())
+            .style_in_env(move |r, env, style| {
+                if r.get(value) {
+                    style.background(if r.get(env.appears_active) { ColorToken::Accent } else { ColorToken::LabelTertiary })
+                } else {
+                    style
+                }
+            })
             .style_patch(&self.track_style);
-        let mut element = SwitchState::controlled(value).switch(toggle_target(track));
+        let target = focus_outline(hstack()).child(track.a11y_hidden()).align(Align::Center).distribute(Distribute::Center).style_in_env(
+            |read, env, style| {
+                if read.get(env.input_mode) == InputMode::Touch {
+                    style.min_width(crate::TOUCH_TARGET).min_height(crate::TOUCH_TARGET)
+                } else {
+                    style
+                }
+            },
+        );
+        let mut element = SwitchState::controlled(value).switch(target);
         if let Some(token) = self.haptic {
             element = element.on_toggle(move |write| emit_haptic(write, token));
         }

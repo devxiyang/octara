@@ -113,7 +113,6 @@ EXEMPT_RUST_FILES = {
 # reaches the hard limit or is deleted as part of its assigned cleanup wave.
 TEMPORARY_RUST_LIMITS = {
     # U1: Style and theme kernel cleanup.
-    "core/octara-core/src/model/motion.rs": (786, "U1"),
     # U2: Authoring and remaining handwritten source cleanup.
     "apps/chat/src/ui.rs": (1438, "U2"),
     "core/octara-core/src/runtime/cycle/scroll.rs": (879, "U2"),
@@ -122,7 +121,6 @@ TEMPORARY_RUST_LIMITS = {
     "core/octara-core/src/runtime/window.rs": (1437, "U2"),
     "core/octara-core/src/tree/editor/document.rs": (656, "U2"),
     "core/octara-core/src/tree/editor/rope.rs": (611, "U2"),
-    "modules/octara-modules/src/audio/mod.rs": (602, "U2"),
     "tooling/octara-cli/src/api/source.rs": (1013, "U2"),
     "ui/octara-markdown/src/ast.rs": (742, "U2"),
     "ui/octara-markdown/src/cache.rs": (650, "U2"),

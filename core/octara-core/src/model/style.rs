@@ -2,11 +2,11 @@
 
 use crate::model::geometry::{Align, Edges, Size};
 use crate::model::input::CursorStyle;
-use crate::model::motion::{Motion, TranslationTrack};
+use crate::model::motion::{Animation, GeometryMatch, PeriodicMotion, Transition, TranslationTrack};
 use crate::model::text::{TextAlign, Wrap};
 use crate::model::theme::{
-    BoxShadow, Breakpoint, Color, ColorToken, ColorValue, Family, FontSizeToken, Gradient, LeadingToken, MaterialToken, RadiusToken,
-    ResponsiveBreakpoint, ShadowToken, Theme,
+    BoxShadow, Breakpoint, Color, ColorToken, ColorValue, Elevation, Family, Font, Gradient, Material, RadiusToken, ResponsiveBreakpoint,
+    Theme,
 };
 use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,13 @@ pub enum Display {
     #[default]
     Flex,
     Grid,
+    Overlay,
+}
+
+impl Display {
+    pub const fn is_grid(self) -> bool {
+        matches!(self, Self::Grid | Self::Overlay)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,6 +162,7 @@ bitflags::bitflags! {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutStyle {
     pub display: Display,
+    pub divider: bool,
     pub position: Position,
     pub contain: Contain,
     pub size: Size<Option<LayoutLength>>,
@@ -162,7 +170,6 @@ pub struct LayoutStyle {
     pub max_size: Size<Option<LayoutLength>>,
     pub aspect_ratio: Option<f32>,
     pub padding: Edges<LayoutLength>,
-    pub margin: Edges<Option<LayoutLength>>,
     pub inset: Edges<Option<LayoutLength>>,
     pub border: Edges<LayoutLength>,
     pub gap: Size<LayoutLength>,
@@ -185,9 +192,9 @@ pub struct LayoutStyle {
 
 impl Default for LayoutStyle {
     fn default() -> Self {
-        let zero = Some(LayoutLength::Px(0.0));
         Self {
             display: Display::default(),
+            divider: false,
             position: Position::default(),
             contain: Contain::empty(),
             size: Size::default(),
@@ -195,7 +202,6 @@ impl Default for LayoutStyle {
             max_size: Size::default(),
             aspect_ratio: None,
             padding: Edges::default(),
-            margin: Edges { top: zero, right: zero, bottom: zero, left: zero },
             inset: Edges::default(),
             border: Edges::default(),
             gap: Size::default(),
@@ -280,7 +286,7 @@ impl State {
 /// When an override applies.
 /// Viewport and interaction conditions apply in increasing precedence.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum When {
+pub enum StyleCondition {
     Screen(Breakpoint),
     /// Applies at or above the named viewport width.
     Responsive(ResponsiveBreakpoint),
@@ -293,23 +299,23 @@ pub enum When {
     Dark,
     Light,
     State(State),
-    /// While an ancestor of this group name (`group`) is hovered (GPUI's `group_hover`).
+    /// While an ancestor of this group name (`group`) is hovered.
     GroupHover(&'static str),
 }
 
-impl From<State> for When {
-    fn from(s: State) -> When {
-        When::State(s)
+impl From<State> for StyleCondition {
+    fn from(s: State) -> StyleCondition {
+        StyleCondition::State(s)
     }
 }
 
-impl From<Breakpoint> for When {
-    fn from(b: Breakpoint) -> When {
-        When::Screen(b)
+impl From<Breakpoint> for StyleCondition {
+    fn from(b: Breakpoint) -> StyleCondition {
+        StyleCondition::Screen(b)
     }
 }
 
-impl From<ResponsiveBreakpoint> for When {
+impl From<ResponsiveBreakpoint> for StyleCondition {
     fn from(breakpoint: ResponsiveBreakpoint) -> Self {
         Self::Responsive(breakpoint)
     }
@@ -354,7 +360,7 @@ impl From<RadiusToken> for Radius {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum FontSize {
     Len(Length),
-    Token(FontSizeToken),
+    Token(Font),
 }
 
 impl<L: Into<Length>> From<L> for FontSize {
@@ -363,8 +369,8 @@ impl<L: Into<Length>> From<L> for FontSize {
     }
 }
 
-impl From<FontSizeToken> for FontSize {
-    fn from(step: FontSizeToken) -> Self {
+impl From<Font> for FontSize {
+    fn from(step: Font) -> Self {
         Self::Token(step)
     }
 }
@@ -372,16 +378,10 @@ impl From<FontSizeToken> for FontSize {
 /// A line height as written. Defaults to the font size token's pair or the theme's multiplier.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum LineHeight {
-    /// A length (pixels, rems, spacing steps).
+    /// A length in logical pixels or spacing steps.
     Len(Length),
     /// A multiple of the font size (`line_height(relative(1.5))`).
     Relative(f32),
-}
-
-impl From<LeadingToken> for LineHeight {
-    fn from(token: LeadingToken) -> Self {
-        Self::Relative(token.ratio())
-    }
 }
 
 /// Shadows as written: none, a theme step, or up to four of the element's own.
@@ -389,7 +389,7 @@ impl From<LeadingToken> for LineHeight {
 pub enum Shadows {
     #[default]
     None,
-    Token(ShadowToken),
+    Token(Elevation),
     Custom([Option<BoxShadow>; 4]),
 }
 
@@ -413,8 +413,8 @@ impl Shadows {
     }
 }
 
-impl From<ShadowToken> for Shadows {
-    fn from(step: ShadowToken) -> Self {
+impl From<Elevation> for Shadows {
+    fn from(step: Elevation) -> Self {
         Self::Token(step)
     }
 }
@@ -450,7 +450,8 @@ pub struct Ring {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Visual {
     pub background: Option<Color>,
-    pub material: Option<MaterialToken>,
+    pub material: Option<Material>,
+    pub scroll_edges: u8,
     pub text: Color,
     pub border: Color,
     pub ring: Option<Ring>,
@@ -459,6 +460,7 @@ pub struct Visual {
     pub z_index: i32,
     pub opacity: f32,
     pub transform: Option<Transform3D>,
+    pub pressed_ancestor_scale: Option<[f32; 2]>,
     pub translation: Option<TranslationTrack>,
     pub shadow: Shadows,
     pub pointer_events: Option<bool>,
@@ -468,8 +470,11 @@ pub struct Visual {
     /// A gradient background (then `background` is `None`).
     pub gradient: Option<Gradient>,
     /// How this node's changes move.
-    pub motion: Motion,
-    pub enter_from: Option<[f32; 3]>,
+    pub animation: Animation,
+    pub layout_animation: Animation,
+    pub transition: Option<Transition>,
+    pub matched_geometry: Option<GeometryMatch>,
+    pub periodic_motion: Option<PeriodicMotion>,
 }
 
 /// Explicit letter spacing in logical pixels or relative to the font size.
@@ -482,6 +487,7 @@ pub enum Tracking {
 /// Text and motion properties a node passes down to its descendants.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Inherited {
+    pub corner_radius: Option<f32>,
     pub direction: Direction,
     pub text_scale: f32,
     pub text: ColorValue,
@@ -497,17 +503,19 @@ pub struct Inherited {
     pub wrap: Wrap,
     pub align: TextAlign,
     pub max_lines: Option<u16>,
-    pub motion: Motion,
+    pub animation: Animation,
+    pub layout_animation: Animation,
 }
 
 impl Inherited {
     /// What the window passes down: the theme's defaults.
     pub fn root() -> Self {
         Inherited {
+            corner_radius: None,
             direction: Direction::Ltr,
             text_scale: 1.0,
-            text: ColorValue::Token(ColorToken::Text),
-            font_size: FontSize::Token(FontSizeToken::Base),
+            text: ColorValue::Token(ColorToken::Label),
+            font_size: FontSize::Token(Font::Body),
             line_height: None,
             font_weight: 400,
             family: Family::Sans,
@@ -519,7 +527,8 @@ impl Inherited {
             wrap: Wrap::Words,
             align: TextAlign::default(),
             max_lines: None,
-            motion: Motion::NONE,
+            animation: Animation::none(),
+            layout_animation: Animation::none(),
         }
     }
 }

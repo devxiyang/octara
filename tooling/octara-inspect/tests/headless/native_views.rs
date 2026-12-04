@@ -128,8 +128,8 @@ fn registered_view_mounts_updates_calls_and_emits_on_the_virtual_clock() {
             })
             .native_slot(NativeSlot::Underlay)
             .test_id("gauge")
-            .w(80)
-            .h(40)
+            .width(80)
+            .height(40)
             .on_typed_native(move |write, name, GaugeChanged(value)| {
                 let mut log = write.get(events);
                 log.push((name, *value));
@@ -234,21 +234,29 @@ fn null_and_ram_frames_publish_identical_headless_logic() {
         let state = Rc::new(RefCell::new(GaugeState::default()));
         let definition = AppDefinition::new().with_module(GaugeModule(state.clone())).window(WindowDefinition::new(options(), |cx| {
             let value = cx.signal("initial value".to_owned());
-            col()
-                .w(150)
-                .h(105)
-                .scroll_y()
+            vstack()
+                .width(150)
+                .height(105)
+                .scroll(octara::Axis::Vertical)
                 .test_id("port")
-                .child(input().w(130).h(32).shrink(0.0).value(value).on_input(move |w, text| w.set(value, text.into())).test_id("field"))
+                .child(
+                    input()
+                        .width(130)
+                        .height(32)
+                        .shrink(0.0)
+                        .value(value)
+                        .on_input(move |w, text| w.set(value, text.into()))
+                        .test_id("field"),
+                )
                 .child(
                     typed_native_view(KIND, TypedNativeProps::new(GaugeProps(1), None))
                         .native_slot(NativeSlot::Underlay)
-                        .w(80)
-                        .h(42)
+                        .width(80)
+                        .height(42)
                         .shrink(0.0)
                         .test_id("gauge"),
                 )
-                .child(el().h(180).shrink(0.0).bg(rgb(0x203040)))
+                .child(hstack().height(180).shrink(0.0).background(rgb(0x203040)))
         }));
         let window = driver.launch(definition).unwrap()[0];
         driver.app().runtime().window(window).unwrap().set_accessibility_active(AccessibilityConsumer::Inspector, true);

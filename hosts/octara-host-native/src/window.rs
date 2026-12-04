@@ -408,6 +408,7 @@ impl HostWindow {
 
     pub fn synchronize(&mut self, runtime: &WindowRuntime, frame: &NativeFrame) {
         self.synchronized = Some(frame.number);
+        self.synchronize_accessibility(runtime);
         let transparent = transparent_background(&runtime.presentation().theme) || frame.has_native_cutout || self.os.window_is_vibrant();
         if transparent != self.transparent {
             self.transparent = transparent;
@@ -437,9 +438,7 @@ impl HostWindow {
 
     fn synchronize_accessibility(&mut self, runtime: &WindowRuntime) {
         if self.accessibility_active
-            && let Some(stamp) = self.presented.as_ref().map(FrameProgress::stamp)
             && let Some(engine) = runtime.host_engine::<NativeEngine>()
-            && engine.latest().is_some_and(|frame| frame.number == stamp.native_rev && frame.epoch == stamp.epoch)
             && let Some(accessibility) = self.os.accessibility()
         {
             accessibility.synchronize(engine);
@@ -524,7 +523,7 @@ fn acquisition_retry_deadline(
 }
 
 pub(crate) fn transparent_background(theme: &Theme) -> bool {
-    theme.get(ColorToken::Background).components[3] < 1.0
+    theme.get(ColorToken::Canvas).components[3] < 1.0
 }
 
 #[cfg(test)]

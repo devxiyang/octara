@@ -79,8 +79,8 @@ fn items_resolve_capability_methods_and_host_types() {
     assert!(node_id.file.starts_with("src/model/identity.rs:"));
     assert_eq!(api.get("octara_inspect::AgentRequest"), api.get("octara_inspect::protocol::AgentRequest"));
     assert!(api.get("octara::diagnostics::codes::STALE_TARGET").is_some());
-    let p = api.get("octara::view::Styled::p").unwrap();
-    assert_eq!((p.kind, p.sig.as_str()), (Kind::Method, "fn p(self, length: impl Into<Length>) -> Self"));
+    let padding = api.get("octara::view::Styled::padding").unwrap();
+    assert_eq!((padding.kind, padding.sig.as_str()), (Kind::Method, "fn padding(self, edges: impl Into<Edges<Option<Length>>>) -> Self"));
 }
 
 #[test]

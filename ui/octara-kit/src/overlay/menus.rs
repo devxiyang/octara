@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::headless::{Choice, ContextMenuState as HeadlessContext, Control, MenuState as HeadlessMenu};
+use crate::headless::{
+    core::collection::Choice, core::control::Control, overlay::menu::ContextMenuState as HeadlessContext,
+    overlay::menu::MenuState as HeadlessMenu,
+};
 use crate::{
     TOUCH_TARGET,
     theme::{
@@ -95,7 +98,14 @@ impl_styled!([S] CommandMenu<S>);
 
 impl<S> CommandMenu<S> {
     fn new(state: S, id: &str) -> Self {
-        Self { root: Root::default(), state, id: id.into(), options: PopupOptions::default(), trigger: el(), styles: MenuStyles::default() }
+        Self {
+            root: Root::default(),
+            state,
+            id: id.into(),
+            options: PopupOptions::default(),
+            trigger: hstack(),
+            styles: MenuStyles::default(),
+        }
     }
 
     pub fn test_id(mut self, id: impl Into<String>) -> Self {
@@ -108,8 +118,8 @@ impl<S> CommandMenu<S> {
         self
     }
 
-    pub fn on_press(mut self, handler: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
-        self.root = self.root.configure(move |element| element.on_press(handler));
+    pub fn on_tap(mut self, handler: impl Fn(&mut WriteCx<'_>) + 'static) -> Self {
+        self.root = self.root.configure(move |element| element.on_tap(handler));
         self
     }
 
@@ -162,7 +172,7 @@ impl<S> CommandMenu<S> {
         let content = Box::new(move |build: &mut BuildCx<'_>| {
             let menu = build.sample(state.snapshot);
             let panel = options.surface(menu_surface(), geometry).style_patch(&styles.panel);
-            menu_panel(build, panel, &id, state.menu, state, menu, &styles)
+            menu_panel(build, panel, &id, state.menu, menu, &styles)
         });
         invoke(invocation, trigger, placement, target, content)
     }
@@ -227,18 +237,15 @@ struct MenuStyles {
 }
 
 fn menu_surface() -> El {
-    concentric(popup_surface(col()), RadiusToken::Xl, 1.0).gap(sp(0.5)).min_w(sp(36.0)).min_h(0).scroll_y()
+    concentric(popup_surface(vstack()), RadiusToken::ExtraLarge, 1.0)
+        .transition(Transition::menu())
+        .spacing(spacing_steps(0.5))
+        .min_width(spacing_steps(36.0))
+        .min_height(0)
+        .scroll(octara::Axis::Vertical)
 }
 
-fn menu_panel(
-    build: &mut BuildCx<'_>,
-    panel: El,
-    id: &str,
-    state: HeadlessMenu<String>,
-    root: MenuState,
-    menu: MenuModel,
-    styles: &MenuStyles,
-) -> El {
+fn menu_panel(build: &mut BuildCx<'_>, panel: El, id: &str, state: HeadlessMenu<String>, menu: MenuModel, styles: &MenuStyles) -> El {
     let has_enabled = choices(&menu).any(|(_, choice)| !choice.disabled);
     let columns = MenuColumns::new(&menu, styles);
     let panel = panel.test_id(format!("{id}-menu")).label(menu.name);
@@ -248,13 +255,9 @@ fn menu_panel(
             let key = action_key(&command);
             let glyph = if checked.unwrap_or_default() { Some(crate::icons::CHECK.into()) } else { styles.icons.get(&command).cloned() };
             let description = shortcut.clone();
-            let item = columns.row(format!("{id}-{key}"), glyph, label, shortcut, false).style_patch(&styles.row).on_press(move |write| {
-                if !write.read(|read| root.is_open(read)) {
-                    write.request_command_after_commit(&command);
-                }
-            });
+            let item = columns.row(format!("{id}-{key}"), glyph, label, shortcut, false).style_patch(&styles.row);
             let item = if let Some(description) = description { item.description(description) } else { item };
-            let item = state.item(item, &key);
+            let item = state.command_item(item, &key, command);
             if let Some(checked) = checked { item.role(Role::MenuItemCheckbox).checked(checked) } else { item }
         }
         MenuItem::Submenu { menu, .. } => {
@@ -265,10 +268,10 @@ fn menu_panel(
             let item = columns.row(item_id.clone(), None, menu.name.clone(), None, true).style_patch(&styles.row);
             let styles = styles.clone();
             state.submenu(item, &key, submenu, move |build, submenu| {
-                menu_panel(build, menu_surface().style_patch(&styles.panel), &item_id, submenu, root, menu.clone(), &styles)
+                menu_panel(build, menu_surface().style_patch(&styles.panel), &item_id, submenu, menu.clone(), &styles)
             })
         }
-        MenuItem::Separator => state.separator(el().h(1).bg(ColorToken::Border)),
+        MenuItem::Separator => state.separator(hstack().height(1).background(ColorToken::Border)),
     }))
 }
 
@@ -295,32 +298,31 @@ impl MenuColumns {
     }
 
     fn row(&self, id: String, leading: Option<Icon>, label: String, shortcut: Option<String>, submenu: bool) -> El {
-        row()
+        hstack()
             .test_id(id)
-            .w_full()
-            .min_w(0)
+            .fill_width()
+            .min_width(0)
             .shrink(0.0)
-            .align(AlignItems::Center)
-            .gap_2()
-            .px_2()
-            .py_1()
-            .rounded(Radius::Concentric)
-            .text_size(FontSizeToken::Sm)
-            .when(When::Touch, |style| style.min_h(TOUCH_TARGET))
-            .hover(|style| style.bg(ColorToken::SurfaceHover))
-            .focus_visible(|style| style.bg(ColorToken::SurfacePressed).ring(2).ring_color(ColorToken::Focus.alpha(0.30)))
+            .align(octara::Align::Center)
+            .spacing(spacing_steps(2.0))
+            .padding(octara::Edges::horizontal(spacing_steps(2.0)))
+            .padding(octara::Edges::vertical(spacing_steps(1.0)))
+            .corner_radius(Radius::Concentric)
+            .font(Font::Subheadline)
+            .for_input_mode(InputMode::Touch, |style| style.min_height(TOUCH_TARGET))
+            .animation(Animation::none())
+            .hover(|style| style.background(ColorToken::FillHover))
+            .focus_visible(|style| style.background(ColorToken::FillPressed).ring(2).ring_color(ColorToken::Focus.alpha(0.30)))
             .disabled_style(|style| style.opacity(0.5))
             .children(self.leading.then(|| glyph_slot(leading)))
-            .child(text(label).min_w(0).grow(1.0).text_overflow(TextOverflow::Ellipsis))
-            .children(
-                self.shortcut.then(|| {
-                    text(shortcut.unwrap_or_default()).shrink(0.0).text_color(ColorToken::TextMuted).tabular_nums(true).a11y_hidden()
-                }),
-            )
+            .child(text(label).min_width(0).grow(1.0).text_overflow(TextOverflow::Ellipsis))
+            .children(self.shortcut.then(|| {
+                text(shortcut.unwrap_or_default()).shrink(0.0).foreground(ColorToken::LabelSecondary).monospaced_digits(true).a11y_hidden()
+            }))
             .children(self.trailing.then(|| glyph_slot(submenu.then(|| crate::icons::CARET_RIGHT.into()))))
     }
 }
 
 fn glyph_slot(glyph: Option<Icon>) -> El {
-    glyph.map_or_else(el, icon).size(sp(3.5)).shrink(0.0).a11y_hidden()
+    glyph.map_or_else(hstack, icon).size(spacing_steps(3.5)).shrink(0.0).a11y_hidden()
 }

@@ -64,15 +64,17 @@ impl Fixture {
                     let hovered = seen.clone();
                     let dropped = seen.clone();
                     let pressed = seen.clone();
-                    col()
+                    vstack()
                         .child(
-                            el().test_id("source")
+                            hstack()
+                                .test_id("source")
                                 .draggable(DragPayload::new("row", 42).preview_label("A row"))
                                 .reorder_keys()
-                                .on_press(move |_| pressed.lock().unwrap().presses += 1),
+                                .on_tap(move |_| pressed.lock().unwrap().presses += 1),
                         )
                         .child(
-                            el().test_id("receiver")
+                            hstack()
+                                .test_id("receiver")
                                 .disabled(disabled)
                                 .drop_target(["row"], DropAxis::Horizontal, move |_, event| {
                                     dropped.lock().unwrap().drops.push(event.clone())
@@ -82,7 +84,7 @@ impl Fixture {
                                     hovered.lock().unwrap().hover.push(event.position);
                                 }),
                         )
-                        .child(el().test_id("other").drop_target(["image"], DropAxis::Horizontal, |_, _| panic!("mismatched kind")))
+                        .child(hstack().test_id("other").drop_target(["image"], DropAxis::Horizontal, |_, _| panic!("mismatched kind")))
                 }
             })
             .unwrap();

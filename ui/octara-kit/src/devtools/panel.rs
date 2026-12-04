@@ -30,34 +30,40 @@ impl Actions {
 
 pub(crate) fn panel(state: State, repro: repro::Control, actions: Actions) -> El {
     let repro_status = repro.status;
-    col()
-        .bg(ColorToken::Surface.alpha(0.92))
+    vstack()
+        .background(ColorToken::Surface.alpha(0.92))
         .border(1)
         .border_color(ColorToken::Border)
-        .rounded(RadiusToken::Lg)
-        .p(12)
-        .gap(8)
-        .child(row().items_center().justify_between().gap(4).child((
-            text("Octara DevTools").text_size(FontSizeToken::Base).text_weight(FontWeightToken::Semibold.value()).grow(1.0),
-            button(actions.switch_label).ghost().sm().test_id("octara-devtools-switch").on_press(actions.switch),
-            button("Close").ghost().sm().test_id("octara-devtools-close").on_press(actions.close),
-        )))
+        .corner_radius(RadiusToken::Large)
+        .padding(12)
+        .spacing(8)
         .child(
-            row().gap(4).flex_wrap().child((
+            hstack().align(octara::Align::Center).distribute(octara::Distribute::Between).spacing(4).child((
+                text("Octara DevTools").font(Font::Body).font_weight(Weight::Semibold.value()).grow(1.0),
+                button(actions.switch_label)
+                    .ghost()
+                    .control_size(crate::ControlSize::Small)
+                    .test_id("octara-devtools-switch")
+                    .on_tap(actions.switch),
+                button("Close").ghost().control_size(crate::ControlSize::Small).test_id("octara-devtools-close").on_tap(actions.close),
+            )),
+        )
+        .child(
+            hstack().spacing(4).wrap(FlexWrap::Wrap).child((
                 tab(state, Tab::Layout, "Layout"),
                 tab(state, Tab::Frames, "Frames"),
                 tab(state, Tab::Signals, "Signals"),
                 button(move |read: &mut ReadCx<'_>| read.try_get(repro_status).unwrap_or_default().button_label())
-                    .sm()
+                    .control_size(crate::ControlSize::Small)
                     .test_id("octara-devtools-capture-repro")
                     .disabled(move |read: &mut ReadCx<'_>| read.try_get(repro_status).is_none_or(|status| status.pending()))
-                    .on_press(move |write| repro.press(write)),
+                    .on_tap(move |write| repro.press(write)),
             )),
         )
-        .child(col().min_h(0).gap(8).scroll_y().child((
+        .child(vstack().min_height(0).spacing(8).scroll(octara::Axis::Vertical).child((
             show(
                 move |read| status(state, read).is_some(),
-                move |_| label(move |read: &mut ReadCx<'_>| status(state, read).unwrap_or_default()).text_color(ColorToken::Warning),
+                move |_| label(move |read: &mut ReadCx<'_>| status(state, read).unwrap_or_default()).foreground(ColorToken::Warning),
             ),
             show(
                 move |read| read.try_get(repro_status).is_some_and(|status| status.message().is_some()),
@@ -85,24 +91,24 @@ fn status(state: State, read: &mut ReadCx<'_>) -> Option<String> {
 
 fn tab(state: State, option: Tab, name: &'static str) -> impl IntoView {
     button(name)
-        .sm()
+        .control_size(crate::ControlSize::Small)
         .test_id(match option {
             Tab::Layout => "octara-devtools-layout",
             Tab::Frames => "octara-devtools-frames",
             Tab::Signals => "octara-devtools-signals",
         })
         .selected(move |read: &mut ReadCx<'_>| read.try_get(state.tab) == Some(option))
-        .on_press(move |write| {
+        .on_tap(move |write| {
             if write.try_get(state.tab).is_some() {
                 write.set(state.tab, option);
             }
         })
         .build()
-        .when(octara::prelude::State::SELECTED, |style| style.bg(ColorToken::SurfaceSelected))
+        .for_state(octara::prelude::State::SELECTED, |style| style.background(ColorToken::FillSelected))
 }
 
 fn label(value: impl IntoText) -> El {
-    text(value).text_size(FontSizeToken::Sm).text_color(ColorToken::TextMuted)
+    text(value).font(Font::Subheadline).foreground(ColorToken::LabelSecondary)
 }
 
 fn toggle(state: State, name: &'static str, layer: fn(&mut Layers) -> &mut bool) -> impl IntoView {
@@ -110,8 +116,8 @@ fn toggle(state: State, name: &'static str, layer: fn(&mut Layers) -> &mut bool)
         let mut layers = read.try_get(state.layers).unwrap_or_default();
         format!("{name} {}", if *layer(&mut layers) { "on" } else { "off" })
     })
-    .sm()
-    .on_press(move |write| {
+    .control_size(crate::ControlSize::Small)
+    .on_tap(move |write| {
         if let Some(mut layers) = write.try_get(state.layers) {
             let value = layer(&mut layers);
             *value = !*value;
@@ -121,7 +127,7 @@ fn toggle(state: State, name: &'static str, layer: fn(&mut Layers) -> &mut bool)
 }
 
 fn layout(state: State) -> El {
-    col().gap(6).child((
+    vstack().spacing(6).child((
         toggle(state, "Paint coverage", |layers| &mut layers.paint_coverage),
         label("Green cached · Red rebuilt"),
         label(move |read: &mut ReadCx<'_>| {
@@ -136,7 +142,7 @@ fn layout(state: State) -> El {
                 .unwrap_or_else(|| format!("{:?}", node.target.target));
             format!("{name}   {:.0} × {:.0} px", node.border.w, node.border.h)
         })
-        .text_color(ColorToken::Text),
+        .foreground(ColorToken::Label),
         label(move |read: &mut ReadCx<'_>| {
             let Some(receipt) = state.receipt(read) else { return String::new() };
             let Some(node) = geometry::selected(&receipt, read.try_get(state.picked).flatten()) else { return String::new() };
@@ -150,7 +156,7 @@ fn layout(state: State) -> El {
             let safe = safe.map_or_else(|| "full viewport".into(), |rect| format!("{:.0} × {:.0} px", rect.w, rect.h));
             format!("Containment {containment} · {} tracks · Safe area {safe}", node.tracks.len())
         }),
-        row().gap(9).child((
+        hstack().spacing(9).child((
             swatch("Margin", geometry::MARGIN),
             swatch("Border", geometry::BORDER),
             swatch("Padding", geometry::PADDING),
@@ -160,7 +166,7 @@ fn layout(state: State) -> El {
 }
 
 fn swatch(name: &'static str, color: Color) -> El {
-    row().gap(4).items_center().child((el().size(7).bg(color), label(name)))
+    hstack().spacing(4).align(octara::Align::Center).child((hstack().size(7).background(color), label(name)))
 }
 
 const FRAME_BUDGET: Duration = Duration::from_nanos(8_333_333);
@@ -180,13 +186,13 @@ pub(crate) struct PausedFrames {
 }
 
 fn frames(state: State) -> El {
-    col().gap(6).child((
-        row()
-            .gap(4)
+    vstack().spacing(6).child((
+        hstack()
+            .spacing(4)
             .child((toggle(state, "Damage", |layers| &mut layers.damage), toggle(state, "Overdraw", |layers| &mut layers.overdraw))),
         show(
             move |read| read.try_get(state.layers).is_some_and(|layers| layers.damage),
-            move |_| col().gap(4).child((geometry::damage_map(state), label("Orange damage · Violet backdrop"))),
+            move |_| vstack().spacing(4).child((geometry::damage_map(state), label("Orange damage · Violet backdrop"))),
         ),
         show(move |read| read.try_get(state.layers).is_some_and(|layers| layers.overdraw), move |_| label("Red overdraw estimate")),
         label("120 Hz frame budget · 8.33 ms"),
@@ -199,14 +205,14 @@ fn frames(state: State) -> El {
                 waterfall(canvas, &history.frames, None);
             }
         })
-        .w_full()
-        .h(74)
-        .bg(ColorToken::Background)
-        .rounded(RadiusToken::Sm),
-        row().gap(4).child((
+        .fill_width()
+        .height(74)
+        .background(ColorToken::Canvas)
+        .corner_radius(RadiusToken::Small),
+        hstack().spacing(4).child((
             button(move |read: &mut ReadCx<'_>| if read.try_get(state.paused_frames).flatten().is_some() { "Resume" } else { "Pause" })
-                .sm()
-                .on_press(move |write| toggle_pause(write, state)),
+                .control_size(crate::ControlSize::Small)
+                .on_tap(move |write| toggle_pause(write, state)),
             frame_step(state, "Earlier", -1),
             frame_step(state, "Later", 1),
         )),
@@ -248,12 +254,15 @@ fn toggle_pause(write: &mut WriteCx<'_>, state: State) {
 }
 
 fn frame_step(state: State, name: &'static str, step: isize) -> impl IntoView {
-    button(name).sm().disabled(move |read: &mut ReadCx<'_>| read.try_get(state.paused_frames).flatten().is_none()).on_press(move |write| {
-        if let Some(Some(mut paused)) = write.try_get(state.paused_frames) {
-            paused.selected = paused.selected.saturating_add_signed(step).min(paused.samples.len() - 1);
-            write.set(state.paused_frames, Some(paused));
-        }
-    })
+    button(name)
+        .control_size(crate::ControlSize::Small)
+        .disabled(move |read: &mut ReadCx<'_>| read.try_get(state.paused_frames).flatten().is_none())
+        .on_tap(move |write| {
+            if let Some(Some(mut paused)) = write.try_get(state.paused_frames) {
+                paused.selected = paused.selected.saturating_add_signed(step).min(paused.samples.len() - 1);
+                write.set(state.paused_frames, Some(paused));
+            }
+        })
 }
 
 fn waterfall(canvas: &mut Canvas, samples: &[FrameSample], selected: Option<usize>) {
@@ -276,17 +285,17 @@ fn waterfall(canvas: &mut Canvas, samples: &[FrameSample], selected: Option<usiz
             canvas.rect(Rect::new(x, 0.0, (stride - 1.0).max(1.0), 2.0), rgb(0xf74d57));
         }
         if selected == Some(index) {
-            canvas.rect(Rect::new(x, height - 2.0, (stride - 1.0).max(1.0), 2.0), ColorToken::Text);
+            canvas.rect(Rect::new(x, height - 2.0, (stride - 1.0).max(1.0), 2.0), ColorToken::Label);
         }
     }
-    canvas.rect(Rect::new(0.0, y(FRAME_BUDGET), width, 1.0), ColorToken::BorderStrong);
+    canvas.rect(Rect::new(0.0, y(FRAME_BUDGET), width, 1.0), ColorToken::Outline);
 }
 
 fn signals(state: State) -> El {
-    col().gap(6).child((
-        row().gap(4).items_center().child((
-            button("Previous").sm().on_press(move |write| navigate(write, state, -1)),
-            button("Next").sm().on_press(move |write| navigate(write, state, 1)),
+    vstack().spacing(6).child((
+        hstack().spacing(4).align(octara::Align::Center).child((
+            button("Previous").control_size(crate::ControlSize::Small).on_tap(move |write| navigate(write, state, -1)),
+            button("Next").control_size(crate::ControlSize::Small).on_tap(move |write| navigate(write, state, 1)),
             label(move |read: &mut ReadCx<'_>| {
                 let Some(receipt) = state.receipt(read) else { return String::new() };
                 let Some(data) = &receipt.devtools else { return String::new() };
@@ -306,10 +315,10 @@ fn signals(state: State) -> El {
                 graph_diagram(canvas, &data.graph, read.try_get(state.graph_cursor).flatten());
             }
         })
-        .w_full()
-        .h(80)
-        .bg(ColorToken::Background)
-        .rounded(RadiusToken::Sm),
+        .fill_width()
+        .height(80)
+        .background(ColorToken::Canvas)
+        .corner_radius(RadiusToken::Small),
         label(move |read: &mut ReadCx<'_>| {
             let Some(receipt) = state.receipt(read) else { return String::new() };
             let Some(data) = &receipt.devtools else { return String::new() };
@@ -322,7 +331,7 @@ fn signals(state: State) -> El {
             let name = node.and_then(|node| node.test_id.as_deref().or(node.label.as_deref()));
             name.map_or_else(|| format!("Bound to {:?}", target.target), |name| format!("Bound to {name}"))
         }),
-        row().gap(4).child((
+        hstack().spacing(4).child((
             jump(state, "Last write", |cycle| &cycle.writes),
             jump(state, "Early cutoff", |cycle| &cycle.early_cutoffs),
             jump(state, "Updated binding", |cycle| &cycle.bindings),
@@ -380,9 +389,9 @@ fn navigate(write: &mut WriteCx<'_>, state: State, delta: isize) {
 
 fn jump(state: State, label: &'static str, ids: fn(&CausalCycle) -> &[u64]) -> impl IntoView {
     button(label)
-        .sm()
+        .control_size(crate::ControlSize::Small)
         .disabled(move |read: &mut ReadCx<'_>| state.receipt(read).and_then(|receipt| cycle_node(&receipt, ids)).is_none())
-        .on_press(move |write| {
+        .on_tap(move |write| {
             let selected = write.read(|read| state.receipt(read).and_then(|receipt| cycle_node(&receipt, ids)));
             if let Some(selected) = selected {
                 write.set_if_changed(state.graph_cursor, Some(selected));
@@ -408,7 +417,7 @@ fn graph_diagram(canvas: &mut Canvas, graph: &ReactiveGraph, selected: Option<u6
             let y = baseline + (index as f32 - 0.5 * (neighbors.len() - 1) as f32) * 23.0;
             let point = Point::new(x, y);
             let path = Path::new().move_to(core).line_to(point);
-            canvas.stroke(&path, &Stroke::new(1.0), ColorToken::BorderStrong);
+            canvas.stroke(&path, &Stroke::new(1.0), ColorToken::Outline);
             graph_node(canvas, neighbor, point, false);
         }
     }
@@ -418,6 +427,6 @@ fn graph_diagram(canvas: &mut Canvas, graph: &ReactiveGraph, selected: Option<u6
 fn graph_node(canvas: &mut Canvas, node: &ReactiveNode, point: Point, active: bool) {
     let width = (canvas.width() * 0.27).min(112.0);
     let bounds = Rect::new(point.x - width * 0.5, point.y - 10.0, width, 20.0);
-    canvas.rect(bounds, if active { ColorToken::SurfaceSelected } else { ColorToken::SurfaceElevated });
+    canvas.rect(bounds, if active { ColorToken::FillSelected } else { ColorToken::Elevated });
     canvas.text(format!("{:?} {}", node.kind, node.id), point).align(Align::Center).valign(Align::Center).size(10.0);
 }

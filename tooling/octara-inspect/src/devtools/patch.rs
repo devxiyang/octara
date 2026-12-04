@@ -72,7 +72,6 @@ fn valid_layout(probe: &LayoutProbe) -> bool {
         .chain(probe.height)
         .chain([probe.padding, probe.border].into_iter().flatten().flat_map(|e| [e.top, e.right, e.bottom, e.left]))
         .all(valid_length)
-        && probe.margin.into_iter().flat_map(|e| [e.top, e.right, e.bottom, e.left]).all(f32::is_finite)
 }
 
 fn theme_probe(base: &Theme, tokens: ThemeTokens) -> Result<Option<ThemeProbe>, String> {

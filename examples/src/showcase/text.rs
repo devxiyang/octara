@@ -3,11 +3,11 @@
 use octara::prelude::*;
 
 pub fn heading(value: &str) -> El {
-    text(value).role(Role::Heading).level(1).text_size(FontSizeToken::Xl).text_weight(600)
+    text(value).role(Role::Heading).level(1).font(Font::Title2).font_weight(600)
 }
 
 pub fn view(_: &mut BuildCx<'_>) -> El {
-    super::section("Rich text").w(380).selectable(true).child(
+    super::section("Rich text").width(380).selectable(true).child(
         text(
             rich()
                 .text("Octara draws ")

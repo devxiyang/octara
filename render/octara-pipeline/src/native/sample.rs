@@ -112,7 +112,7 @@ impl SampleCache {
         now: Duration,
         reduced_motion: bool,
     ) -> (Vec<octara_core::model::input::HostReply>, Option<Duration>) {
-        self.retirement.stage(tree, &delta.retired, submitted, now, reduced_motion)
+        self.retirement.stage(tree, delta, submitted, now, reduced_motion)
     }
 
     pub(super) fn commit(&mut self) {
@@ -124,7 +124,7 @@ impl SampleCache {
             self.leaves.remove(node);
         }
         self.dirty.clear();
-        self.retirement.commit();
+        self.retirement.commit(&mut self.motion);
     }
 
     pub(super) fn rollback(&mut self) {
@@ -149,8 +149,9 @@ impl SampleCache {
                 continue;
             }
             let band = text.visible_band(tree, layout, node);
-            if self.leaves.get(node).is_none_or(|leaf| leaf.band != band) {
-                self.leaves.insert(node, Arc::new(paint::compile(tree, layout, text, node, band, active)));
+            let corners = geometry.nodes[node].corners;
+            if self.leaves.get(node).is_none_or(|leaf| leaf.band != band || leaf.corners != corners) {
+                self.leaves.insert(node, Arc::new(paint::compile(tree, layout, text, node, band, active, corners)));
                 self.metrics.drawings_compiled = self.metrics.drawings_compiled.saturating_add(1);
             }
         }
@@ -199,8 +200,7 @@ impl NativeEngine {
         }
         #[cfg(feature = "a11y")]
         if let Some(commit) = publication.accessibility_commit() {
-            let previous = self.submitted().and_then(|(_, frame)| frame.accessibility_commit());
-            self.access.publish_sampled(commit, previous);
+            self.access.publish_sampled(commit);
         }
         self.submitted = Some(Box::new((stamp, publication)));
         true
@@ -274,13 +274,14 @@ impl NativeEngine {
             committed_at: latest.sampled_at,
             interval,
             reduced_motion: self.config.reduced_motion,
+            allow_insertion: self.submitted.as_deref().is_some_and(|(stamp, _)| stamp.tree == tree.id()),
+            live_resize: self.layout.live_resize,
+            animations: &self.animations,
             scrollbar_focus: self.scrollbar_focus,
         };
         let mut geometry =
             if live { Geometry::sample(input, &mut cache.motion) } else { Geometry::sample(input, &mut cache.motion.clone()) };
-        if !self.config.reduced_motion {
-            cache.retirement.schedule(&mut geometry, stamp.sampled_at, interval);
-        }
+        cache.retirement.schedule(&mut geometry, stamp.sampled_at, interval);
         cache.refresh_leaves(tree, &self.layout, &mut self.text, &geometry, self.window_active);
         let needs_animation = geometry.nodes.iter().any(|(node, spatial)| {
             spatial.total_opacity > 0.0
@@ -327,7 +328,7 @@ impl NativeEngine {
             leaves: &cache.leaves,
             retirement: &cache.retirement,
             active: self.window_active,
-            background: (!self.config.transparent_window && !self.vibrant_window).then(|| tree.theme().get(ColorToken::Background)),
+            background: (!self.config.transparent_window && !self.vibrant_window).then(|| tree.theme().get(ColorToken::Canvas)),
             #[cfg(feature = "a11y")]
             accessibility,
         })

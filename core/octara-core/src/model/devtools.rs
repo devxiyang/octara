@@ -12,7 +12,6 @@ pub struct LayoutProbe {
     pub width: Option<f32>,
     pub height: Option<f32>,
     pub padding: Option<Edges>,
-    pub margin: Option<Edges>,
     pub border: Option<Edges>,
     pub contain: Option<Contain>,
 }
@@ -20,6 +19,5 @@ pub struct LayoutProbe {
 #[cfg(debug_assertions)]
 #[derive(Default)]
 pub struct LayoutDetails {
-    pub margin: Edges,
     pub tracks: Vec<Rect>,
 }

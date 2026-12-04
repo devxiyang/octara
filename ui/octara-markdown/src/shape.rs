@@ -73,7 +73,7 @@ impl MarkdownText {
     pub fn request(&self, base: TextStyle, theme: &Theme, width: Option<f32>) -> TextShapeRequest {
         let style = self.style(base, theme, self.theme.theme());
         let width = if style.wrap == TextWrap::None { None } else { width };
-        self.shape_request(style, theme.font_mono, width)
+        self.shape_request(style, theme.typography.mono, width)
     }
 
     fn style(&self, mut base: TextStyle, theme: &Theme, markdown: &MarkdownTheme) -> TextStyle {
@@ -85,7 +85,7 @@ impl MarkdownText {
                 (heading.size, Some(heading.line_height))
             }
             MarkdownTextKind::CodeLine => {
-                base.family = theme.font_mono;
+                base.family = theme.typography.mono;
                 base.wrap = if markdown.code_block.wrap_lines { TextWrap::Words } else { TextWrap::None };
                 (markdown.code_block.font_size, markdown.line_height)
             }
@@ -93,12 +93,12 @@ impl MarkdownText {
         let scale = match size {
             FontSize::Token(token) => theme.text_scale_of(token),
             FontSize::Len(length) => length
-                .px(theme)
-                .map_or_else(|| theme.text_scale_of(FontSizeToken::Base), |size| TextScale::new(size, size * theme.line_height)),
+                .resolve_pixels(theme)
+                .map_or_else(|| theme.text_scale_of(Font::Body), |size| TextScale::new(size, size * theme.metrics.line_height)),
         };
         base.font_size = scale.size * base.text_scale;
         base.line_height = match line_height {
-            Some(LineHeight::Len(length)) => length.px(theme).unwrap_or(scale.line_height),
+            Some(LineHeight::Len(length)) => length.resolve_pixels(theme).unwrap_or(scale.line_height),
             Some(LineHeight::Relative(ratio)) => ratio * scale.size,
             None => scale.line_height,
         } * base.text_scale;

@@ -64,7 +64,11 @@ impl OctaraModule for VideoModule {
         };
         if supported {
             cx.native_views().register(Factory(host))?;
-            cx.build().provide(VideoAdapter { slot: slot(host), kind: ID.0, props: |source| TypedNativeProps::new(source, None) });
+            cx.build().provide_env::<octara::VideoAdapterKey>(VideoAdapter {
+                slot: slot(host),
+                kind: ID.0,
+                props: |source| TypedNativeProps::new(source, None),
+            });
         }
         Ok(())
     }

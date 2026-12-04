@@ -33,7 +33,7 @@ fn permissions_calls_and_position_events_are_redacted() {
     let (status, events) = driver
         .app_mut()
         .build(|build| {
-            let status = build.context::<LocationHandle>().unwrap().state();
+            let status = build.env_key::<octara_modules::location::LocationHandleKey>().unwrap().state();
             let events = build.signal(Vec::new());
             build.on_module_event::<LocationChanged>(move |write, event| write.update(events, |events| events.push(event.0)));
             (status, events)
@@ -120,7 +120,7 @@ fn explicit_stop_and_scope_retirement_clear_live_positions() {
             });
         })))
         .unwrap()[0];
-    let state = driver.app_mut().build(|build| build.context::<LocationHandle>().unwrap().state()).unwrap();
+    let state = driver.app_mut().build(|build| build.env_key::<octara_modules::location::LocationHandleKey>().unwrap().state()).unwrap();
     driver.advance_to(Duration::from_millis(10)).unwrap();
     driver.app_mut().update(|write| assert_eq!(write.get(state).position, Some(FIRST))).unwrap();
     driver.app_mut().close_window(window).unwrap();
@@ -177,7 +177,7 @@ fn revocation_clears_the_signal_when_the_module_inbox_is_full() {
     control.set_position(FIRST).unwrap();
     let mut driver = HeadlessDriver::default();
     driver.launch(AppDefinition::new().with_module(location)).unwrap();
-    let state = driver.app_mut().build(|build| build.context::<LocationHandle>().unwrap().state()).unwrap();
+    let state = driver.app_mut().build(|build| build.env_key::<octara_modules::location::LocationHandleKey>().unwrap().state()).unwrap();
     driver
         .app_mut()
         .update(|write| {

@@ -25,7 +25,7 @@ impl super::paint::TextSink for TextProbe {
         _: Color,
     ) {
     }
-    fn glyphs(&mut self, glyphs: GlyphRun) {
+    fn glyphs(&mut self, glyphs: GlyphRun, _inherits_foreground: bool) {
         self.runs.push(glyphs);
     }
 }

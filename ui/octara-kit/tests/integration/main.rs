@@ -91,5 +91,3 @@ impl Mounted {
 mod choices;
 mod components;
 mod controls;
-
-mod pickers_and_form;

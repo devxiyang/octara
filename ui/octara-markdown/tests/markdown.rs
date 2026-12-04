@@ -1,3 +1,5 @@
+#![cfg(not(target_arch = "wasm32"))]
+
 //! Markdown rendering and interaction through the mounted native-layout harness.
 
 use octara::{HostCommand, HostReply, Input, InteractionEvent, NodeId, PointerId, PointerKind, Tree, WindowRuntime, prelude::*};
@@ -197,7 +199,7 @@ fn markdown_links_and_nested_rows_update_in_place() {
         .unwrap();
     let mut mounted = Mounted::new(driver, move |b| {
         let source = move |r: &mut ReadCx<'_>| r.get(source);
-        col().display(Display::Flex).child(markdown(b, source).test_id("markdown"))
+        vstack().display(Display::Flex).child(markdown(b, source).test_id("markdown"))
     });
     let link = block(&mounted, "b0");
     let task = block(&mounted, "b1");
@@ -235,13 +237,13 @@ fn markdown_styles_cover_inline_and_block_layout() {
     let fill = rgb(0xe1e2e3);
     let accent = rgb(0x334455);
     let mut style = MarkdownTheme {
-        block_gap: px(8.0),
+        block_gap: logical_pixels(8.0),
         text_size: 17.0.into(),
         line_height: Some(LineHeight::Relative(1.5)),
         text_color: ink.into(),
-        tight_list_gap: px(7.0),
-        quote: QuoteStyle { bar_width: px(5.0), bar_color: accent.into(), text_color: accent.into(), ..QuoteStyle::default() },
-        rule: RuleStyle { height: px(3.0), color: accent.into() },
+        tight_list_gap: logical_pixels(7.0),
+        quote: QuoteStyle { bar_width: logical_pixels(5.0), bar_color: accent.into(), text_color: accent.into(), ..QuoteStyle::default() },
+        rule: RuleStyle { height: logical_pixels(3.0), color: accent.into() },
         inline_code: InlineCodeStyle {
             background: Some(fill.into()),
             text_color: Some(ink.into()),
@@ -256,7 +258,7 @@ fn markdown_styles_cover_inline_and_block_layout() {
             header_background: ink.into(),
             border_color: accent.into(),
             radius: 8.0.into(),
-            padding: px(9.0),
+            padding: logical_pixels(9.0),
             font_size: 11.0.into(),
             wrap_lines: true,
             show_copy: false,
@@ -267,14 +269,14 @@ fn markdown_styles_cover_inline_and_block_layout() {
             header_background: ink.into(),
             row_background: fill.into(),
             striped_background: Some(accent.into()),
-            cell_padding: [px(2.0), px(4.0), px(6.0), px(8.0)].into(),
+            cell_padding: [logical_pixels(2.0), logical_pixels(4.0), logical_pixels(6.0), logical_pixels(8.0)].into(),
             radius: 10.0.into(),
         },
         ..MarkdownTheme::default()
     };
-    style.headings[5] = HeadingStyle { size: 21.0.into(), weight: 750, top_spacing: px(6.0), ..HeadingStyle::default() };
+    style.headings[5] = HeadingStyle { size: 21.0.into(), weight: 750, top_spacing: logical_pixels(6.0), ..HeadingStyle::default() };
     let mounted = Mounted::new(HeadlessDriver::default(), move |b| {
-        col()
+        vstack()
             .child(markdown(b, "`default`").test_id("defaults"))
             .child(
                 markdown_with(
@@ -291,7 +293,7 @@ fn markdown_styles_cover_inline_and_block_layout() {
     assert_eq!((default_span.radius, default_span.padding_x, default_span.padding_y), (Some(4.0), Some(4.0), Some(1.0)));
     assert_eq!(tree.layout_style(mounted.node("markdown")).gap.height, LayoutLength::Px(8.0));
     let heading = block(&mounted, "b0");
-    assert_eq!(tree.layout_style(heading).margin.top, Some(LayoutLength::Px(6.0)));
+    assert_eq!(tree.layout_style(heading).padding.top, LayoutLength::Px(6.0));
     assert_eq!((tree.text_style(heading).font_size, tree.text_style(heading).weight), (21.0, 750));
     let paragraph = block(&mounted, "b1");
     let typography = tree.text_style(paragraph);
@@ -351,7 +353,7 @@ fn markdown_links_keep_one_target_and_intercept_activation_before_host_navigatio
                     assert_eq!(label, "View one");
                     span.radius = Some(3.0);
                     span.padding_x = Some(2.0);
-                    span.background = Some(ColorToken::SurfacePressed.into());
+                    span.background = Some(ColorToken::FillPressed.into());
                 }
             })
             .on_link(move |w, event| {
@@ -364,7 +366,7 @@ fn markdown_links_keep_one_target_and_intercept_activation_before_host_navigatio
                     false
                 }
             });
-        col()
+        vstack()
             .child(markdown_with(b, "[View **one**](app:one) and [docs](https://example.com)", options).test_id("markdown"))
             .child(text(move |r: &mut ReadCx<'_>| r.get(opened)).test_id("opened"))
     });
@@ -413,7 +415,7 @@ fn markdown_highlighter_receives_normalized_code_and_keeps_mixed_line_styles() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let highlighter_calls = calls.clone();
     let mounted = Mounted::new(HeadlessDriver::default(), move |b| {
-        b.provide::<Arc<dyn octara_markdown::CodeHighlighter>>(Arc::new(RecordingHighlighter(highlighter_calls)));
+        b.provide_env::<octara_markdown::CodeHighlighterKey>(Arc::new(RecordingHighlighter(highlighter_calls)));
         markdown(b, "```rust\r\nlet first = 1;\r\nsecond\rthird\nlast\r\n```").test_id("markdown")
     });
     let expected = ["let first = 1;", "second", "third", "last"];
@@ -434,7 +436,7 @@ fn markdown_highlighter_only_revisits_changed_code_and_keeps_selectable_lines() 
     let calls = Arc::new(Mutex::new(Vec::new()));
     let highlighter_calls = calls.clone();
     let mut mounted = Mounted::new(driver, move |b| {
-        b.provide::<Arc<dyn octara_markdown::CodeHighlighter>>(Arc::new(RecordingHighlighter(highlighter_calls)));
+        b.provide_env::<octara_markdown::CodeHighlighterKey>(Arc::new(RecordingHighlighter(highlighter_calls)));
         markdown(b, source).test_id("markdown")
     });
     let before = block(&mounted, "b0");
@@ -492,7 +494,7 @@ fn markdown_custom_code_view_follows_streaming_and_preserves_source_copy() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let render_calls = calls.clone();
     let mut mounted = Mounted::new(driver, move |b| {
-        b.provide::<Arc<dyn BlockSlotRenderer>>(Arc::new(ChangeCount(render_calls)));
+        b.provide_env::<octara_markdown::BlockSlotRendererKey>(Arc::new(ChangeCount(render_calls)));
         let options = MarkdownConfig::default().theme(MarkdownTheme {
             code_block: CodeBlockStyle { show_header: false, show_copy: false, ..CodeBlockStyle::default() },
             ..MarkdownTheme::default()
@@ -537,7 +539,7 @@ impl BlockSlotRenderer for CodeSummary {
         let BlockSlot::Code { info, .. } = slot else { return None };
         match info.lang.as_ref() {
             "summary" => Some(text("Summary")),
-            "split" => Some(col().child(text("One").test_id("one")).child(text("Two").test_id("two"))),
+            "split" => Some(vstack().child(text("One").test_id("one")).child(text("Two").test_id("two"))),
             _ => None,
         }
     }
@@ -547,7 +549,7 @@ impl BlockSlotRenderer for CodeSummary {
 fn markdown_custom_code_copy_uses_mounted_row_boundaries() {
     const SOURCE: &str = "```summary\nalpha\nbeta\n```\n\n```split\nx\n```\n\n```summary\ny\nz\n```\n";
     let mut mounted = Mounted::new(HeadlessDriver::default(), |b| {
-        b.provide::<Arc<dyn BlockSlotRenderer>>(Arc::new(CodeSummary));
+        b.provide_env::<octara_markdown::BlockSlotRendererKey>(Arc::new(CodeSummary));
         markdown(b, SOURCE).test_id("markdown")
     });
     let summary = |mounted: &Mounted, key| descendant(mounted, block(mounted, key), |node| mounted.tree().text(node).is_some());
@@ -580,7 +582,7 @@ impl MarkdownRenderer for SharedRenderer {
 
     fn render_heading(&self, build: &mut BuildCx<'_>, block: &RenderBlock, level: u8) -> El {
         let count = self.headings;
-        default_heading(build, block, level).on_press(move |w| w.update(count, |n| *n += 1))
+        default_heading(build, block, level).on_tap(move |w| w.update(count, |n| *n += 1))
     }
 }
 
@@ -593,10 +595,13 @@ fn markdown_shares_renderer_and_reacts_to_density_and_subtree_tokens() {
         driver.app_mut().build(|b| (b.signal(false), b.signal(0_usize), b.text_buffer("# Heading\n\nOne\nTwo `code`"))).unwrap();
     let mut mounted = Mounted::new(driver, move |b| {
         let renderer: Arc<dyn MarkdownRenderer> = Arc::new(SharedRenderer { compact: compact.read_only(), headings });
-        b.provide(renderer);
-        col()
-            .bg(bubble)
-            .theme_patch(ThemePatch::default().color(ColorToken::Text, light).color(ColorToken::SurfacePressed, bubble))
+        b.provide_env::<octara_markdown::MarkdownRendererKey>(renderer);
+        vstack()
+            .background(bubble)
+            .theme(move |theme| {
+                theme.set_color(ColorToken::Label, light);
+                theme.set_color(ColorToken::FillPressed, bubble);
+            })
             .child(markdown(b, source).test_id("markdown"))
             .child(markdown(b, "# Other").test_id("other"))
     });
@@ -625,10 +630,10 @@ fn markdown_shares_renderer_and_reacts_to_density_and_subtree_tokens() {
 fn markdown_callouts_and_code_controls_use_locale_and_theme() {
     let locale = MarkdownLocale { copied: "Copied to the clipboard", ..MarkdownLocale::zh_cn() };
     let mut mounted = Mounted::new(HeadlessDriver::default(), move |b| {
-        b.provide(locale);
+        b.provide_env::<octara_markdown::MarkdownLocaleKey>(locale);
         let mut theme = MarkdownTheme::chat();
         theme.code_block.line_numbers = true;
-        theme.code_block.max_height = Some(px(70.0));
+        theme.code_block.max_height = Some(logical_pixels(70.0));
         markdown_with(b, "> [!WARNING]\n> Look out\n\n```rust example.rs\na\nb\n```", MarkdownConfig::chat().theme(theme))
             .test_id("markdown")
     });
@@ -680,7 +685,7 @@ fn markdown_table_uses_aligned_intrinsic_columns_and_scrolls() {
     let mut driver = HeadlessDriver::default();
     let wide = driver.app_mut().build(|b| b.signal(true)).unwrap();
     let mut mounted = Mounted::new(driver, move |b| {
-        col().w(200).child(
+        vstack().width(200).child(
             markdown(b, move |r: &mut ReadCx<'_>| {
                 let description = if r.get(wide) { "long column description ".repeat(12) } else { "small".into() };
                 format!("| N | Description |\n| --: | :-- |\n| 1 | {description} |\n| 2 | short |")
@@ -749,7 +754,7 @@ fn markdown_without_a_link_callback_inherits_an_ancestor_handler() {
     let mut driver = HeadlessDriver::default();
     let seen = driver.app_mut().build(|b| b.signal(String::new())).unwrap();
     let mut mounted = Mounted::new(driver, move |b| {
-        col()
+        vstack()
             .on_link(move |w, link| {
                 if link.kind != LinkEventKind::Press {
                     return false;
@@ -814,7 +819,7 @@ fn markdown_math_and_directive_slots_keep_mounted_state_on_fence_close() {
         let slots = Arc::new(Mutex::new(Vec::new()));
         let render_slots = slots.clone();
         let mut mounted = Mounted::new(driver, move |b| {
-            b.provide::<Arc<dyn BlockSlotRenderer>>(Arc::new(GrowingSlots(render_slots)));
+            b.provide_env::<octara_markdown::BlockSlotRendererKey>(Arc::new(GrowingSlots(render_slots)));
             markdown(b, buffer).test_id("markdown")
         });
         let node = mounted.node(tag);
@@ -982,12 +987,12 @@ fn worker_and_route_remounts_share_the_window_document_cache() {
     let capture = Arc::new(Mutex::new(None));
     let other = capture.clone();
     let mut mounted = Mounted::new(HeadlessDriver::default(), move |b| {
-        b.provide::<Arc<dyn CodeHighlighter>>(Arc::new(ScopedHighlighter));
+        b.provide_env::<octara_markdown::CodeHighlighterKey>(Arc::new(ScopedHighlighter));
         let cache = DocumentCache::for_build(b);
         let profile = DocumentPrefetch::for_build(b, MarkdownTheme::default(), ParseOptions::default());
         let route = b.signal(false);
         *other.lock().unwrap() = Some((cache, profile, route));
-        col().child(show(move |r| r.get(route), move |b| markdown(b, MARKDOWN).test_id("markdown")))
+        vstack().child(show(move |r| r.get(route), move |b| markdown(b, MARKDOWN).test_id("markdown")))
     });
     let (cache, profile, route) = capture.lock().unwrap().take().unwrap();
     let cached = std::thread::spawn(move || profile.prepare(MARKDOWN)).join().unwrap();
@@ -1057,7 +1062,7 @@ fn remount_of_a_growing_stream_reuses_its_latest_preview() {
         let source = b.text_buffer("# Heading\n\nStable paragraph\n\n**live");
         let finished = b.signal(false);
         *other.lock().unwrap() = Some((cache, route, source, finished));
-        col().child(show(
+        vstack().child(show(
             move |r| r.get(route),
             move |b| {
                 markdown_stream(b, source, finished.read_only(), StreamingOptions { pace: false, ..StreamingOptions::default() })
@@ -1100,7 +1105,7 @@ fn supplied_document_cache_shares_prepared_ast_between_windows() {
         driver
             .app_mut()
             .open_window(WindowOptions::default(), move |b| {
-                b.provide(cache);
+                b.provide_env::<octara_markdown::DocumentCacheKey>(cache);
                 markdown(b, SOURCE)
             })
             .unwrap();

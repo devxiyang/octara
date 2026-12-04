@@ -224,7 +224,7 @@ impl LongSession {
             model.worker.borrow_mut().take();
             model.chat.set(None);
         });
-        self.controls(col().size(rel(1.0)).child(octara_chat::view(b, chat)), chat).into_view()
+        self.controls(vstack().size(fraction(1.0)).child(octara_chat::view(b, chat)), chat).into_view()
     }
 
     pub fn sent(&self) -> usize {

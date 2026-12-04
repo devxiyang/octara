@@ -101,8 +101,8 @@ impl WindowOverrides {
         }
         if let Some(theme) = self.theme {
             window.presentation.theme = match theme {
-                ThemeName::Light => Theme::light(),
-                ThemeName::Dark => Theme::dark(),
+                ThemeName::Light => Theme::system(octara::ColorScheme::Light),
+                ThemeName::Dark => Theme::system(octara::ColorScheme::Dark),
             };
         }
         if let Some(touch) = self.touch {

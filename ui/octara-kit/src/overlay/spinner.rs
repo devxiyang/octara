@@ -17,7 +17,7 @@ pub struct Spinner {
 
 /// Builds an activity indicator with a clock-synchronized arc.
 pub fn spinner() -> Spinner {
-    Spinner { root: Root::default(), track: ColorToken::Border.into(), indicator: ColorToken::TextMuted.into() }
+    Spinner { root: Root::default(), track: ColorToken::Border.into(), indicator: ColorToken::LabelSecondary.into() }
 }
 
 impl Spinner {
@@ -54,43 +54,14 @@ impl_styled!(Spinner);
 impl IntoView for Spinner {
     fn into_view(self) -> View {
         scoped(move |build| {
-            let preferences = build.system_preferences();
-            let drawn = show(
-                move |read| !read.with(preferences, |prefs| prefs.reduced_motion),
-                move |build| {
-                    const STEP: Duration = Duration::from_millis(83);
-                    let phase = build.signal(0);
-                    build.spawn("spinner", move |task| async move {
-                        loop {
-                            let next = (task.now().as_millis() / STEP.as_millis()) % 12;
-                            if task.write(|write| write.set_if_changed(phase, next)).is_none() {
-                                break;
-                            }
-                            task.sleep(STEP).await;
-                        }
-                    });
-                    canvas(move |read, canvas| draw(canvas, read.get(phase) as f32, self.track, self.indicator))
-                        .size(rel(1.0))
-                        .a11y_hidden()
-                },
-            );
-            let stationary = show(
-                move |read| read.with(preferences, |prefs| prefs.reduced_motion),
-                move |_| canvas(move |_, canvas| draw(canvas, 0.0, self.track, self.indicator)).size(rel(1.0)).a11y_hidden(),
-            );
-            self.root.apply(
-                el().size(sp(4.0))
-                    .shrink(0.0)
-                    .role(Role::ProgressIndicator)
-                    .label(KitLocale::get(build).loading)
-                    .child(drawn)
-                    .child(stationary),
-            )
+            self.root.apply(hstack().size(16).shrink(0.0).role(Role::ProgressIndicator).label(KitLocale::get(build).loading).child(
+                canvas(move |_, canvas| draw(canvas, self.track, self.indicator)).fill().spin(Duration::from_millis(850)).a11y_hidden(),
+            ))
         })
     }
 }
 
-fn draw(canvas: &mut Canvas, phase: f32, track: ColorValue, indicator: ColorValue) {
+fn draw(canvas: &mut Canvas, track: ColorValue, indicator: ColorValue) {
     let Size { width, height } = canvas.size();
     let (cx, cy) = (width / 2.0, height / 2.0);
     let radius = (width.min(height) / 2.0 - 1.5).max(1.0);
@@ -107,7 +78,7 @@ fn draw(canvas: &mut Canvas, phase: f32, track: ColorValue, indicator: ColorValu
         at(360.0),
     );
     canvas.stroke(&circle, &stroke, track);
-    let from = phase * 30.0 - 90.0;
+    let from = -90.0;
     let arc = Path::new().move_to(at(from)).arc_to((radius, radius), 0.0, false, true, at(from + 90.0));
     canvas.stroke(&arc, &stroke, indicator);
 }

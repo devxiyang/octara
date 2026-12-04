@@ -36,6 +36,7 @@ mod state;
 mod web;
 
 use state::Feed;
+pub use state::LocationHandleKey;
 
 pub const ID: ModuleId = ModuleId("octara.location");
 const FIX_TIMEOUT: Duration = Duration::from_secs(30);

@@ -26,7 +26,7 @@ members = [
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
-version = "0.3.1"
+version = "0.4.0"
 repository = "https://github.com/octoii-works/octara"
 readme = "README.md"
 keywords = ["gui", "ui", "reactive", "native", "wasm"]
@@ -75,19 +75,19 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 roxmltree = "0.21.2"
 unicode-segmentation = "1.13.3"
 naga = { version = "30.0.2", default-features = false }
-octara = { path = "ui/octara", version = "0.3.1" }
-octara-host-native = { path = "hosts/octara-host-native", version = "0.3.1" }
-octara-inspect = { path = "tooling/octara-inspect", version = "0.3.1" }
-octara-kit = { path = "ui/octara-kit", version = "0.3.1" }
-octara-markdown = { path = "ui/octara-markdown", version = "0.3.1" }
-octara-core = { path = "core/octara-core", version = "0.3.1" }
-octara-macros = { path = "core/octara-macros", version = "0.3.1" }
-octara-modules = { path = "modules/octara-modules", version = "0.3.1", default-features = false }
-octara-pipeline = { path = "render/octara-pipeline", version = "0.3.1", default-features = false }
-octara-render = { path = "render/octara-render", version = "0.3.1" }
-octara-render-metal = { path = "render/octara-render-metal", version = "0.3.1", default-features = false }
-octara-render-vulkan = { path = "render/octara-render-vulkan", version = "0.3.1" }
-octara-shader-compiler = { path = "core/octara-shader-compiler", version = "0.3.1" }
+octara = { path = "ui/octara", version = "0.4.0" }
+octara-host-native = { path = "hosts/octara-host-native", version = "0.4.0" }
+octara-inspect = { path = "tooling/octara-inspect", version = "0.4.0" }
+octara-kit = { path = "ui/octara-kit", version = "0.4.0" }
+octara-markdown = { path = "ui/octara-markdown", version = "0.4.0" }
+octara-core = { path = "core/octara-core", version = "0.4.0" }
+octara-macros = { path = "core/octara-macros", version = "0.4.0" }
+octara-modules = { path = "modules/octara-modules", version = "0.4.0", default-features = false }
+octara-pipeline = { path = "render/octara-pipeline", version = "0.4.0", default-features = false }
+octara-render = { path = "render/octara-render", version = "0.4.0" }
+octara-render-metal = { path = "render/octara-render-metal", version = "0.4.0", default-features = false }
+octara-render-vulkan = { path = "render/octara-render-vulkan", version = "0.4.0" }
+octara-shader-compiler = { path = "core/octara-shader-compiler", version = "0.4.0" }
 
 # Optimize dependencies while workspace members keep the default unoptimized builds.
 [profile.dev.package."*"]

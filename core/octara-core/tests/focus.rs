@@ -1,5 +1,5 @@
 use octara_core::model::{
-    style::{LayoutLength, State, StyleProp, When},
+    style::{LayoutLength, State, StyleCondition, StyleProp},
     theme::Theme,
 };
 use octara_core::tree::{
@@ -85,7 +85,9 @@ fn focus_within_follows_reparenting_and_clears_on_exit() {
             node,
             NodeChange::Style(Box::new(AuthoredStyle {
                 base: [StyleProp::Width(20.into())].into_iter().collect(),
-                overrides: [(When::State(State::FOCUS_WITHIN), [StyleProp::Width(40.into())].into_iter().collect())].into_iter().collect(),
+                overrides: [(StyleCondition::State(State::FOCUS_WITHIN), [StyleProp::Width(40.into())].into_iter().collect())]
+                    .into_iter()
+                    .collect(),
                 ..Default::default()
             })),
         );

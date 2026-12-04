@@ -1,6 +1,6 @@
 //! Pointer and keyboard interaction for linear and planar resize handles.
 
-use crate::headless::Control;
+use crate::headless::core::control::Control;
 use octara::prelude::*;
 
 #[derive(Clone, Copy)]

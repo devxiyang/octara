@@ -187,7 +187,7 @@ impl LayoutKernel {
                 let visual = tree.visual(at);
                 visual.transform.is_some()
                     || visual.translation.is_some()
-                    || visual.motion.layout != octara_core::model::motion::Curve::Instant
+                    || visual.layout_animation != octara_core::model::motion::Animation::None
                     || tree.scroll(at).is_some_and(|scroll| scroll.track.is_some())
             })
         {

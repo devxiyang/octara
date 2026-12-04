@@ -129,7 +129,7 @@ fn mount(build: &mut BuildCx<'_>, socket: Arc<PathBuf>, output_dir: Arc<PathBuf>
             move |_| {
                 let socket = socket.clone();
                 let repro = repro.clone();
-                el().absolute().size(0).pointer_events_none().portal_part(
+                hstack().absolute().size(0).pointer_events_none().portal_part(
                     |_| true,
                     move |build| {
                         socket::poll(build, state, socket.clone());
@@ -148,10 +148,10 @@ fn mount(build: &mut BuildCx<'_>, socket: Arc<PathBuf>, output_dir: Arc<PathBuf>
                         .absolute()
                         .top(12)
                         .right(12)
-                        .z(i32::MAX)
-                        .w(456)
-                        .max_w(rel(0.96))
-                        .max_h(rel(0.94))
+                        .z_index(i32::MAX)
+                        .width(456)
+                        .max_width(fraction(0.96))
+                        .max_height(fraction(0.94))
                     },
                 )
             },
@@ -187,8 +187,8 @@ fn detach(write: &mut WriteCx<'_>, state: State, socket: Arc<PathBuf>, repro: re
             ),
         )
         .test_id("octara-devtools-companion")
-        .w_full()
-        .h_full()
+        .fill_width()
+        .fill_height()
     });
     write.set(state.mode, Mode::Companion(companion));
 }

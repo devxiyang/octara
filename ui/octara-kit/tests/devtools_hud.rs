@@ -25,7 +25,7 @@ fn hud_and_companion_use_the_same_inspector_without_resizing_the_window() {
     let mut driver = HeadlessDriver::default().with_inspector(Inspector::default().with_repro_app("fixture::startup"));
     let definition = AppDefinition::new()
         .window(WindowDefinition::new(WindowOptions::default(), |_| {
-            col().test_id("app-content").w_full().h_full().track_interaction().child("Application")
+            vstack().test_id("app-content").fill_width().fill_height().track_interaction().child("Application")
         }))
         .with_devtools(socket);
     let target = driver.launch(definition).unwrap()[0];
@@ -79,7 +79,9 @@ fn capture_repro_saves_the_inspector_archive() {
     let mut transport = UnixTransport::bind(&socket).unwrap();
     let mut driver = HeadlessDriver::default().with_inspector(Inspector::default().with_repro_app("fixture::startup"));
     let definition = AppDefinition::new()
-        .window(WindowDefinition::new(WindowOptions::default(), |_| col().w_full().h_full().track_interaction().child("Application")))
+        .window(WindowDefinition::new(WindowOptions::default(), |_| {
+            vstack().fill_width().fill_height().track_interaction().child("Application")
+        }))
         .with_devtools_output_dir(socket, folder.path());
     let target = driver.launch(definition).unwrap()[0];
     toggle(&mut driver, target);

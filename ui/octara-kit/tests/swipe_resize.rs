@@ -5,7 +5,7 @@ use std::time::Duration;
 use octara::{HostReply, Input, InteractionEvent, PointerId, PointerKind, WindowRuntime, prelude::*};
 use octara_inspect::HeadlessDriver;
 use octara_kit::headless::{
-    Control,
+    core::control::Control,
     gesture::{Resizable, SwipeDirection, Swipeable},
 };
 
@@ -74,7 +74,7 @@ impl Mounted {
 fn swipe_resists_underflow_and_release_velocity_selects_a_detent() {
     let mut driver = HeadlessDriver::default();
     let swipe = driver.app_mut().build(|b| Swipeable::new(b, SwipeDirection::Right, [-60.0, 0.0, 120.0], 1)).unwrap();
-    let mut mounted = Mounted::new(driver, move |_| swipe.surface(swipe.handle(el().size(160).test_id("swipe"))));
+    let mut mounted = Mounted::new(driver, move |_| swipe.surface(swipe.handle(hstack().size(160).test_id("swipe"))));
     let start = point(110.0, 20.0);
     mounted.down(start);
     mounted.advance(20);
@@ -130,7 +130,7 @@ fn planar_resize_clamps_both_axes_and_supports_cancel_collapse_and_reset() {
                 .collapsible(b, collapsed)
         })
         .unwrap();
-    let mut mounted = Mounted::new(driver, move |_| resize.handle(el().size(160).test_id("resize")));
+    let mut mounted = Mounted::new(driver, move |_| resize.handle(hstack().size(160).test_id("resize")));
     let value = |mounted: &mut Mounted| mounted.driver.app_mut().update(|w| w.get(resize.value())).unwrap();
     let start = point(55.0, 55.0);
     let end = point(125.0, 12.0);

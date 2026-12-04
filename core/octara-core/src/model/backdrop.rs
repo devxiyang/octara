@@ -38,6 +38,21 @@ pub struct BackdropFilter {
     pub chromatic: f32,
 }
 
+pub(crate) const OPAQUE_GLASS: f32 = 0.999;
+
+pub(crate) fn resolve_glass_filter(mut filter: BackdropFilter, opacity: f32, reduced_transparency: bool) -> Option<BackdropFilter> {
+    if reduced_transparency || opacity >= OPAQUE_GLASS {
+        return None;
+    }
+    if opacity > 0.0 {
+        let alpha = filter.tint.components[3];
+        filter.tint = filter.tint.with_alpha(alpha + (1.0 - alpha) * opacity);
+        filter.highlight *= 1.0 - opacity;
+        filter.chromatic *= 1.0 - opacity;
+    }
+    Some(filter)
+}
+
 impl BackdropFilter {
     /// A neutral filter with the supplied sampling radius.
     pub const fn new(radius: f32) -> Self {
@@ -61,8 +76,8 @@ impl BackdropFilter {
             vibrancy: 0.025,
             tint: Color::new([1.0, 1.0, 1.0, 0.12]),
             grain: 0.006,
-            highlight: 0.3,
-            chromatic: 0.35,
+            highlight: 0.12,
+            chromatic: 0.15,
             ..Self::new(radius)
         }
     }

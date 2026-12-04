@@ -51,6 +51,7 @@ struct EntryState {
     relates: bool,
     bounds_demand: bool,
     scrollport: bool,
+    feathering: bool,
     text_clip: Option<TextClip>,
     inert: bool,
 }
@@ -86,6 +87,8 @@ struct Pending {
     created: FxHashSet<NodeId>,
     retired: FxHashSet<NodeId>,
     exits: FxHashMap<NodeId, exit::ExitPlan>,
+    reentries: FxHashMap<NodeId, exit::ReentryPose>,
+    scroll_edges: FxHashMap<NodeId, geometry::ScrollEdges>,
     observed: FxHashSet<NodeId>,
     full_measure: bool,
     reveals: Option<(FxHashMap<NodeId, octara_core::model::motion::TextRevealTrack>, js_sys::Array)>,
@@ -335,6 +338,8 @@ impl DomEngine {
         let virtual_slots = self.virtual_slot_changes(tree, delta);
         let mut geometry = self.prepare_geometry(tree, delta, &virtual_slots, &resized, measure_all);
         let mut feedback = ProjectFeedback::default();
+        let departures = self.capture_departures(delta, now);
+        self.capture_reentries(delta);
         let exits = self.capture_exits(tree, delta, now);
         let (created, moved) = self.patch_structure(tree, delta, exits, &mut feedback)?;
         let replaced_inert = created.iter().any(|node| self.authored_inert.contains(node));
@@ -368,10 +373,15 @@ impl DomEngine {
             styles.extend(self.dom.paint_nodes());
         }
         if last_reduced_motion != self.reduced_motion {
-            styles.extend(self.entries.keys().copied().filter(|&node| !tree.visual(node).motion.is_none()));
+            styles.extend(
+                self.entries.keys().copied().filter(|&node| tree.visual(node).animation != octara_core::model::motion::Animation::None),
+            );
             self.pending().reduced_motion = Some(self.reduced_motion);
         }
         self.patch_styles(tree, delta, viewport, viewport_changed, now, &mut styles)?;
+        if measure_all || !styles.is_empty() || !resized.is_empty() || !delta.layout_dirty.is_empty() {
+            self.patch_concentric_radii(tree)?;
+        }
         self.patch_virtual_extents(tree, delta, &created)?;
         self.patch_editors(tree, delta, &created, &styles)?;
         let changed_images = self.patch_images(tree, &styles)?;
@@ -383,9 +393,11 @@ impl DomEngine {
         let measured = self.read_geometry(tree, delta, &created, &anchors, reveal_focus, geometry)?;
         self.update_canvases(tree, viewport, &measured, &delta.paint_dirty)?;
         self.report_feedback(tree, viewport, &anchors, &measured, &mut feedback);
+        self.stage_scroll_edges(tree, measured.iter().copied().chain(styles.iter()));
         self.stage_paints(tree, &styles, &measured, viewport.scale, now);
         self.report_exits(tree, now, &mut feedback);
-        let measure_flips = measure_all
+        let measure_flips = last_reduced_motion != self.reduced_motion
+            || measure_all
             || !resized.is_empty()
             || !styles.is_empty()
             || !created.is_empty()
@@ -393,14 +405,19 @@ impl DomEngine {
             || !delta.retired.is_empty()
             || !delta.layout_dirty.is_empty()
             || !virtual_slots.is_empty();
-        feedback.next_deadline =
-            feedback.next_deadline.into_iter().chain(self.stage_reveals(tree, now)).chain(self.stage_flips(tree, now, measure_flips)).min();
+        feedback.next_deadline = feedback
+            .next_deadline
+            .into_iter()
+            .chain(self.stage_reveals(tree, now))
+            .chain(self.stage_flips(tree, delta, now, measure_flips, departures))
+            .min();
         Ok(feedback)
     }
 }
 
 impl Drop for DomEngine {
     fn drop(&mut self) {
+        self.clear_periodic();
         self.dom.clear_paint();
         reveal::octara_clear_reveals(&self.surface);
         for element in self.entries.values().flat_map(EntryState::mounted_external_media) {

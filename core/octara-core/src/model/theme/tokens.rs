@@ -1,15 +1,12 @@
 //! Design tokens for surface treatment, interaction motion, density, and haptics.
 
-use std::f32::consts::TAU;
-
-use crate::model::backdrop::BackdropFilter;
-use crate::model::motion::{Curve, Motion, Spring};
+use crate::model::backdrop::{BackdropFilter, OPAQUE_GLASS, resolve_glass_filter};
 
 use super::{Color, ColorScheme, ColorToken, Theme};
 
 /// How a themed surface is rendered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum MaterialToken {
+pub enum Material {
     /// An opaque surface at the base background level.
     #[default]
     Solid,
@@ -43,81 +40,57 @@ pub struct MaterialStyle {
     pub terminal_border: Option<TerminalBorder>,
 }
 
-impl MaterialToken {
-    /// Resolves the solid fallback and optional backdrop effect.
-    pub fn resolve(self, theme: &Theme, reduced_transparency: bool, terminal: bool) -> MaterialStyle {
-        if let Some(mut style) = theme.overlay.and_then(|overlay| overlay.material(self)) {
-            style.fallback = style.fallback.with_alpha(1.0);
-            if reduced_transparency || terminal {
-                style.backdrop = None;
-            }
-            if !terminal {
-                style.terminal_border = None;
-            }
-            return style;
+impl Material {
+    pub const fn is_glass(self) -> bool {
+        matches!(self, Self::GlassThin | Self::GlassRegular | Self::GlassThick | Self::GlassChrome)
+    }
+
+    /// Resolves the material for this theme and the host's glass opacity baseline.
+    pub fn resolve(self, theme: &Theme, reduced_transparency: bool, host_glass_opacity: f32, terminal: bool) -> MaterialStyle {
+        let mut style = theme.materials.get(self).unwrap_or_else(|| self.default_style(theme));
+        style.fallback = style.fallback.with_alpha(1.0);
+        let opacity = theme.effective_glass_opacity(host_glass_opacity);
+        style.backdrop = style.backdrop.and_then(|filter| resolve_glass_filter(filter, opacity, reduced_transparency || terminal));
+        if !terminal {
+            style.terminal_border = None;
         }
-        use ColorToken::{Background, Surface, SurfaceElevated};
+        style
+    }
+
+    pub(crate) fn has_backdrop(self, theme: &Theme) -> bool {
+        theme.materials.get(self).map_or_else(|| self.is_glass(), |style| style.backdrop.is_some())
+    }
+
+    pub(crate) fn opaque_glass_fallback(self, theme: &Theme, reduced_transparency: bool, host_glass_opacity: f32) -> Option<Color> {
+        ((reduced_transparency || theme.effective_glass_opacity(host_glass_opacity) >= OPAQUE_GLASS) && self.has_backdrop(theme))
+            .then(|| self.resolve(theme, false, host_glass_opacity, false).fallback)
+    }
+
+    fn default_style(self, theme: &Theme) -> MaterialStyle {
+        use ColorToken::{Canvas, Elevated, Surface};
         let (fallback, glass) = match self {
-            Self::Solid => (Background, None),
+            Self::Solid => (Canvas, None),
             Self::Surface => (Surface, None),
-            Self::Elevated => (SurfaceElevated, None),
+            Self::Elevated => (Elevated, None),
             Self::GlassThin => (Surface, Some((12.0, 0.28))),
-            Self::GlassRegular => (SurfaceElevated, Some((20.0, 0.45))),
-            Self::GlassThick => (SurfaceElevated, Some((32.0, 0.67))),
+            Self::GlassRegular => (Elevated, Some((20.0, 0.45))),
+            Self::GlassThick => (Elevated, Some((32.0, 0.67))),
             Self::GlassChrome => (Surface, Some((25.0, 0.54))),
         };
         let fallback = theme.get(fallback).with_alpha(1.0);
-        let backdrop = glass.filter(|_| !reduced_transparency && !terminal).map(|(radius, opacity)| {
+        let backdrop = glass.map(|(radius, opacity)| {
             let mut filter = BackdropFilter::liquid_glass(radius);
             filter.tint = fallback.with_alpha(opacity);
-            filter.highlight = if theme.scheme == ColorScheme::Dark { 0.35 } else { 0.25 };
+            filter.highlight = if theme.scheme == ColorScheme::Dark { 0.12 } else { 0.10 };
+            filter.chromatic = if theme.scheme == ColorScheme::Dark { 0.15 } else { 0.12 };
             filter
         });
-        let terminal_border = match (terminal, self) {
-            (false, _) | (_, Self::Solid) => None,
-            (_, Self::Surface | Self::Elevated) => Some(TerminalBorder::Single),
+        let terminal_border = match self {
+            Self::Solid => None,
+            Self::Surface | Self::Elevated => Some(TerminalBorder::Single),
             _ => Some(TerminalBorder::Rounded),
         };
         MaterialStyle { fallback, backdrop, terminal_border }
-    }
-}
-
-/// Default interaction curves that respect the host's motion preferences.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum MotionToken {
-    #[default]
-    Instant,
-    /// Brief motion for press feedback and small controls.
-    Tactile,
-    /// Direct motion for menus and popovers.
-    Snappy,
-    /// Controlled travel for sheets, disclosure, and rearrangement.
-    Smooth,
-    /// A short transition for color and opacity only.
-    Color,
-}
-
-impl MotionToken {
-    /// Resolves a token into the engine's velocity-preserving spring or color curve.
-    pub fn resolve(self, scale: f32, reduced_motion: bool, terminal: bool) -> Motion {
-        if terminal || !scale.is_finite() || scale <= 0.0 {
-            return Motion::NONE;
-        }
-        if self == Self::Color {
-            let fade = Curve::EaseOut(if reduced_motion { 0.12 } else { 0.12 * scale });
-            return Motion { color: fade, opacity: fade, ..Motion::NONE };
-        }
-        if reduced_motion {
-            return Motion::NONE;
-        }
-        let (stiffness, bounce) = match self {
-            Self::Tactile => (650.0_f32, 0.0),
-            Self::Snappy => (420.0, 0.04),
-            Self::Smooth => (260.0, 0.0),
-            Self::Instant | Self::Color => return Motion::NONE,
-        };
-        let duration = (TAU / stiffness.sqrt() * scale).max(f32::MIN_POSITIVE);
-        Motion::all(Spring::new(duration, bounce).into())
     }
 }
 

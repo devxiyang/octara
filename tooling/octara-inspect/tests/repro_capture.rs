@@ -9,14 +9,15 @@ const ENTRY: &str = "fixture::startup";
 fn startup() -> AppDefinition {
     AppDefinition::new().state_schema("repro/1").window(WindowDefinition::new(WindowOptions::default(), |build| {
         let count = build.persisted("count", || 0u32);
-        el().test_id("increment")
+        hstack()
+            .test_id("increment")
             .role(Role::Button)
-            .w(140)
-            .h(40)
-            .bg(ColorToken::Accent)
-            .on_press(move |write| write.update(count, |count| *count += 1))
-            .child(text(move |read: &mut ReadCx<'_>| format!("Count {}", read.get(count))).text_color(move |read: &mut ReadCx<'_>| {
-                if read.get(count) == 0 { ColorToken::Text } else { ColorToken::custom("repro-unregistered-color") }
+            .width(140)
+            .height(40)
+            .background(ColorToken::Accent)
+            .on_tap(move |write| write.update(count, |count| *count += 1))
+            .child(text(move |read: &mut ReadCx<'_>| format!("Count {}", read.get(count))).foreground(move |read: &mut ReadCx<'_>| {
+                if read.get(count) == 0 { ColorToken::Label } else { ColorToken::custom("repro-unregistered-color") }
             }))
     }))
 }

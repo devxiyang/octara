@@ -1,25 +1,15 @@
 //! Collections, layout surfaces, and structural components.
 
-pub mod card;
-pub mod data_table;
 pub mod disclosure;
-pub mod empty_state;
-pub mod kbd;
 pub mod list;
 pub mod scroll_area;
-pub mod separator;
 pub mod split_pane;
 pub mod splitter;
 pub mod tree_view;
 
-pub use card::{Card, card};
-pub use data_table::{DataTable, data_table};
 pub use disclosure::{Disclosure, disclosure};
-pub use empty_state::{EmptyState, empty_state};
-pub use kbd::{Kbd, kbd};
 pub use list::{List, ListHeader, ListItem, list, list_header, list_item};
 pub use scroll_area::{ScrollArea, scroll_area};
-pub use separator::{Separator, separator};
 pub use split_pane::{SplitPane, split_pane};
 pub use splitter::{Splitter, splitter};
 pub use tree_view::{TreeView, tree_view};
@@ -31,29 +21,27 @@ const ROW_GROUP: &str = "kit-data-row";
 
 fn collection_row(element: El) -> El {
     element
-        .min_h(sp(7.5))
-        .when(When::Touch, |style| style.min_h(TOUCH_TARGET).min_w(TOUCH_TARGET))
-        .text_size(FontSizeToken::Sm)
-        .border(1.0)
-        .border_color(Color::TRANSPARENT)
-        .motion_color()
-        .when(State::HOVER, |style| style.bg(ColorToken::SurfaceHover))
-        .when(State::SELECTED, |style| style.bg(ColorToken::SurfacePressed))
-        .when(State::FOCUS_VISIBLE, |style| style.border_color(ColorToken::Focus))
-        .when(State::DISABLED, |style| style.opacity(0.5))
+        .min_height(spacing_steps(7.5))
+        .for_input_mode(InputMode::Touch, |style| style.min_height(TOUCH_TARGET).min_width(TOUCH_TARGET))
+        .font(Font::Subheadline)
+        .animation(Animation::fade(0.16))
+        .for_state(State::PRESSED, |style| style.background(ColorToken::FillPressed))
+        .for_state(State::SELECTED, |style| style.background(ColorToken::FillPressed))
+        .focus_visible(|style| style.ring(2).ring_color(ColorToken::Focus.alpha(0.55)))
+        .for_state(State::DISABLED, |style| style.opacity(0.5))
 }
 
 fn reveal_actions(group: &'static str, content: impl IntoView) -> El {
-    row()
+    hstack()
         .focus_group(FocusGroup::horizontal())
-        .align(AlignItems::Center)
-        .gap_1()
-        .shrink_0()
-        .motion_color()
+        .align(octara::Align::Center)
+        .spacing(spacing_steps(1.0))
+        .fixed()
+        .animation(Animation::fade(0.12))
         .opacity(0.0)
         .pointer_events_none()
         .group_hover(group, |style| style.opacity(1.0).style(StyleProp::PointerEvents(true)))
         .focus_within(|style| style.opacity(1.0).style(StyleProp::PointerEvents(true)))
-        .when(When::Touch, |style| style.opacity(1.0).style(StyleProp::PointerEvents(true)))
+        .for_input_mode(InputMode::Touch, |style| style.opacity(1.0).style(StyleProp::PointerEvents(true)))
         .child(content)
 }

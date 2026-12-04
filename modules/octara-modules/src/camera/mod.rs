@@ -162,7 +162,7 @@ impl Feed {
         };
         let build = cx.build();
         let signal = build.signal(initial);
-        build.provide(CameraHandle(signal.read_only()));
+        build.provide_env::<CameraHandleKey>(CameraHandle(signal.read_only()));
         let feed = self.clone();
         build.on_module_event::<Changed>(move |write, _| {
             let status = {
@@ -508,3 +508,8 @@ impl OctaraModule for MockCamera {
 }
 
 type Result<T, E = ModuleError> = std::result::Result<T, E>;
+
+pub struct CameraHandleKey;
+impl octara::EnvKey for CameraHandleKey {
+    type Value = CameraHandle;
+}

@@ -129,7 +129,7 @@ fn label_range(source: &str, link: &Range<usize>) -> Option<Range<usize>> {
 }
 
 fn code() -> RichSpan {
-    RichSpan { mono: true, background: Some(ColorToken::SurfacePressed.into()), ..Default::default() }
+    RichSpan { mono: true, background: Some(ColorToken::FillPressed.into()), ..Default::default() }
 }
 
 fn link() -> RichSpan {
@@ -139,7 +139,7 @@ fn link() -> RichSpan {
 fn pill() -> RichSpan {
     RichSpan {
         weight: Some(600),
-        background: Some(ColorToken::SurfacePressed.into()),
+        background: Some(ColorToken::FillPressed.into()),
         color: Some(ColorToken::Accent.into()),
         padding_x: Some(3.0),
         radius: Some(4.0),

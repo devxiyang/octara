@@ -2,7 +2,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use octara::module::ModuleError;
-use octara::{AppDefinition, El, WindowDefinition, WindowId, WindowOptions, col};
+use octara::{AppDefinition, El, WindowDefinition, WindowId, WindowOptions, vstack};
 use octara_inspect::{
     HeadlessDriver, Inspector,
     replay::{Replay, TraceRecorder},
@@ -41,7 +41,7 @@ fn mock_persistent_profiles_share_cookies_and_redact_replay() {
         .launch(AppDefinition::new().with_module(mock).window(WindowDefinition::new(WindowOptions::default(), move |_| {
             let persistent = WebViewProps::html("").profile(WebViewProfile::Persistent("signed-in".into()));
             let ephemeral = WebViewProps::html("").profile(WebViewProfile::Ephemeral);
-            col().children([
+            vstack().children([
                 observed("writer", persistent.clone(), &observed_events),
                 observed("reader", persistent, &observed_events),
                 observed("ephemeral", ephemeral, &observed_events),
@@ -118,7 +118,7 @@ fn mock_delivers_typed_download_decisions_and_scripts_in_document_order() {
                     injection_time: ScriptInjectionTime::DocumentStart,
                     main_frame_only: false,
                 });
-            col().children([
+            vstack().children([
                 observed("download", download, &observed_events),
                 observed("blocked", blocked, &observed_events),
                 observed("scripted", scripted, &observed_events),

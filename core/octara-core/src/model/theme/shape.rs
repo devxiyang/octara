@@ -25,32 +25,54 @@ impl BoxShadow {
     }
 }
 
-/// Corner radius steps (Tailwind v4 `rounded-xs` … `rounded-4xl`).
+/// A corner radius from the current theme.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RadiusToken {
     None,
-    Xs,
-    Sm,
-    Md,
-    Lg,
-    Xl,
-    Xl2,
-    Xl3,
-    Xl4,
+    ExtraSmall,
+    Small,
+    Medium,
+    Large,
+    ExtraLarge,
+    Panel,
+    Window,
+    Presentation,
 }
 
-/// Shadow steps (Tailwind `shadow-2xs` … `shadow-2xl`, GPUI's `shadow_*`).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum ShadowToken {
-    None,
-    Xs2,
-    Xs,
-    Sm,
-    Md,
-    Lg,
-    Xl,
-    Xl2,
+/// A silhouette for a fill or a clipping boundary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Rounded(crate::model::style::Radius),
+    Capsule,
+    Circle,
+    Concentric,
+}
+
+/// Semantic depth of a surface above its content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Elevation {
+    #[default]
+    Flat,
+    Subtle,
+    Floating,
+    Modal,
+}
+
+/// Shadow layers associated with the theme's elevations.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Elevations {
+    layers: [ShadowLayers; 4],
+}
+
+impl Elevations {
+    pub fn set(&mut self, depth: Elevation, shadows: impl IntoIterator<Item = BoxShadow>) {
+        self.layers[depth as usize] = shadow_layers(shadows);
+    }
+
+    pub fn get(&self, depth: Elevation) -> &[BoxShadow] {
+        self.layers[depth as usize].as_slice()
+    }
 }
 
 pub(super) type ShadowLayers = Inline<BoxShadow, { Theme::SHADOW_LAYER_CAPACITY }>;
@@ -64,18 +86,16 @@ pub(super) fn shadow_layers(shadows: impl IntoIterator<Item = BoxShadow>) -> Sha
     layers
 }
 
-/// Tailwind v4's shadows (black at 5–25 %), as GPUI's `shadow_*` use them.
-pub(super) fn tailwind_shadows() -> [ShadowLayers; 8] {
-    let black = |a: f32| Color::new([0.0, 0.0, 0.0, a]);
-    let s = |y: f32, blur: f32, spread: f32, a: f32| BoxShadow::new(0.0, y, black(a)).blur_radius(blur).spread_radius(spread);
-    [
-        shadow_layers([]),
-        shadow_layers([s(1.0, 0.0, 0.0, 0.05)]),
-        shadow_layers([s(1.0, 2.0, 0.0, 0.05)]),
-        shadow_layers([s(1.0, 3.0, 0.0, 0.1), s(1.0, 2.0, -1.0, 0.1)]),
-        shadow_layers([s(4.0, 6.0, -1.0, 0.1), s(2.0, 4.0, -2.0, 0.1)]),
-        shadow_layers([s(10.0, 15.0, -3.0, 0.1), s(4.0, 6.0, -4.0, 0.1)]),
-        shadow_layers([s(20.0, 25.0, -5.0, 0.1), s(8.0, 10.0, -6.0, 0.1)]),
-        shadow_layers([s(25.0, 50.0, -12.0, 0.25)]),
-    ]
+impl Default for Elevations {
+    fn default() -> Self {
+        let shade = |y, blur, alpha| BoxShadow::new(0.0, y, Color::BLACK.with_alpha(alpha)).blur_radius(blur);
+        Self {
+            layers: [
+                shadow_layers([]),
+                shadow_layers([shade(1.0, 4.0, 0.08)]),
+                shadow_layers([shade(2.0, 6.0, 0.08), shade(5.0, 18.0, 0.14)]),
+                shadow_layers([shade(5.0, 16.0, 0.12), shade(14.0, 38.0, 0.20)]),
+            ],
+        }
+    }
 }

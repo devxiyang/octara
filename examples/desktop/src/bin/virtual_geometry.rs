@@ -17,36 +17,38 @@ fn view(cx: &mut BuildCx<'_>) -> El {
             w.reconcile_list(rows, (1..=ROWS).map(|key| (key, format!("Row {key}. {}", WORDS.repeat((1 + key % 7) as usize)))).collect());
         });
     });
-    col()
-        .size(rel(1.0))
-        .p(sp(4.0))
-        .gap(sp(2.0))
-        .child(text("Virtual geometry").role(Role::Heading).text_size(FontSizeToken::Xl))
+    vstack()
+        .size(fraction(1.0))
+        .padding(spacing_steps(4.0))
+        .spacing(spacing_steps(2.0))
+        .child(text("Virtual geometry").role(Role::Heading).font(Font::Title2))
         .child(
-            row()
-                .gap(sp(2.0))
+            hstack()
+                .spacing(spacing_steps(2.0))
                 .child(
                     button("Narrow or widen rows")
                         .test_id("geometry-width")
-                        .on_press(move |w| w.update(width, |wide| *wide = if *wide == 640 { 400 } else { 640 })),
+                        .on_tap(move |w| w.update(width, |wide| *wide = if *wide == 640 { 400 } else { 640 })),
                 )
-                .child(button("Insert before current rows").test_id("geometry-insert").on_press(move |w| {
+                .child(button("Insert before current rows").test_id("geometry-insert").on_tap(move |w| {
                     let key = w.get(next);
                     w.set(next, key + 1);
                     w.insert_row(rows, 0, key, format!("New row {key}. {WORDS}"));
                 }))
-                .child(button("Reveal row 5,000").test_id("geometry-reveal").on_press(|w| w.reveal_row("geometry-list", 5000_u32))),
+                .child(button("Reveal row 5,000").test_id("geometry-reveal").on_tap(|w| w.reveal_row("geometry-list", 5000_u32))),
         )
         .child(
-            col()
+            vstack()
                 .test_id("geometry-list")
                 .grow(1.0)
-                .min_h(0)
+                .min_height(0)
                 .overflow_y(Overflow::Scroll)
                 .maintain_scroll_anchor(true)
-                .style_with(move |r, p| p.w(r.get(width)))
+                .style_with(move |r, p| p.width(r.get(width)))
                 .child(virtual_each(rows, VirtualOptions { estimated_row_height: 88.0, ..Default::default() }, |_, &key, row| {
-                    text(move |r: &mut ReadCx<'_>| r.try_get(row).unwrap_or_default()).test_id(format!("geometry-row-{key}")).p(sp(2.0))
+                    text(move |r: &mut ReadCx<'_>| r.try_get(row).unwrap_or_default())
+                        .test_id(format!("geometry-row-{key}"))
+                        .padding(spacing_steps(2.0))
                 })),
         )
 }

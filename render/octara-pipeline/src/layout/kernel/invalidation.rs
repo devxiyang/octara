@@ -279,7 +279,7 @@ impl LayoutKernel {
                 Measurement::Multiline { value_rev: editor.value_rev(), secure: editor.is_secure(), rows: editor.rows, style }
             }
         } else if let Some(text) = tree.text(node) {
-            Measurement::Text { revision: text.text_rev, style: tree.text_style(node), mono: tree.theme_at(node).font_mono }
+            Measurement::Text { revision: text.text_rev, style: tree.text_style(node), mono: tree.theme_at(node).typography.mono }
         } else {
             Measurement::Leaf(tree.node(node).expect("retained measure node").layout_rev)
         };

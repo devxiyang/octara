@@ -52,7 +52,7 @@ impl Feed {
         };
         let build = cx.build();
         let signal = build.signal(initial);
-        build.provide(LocationHandle(signal.read_only()));
+        build.provide_env::<LocationHandleKey>(LocationHandle(signal.read_only()));
         let feed = self.clone();
         build.on_module_event::<LocationChanged>(move |write, _| {
             // Read the latest state even if several updates or a stop were queued together.
@@ -289,4 +289,9 @@ impl Drop for Watch {
             let _ = state.clear_position();
         }
     }
+}
+
+pub struct LocationHandleKey;
+impl octara::EnvKey for LocationHandleKey {
+    type Value = LocationHandle;
 }

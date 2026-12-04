@@ -9,7 +9,7 @@ use octara_core::model::{
     paint::PaintInput,
     semantics::{Checked, NumericRange},
     style::Transform3D,
-    theme::{Color, ColorToken, ColorValue, Fill, ThemePatch},
+    theme::{Color, ColorToken, ColorValue, Fill},
 };
 use octara_core::runtime::{Binding, Field, ReadCx, ReadSignal, Signal};
 use octara_core::tree::editor::EditorRichText;
@@ -95,7 +95,6 @@ pub(crate) use static_prop;
 
 static_prop! {
     EditorRichText => [EditorRichText],
-    ThemePatch => [ThemePatch],
     ImageSource => [AssetHandle, ImageSource],
     bool => [bool],
     Option<bool> => [bool, Option<bool>],

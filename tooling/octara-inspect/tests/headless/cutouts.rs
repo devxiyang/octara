@@ -59,17 +59,17 @@ fn native_cutout_routes_hits_at_the_completed_position_and_respects_coverage() {
     let mut driver = HeadlessDriver::default();
     let moved = driver.app_mut().build(|build| build.signal(false)).unwrap();
     let definition = AppDefinition::new().with_module(CutoutModule).window(WindowDefinition::new(options(), move |_| {
-        el().position(Position::Relative).size(rel(1.0)).child((
+        hstack().position(Position::Relative).size(fraction(1.0)).child((
             typed_native_view(KIND, TypedNativeProps::new((), None))
                 .native_slot(NativeSlot::Underlay)
                 .test_id("native")
                 .position(Position::Absolute)
                 .style_with(move |read, style| style.left(if read.get(moved) { 120 } else { 20 }))
                 .top(20)
-                .w(80)
-                .h(50)
-                .rounded(6),
-            el().position(Position::Absolute).left(32).top(32).w(24).h(24).bg(rgb(0x3264a8)),
+                .width(80)
+                .height(50)
+                .corner_radius(6),
+            hstack().position(Position::Absolute).left(32).top(32).width(24).height(24).background(rgb(0x3264a8)),
         ))
     }));
     let window = driver.launch(definition).unwrap()[0];

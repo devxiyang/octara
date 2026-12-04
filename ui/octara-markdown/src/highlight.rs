@@ -265,10 +265,10 @@ fn highlight(pack: LanguagePack, mut rest: &str) -> Vec<Rich> {
 
 fn token(pack: LanguagePack, input: &str, first: char) -> (usize, Option<ColorToken>) {
     if pack.line_comment(input) {
-        return (input.find('\n').unwrap_or(input.len()), Some(ColorToken::TextMuted));
+        return (input.find('\n').unwrap_or(input.len()), Some(ColorToken::LabelSecondary));
     }
     if matches!(pack, LanguagePack::Rust | LanguagePack::JavaScript) && input.starts_with("/*") {
-        return (block_comment(input, pack == LanguagePack::Rust), Some(ColorToken::TextMuted));
+        return (block_comment(input, pack == LanguagePack::Rust), Some(ColorToken::LabelSecondary));
     }
     if pack.quote(first)
         && let Some(len) = string_literal(input, first, pack)

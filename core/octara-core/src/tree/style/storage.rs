@@ -22,12 +22,64 @@ impl Tree {
         *self.layout_style_ref(node)
     }
 
+    /// Resolves a material using the node's theme and the window's host preferences.
+    pub fn material_style(&self, node: NodeId, material: crate::model::theme::Material) -> crate::model::theme::MaterialStyle {
+        material.resolve(self.theme_at(node), self.reduced_transparency, self.system_preferences.glass_opacity, false)
+    }
+
+    /// Returns the opaque paint when the effective glass settings suppress a material backdrop.
+    pub fn opaque_glass_fallback(&self, node: NodeId, material: crate::model::theme::Material) -> Option<crate::model::theme::Color> {
+        material.opaque_glass_fallback(self.theme_at(node), self.reduced_transparency, self.system_preferences.glass_opacity)
+    }
+
+    pub(crate) fn authored_backdrop(&self, node: NodeId) -> Option<crate::model::backdrop::BackdropFilter> {
+        use crate::model::custom::BackdropEffect;
+        match self.paint(node)?.custom.as_ref()?.program.downcast_ref::<BackdropEffect>()? {
+            BackdropEffect::Builtin(filter) => Some(*filter),
+            BackdropEffect::Shader(_) => None,
+        }
+    }
+
+    /// Resolves a directly authored backdrop against the same node profile as themed materials.
+    pub fn backdrop_style(&self, node: NodeId) -> Option<crate::model::theme::MaterialStyle> {
+        use crate::model::{
+            backdrop::resolve_glass_filter,
+            theme::{ColorToken, MaterialStyle},
+        };
+        let filter = self.authored_backdrop(node)?;
+        let theme = self.theme_at(node);
+        let visual = self.visual(node);
+        let fallback = visual
+            .background
+            .filter(|color| color.components[3] > 0.0)
+            .or_else(|| (filter.tint.components[3] > 0.0).then_some(filter.tint))
+            .unwrap_or_else(|| theme.get(ColorToken::Surface))
+            .with_alpha(1.0);
+        let opacity = theme.effective_glass_opacity(self.system_preferences.glass_opacity);
+        let backdrop = resolve_glass_filter(filter, opacity, self.reduced_transparency);
+        Some(MaterialStyle { fallback, backdrop, terminal_border: None })
+    }
+
+    /// Whether an ancestor already supplies a live glass material.
+    pub fn has_backdrop_material_ancestor(&self, node: NodeId) -> bool {
+        std::iter::successors(self.logical_parent(node), |&parent| self.logical_parent(parent)).any(|parent| {
+            self.backdrop_style(parent).map_or_else(
+                || self.visual(parent).material.is_some_and(|material| self.material_style(parent, material).backdrop.is_some()),
+                |style| style.backdrop.is_some(),
+            )
+        })
+    }
+
     pub fn visual(&self, node: NodeId) -> Visual {
         *self.style_interner.visual(self.style_ids(node).visual)
     }
 
     pub fn text_style(&self, node: NodeId) -> TextStyle {
         *self.style_interner.text(self.style_ids(node).text)
+    }
+
+    pub(in crate::tree) fn touch_profile(&self) -> bool {
+        self.touch
     }
 
     pub fn reduced_transparency(&self) -> bool {
