@@ -19,6 +19,7 @@ pub(super) struct MockTerminal {
     pub cursor: (usize, usize),
     pub scrollback: Vec<String>,
     pub writes: usize,
+    pub controls: Vec<Vec<u8>>,
     pub begins: usize,
     pub ends: usize,
     pub visible: bool,
@@ -51,6 +52,7 @@ impl Mock {
             cursor: (0, 0),
             scrollback: Vec::new(),
             writes: 0,
+            controls: Vec::new(),
             begins: 0,
             ends: 0,
             visible: true,
@@ -73,6 +75,11 @@ impl Mock {
 }
 
 impl FrameWriter for Mock {
+    fn write_control(&mut self, command: &[u8]) -> io::Result<bool> {
+        self.0.borrow_mut().controls.push(command.to_vec());
+        Ok(true)
+    }
+
     fn write_frame(&mut self, frame: &[u8]) -> io::Result<()> {
         let mut mock = self.0.borrow_mut();
         assert!(frame.starts_with(b"\x1b[?2026h"));

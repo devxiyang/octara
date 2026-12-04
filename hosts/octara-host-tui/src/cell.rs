@@ -282,7 +282,8 @@ impl Grid {
         }
     }
 
-    pub(crate) fn tint(&mut self, y: usize, left: usize, right: usize, color: Color, canvas: Color, text: Color, oklab: bool) {
+    pub(crate) fn tint(&mut self, y: usize, columns: std::ops::Range<usize>, color: Color, canvas: Color, text: Color, oklab: bool) {
+        let std::ops::Range { start: left, end: right } = columns;
         let row = &mut self.cells[y * self.cols..(y + 1) * self.cols];
         let left = left - usize::from(row[left].attrs & CONTINUATION != 0);
         let right = right + usize::from(row[right - 1].attrs & WIDE != 0);

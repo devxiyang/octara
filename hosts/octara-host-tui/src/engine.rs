@@ -164,6 +164,11 @@ impl TuiHostEngine {
         self.mapping.top = top;
 
         let canvas = self.capabilities.background.unwrap_or(tree.theme().palette.canvas);
+        let selection: Vec<_> = tree
+            .document_selections()
+            .filter(|(_, [anchor, focus])| anchor != focus)
+            .flat_map(|(region, selection)| tree.selected_text_ranges(region, selection).into_iter().flatten())
+            .collect();
         let mut raster = Raster {
             tree,
             layout: &self.layout,
@@ -174,6 +179,7 @@ impl TuiHostEngine {
             monochrome: self.capabilities.color == crate::ColorTier::NoColor,
             hits: self.options.mouse().then_some(&mut self.hits),
             effects: Some(&self.effects),
+            selection: &selection,
         };
         raster.paint();
         self.caret = tree.focus().and_then(|node| Some((node, raster::caret(tree, &self.layout, &mut self.measure, node)?)));
@@ -435,6 +441,10 @@ impl HostEngine for TuiHostEngine {
         let col = column.unwrap_or(col as f32);
         let end = lines.clusters.last().map_or(0, |cluster| cluster.end);
         Some((lines.byte_at(next, col, end).0, col))
+    }
+
+    fn document_line_selection(&self) -> bool {
+        true
     }
 
     fn paste_commit_kind(&self) -> octara_core::model::text::CommitKind {

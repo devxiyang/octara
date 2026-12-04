@@ -137,6 +137,10 @@ impl Tree {
         self.has_table(node, TableMask::PROVENANCE).then_some(())?;
         self.tables.provenance.get(node)
     }
+    pub fn document_selections(&self) -> impl Iterator<Item = (NodeId, crate::tree::selection::DocSelection)> + '_ {
+        self.doc_selections.iter().map(|(node, &selection)| (node, selection))
+    }
+
     pub fn doc_selection(&self, region: NodeId) -> Option<DocSelection> {
         self.doc_selections.get(region).copied()
     }

@@ -7,6 +7,8 @@ use octara_core::model::theme::{Color, ColorScheme, Theme};
 pub struct TuiOptions {
     pub screen: ScreenMode,
     pub target_fps: u8,
+    pub copy_on_select: Option<bool>,
+    pub scroll_speed: f32,
     pub reduce_motion: bool,
     pub icons: IconProfile,
     pub mouse: Option<bool>,
@@ -20,6 +22,8 @@ impl Default for TuiOptions {
         Self {
             screen: ScreenMode::AlternateScreen,
             target_fps: 60,
+            copy_on_select: None,
+            scroll_speed: 3.0,
             reduce_motion: false,
             icons: IconProfile::Unicode,
             mouse: None,

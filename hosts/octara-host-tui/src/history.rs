@@ -147,6 +147,7 @@ impl History {
                         monochrome: capabilities.color == crate::ColorTier::NoColor,
                         hits: None,
                         effects: None,
+                        selection: &[],
                     }
                     .paint();
                     for row in 0..rows {

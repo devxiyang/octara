@@ -22,12 +22,6 @@ pub trait ClipboardSink {
     fn copy(&self, text: &str) -> ClipboardOutcome;
 }
 
-pub struct TuiClipboardKey;
-
-impl EnvKey for TuiClipboardKey {
-    type Value = Arc<dyn ClipboardSink>;
-}
-
 #[derive(Clone)]
 pub struct ConsoleLogSink(Arc<Mutex<VecDeque<Arc<str>>>>);
 

@@ -1,14 +1,19 @@
+use crate::clipboard::TerminalClipboard;
+use crate::wheel::WheelBurst;
 use crate::{Capabilities, FrameWriter, KeyPhase, MouseEvent, ScrollbackSink, TerminalEvent, TuiHostEngine, TuiOptions};
-use octara::tui::{ConsoleLogSink, ScrollbackCommit, TuiCapabilities, TuiCapabilitiesKey, TuiConsoleLogKey, TuiScrollbackKey};
+use octara::tui::{
+    ClipboardOutcome, ClipboardSink, ConsoleLogSink, ScrollbackCommit, TuiCapabilities, TuiCapabilitiesKey, TuiClipboardKey,
+    TuiConsoleLogKey, TuiScrollbackKey,
+};
 use octara::{App, BuildCx, IntoView, Signal, WindowId, WindowOptions};
 use octara_core::model::ask::ClipboardItem;
-use octara_core::model::geometry::Vec2;
+use octara_core::model::geometry::{Point, Vec2};
 use octara_core::model::input::{
-    EditorEvent, HostReply, InteractionEvent, Key, KeyEvent, Modifiers, PasteEvent, PointerId, PointerKind, TextEdit, WheelPhase,
+    Button, EditorEvent, HostReply, InteractionEvent, Key, KeyEvent, Modifiers, PasteEvent, PointerId, PointerKind, TextEdit, WheelPhase,
 };
 use octara_core::model::window::SystemPreferences;
 use octara_core::runtime::{HostEngine, Input, cycle::AppError};
-use octara_core::tree::editor::EditorSession;
+use octara_core::tree::{NodeId, editor::EditorSession};
 use std::{cell::Cell, rc::Rc};
 use std::{io, time::Duration};
 
@@ -18,6 +23,10 @@ pub struct TuiSession {
     options: TuiOptions,
     capabilities: Signal<TuiCapabilities>,
     log: ConsoleLogSink,
+    clipboard: Rc<dyn ClipboardSink>,
+    wheel: WheelBurst,
+    pointer: Option<Point>,
+    selection_region: Option<NodeId>,
     interrupt: Option<Duration>,
     active: bool,
     closed: bool,
@@ -47,6 +56,8 @@ impl TuiSession {
         let console = ConsoleLogSink::default();
         console.log("Terminal session started");
         let log = console.clone();
+        let clipboard: Rc<dyn ClipboardSink> = Rc::new(TerminalClipboard::new(writer.clone()));
+        let clipboard_env = clipboard.clone();
         let capability_slot = Rc::new(Cell::new(None));
         let signal_slot = capability_slot.clone();
         let mut app = App::new(move |_, _| {
@@ -83,10 +94,24 @@ impl TuiSession {
             signal_slot.set(Some(caps));
             cx.provide_env::<TuiCapabilitiesKey>(caps.read_only());
             cx.provide_env::<TuiConsoleLogKey>(log);
+            cx.provide_env::<TuiClipboardKey>(clipboard_env);
             build(cx)
         })?;
         let capabilities = capability_slot.get().expect("terminal window built");
-        Ok(Self { app, window, options, capabilities, log: console, interrupt: None, active: true, closed: false })
+        Ok(Self {
+            app,
+            window,
+            options,
+            capabilities,
+            log: console,
+            clipboard,
+            wheel: WheelBurst::default(),
+            pointer: None,
+            selection_region: None,
+            interrupt: None,
+            active: true,
+            closed: false,
+        })
     }
 
     pub fn app(&self) -> &App {
@@ -143,6 +168,11 @@ impl TuiSession {
             }
             TerminalEvent::Focus(active) => {
                 self.active = active;
+                if !active {
+                    self.selection_region = None;
+                    self.pointer = None;
+                    self.wheel = WheelBurst::default();
+                }
                 self.log.log(if active { "Terminal focused" } else { "Terminal unfocused" });
                 if active {
                     self.app.runtime_mut().invalidate_projection(self.window)?;
@@ -159,6 +189,9 @@ impl TuiSession {
             }
             TerminalEvent::Mouse { col, row, kind, modifiers } if self.options.mouse() => self.mouse(col, row, kind, modifiers)?,
             TerminalEvent::Interrupt => {
+                if self.copy_document_selection(None) {
+                    return self.flush_history();
+                }
                 let now = self.app.runtime().now();
                 let key = KeyEvent::new(Key::Char('c'), Modifiers::CTRL);
                 if self.interrupt.is_some_and(|before| now.saturating_sub(before) <= Duration::from_millis(500))
@@ -207,8 +240,40 @@ impl TuiSession {
         self.key(key, None)
     }
 
+    pub(crate) fn copy(&self, text: &str) -> ClipboardOutcome {
+        self.clipboard.copy(text)
+    }
+
+    fn copy_document_selection(&mut self, region: Option<NodeId>) -> bool {
+        let selection = self.app.runtime().window(self.window).and_then(|window| {
+            window
+                .tree()
+                .document_selections()
+                .find(|(node, [start, end])| start != end && region.is_none_or(|expected| expected == *node))
+                .map(|(node, selection)| (node, selection, window.tree().selected_text(node)))
+        });
+        let Some((region, selection, plain)) = selection else { return false };
+        let text = self.app.runtime_mut().format_document_selection(self.window, region, selection).or(plain);
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
+            self.copy(&text);
+            return true;
+        }
+        false
+    }
+
     fn key(&mut self, key: KeyEvent, associated_text: Option<String>) -> Result<bool, AppError> {
+        if key.key == Key::Char('c') && matches!(key.modifiers, Modifiers::CTRL | Modifiers::META) && self.copy_document_selection(None) {
+            return Ok(true);
+        }
         let reply = self.app.dispatch(self.window, Input::Interaction(InteractionEvent::Key(key)))?;
+        if !reply.handled && key.key == Key::Escape && key.modifiers.is_empty() {
+            let selection =
+                self.app.runtime().window(self.window).is_some_and(|window| window.tree().document_selections().next().is_some());
+            if selection {
+                self.app.dispatch(self.window, Input::Host(HostReply::DocumentSelection { selection: None }))?;
+                return Ok(true);
+            }
+        }
         if reply.handled || !self.is_open() || key.modifiers.intersects(Modifiers::CTRL | Modifiers::ALT | Modifiers::META) {
             return Ok(reply.handled);
         }
@@ -230,29 +295,58 @@ impl TuiSession {
     }
 
     fn mouse(&mut self, col: usize, row: usize, kind: MouseEvent, mods: Modifiers) -> Result<(), AppError> {
+        let id = PointerId(1);
+        if mods.contains(Modifiers::SHIFT) && !matches!(kind, MouseEvent::Wheel { .. }) {
+            self.selection_region = None;
+            self.pointer = None;
+            self.app.dispatch(self.window, Input::Interaction(InteractionEvent::PointerCancel { id }))?;
+            return Ok(());
+        }
         let Some(window) = self.app.runtime().window(self.window) else { return Ok(()) };
         let Some(engine) = window.host_engine::<TuiHostEngine>() else { return Ok(()) };
-        let Some(pos) = engine.pointer(col, row) else {
+        let position = engine.pointer(col, row);
+        let Some(pos) = position.or_else(|| matches!(kind, MouseEvent::Up).then_some(self.pointer).flatten()) else {
             self.app.dispatch(self.window, Input::Interaction(InteractionEvent::PointerLeave))?;
             return Ok(());
         };
-        let id = PointerId(1);
-        let target = engine.hit_test(window.tree(), pos);
+        let target = position.and_then(|pos| engine.hit_test(window.tree(), pos));
         let event = match kind {
             MouseEvent::Down(button) => {
                 let Some(target) = target else { return Ok(()) };
+                self.pointer = Some(pos);
+                self.selection_region = (button == Button::Primary).then(|| window.tree().region_of(target.hit.node()?)).flatten();
                 InteractionEvent::PointerDown { id, kind: PointerKind::Mouse, target, pos, button, mods }
             }
-            MouseEvent::Up => InteractionEvent::PointerUp { id, target, pos, mods },
-            MouseEvent::Move => InteractionEvent::PointerMove { id, pos, mods },
-            MouseEvent::Wheel { x, y } => InteractionEvent::Wheel {
-                pos,
-                delta: Vec2::new(f32::from(x) * 3.0 * self.options.units.x(), f32::from(y) * 3.0 * self.options.units.y()),
-                phase: WheelPhase::Discrete,
-                mods,
-            },
+            MouseEvent::Up => {
+                self.pointer = None;
+                InteractionEvent::PointerUp { id, target, pos, mods }
+            }
+            MouseEvent::Move => {
+                if self.pointer.is_some() {
+                    self.pointer = Some(pos);
+                }
+                InteractionEvent::PointerMove { id, pos, mods }
+            }
+            MouseEvent::Wheel { x, y } => {
+                let (x, y) = self.wheel.sample(self.app.runtime().now(), x, y, self.options.scroll_speed);
+                if x == 0.0 && y == 0.0 {
+                    return Ok(());
+                }
+                InteractionEvent::Wheel {
+                    pos,
+                    delta: Vec2::new(x * self.options.units.x(), y * self.options.units.y()),
+                    phase: WheelPhase::Discrete,
+                    mods,
+                }
+            }
         };
         self.app.dispatch(self.window, Input::Interaction(event))?;
+        if matches!(kind, MouseEvent::Up)
+            && let Some(region) = self.selection_region.take()
+            && self.options.copy_on_select.unwrap_or(self.options.alternate())
+        {
+            self.copy_document_selection(Some(region));
+        }
         Ok(())
     }
 }

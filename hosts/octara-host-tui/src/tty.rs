@@ -67,6 +67,17 @@ impl Restoration {
 pub(crate) struct Output(Arc<Restoration>);
 
 impl crate::FrameWriter for Output {
+    fn write_control(&mut self, command: &[u8]) -> io::Result<bool> {
+        if self.0.restored.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.0.raw.write(command).map(|()| true)
+    }
+
+    fn local_clipboard(&self) -> bool {
+        true
+    }
+
     fn write_frame(&mut self, frame: &[u8]) -> io::Result<()> {
         if self.0.restored.load(Ordering::Acquire) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "terminal mode has been restored"));

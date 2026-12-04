@@ -166,6 +166,11 @@ pub trait HostEngine: std::any::Any {
     }
 
     /// Whether the host owns text pointer selection and document shortcuts.
+    /// Use authored line breaks when selecting a line with three clicks.
+    fn document_line_selection(&self) -> bool {
+        false
+    }
+
     fn platform_text_selection(&self) -> bool {
         false
     }

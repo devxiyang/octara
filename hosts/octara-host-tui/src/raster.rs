@@ -66,6 +66,7 @@ pub(crate) struct Raster<'a> {
     pub monochrome: bool,
     pub hits: Option<&'a mut HitGrid>,
     pub effects: Option<&'a Effects>,
+    pub selection: &'a [(NodeId, std::ops::Range<usize>)],
 }
 
 impl Raster<'_> {
@@ -132,7 +133,7 @@ impl Raster<'_> {
                             if self.grid.touched(y as usize) {
                                 let (y, left, right) = (y as usize, visible.x as usize, visible.right as usize);
                                 if color.components[3] < 1.0 {
-                                    self.grid.tint(y, left, right, color, self.canvas, theme.palette.label, fade < 1.0);
+                                    self.grid.tint(y, left..right, color, self.canvas, theme.palette.label, fade < 1.0);
                                 } else {
                                     self.grid.background(y, left, right, color, self.canvas);
                                 }
@@ -212,7 +213,7 @@ impl Raster<'_> {
             let tint = theme.palette.accent.with_alpha(amount);
             for y in visible.y as usize..visible.bottom as usize {
                 if self.grid.touched(y) {
-                    self.grid.tint(y, visible.x as usize, visible.right as usize, tint, self.canvas, theme.palette.label, true);
+                    self.grid.tint(y, visible.x as usize..visible.right as usize, tint, self.canvas, theme.palette.label, true);
                 }
             }
         }
@@ -272,7 +273,11 @@ impl Raster<'_> {
         let theme = self.tree.theme_at(node);
         let scale = self.mapping.scale;
         let editor = self.tree.editor(node);
-        let selection = editor.and_then(|editor| editor.displayed_selection()).filter(|(a, b)| a != b && !source.placeholder);
+        let selection = editor
+            .and_then(|editor| editor.displayed_selection())
+            .filter(|(a, b)| a != b && !source.placeholder)
+            .map(|(a, b)| a.min(b)..a.max(b))
+            .or_else(|| self.selection.iter().find(|(text, _)| *text == node).map(|(_, range)| range.clone()));
         let runs = self.tree.text(node).map_or_else(|| editor.map_or(&[][..], |editor| editor.decorations()), |slot| &slot.runs);
         let links = self.tree.text(node).map_or(&[][..], |slot| &slot.links);
         let lines = self.measure.lines(node, source, content.w);
@@ -326,7 +331,7 @@ impl Raster<'_> {
                 }
                 attrs |= self::attrs(span.weight.unwrap_or_default(), span.italic, span.underline, span.strike);
             }
-            if selection.is_some_and(|(a, b)| (a.min(b)..a.max(b)).contains(&cluster.byte)) {
+            if selection.as_ref().is_some_and(|range| range.contains(&cluster.byte)) {
                 bg = cell::composite(bg_color, bg, self.canvas);
                 attrs |= cell::REVERSE;
             }

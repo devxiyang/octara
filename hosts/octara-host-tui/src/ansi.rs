@@ -10,6 +10,16 @@ pub(crate) const CLEAR_DOWN: &[u8] = b"\x1b[J";
 pub trait FrameWriter {
     fn write_frame(&mut self, frame: &[u8]) -> io::Result<()>;
 
+    /// Sends an out-of-band terminal command. A buffered renderer can decline it.
+    fn write_control(&mut self, _command: &[u8]) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    /// Permits the clipboard sink to use the local desktop clipboard.
+    fn local_clipboard(&self) -> bool {
+        false
+    }
+
     /// Extends the restoration sequence with the graphics session's live IDs.
     #[cfg(feature = "inline-images")]
     fn graphics_cleanup(&mut self, _commands: &[u8]) {}

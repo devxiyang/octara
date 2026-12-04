@@ -174,6 +174,7 @@ impl fmt::Debug for ServiceRequest {
 pub enum ServiceOutcome {
     Clipboard(Vec<ClipboardItem>),
     ClipboardWritten,
+    ClipboardSentOsc52,
     Print(PrintOutcome),
     Error(ServiceError),
 }

@@ -5,6 +5,7 @@ mod compositor;
 mod graphics;
 mod mock;
 mod review;
+mod selection;
 
 use super::*;
 use mock::Mock;

@@ -1,5 +1,7 @@
+use crate::clipboard::ClipboardFormat;
 use crate::tty::{Startup, Terminal};
 use crate::{InputDecoder, TerminalEvent, TuiOptions, TuiSession};
+use octara::tui::ClipboardOutcome;
 use octara::{BuildCx, IntoView, WindowId};
 use octara_core::model::ask::{Answer, ClipboardItem, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
 use octara_core::model::input::HostReply;
@@ -202,11 +204,11 @@ impl Driver {
                     ClipboardItem::Text(text) => Some(text),
                     _ => None,
                 }) {
-                    let mut command = b"\x1b]52;c;".to_vec();
-                    crate::encoding::encode(text.as_bytes(), &mut command);
-                    command.push(7);
-                    self.terminal.send(&command)?;
-                    ServiceOutcome::ClipboardWritten
+                    match self.session.copy(&text) {
+                        ClipboardOutcome::Confirmed => ServiceOutcome::ClipboardWritten,
+                        ClipboardOutcome::SentOsc52 => ServiceOutcome::ClipboardSentOsc52,
+                        ClipboardOutcome::Unsupported => ServiceOutcome::Error(ServiceError::Unavailable),
+                    }
                 } else {
                     ServiceOutcome::Error(ServiceError::Unavailable)
                 }
@@ -215,7 +217,7 @@ impl Driver {
                 if self.clipboard.is_some() {
                     ServiceOutcome::Error(ServiceError::Busy)
                 } else {
-                    self.terminal.send(b"\x1b]52;c;?\x07")?;
+                    self.terminal.send(&ClipboardFormat::detect().read_request())?;
                     self.clipboard = Some((window, id, Instant::now() + CLIPBOARD_DELAY));
                     return Ok(());
                 }

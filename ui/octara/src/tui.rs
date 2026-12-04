@@ -6,6 +6,12 @@ pub use octara_core::runtime::terminal::*;
 use crate::{EnvKey, IntoView, Rich, Styled, View, text};
 use std::rc::Rc;
 
+pub struct TuiClipboardKey;
+
+impl EnvKey for TuiClipboardKey {
+    type Value = Rc<dyn ClipboardSink>;
+}
+
 pub trait ScrollbackCommitSink {
     fn commit(&self, view: View) -> bool;
 

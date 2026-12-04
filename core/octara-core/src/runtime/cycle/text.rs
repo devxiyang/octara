@@ -333,7 +333,7 @@ fn document_span(window: &WindowRuntime, region: NodeId, pos: Point, count: u8) 
     })?;
     let text = &tree.text(node)?.text;
     let (caret, character) = window.engine.text_pointer_hit(&window.tree, node, pos).or_else(|| text.is_empty().then_some((0, 0)))?;
-    let range = text_span(text, caret, character, count, false, false);
+    let range = text_span(text, caret, character, count, false, window.engine.document_line_selection());
     let address = |byte| -> Address { (node, byte) };
     Some([address(range.start), address(range.end)])
 }

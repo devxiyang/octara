@@ -9,6 +9,7 @@ pub use measure::{CellTextMeasure, UnitScale, WidthPolicy};
 
 pub use ansi::{CursorShape, FrameWriter};
 
+mod clipboard;
 mod compositor;
 mod config;
 mod effects;
@@ -17,6 +18,7 @@ mod history;
 mod raster;
 mod screen;
 mod scrollback;
+mod wheel;
 
 pub use config::{Capabilities, TuiOptions};
 pub use engine::TuiHostEngine;
