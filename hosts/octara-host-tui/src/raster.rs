@@ -133,7 +133,14 @@ impl Raster<'_> {
                             if self.grid.touched(y as usize) {
                                 let (y, left, right) = (y as usize, visible.x as usize, visible.right as usize);
                                 if color.components[3] < 1.0 {
-                                    self.grid.tint(y, left..right, color, self.canvas, theme.palette.label, fade < 1.0);
+                                    self.grid.tint(
+                                        y,
+                                        left..right,
+                                        color,
+                                        self.canvas,
+                                        theme.palette.label,
+                                        effect.is_some_and(|(hint, _)| hint == CellEffectHint::FadeOverlay) && !self.monochrome,
+                                    );
                                 } else {
                                     self.grid.background(y, left, right, color, self.canvas);
                                 }

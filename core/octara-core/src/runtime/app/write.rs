@@ -176,6 +176,13 @@ impl WriteCx<'_> {
         }
     }
 
+    /// Scrolls the uniquely named container within the current window.
+    pub fn scroll_to_id(&mut self, container: &str, offset: Vec2) {
+        if let Some([node]) = self.tree.map(|tree| tree.named_nodes(container)) {
+            self.scroll_to(*node, offset);
+        }
+    }
+
     /// Brings the bottom of a scroll container into view and resumes its authored tail following.
     pub fn scroll_to_end(&mut self, container: &str) {
         if let Some(window) = self.window_id() {

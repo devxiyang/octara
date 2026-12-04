@@ -8,7 +8,74 @@ pub trait CodeHighlighter: Send + Sync + 'static {
     /// Return one rich line per `code.split('\n')`, preserving each line verbatim.
     /// Return `None` to use the built-in highlighter. Results are cached by highlighter
     /// instance, stylesheet, language and code. Use a new instance when the policy changes.
-    fn highlight(&self, language: &str, code: &str) -> Option<Vec<Rich>>;
+    fn highlight(&self, language: &str, code: &str) -> Option<Vec<Rich>> {
+        let mut spans = self.highlight_spans(language, code)?;
+        spans.retain(|span| span.bytes.start < span.bytes.end && code.get(span.bytes.clone()).is_some());
+        spans.sort_by_key(|span| span.bytes.start);
+        let mut start = 0;
+        Some(
+            code.split('\n')
+                .map(|line| {
+                    let end = start + line.len();
+                    let mut row = rich();
+                    let mut cursor = start;
+                    for span in &spans[spans.partition_point(|span| span.bytes.end <= start)..] {
+                        if span.bytes.start >= end {
+                            break;
+                        }
+                        let from = span.bytes.start.max(cursor);
+                        let to = span.bytes.end.min(end);
+                        if from < to {
+                            row = row
+                                .text(&code[cursor..from])
+                                .span(&code[from..to], Span { color: Some(span.class.color().into()), ..Span::default() });
+                            cursor = to;
+                        }
+                    }
+                    row = row.text(&code[cursor..end]);
+                    start = end + 1;
+                    row
+                })
+                .collect(),
+        )
+    }
+
+    /// Returns ordered, non-overlapping spans at UTF-8 byte offsets in the source.
+    /// Implement this for consumers that apply their own semantic palettes.
+    fn highlight_spans(&self, _language: &str, _code: &str) -> Option<Vec<HighlightSpan>> {
+        None
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HighlightSpan {
+    pub bytes: std::ops::Range<usize>,
+    pub class: HighlightClass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HighlightClass {
+    Keyword,
+    String,
+    TypeName,
+    Function,
+    Comment,
+    Number,
+    Operator,
+    Punctuation,
+}
+
+impl HighlightClass {
+    pub fn color(self) -> ColorToken {
+        match self {
+            Self::Keyword | Self::Function => ColorToken::Accent,
+            Self::String => ColorToken::Success,
+            Self::TypeName => ColorToken::Info,
+            Self::Comment | Self::Punctuation => ColorToken::LabelSecondary,
+            Self::Number => ColorToken::Warning,
+            Self::Operator => ColorToken::Label,
+        }
+    }
 }
 
 /// Languages supported by the lightweight built-in scanner.

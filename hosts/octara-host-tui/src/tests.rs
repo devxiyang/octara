@@ -10,8 +10,6 @@ mod selection;
 use super::*;
 use mock::Mock;
 use octara::prelude::*;
-use octara_kit::{DialogState, SplitPaneOptions, SplitPaneState, SplitPaneValue, button, dialog, list, list_item, split_pane};
-use octara_markdown::{MarkdownComposer, MarkdownConfig, markdown_with};
 use std::{cell::Cell as Slot, rc::Rc};
 
 fn split_options() -> TuiOptions {
@@ -52,37 +50,6 @@ fn deliver(s: &mut TuiSession, d: &mut InputDecoder, bytes: &[u8]) {
     for event in events {
         s.event(event).unwrap();
     }
-}
-
-#[test]
-fn scrollback_500_markdown_blocks_are_committed_once_with_live_footer() {
-    let mock = Mock::new(64, 12);
-    let opt = split_options();
-    let cap = Capabilities::default();
-    let signal = Rc::new(Slot::new(None));
-    let save = signal.clone();
-    let sink_slot = Rc::new(std::cell::RefCell::new(None));
-    let save_sink = sink_slot.clone();
-    let mut session = init(&mock, opt, cap, move |build| {
-        let n = build.signal(0_usize);
-        save.set(Some(n));
-        *save_sink.borrow_mut() = build.env_key::<octara::tui::TuiScrollbackKey>();
-        vstack().child(text(move |read: &mut ReadCx<'_>| format!("Live {}", read.get(n))))
-    });
-    let sink = sink_slot.borrow_mut().take().unwrap();
-    let signal = signal.get().unwrap();
-    for i in 1..=500 {
-        sink.commit(scoped(move |build| markdown_with(build, format!("**Completed {i:03}**"), MarkdownConfig::compact())));
-        session.app_mut().update(|w| w.set(signal, i)).unwrap();
-        session.flush_history().unwrap();
-    }
-    let terminal = mock.0.borrow();
-    let expected = (1..=500).map(|i| format!("Completed {i:03}")).collect::<Vec<_>>();
-    let actual = terminal.all_text().into_iter().filter(|line| line.starts_with("Completed")).collect::<Vec<_>>();
-    assert_eq!(actual, expected);
-    assert!(terminal.screen().contains(&"Live 500".to_owned()));
-    assert_eq!(terminal.writes, 501);
-    assert_eq!(terminal.begins, terminal.ends);
 }
 
 #[test]
@@ -183,71 +150,6 @@ fn kitty_keys_legacy_paste_focus_interrupt_and_restore() {
     assert!(!session.is_open());
     close(&session, &mock, options, cap);
     assert!(mock.0.borrow().screen().iter().all(String::is_empty));
-}
-
-#[test]
-fn alt_screen_routes_sgr_mouse_to_list_and_dialog_then_restores() {
-    let mock = Mock::new(80, 24);
-    mock.0.borrow_mut().apply(b"shell history");
-    let opt = TuiOptions { screen: ScreenMode::AlternateScreen, units: UnitScale::LogicalPx, ..split_options() };
-    let cap = Capabilities::default();
-    let mut session = init(&mock, opt, cap, |build| {
-        let modal = DialogState::new(build, false);
-        let panes = SplitPaneState::new(build, SplitPaneValue::new(200.0), SplitPaneOptions::default());
-        let rows = build.derive_list(|_| (0..64).map(|i| (i, format!("Item {i:02}"))).collect::<Vec<_>>());
-        split_pane(panes)
-            .fill()
-            .primary(list().fill().child(virtual_each(rows, VirtualOptions::default(), move |build, _, label| {
-                list_item(text(move |read: &mut ReadCx<'_>| read.with(label, Clone::clone)))
-                    .on_tap(move |write| modal.set_open(write, true))
-                    .build(build)
-            })))
-            .style_divider(|p| p.width(8))
-            .secondary(vstack().child(text("Details")).child(dialog(modal).title("Selected item").content(|_| button("OK"))))
-            .build(build)
-    });
-    let position = {
-        let terminal = mock.0.borrow();
-        terminal.screen().iter().enumerate().find_map(|(row, line)| line.find("Item 00").map(|col| (col, row))).unwrap()
-    };
-    let mut decoder = InputDecoder::default();
-    let (x, y) = (position.0 + 1, position.1 + 1);
-    deliver(&mut session, &mut decoder, format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
-    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("Selected item")));
-    deliver(&mut session, &mut decoder, b"\x1b[27u");
-    assert!(!mock.0.borrow().screen().iter().any(|line| line.contains("Selected item")));
-    let window = session.app().runtime().window(session.window()).unwrap();
-    assert!(window.tree().nodes().all(|(_, node)| !node.flags.contains(octara_core::tree::NodeFlags::EXITING)));
-    deliver(&mut session, &mut decoder, b"\x03");
-    assert!(!session.is_open());
-    close(&session, &mock, opt, cap);
-    assert_eq!(mock.0.borrow().line(0), "shell history");
-}
-
-#[test]
-fn composer_completion_and_newline_are_retained_edits() {
-    let mock = Mock::new(85, 24);
-    let saved = Rc::new(Slot::new(None));
-    let slot = saved.clone();
-    let opt = TuiOptions { units: UnitScale::LogicalPx, ..split_options() };
-    let mut session = init(&mock, opt, Capabilities::default(), move |build| {
-        let value = build.signal(String::new());
-        slot.set(Some(value));
-        let composer = MarkdownComposer::bind(build, value);
-        composer.editor(build, textarea().rows(2, 4).autofocus().fill_width(), |_, query| match query.trigger {
-            '@' => vec![octara_markdown::Completion::new("README", "local:README")],
-            '/' => vec![octara_markdown::Completion::action("/help", "help")],
-            _ => vec![],
-        })
-    });
-    let mut decoder = InputDecoder::default();
-    deliver(&mut session, &mut decoder, b"@");
-    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("README")));
-    deliver(&mut session, &mut decoder, b"\r\n/");
-    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("/help")));
-    deliver(&mut session, &mut decoder, b"\r");
-    let value = saved.get().unwrap();
-    assert_eq!(session.app_mut().update(|w| w.get(value)).unwrap(), "[README](local:README)\n");
 }
 
 #[test]

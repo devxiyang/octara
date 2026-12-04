@@ -130,34 +130,6 @@ fn single_line_scroll_shares_paint_caret_and_pointer_offsets() {
 }
 
 #[test]
-fn cjk_wrap_and_completion_render_only_the_visible_token() {
-    use octara_core::runtime::HostEngine;
-    let mock = Mock::new(85, 16);
-    let mut session = init(&mock, split_options(), Capabilities::default(), |build| {
-        let value = build.signal(String::new());
-        let composer = MarkdownComposer::bind(build, value);
-        composer.editor(build, textarea().rows(2, 4).width(6).autofocus(), |_, query| {
-            (query.trigger == '@').then(|| octara_markdown::Completion::new("文書", "local://README")).into_iter().collect()
-        })
-    });
-    let mut decoder = InputDecoder::default();
-    deliver(&mut session, &mut decoder, "中中中\x1b[13;2u@\r".as_bytes());
-    let terminal = mock.0.borrow();
-    assert!(terminal.screen().iter().any(|row| row == "文書"));
-    assert!(terminal.screen().iter().all(|row| !row.contains("local://")));
-    let window = session.app().runtime().window(session.window()).unwrap();
-    let tree = window.tree();
-    let engine = window.host_engine::<TuiHostEngine>().unwrap();
-    let focus = tree.focus().unwrap();
-    let caret = engine.caret_rect(tree, focus).unwrap();
-    assert_eq!(caret.x, 4.0);
-    assert_eq!(terminal.cursor.0, 4);
-    let geometry = engine.text_geometry(tree, focus).unwrap();
-    assert_eq!(geometry.lines[0].fragments.len(), 3);
-    assert!(geometry.lines.iter().any(|line| line.fragments.len() == 2 && line.rect.y == caret.y));
-}
-
-#[test]
 fn sgr_link_press_selects_the_visible_link_geometry() {
     let mock = Mock::new(30, 8);
     let seen = Rc::new(Slot::new(false));
@@ -176,19 +148,6 @@ fn sgr_link_press_selects_the_visible_link_geometry() {
         });
     deliver(&mut session, &mut InputDecoder::default(), b"\x1b[<0;9;1M\x1b[<0;9;1m");
     assert!(seen.get());
-}
-
-#[test]
-fn monochrome_toggle_keeps_a_keyboard_focus_attribute() {
-    let mock = Mock::new(30, 8);
-    let mut session = init(&mock, split_options(), Capabilities { color: ColorTier::NoColor, ..Default::default() }, |build| {
-        let checked = build.signal(true);
-        vstack().child(octara_kit::checkbox(checked.into()).label("Send"))
-    });
-    deliver(&mut session, &mut InputDecoder::default(), b"\t");
-    let terminal = mock.0.borrow();
-    assert!(terminal.screen().iter().any(|line| line.contains("[✓]")), "{:?}", terminal.screen());
-    assert!(terminal.styled(0, 0).contains('7'), "{:?}", terminal.screen());
 }
 
 #[test]

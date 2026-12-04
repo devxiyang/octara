@@ -23,11 +23,3 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Threading"] }
-
-[dev-dependencies]
-octara-kit = { workspace = true, default-features = false, features = ["themed"] }
-octara-markdown = { workspace = true, features = ["composer"] }
-
-[[bench]]
-name = "streaming"
-harness = false

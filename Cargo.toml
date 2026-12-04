@@ -7,6 +7,7 @@ members = [
     "ui/octara",
     "ui/octara-kit",
     "ui/octara-markdown",
+    "ui/octara-tui-kit",
     "render/octara-pipeline",
     "render/octara-render",
     "render/octara-render-metal",
@@ -22,6 +23,7 @@ members = [
     "examples",
     "examples/desktop",
     "examples/tui_agent",
+    "examples/tui_inline",
     "examples/tui_dashboard",
 ]
 
@@ -80,6 +82,7 @@ unicode-segmentation = "1.13.3"
 naga = { version = "30.0.2", default-features = false }
 octara = { path = "ui/octara", version = "0.5.0" }
 octara-host-tui = { path = "hosts/octara-host-tui", version = "0.5.0" }
+octara-tui-kit = { path = "ui/octara-tui-kit", version = "0.5.0" }
 octara-host-native = { path = "hosts/octara-host-native", version = "0.5.0" }
 octara-inspect = { path = "tooling/octara-inspect", version = "0.5.0" }
 octara-kit = { path = "ui/octara-kit", version = "0.5.0" }

@@ -1,0 +1,38 @@
+[package]
+name = "octara-tui-kit"
+description = "Cell-native terminal components for Octara."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = []
+markdown = ["dep:octara-markdown"]
+syntax-highlight = [
+    "markdown", "dep:tree-sitter", "dep:tree-sitter-rust", "dep:tree-sitter-typescript",
+    "dep:tree-sitter-javascript", "dep:tree-sitter-python", "dep:tree-sitter-json",
+    "dep:tree-sitter-bash", "dep:tree-sitter-toml-ng", "dep:tree-sitter-md", "dep:tree-sitter-diff",
+]
+
+[dependencies]
+octara.workspace = true
+octara-core.workspace = true
+octara-kit = { workspace = true, default-features = false, features = ["headless"] }
+octara-markdown = { workspace = true, optional = true, features = ["highlight"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tree-sitter = { version = "0.27", optional = true }
+tree-sitter-rust = { version = "0.24", optional = true }
+tree-sitter-typescript = { version = "0.23", optional = true }
+tree-sitter-javascript = { version = "0.25", optional = true }
+tree-sitter-python = { version = "0.25", optional = true }
+tree-sitter-json = { version = "0.24", optional = true }
+tree-sitter-bash = { version = "0.25", optional = true }
+tree-sitter-toml-ng = { version = "0.7", optional = true }
+tree-sitter-md = { version = "0.5", optional = true }
+tree-sitter-diff = { version = "0.1", optional = true }

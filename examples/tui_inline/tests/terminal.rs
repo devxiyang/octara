@@ -1,0 +1,290 @@
+#![cfg(any(unix, windows))]
+
+#[path = "../../../hosts/octara-host-tui/src/tests/mock.rs"]
+mod mock;
+
+use mock::Mock;
+use octara::prelude::*;
+use octara_host_tui::*;
+use octara_kit::{DialogState, SplitPaneOptions, SplitPaneState, SplitPaneValue, button, dialog, list, list_item, split_pane};
+use octara_markdown::{MarkdownComposer, MarkdownConfig, markdown_with};
+use std::{cell::Cell as Slot, rc::Rc};
+
+fn split_options() -> TuiOptions {
+    TuiOptions {
+        screen: ScreenMode::SplitFooter { max_live_rows: 24, exit: Default::default() },
+        target_fps: 120,
+        reduce_motion: true,
+        ..TuiOptions::default()
+    }
+}
+
+fn init<V: IntoView + 'static>(
+    mock: &Mock,
+    options: TuiOptions,
+    capabilities: Capabilities,
+    build: impl FnOnce(&mut BuildCx<'_>) -> V + 'static,
+) -> TuiSession {
+    let size = {
+        let mut terminal = mock.0.borrow_mut();
+        if options.screen == ScreenMode::AlternateScreen {
+            terminal.apply(b"\x1b[?1049h\x1b[?1003h\x1b[?1006h");
+        }
+        terminal.apply(b"\x1b[?2004h\x1b[?1004h");
+        (terminal.cols as u16, terminal.rows as u16)
+    };
+    TuiSession::new(options, capabilities, size, mock.clone(), build).unwrap()
+}
+
+fn close(session: &TuiSession, mock: &Mock, options: TuiOptions, _capabilities: Capabilities) {
+    let mut terminal = mock.0.borrow_mut();
+    terminal.apply(&session.exit_sequence());
+    terminal.apply(b"\x1b[?2026l\x1b[?2004l\x1b[?1004l\x1b[?7h\x1b[0m\x1b[0 q\x1b[?25h");
+    if options.screen == ScreenMode::AlternateScreen {
+        terminal.apply(b"\x1b[?1006l\x1b[?1003l\x1b[?1049l");
+    }
+    assert!(terminal.visible);
+    assert!(!(terminal.paste || terminal.focus || terminal.kitty || terminal.mouse || terminal.alternate || terminal.grapheme));
+    assert_eq!(terminal.begins, terminal.ends);
+}
+
+fn deliver(session: &mut TuiSession, decoder: &mut InputDecoder, bytes: &[u8]) {
+    let mut events = Vec::new();
+    decoder.feed(bytes, &mut events);
+    for event in events {
+        session.event(event).unwrap();
+    }
+}
+
+#[test]
+fn scrollback_500_markdown_blocks_are_committed_once_with_live_footer() {
+    let mock = Mock::new(64, 12);
+    let opt = split_options();
+    let cap = Capabilities::default();
+    let signal = Rc::new(Slot::new(None));
+    let save = signal.clone();
+    let sink_slot = Rc::new(std::cell::RefCell::new(None));
+    let save_sink = sink_slot.clone();
+    let mut session = init(&mock, opt, cap, move |build| {
+        let n = build.signal(0_usize);
+        save.set(Some(n));
+        *save_sink.borrow_mut() = build.env_key::<octara::tui::TuiScrollbackKey>();
+        vstack().child(text(move |read: &mut ReadCx<'_>| format!("Live {}", read.get(n))))
+    });
+    let sink = sink_slot.borrow_mut().take().unwrap();
+    let signal = signal.get().unwrap();
+    for i in 1..=500 {
+        sink.commit(scoped(move |build| markdown_with(build, format!("**Completed {i:03}**"), MarkdownConfig::compact())));
+        session.app_mut().update(|w| w.set(signal, i)).unwrap();
+    }
+    let terminal = mock.0.borrow();
+    let expected = (1..=500).map(|i| format!("Completed {i:03}")).collect::<Vec<_>>();
+    let actual = terminal.all_text().into_iter().filter(|line| line.starts_with("Completed")).collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+    assert!(terminal.screen().contains(&"Live 500".to_owned()));
+    assert_eq!(terminal.writes, 501);
+    assert_eq!(terminal.begins, terminal.ends);
+}
+
+#[test]
+fn alt_screen_routes_sgr_mouse_to_list_and_dialog_then_restores() {
+    let mock = Mock::new(80, 24);
+    mock.0.borrow_mut().apply(b"shell history");
+    let opt = TuiOptions { screen: ScreenMode::AlternateScreen, units: UnitScale::LogicalPx, ..split_options() };
+    let cap = Capabilities::default();
+    let mut session = init(&mock, opt, cap, |build| {
+        let modal = DialogState::new(build, false);
+        let panes = SplitPaneState::new(build, SplitPaneValue::new(200.0), SplitPaneOptions::default());
+        let rows = build.derive_list(|_| (0..64).map(|i| (i, format!("Item {i:02}"))).collect::<Vec<_>>());
+        split_pane(panes)
+            .fill()
+            .primary(list().fill().child(virtual_each(rows, VirtualOptions::default(), move |build, _, label| {
+                list_item(text(move |read: &mut ReadCx<'_>| read.with(label, Clone::clone)))
+                    .on_tap(move |write| modal.set_open(write, true))
+                    .build(build)
+            })))
+            .style_divider(|p| p.width(8))
+            .secondary(vstack().child(text("Details")).child(dialog(modal).title("Selected item").content(|_| button("OK"))))
+            .build(build)
+    });
+    let position = {
+        let terminal = mock.0.borrow();
+        terminal.screen().iter().enumerate().find_map(|(row, line)| line.find("Item 00").map(|col| (col, row))).unwrap()
+    };
+    let mut decoder = InputDecoder::default();
+    let (x, y) = (position.0 + 1, position.1 + 1);
+    deliver(&mut session, &mut decoder, format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("Selected item")));
+    deliver(&mut session, &mut decoder, b"\x1b[27u");
+    assert!(!mock.0.borrow().screen().iter().any(|line| line.contains("Selected item")));
+    let window = session.app().runtime().window(session.window()).unwrap();
+    assert!(window.tree().nodes().all(|(_, node)| !node.flags.contains(octara::tree::NodeFlags::EXITING)));
+    deliver(&mut session, &mut decoder, b"\x03");
+    assert!(!session.is_open());
+    close(&session, &mock, opt, cap);
+    assert_eq!(mock.0.borrow().line(0), "shell history");
+}
+
+#[test]
+fn composer_completion_and_newline_are_retained_edits() {
+    let mock = Mock::new(85, 24);
+    let saved = Rc::new(Slot::new(None));
+    let slot = saved.clone();
+    let opt = TuiOptions { units: UnitScale::LogicalPx, ..split_options() };
+    let mut session = init(&mock, opt, Capabilities::default(), move |build| {
+        let value = build.signal(String::new());
+        slot.set(Some(value));
+        let composer = MarkdownComposer::bind(build, value);
+        composer.editor(build, textarea().rows(2, 4).autofocus().fill_width(), |_, query| match query.trigger {
+            '@' => vec![octara_markdown::Completion::new("README", "local:README")],
+            '/' => vec![octara_markdown::Completion::action("/help", "help")],
+            _ => vec![],
+        })
+    });
+    let mut decoder = InputDecoder::default();
+    deliver(&mut session, &mut decoder, b"@");
+    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("README")));
+    deliver(&mut session, &mut decoder, b"\r\n/");
+    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("/help")));
+    deliver(&mut session, &mut decoder, b"\r");
+    let value = saved.get().unwrap();
+    assert_eq!(session.app_mut().update(|w| w.get(value)).unwrap(), "[README](local:README)\n");
+}
+
+#[test]
+fn cjk_wrap_and_completion_render_only_the_visible_token() {
+    use octara::runtime::HostEngine;
+    let mock = Mock::new(85, 16);
+    let mut session = init(&mock, split_options(), Capabilities::default(), |build| {
+        let value = build.signal(String::new());
+        let composer = MarkdownComposer::bind(build, value);
+        composer.editor(build, textarea().rows(2, 4).width(6).autofocus(), |_, query| {
+            (query.trigger == '@').then(|| octara_markdown::Completion::new("文書", "local://README")).into_iter().collect()
+        })
+    });
+    let mut decoder = InputDecoder::default();
+    deliver(&mut session, &mut decoder, "中中中\x1b[13;2u@\r".as_bytes());
+    let terminal = mock.0.borrow();
+    assert!(terminal.screen().iter().any(|row| row == "文書"));
+    assert!(terminal.screen().iter().all(|row| !row.contains("local://")));
+    let window = session.app().runtime().window(session.window()).unwrap();
+    let tree = window.tree();
+    let engine = window.host_engine::<TuiHostEngine>().unwrap();
+    let focus = tree.focus().unwrap();
+    let caret = engine.caret_rect(tree, focus).unwrap();
+    assert_eq!(caret.x, 4.0);
+    assert_eq!(terminal.cursor.0, 4);
+    let geometry = engine.text_geometry(tree, focus).unwrap();
+    assert_eq!(geometry.lines[0].fragments.len(), 3);
+    assert!(geometry.lines.iter().any(|line| line.fragments.len() == 2 && line.rect.y == caret.y));
+}
+
+#[test]
+fn monochrome_toggle_keeps_a_keyboard_focus_attribute() {
+    let mock = Mock::new(30, 8);
+    let mut session = init(&mock, split_options(), Capabilities { color: ColorTier::NoColor, ..Default::default() }, |build| {
+        let checked = build.signal(true);
+        vstack().child(octara_kit::checkbox(checked.into()).label("Send"))
+    });
+    deliver(&mut session, &mut InputDecoder::default(), b"\t");
+    let terminal = mock.0.borrow();
+    assert!(terminal.screen().iter().any(|line| line.contains("[✓]")), "{:?}", terminal.screen());
+    assert!(terminal.styled(0, 0).contains('7'), "{:?}", terminal.screen());
+}
+
+#[test]
+fn terminal_kit_sticky_bottom_releases_on_upward_wheel_and_can_resume() {
+    use octara_tui_kit::scroll_box;
+    let mock = Mock::new(32, 8);
+    let signal = Rc::new(Slot::new(None));
+    let save = signal.clone();
+    let mut session = init(&mock, TuiOptions { reduce_motion: true, ..TuiOptions::default() }, Capabilities::default(), move |build| {
+        let lines = build.signal(20_usize);
+        let port = scroll_box(build, "activity", true);
+        save.set(Some((lines, port.is_pinned_bottom())));
+        vstack().fill().child(
+            port.view(
+                build,
+                text(move |read: &mut ReadCx<'_>| (1..=read.get(lines)).map(|i| format!("Line {i:02}")).collect::<Vec<_>>().join("\n"))
+                    .fill_width(),
+            ),
+        )
+    });
+    let (lines, pinned) = signal.get().unwrap();
+    assert!(mock.0.borrow().screen().iter().any(|row| row.contains("Line 20")), "{:?}", mock.0.borrow().screen());
+    deliver(&mut session, &mut InputDecoder::default(), b"\x1b[<64;4;3M");
+    assert!(!session.app_mut().update(|write| write.get(pinned)).unwrap());
+    let above = mock.0.borrow().line(0);
+    session.app_mut().update(|write| write.set(lines, 23)).unwrap();
+    assert_eq!(mock.0.borrow().line(0), above);
+    assert!(!mock.0.borrow().screen().iter().any(|row| row.contains("Line 23")));
+    let window = session.window();
+    session.app_mut().update_window(window, |write| write.scroll_to_end("activity")).unwrap();
+    assert!(session.app_mut().update(|write| write.get(pinned)).unwrap());
+    assert!(mock.0.borrow().screen().iter().any(|row| row.contains("Line 23")));
+}
+
+#[test]
+fn terminal_kit_command_palette_search_and_console_logs_work_in_one_window() {
+    use octara::tui::TuiConsoleLogKey;
+    use octara_tui_kit::{Command, command_palette, console_overlay};
+    let mock = Mock::new(80, 24);
+    let activated = Rc::new(Slot::new(false));
+    let save = activated.clone();
+    let mut session = init(&mock, TuiOptions { reduce_motion: true, ..TuiOptions::default() }, Capabilities::default(), move |build| {
+        build.env_key::<TuiConsoleLogKey>().unwrap().log("runtime connected");
+        let value = build.signal(String::new());
+        let owner = vstack().fill().child(input().bind_value(value).autofocus()).on_command("theme", move |_| save.set(true));
+        let owner = command_palette(
+            build,
+            owner,
+            [
+                Command::new("Theme switch", "theme").group("Appearance").shortcut("F2"),
+                Command::new("Open files", "files").group("Workspace"),
+            ],
+        );
+        console_overlay(build, owner)
+    });
+    let mut decoder = InputDecoder::default();
+    deliver(&mut session, &mut decoder, b"\x10ts");
+    let screen = mock.0.borrow().screen();
+    assert!(screen.iter().any(|row| row.contains("Theme switch")), "{screen:?}");
+    assert!(!screen.iter().any(|row| row.contains("Open files")), "{screen:?}");
+    deliver(&mut session, &mut decoder, b"\r");
+    assert!(activated.get());
+    deliver(&mut session, &mut decoder, b"\x1b[24~");
+    let screen = mock.0.borrow().screen();
+    assert!(screen.iter().any(|row| row.contains("runtime connected")), "{screen:?}");
+}
+
+#[test]
+fn terminal_kit_diff_switches_with_resize_and_markdown_preserves_semantics() {
+    use octara_tui_kit::{DiffOptions, DiffSource, diff_view, markdown_view};
+    let mock = Mock::new(90, 20);
+    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), |build| {
+        vstack()
+            .fill()
+            .child(diff_view(build, DiffSource::Pair { old: "old value".into(), new: "new value".into() }, DiffOptions::default()))
+            .child(markdown_view(build, "> Quote 短\n\n- [x] Done\n\n| A | B |\n|--|--:|\n| one | [link](https://example.test) |"))
+    });
+    let narrow = mock.0.borrow().screen();
+    assert!(narrow.iter().any(|row| row.contains("old value") && !row.contains("new value")), "{narrow:?}");
+    assert!(narrow.iter().any(|row| row.contains("[✓]")), "{narrow:?}");
+    {
+        use unicode_width::UnicodeWidthStr;
+        let terminal = mock.0.borrow();
+        let (row, line, start) = narrow
+            .iter()
+            .enumerate()
+            .find_map(|(row, line)| line.find("link").map(|start| (row, line, start)))
+            .unwrap_or_else(|| panic!("{narrow:?}"));
+        assert_eq!(terminal.href(line[..start].width(), row), "https://example.test");
+        let (row, line, start) = narrow.iter().enumerate().find_map(|(row, line)| line.find("短").map(|start| (row, line, start))).unwrap();
+        assert!(terminal.continuation(line[..start].width() + 1, row));
+    }
+
+    mock.0.borrow_mut().resize(110, 20);
+    session.event(TerminalEvent::Resize(110, 20)).unwrap();
+    let wide = mock.0.borrow().screen();
+    assert!(wide.iter().any(|row| row.contains("old value") && row.contains("new value")), "{wide:?}");
+}

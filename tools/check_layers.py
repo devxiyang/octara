@@ -15,7 +15,7 @@ CRATE_DOMAINS = {
         "octara-core", "octara-macros", "octara-shader-compiler",
     },
     "ui": {
-        "octara", "octara-kit", "octara-markdown",
+        "octara", "octara-kit", "octara-markdown", "octara-tui-kit",
     },
     "render": {
         "octara-pipeline", "octara-render", "octara-render-metal", "octara-render-vulkan",
@@ -29,6 +29,7 @@ APP_DIRS = {
     "octara-chat-desktop": "apps/chat/desktop",
     "octara-examples": "examples",
     "tui_agent": "examples/tui_agent",
+    "tui_inline": "examples/tui_inline",
     "tui_dashboard": "examples/tui_dashboard",
     "octara-examples-desktop": "examples/desktop",
 }
@@ -48,6 +49,7 @@ ALLOWED = {
     "octara": {"octara-core", "octara-macros"},
     "octara-kit": {"octara", "octara-core", "octara-inspect"},
     "octara-markdown": {"octara", "octara-kit"},
+    "octara-tui-kit": {"octara", "octara-core", "octara-kit", "octara-markdown"},
     "octara-pipeline": {"octara-core", "octara-render"},
     "octara-render": {"octara-core"},
     "octara-render-metal": {"octara-core", "octara-render"},
@@ -59,6 +61,7 @@ ALLOWED = {
     "octara-host-tui": {"octara", "octara-core"},
     "tui_agent": {"octara", "octara-host-tui", "octara-kit", "octara-markdown"},
     "tui_dashboard": {"octara", "octara-host-tui", "octara-kit"},
+    "tui_inline": {"octara", "octara-host-tui", "octara-tui-kit", "octara-markdown"},
     "octara-inspect": {"octara", "octara-core", "octara-pipeline", "octara-render", "octara-shader-compiler"},
     "octara-cli": {"octara", "octara-core", "octara-inspect", "octara-modules"},
     "octara-chat": {"octara", "octara-kit", "octara-markdown"},
@@ -73,6 +76,11 @@ ALLOWED = {
     },
 }
 
+TUI_SYNTAX = {
+    "tree-sitter", "tree-sitter-bash", "tree-sitter-diff", "tree-sitter-javascript",
+    "tree-sitter-json", "tree-sitter-md", "tree-sitter-python", "tree-sitter-rust",
+    "tree-sitter-toml-ng", "tree-sitter-typescript",
+}
 TUI_EXTERNAL = {"unicode-width", "unicode-segmentation", "libc", "windows-sys"}
 
 MODULE_ALLOWED = {"octara", "octara-kit"}
@@ -130,7 +138,6 @@ TEMPORARY_RUST_LIMITS = {
     "tooling/octara-cli/src/api/source.rs": (1013, "U2"),
     "ui/octara-markdown/src/ast.rs": (742, "U2"),
     "ui/octara-markdown/src/cache.rs": (650, "U2"),
-    "ui/octara-markdown/src/render.rs": (804, "U2"),
     "ui/octara-markdown/src/store.rs": (797, "U2"),
 }
 
@@ -271,6 +278,10 @@ def violations(metadata):
             path = Path(dependency["path"]) if dependency.get("path") else None
             resolved_path = path.resolve() if path else None
             if dependency["kind"] == "dev":
+                if name in {"octara-host-tui", "octara-tui-kit"} and target not in allowed | (
+                    TUI_EXTERNAL if name == "octara-host-tui" else TUI_SYNTAX
+                ):
+                    errors.append(f"forbidden terminal development dependency: {name} -> {target}")
                 if not is_app and not is_module and (
                     target in modules or any(p is not None and p.is_relative_to(modules_root) for p in (path, resolved_path))
                 ):
@@ -282,6 +293,17 @@ def violations(metadata):
             if name == "octara-host-tui":
                 if dependency["kind"] == "build" or target not in allowed | TUI_EXTERNAL:
                     errors.append(f"forbidden terminal host dependency: {target}")
+            if name == "octara-tui-kit":
+                if dependency["kind"] == "build" or (target not in allowed and not (
+                    target in TUI_SYNTAX and dependency["optional"]
+                )):
+                    errors.append(f"forbidden terminal kit dependency: {target}")
+                if target == "octara-kit" and (
+                    dependency["uses_default_features"] or dependency["features"] != ["headless"]
+                ):
+                    errors.append("octara-tui-kit requires only octara-kit/headless")
+                if target == "octara-markdown" and not dependency["optional"]:
+                    errors.append("octara-tui-kit requires octara-markdown to be optional")
             if target not in directories and not in_repo:
                 if is_module and dependency["target"] is None and target not in MODULE_CROSS_PLATFORM_DEPS:
                     errors.append(f"production dependency {name} -> {target}: expected a target-specific dependency")
@@ -292,7 +314,7 @@ def violations(metadata):
                 expected = directories[target].relative_to(root)
                 errors.append(f"production dependency {name} -> {target}: expected path {expected}")
     errors.extend(authoring_import_violations(root, directories, (*AUTHORING_PACKAGES, *sorted(modules))))
-    component_packages = sorted(modules | {"octara-kit", "octara-markdown"})
+    component_packages = sorted(modules | {"octara-kit", "octara-markdown", "octara-tui-kit"})
     for name in component_packages:
         errors.extend(state_violations(root, directories[name], SHARED_STATE))
     errors.extend(state_violations(root, root / "core", CORE_RC))
@@ -317,9 +339,12 @@ def rust_line_violations(root):
         for directory, subdirs, filenames in os.walk(root / domain):
             subdirs[:] = sorted(set(subdirs) - IGNORED_RUST_DIRS)
             for filename in sorted(filenames):
-                if not filename.endswith(".rs") or filename == "tests.rs" or filename.endswith("_tests.rs"):
+                if not filename.endswith(".rs"):
                     continue
                 source = Path(directory) / filename
+                terminal = source.is_relative_to(root / "hosts/octara-host-tui") or source.is_relative_to(root / "ui/octara-tui-kit")
+                if not terminal and (filename == "tests.rs" or filename.endswith("_tests.rs")):
+                    continue
                 relative = source.relative_to(root).as_posix()
                 if relative in EXEMPT_RUST_FILES:
                     continue

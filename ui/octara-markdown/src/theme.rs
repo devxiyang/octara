@@ -184,11 +184,19 @@ pub struct ListStyle {
     pub ordered_suffix: &'static str,
     pub marker_color: ColorValue,
     pub marker_gap: Length,
+    /// Unchecked and checked task marker labels.
+    pub task_markers: [&'static str; 2],
 }
 
 impl Default for ListStyle {
     fn default() -> Self {
-        Self { bullet: "•", ordered_suffix: ".", marker_color: ColorToken::LabelSecondary.into(), marker_gap: spacing_steps(2.0) }
+        Self {
+            bullet: "•",
+            ordered_suffix: ".",
+            marker_color: ColorToken::LabelSecondary.into(),
+            marker_gap: spacing_steps(2.0),
+            task_markers: ["☐", "☑"],
+        }
     }
 }
 
