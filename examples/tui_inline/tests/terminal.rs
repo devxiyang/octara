@@ -394,6 +394,7 @@ fn table_mounts_a_visible_band_and_sorts_with_its_fixed_header() {
     });
     let window = session.app().runtime().window(session.window()).unwrap();
     assert!(window.tree().nodes().count() < 300);
+    assert_eq!(mock.0.borrow().line(1), "▔".repeat(32));
     assert!(mock.0.borrow().screen().iter().any(|line| line.contains("Item 00000")));
     let mut decoder = InputDecoder::default();
     deliver(&mut session, &mut decoder, b"\x1b[<0;23;1M\x1b[<0;23;1m\x1b[<0;23;1M\x1b[<0;23;1m");

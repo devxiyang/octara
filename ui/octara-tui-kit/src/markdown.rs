@@ -6,6 +6,7 @@ mod table;
 
 use crate::{
     BorderStyle, CodeOptions, DiffOptions, DiffSource, TuiTheme,
+    chrome::header_rule,
     code::{code_content, code_shell},
     diff_view,
 };
@@ -93,7 +94,7 @@ impl MarkdownRenderer for TerminalMarkdown {
                 _ => theme.muted,
             })
         });
-        if level == 1 { vstack().fill_width().min_width(0).child(heading).child(rule(build)) } else { heading }
+        if level == 1 { vstack().fill_width().min_width(0).child(heading).child(header_rule(build)) } else { heading }
     }
 
     fn render_paragraph(&self, _: &mut BuildCx<'_>, block: &RenderBlock) -> El {
@@ -305,22 +306,6 @@ fn image_with_caption(
                 .text_overflow(TextOverflow::Ellipsis)
                 .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).muted)),
         )
-}
-
-pub(super) fn rule(build: &mut BuildCx<'_>) -> El {
-    let geometry = build.signal(None::<LayoutBox>);
-    text(move |read: &mut ReadCx<'_>| {
-        let width = read.get(geometry).map_or(0, |layout| layout.rect.w.clamp(0.0, 4096.0) as usize);
-        "─".repeat(width)
-    })
-    .observe_geometry(geometry)
-    .height(1)
-    .fill_width()
-    .min_width(0)
-    .text_wrap(TextWrap::None)
-    .selectable(false)
-    .decorative()
-    .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).separator))
 }
 
 #[derive(Clone, PartialEq)]

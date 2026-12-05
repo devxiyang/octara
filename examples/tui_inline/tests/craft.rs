@@ -15,7 +15,8 @@ fn markdown_uses_only_hairline_rules_and_stacks_cjk_tables_on_resize() {
     assert!(plain.contains("字段  Value"), "{plain}");
     assert!(plain.contains("Keep the body quiet."), "{plain}");
     assert!(plain.contains("new line") && plain.contains("old line"), "{plain}");
-    assert_eq!(plain.lines().filter(|line| line.starts_with('─')).count(), 2, "{plain}");
+    assert_eq!(plain.lines().filter(|line| line.starts_with('▔')).count(), 2, "{plain}");
+    assert!(!plain.contains('─'), "{plain}");
     assert!(!plain.contains("###") && !plain.contains("┌") && !plain.contains("┬"));
     wide.assert_golden(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/snapshots/markdown-wide.snap")).unwrap();
     run.resize(42, 30).unwrap();

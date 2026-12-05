@@ -243,7 +243,7 @@ where
             true
         })
         .child(header)
-        .child(rule())
+        .child(crate::chrome::header_rule(build))
         .child(body)
 }
 
@@ -251,9 +251,6 @@ fn index(value: &SemanticValue) -> Option<usize> {
     usize::try_from(value.as_u64()?).ok()
 }
 
-fn rule() -> El {
-    hstack().height(1).fill_width().shrink(0.0).cell_rule().semantic_role(SemanticRole::Container).selectable(false).pointer_events_none()
-}
 
 fn column_widths<K: Clone + Eq + Hash + 'static>(
     read: &mut ReadCx<'_>,

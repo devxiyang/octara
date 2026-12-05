@@ -10,8 +10,10 @@ use std::sync::Arc;
 #[cfg(feature = "external-editor")]
 mod external_editor;
 mod keys;
+mod steering;
 pub use keys::EditorKeymap;
 use keys::{EditorKeys, KeyAction};
+pub use steering::{ComposerSteering, composer_with_steering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PasteAttachmentPolicy {
@@ -155,12 +157,27 @@ pub fn composer(
     options: ComposerOptions,
     configure: impl FnOnce(&mut BuildCx<'_>, TextInput) -> TextInput,
 ) -> El {
+    mount_composer(build, state, options, None, configure)
+}
+
+fn mount_composer(
+    build: &mut BuildCx<'_>,
+    state: Composer,
+    options: ComposerOptions,
+    steering: Option<ComposerSteering>,
+    configure: impl FnOnce(&mut BuildCx<'_>, TextInput) -> TextInput,
+) -> El {
     #[cfg(feature = "external-editor")]
     external_editor::shortcut(build, state.value);
     let input =
         textarea().bind_value(state.value).cursor(CursorStyle::IBeam).rows(options.min_rows, options.max_rows).fill_width().min_width(0);
-    let input = state.editor(configure(build, input));
-    state.view_with_options(build, input, options)
+    let field = configure(build, input);
+    let running = steering.as_ref().map(ComposerSteering::running);
+    let field = match steering {
+        Some(steering) => steering.editor(state, field),
+        None => field,
+    };
+    state.view_with_options(build, state.editor(field), options, running)
 }
 
 /// Owns attachments and editing state in the caller's build scope.
@@ -213,6 +230,10 @@ impl Composer {
         (value, attachments)
     }
 
+    fn has_submission(self, read: &mut ReadCx<'_>) -> bool {
+        read.with(self.value, |text| !text.trim().is_empty()) || read.with(self.attachments, |items| !items.is_empty())
+    }
+
     pub fn editor(self, field: TextInput) -> TextInput {
         use octara::tui::TuiCaret;
         field
@@ -233,12 +254,18 @@ impl Composer {
     }
 
     pub fn view(self, build: &mut BuildCx<'_>, field: TextInput) -> El {
-        self.view_with_options(build, field, ComposerOptions::default())
+        self.view_with_options(build, field, ComposerOptions::default(), None)
     }
 
-    fn view_with_options(self, build: &mut BuildCx<'_>, field: TextInput, options: ComposerOptions) -> El {
+    fn view_with_options(
+        self,
+        build: &mut BuildCx<'_>,
+        field: TextInput,
+        options: ComposerOptions,
+        running: Option<ReadSignal<bool>>,
+    ) -> El {
         let focused = build.signal(false);
-        let streaming = options.streaming;
+        let streaming = running.or(options.streaming);
         let field = field
             .on_focus(move |write| {
                 write.set_if_changed(focused, true);
@@ -274,7 +301,8 @@ impl Composer {
                     )
                     .child(button("×", move |write| self.remove(write, index)).label("Remove attachment").style_in_env(pill_surface))
             }));
-        let metadata = options.show_metadata.then(|| self.metadata(build, options.streaming, options.status));
+        let metadata =
+            options.show_metadata.then(|| self.metadata(build, running.or(options.streaming), running.is_some(), options.status));
         let shell = vstack()
             .semantic_label("Composer")
             .semantic_role(SemanticRole::Region)
@@ -315,11 +343,11 @@ impl Composer {
         })
     }
 
-    fn metadata(self, build: &mut BuildCx<'_>, streaming: Option<ReadSignal<bool>>, status: Option<View>) -> El {
+    fn metadata(self, build: &mut BuildCx<'_>, streaming: Option<ReadSignal<bool>>, steering: bool, status: Option<View>) -> El {
         let hint = build.memo(move |read| {
             if streaming.is_some_and(|streaming| read.get(streaming)) {
-                SubmissionHint::Stop
-            } else if read.with(self.value, |text| !text.trim().is_empty()) || read.with(self.attachments, |items| !items.is_empty()) {
+                if steering { SubmissionHint::Steer } else { SubmissionHint::Stop }
+            } else if self.has_submission(read) {
                 SubmissionHint::Send
             } else {
                 SubmissionHint::Empty
@@ -355,6 +383,7 @@ impl Composer {
                 text(move |read: &mut ReadCx<'_>| match read.get(hint) {
                     SubmissionHint::Empty => " Enter ↵ ",
                     SubmissionHint::Send => " Send ↵ ",
+                    SubmissionHint::Steer => " Steer ↵ · Esc Stop ",
                     SubmissionHint::Stop => " Stop ⎋ ",
                 })
                 .shrink(0.0)
@@ -362,7 +391,9 @@ impl Composer {
                     let theme = TuiTheme::read(read, env);
                     match read.get(hint) {
                         SubmissionHint::Empty => patch.foreground(theme.muted),
-                        SubmissionHint::Send => patch.background(theme.accent_surface).foreground(theme.accent_foreground),
+                        SubmissionHint::Send | SubmissionHint::Steer => {
+                            patch.background(theme.accent_surface).foreground(theme.accent_foreground)
+                        }
                         SubmissionHint::Stop => patch.background(mix_oklab(theme.surface, theme.warning, 0.17)).foreground(theme.warning),
                     }
                 }),
@@ -491,6 +522,7 @@ impl Composer {
 enum SubmissionHint {
     Empty,
     Send,
+    Steer,
     Stop,
 }
 

@@ -1,5 +1,4 @@
-use super::rule;
-use crate::TuiTheme;
+use crate::{TuiTheme, chrome::header_rule};
 use octara::prelude::*;
 use octara::tui::TuiCapabilitiesKey;
 use octara_markdown::{Align as ColumnAlign, Block, Inline, Kind, RenderBlock};
@@ -47,7 +46,7 @@ pub(super) fn view(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                     .min_width(0)
                     .semantic_role(SemanticRole::Table)
                     .child(row(head, align, &widths, &renderer, true))
-                    .child(rule(build));
+                    .child(header_rule(build));
                 for cells in rows {
                     table = table.child(row(cells, align, &widths, &renderer, false));
                 }
