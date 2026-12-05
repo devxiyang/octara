@@ -11,21 +11,24 @@ pub(super) fn view(controls: Controls) -> El {
         .child(hstack().spacing(14.0).wrap(FlexWrap::Wrap).child(typography()).child(radii()).child(effects()))
 }
 
-const SWATCHES: [(&str, ColorToken); 6] = [
+const SWATCHES: [(&str, ColorToken); 9] = [
+    ("Recessed", ColorToken::Recessed),
     ("Canvas", ColorToken::Canvas),
     ("Surface", ColorToken::Surface),
+    ("Control", ColorToken::ControlSurface),
     ("Elevated", ColorToken::Elevated),
     ("Fill", ColorToken::Fill),
+    ("Hover", ColorToken::FillHover),
     ("Selected", ColorToken::FillSelected),
     ("Accent", ColorToken::Accent),
 ];
 
 fn surfaces(controls: Controls) -> El {
-    section("Colors and surfaces").child(hstack().spacing(12.0).wrap(FlexWrap::Wrap).children(SWATCHES.map(|(name, token)| {
+    section("Colors and surfaces").child(hstack().spacing(9.0).wrap(FlexWrap::Wrap).children(SWATCHES.map(|(name, token)| {
         vstack()
             .grow(1.0)
-            .basis(108.0)
-            .min_width(98.0)
+            .basis(87.0)
+            .min_width(82.0)
             .spacing(6.0)
             .child(
                 button("")
@@ -37,7 +40,7 @@ fn surfaces(controls: Controls) -> El {
                     .height(50.0)
                     .fill_width()
                     .corner_radius(RadiusToken::Medium)
-                    .border(1.0)
+                    .border(hairline())
                     .border_color(ColorToken::Border)
                     .background(token),
             )
@@ -77,7 +80,7 @@ fn radii() -> El {
         .child(
             concentric(vstack(), RadiusToken::Panel, 2.0)
                 .background(ColorToken::Surface)
-                .border(1.0)
+                .border(hairline())
                 .border_color(ColorToken::Border)
                 .child(
                     concentric(vstack(), RadiusToken::ExtraLarge, 1.0)
@@ -99,7 +102,7 @@ fn effects() -> El {
                     .padding(10.0)
                     .corner_radius(RadiusToken::Medium)
                     .background(ColorToken::Elevated)
-                    .border(1.0)
+                    .border(hairline())
                     .border_color(ColorToken::Border)
                     .shadow(elevation)
                     .child(text(label).font(Font::Caption))
@@ -129,7 +132,7 @@ pub(super) fn inspect(build: &mut BuildCx<'_>, controls: Controls) -> El {
             })
             .font(Font::Subheadline),
         )
-        .child(hstack().height(42.0).corner_radius(RadiusToken::Medium).border(1.0).border_color(ColorToken::Border).background(
+        .child(hstack().height(42.0).corner_radius(RadiusToken::Medium).border(hairline()).border_color(ColorToken::Border).background(
             move |read: &mut ReadCx<'_>| {
                 let token = read.get(controls.swatch);
                 read.with(theme, |theme| theme.get(token))

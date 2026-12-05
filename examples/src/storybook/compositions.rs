@@ -76,7 +76,7 @@ pub(super) fn view(build: &mut BuildCx<'_>, controls: Controls) -> El {
         .corner_radius(RadiusToken::Panel)
         .overflow_x(Overflow::Hidden)
         .overflow_y(Overflow::Hidden)
-        .border(1.0)
+        .border(hairline())
         .border_color(ColorToken::Border)
         .child(toolbar(workspace, controls))
         .child(
@@ -99,7 +99,7 @@ fn toolbar(workspace: Workspace, controls: Controls) -> El {
         .padding(octara::Edges::xy(spacing_steps(3.0), spacing_steps(2.0)))
         .background(ColorToken::Surface)
         .corner_radius_top(RadiusToken::Large)
-        .border_bottom(1.0)
+        .border_bottom(hairline())
         .border_color(ColorToken::Border)
         .child(
             icon_button(icons::SIDEBAR)
@@ -138,7 +138,7 @@ fn sidebar(build: &mut BuildCx<'_>, workspace: Workspace, controls: Controls) ->
         .padding(spacing_steps(2.0))
         .background(ColorToken::Surface)
         .corner_radius_bottom(RadiusToken::Large)
-        .border_right(1.0)
+        .border_right(hairline())
         .border_color(ColorToken::Border)
         .child(
             list()
@@ -244,7 +244,7 @@ fn composer(workspace: Workspace, controls: Controls) -> El {
             input_group_outline(vstack())
                 .test_id("storybook-compositions-composer")
                 .corner_radius(RadiusToken::Large)
-                .border(1.0)
+                .border(hairline())
                 .border_color(ColorToken::Border)
                 .background(ColorToken::Elevated)
                 .shadow(Elevation::Subtle)
@@ -309,7 +309,7 @@ fn settings(workspace: Workspace, controls: Controls) -> El {
         .spacing(spacing_steps(3.0))
         .background(ColorToken::Surface)
         .corner_radius_bottom(RadiusToken::Large)
-        .border_left(1.0)
+        .border_left(hairline())
         .border_color(ColorToken::Border)
         .child(text("Settings").font(Font::Headline).semantic_role(SemanticRole::Heading).level(3))
         .child(

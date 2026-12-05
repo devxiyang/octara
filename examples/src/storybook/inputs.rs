@@ -133,7 +133,7 @@ fn composer(build: &mut BuildCx<'_>, controls: Controls) -> El {
             .background(ColorToken::Elevated)
             .shadow(Elevation::Subtle)
             .corner_radius(RadiusToken::Window)
-            .border(1.0)
+            .border(hairline())
             .border_color(ColorToken::Border)
             .child(
                 text_area(draft.into())
@@ -318,7 +318,7 @@ fn validation(build: &mut BuildCx<'_>, controls: Controls) -> El {
                     .build()
                     .style_with(move |read, style| {
                         if read.with(info, |info| info.error.is_some()) {
-                            style.border(1.0).border_color(ColorToken::Danger)
+                            style.border(hairline()).border_color(ColorToken::Danger)
                         } else {
                             style
                         }

@@ -7,7 +7,7 @@ use crate::{
     theme::{
         builder::{Root, impl_styled},
         feedback::emit_haptic,
-        parts::focus_outline,
+        parts::{CheckableKind, checkable_chrome, focus_outline},
     },
 };
 use octara::prelude::*;
@@ -55,21 +55,10 @@ impl<T: CheckValue> Checkbox<T> {
     #[track_caller]
     pub fn build(self) -> El {
         let value = self.value;
-        let visual = hstack()
+        let visual = checkable_chrome(hstack(), CheckableKind::Checkbox)
             .size(spacing_steps(4.0))
             .align(octara::Align::Center)
             .distribute(octara::Distribute::Center)
-            .corner_radius(RadiusToken::Small)
-            .border(1.0)
-            .border_color(ColorToken::Outline)
-            .background(ColorToken::Canvas)
-            .style_in_env(move |read, env, style| {
-                if read.get(value).checked() == Checked::Unchecked {
-                    return style;
-                }
-                let color = if read.get(env.appears_active) { ColorToken::Accent } else { ColorToken::LabelTertiary };
-                style.background(color).border_color(color)
-            })
             .animation(Animation::fade(0.16))
             .checked(move |read: &mut ReadCx<'_>| read.get(value).checked() != Checked::Unchecked)
             .child(keyed(

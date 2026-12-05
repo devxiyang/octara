@@ -159,7 +159,7 @@ impl SplitPane {
             state.collapse_button(test_part(button, self.id.as_deref(), part), pane)
         };
         let line = hstack().background(ColorToken::Border).decorative();
-        let line = if horizontal { line.width(1.0).fill_height() } else { line.fill_width().height(1.0) };
+        let line = if horizontal { line.width(hairline()).fill_height() } else { line.fill_width().height(hairline()) };
         let handle = test_part(
             hstack()
                 .label(locale.resize)
@@ -169,7 +169,7 @@ impl SplitPane {
                 .align(octara::Align::Center)
                 .distribute(octara::Distribute::Center)
                 .cursor(if horizontal { CursorStyle::ResizeLeftRight } else { CursorStyle::ResizeUpDown })
-                .border(1.0)
+                .border(hairline())
                 .border_color(Color::TRANSPARENT)
                 .focus_visible(|style| style.border_color(ColorToken::Focus))
                 .style_patch(&self.divider_style)

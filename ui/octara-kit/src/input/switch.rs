@@ -1,7 +1,7 @@
 //! Controlled on/off switches.
 
 use crate::headless::input::switch::SwitchState;
-use crate::theme::parts::focus_outline;
+use crate::theme::parts::{ThumbChrome, TrackChrome, focus_outline, thumb_chrome, track_chrome};
 use crate::{
     action::button::control_methods,
     theme::{
@@ -72,10 +72,8 @@ impl Switch {
     #[track_caller]
     pub fn build(self) -> El {
         let value = self.value;
-        let thumb = hstack()
+        let thumb = thumb_chrome(hstack(), ThumbChrome::Knob)
             .size(16)
-            .shape(Shape::Capsule)
-            .background(ColorToken::OnAccent)
             .animation(Animation::snappy())
             .style(StyleProp::PressedAncestorScale([1.25, 1.0]))
             .style_with(move |read, style| {
@@ -92,34 +90,21 @@ impl Switch {
                 )
             })
             .style_patch(&self.thumb_style);
-        let track = hstack()
+        let track = track_chrome(hstack(), TrackChrome::Switch)
             .text_direction(octara_core::model::style::Direction::Ltr)
             .child(thumb)
             .width(spacing_steps(8.0))
             .height(spacing_steps(5.0))
             .padding(spacing_steps(0.5))
             .align(octara::Align::Center)
-            .shape(Shape::Capsule)
-            .background(ColorToken::FillPressed)
             .animation(Animation::fade(0.12))
             .checked(move |read: &mut ReadCx<'_>| read.get(value))
-            .style_in_env(move |r, env, style| {
-                if r.get(value) {
-                    style.background(if r.get(env.appears_active) { ColorToken::Accent } else { ColorToken::LabelTertiary })
-                } else {
-                    style
-                }
-            })
             .style_patch(&self.track_style);
-        let target = focus_outline(hstack()).child(track.decorative()).align(Align::Center).distribute(Distribute::Center).style_in_env(
-            |read, env, style| {
-                if read.get(env.input_mode) == InputMode::Touch {
-                    style.min_width(crate::TOUCH_TARGET).min_height(crate::TOUCH_TARGET)
-                } else {
-                    style
-                }
-            },
-        );
+        let target = focus_outline(hstack())
+            .child(track.decorative())
+            .align(Align::Center)
+            .distribute(Distribute::Center)
+            .for_input_mode(InputMode::Touch, |p| p.min_width(crate::TOUCH_TARGET).min_height(crate::TOUCH_TARGET));
         let mut element = SwitchState::controlled(value).switch(target);
         if let Some(token) = self.haptic {
             element = element.on_toggle(move |write| emit_haptic(write, token));

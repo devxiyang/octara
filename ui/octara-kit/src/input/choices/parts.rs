@@ -1,10 +1,9 @@
 use crate::headless::{SelectionModel, core::collection::Choice, core::collection::Collection, input::select_search::SelectSearch};
 use crate::{
     KitLocale,
-    action::button::{ButtonVariant, ControlSize},
     input::test_part,
     overlay::popover::PopupOptions,
-    theme::parts::{button_part, option_list, option_row, popup_surface},
+    theme::parts::{field_trigger, option_list, option_row, popup_surface},
 };
 use octara::prelude::*;
 use std::{fmt::Display, hash::Hash};
@@ -82,13 +81,9 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> PickerParts<K, T> {
         });
         let trigger = match self.trigger.take() {
             Some(trigger) => trigger(caption),
-            None => button_part(
-                hstack().spacing(spacing_steps(2.0)).child(option_caption(move |r| r.get(caption)).grow(1.0)).child(
-                    icon(crate::icons::CARET_UP_DOWN.into()).size(spacing_steps(3.0)).foreground(ColorToken::LabelSecondary).decorative(),
-                ),
-                ControlSize::Regular,
-                ButtonVariant::Secondary,
-            ),
+            None => field_trigger(hstack().spacing(spacing_steps(2.0)).child(option_caption(move |r| r.get(caption)).grow(1.0)).child(
+                icon(crate::icons::CARET_UP_DOWN.into()).size(spacing_steps(3.0)).foreground(ColorToken::LabelSecondary).decorative(),
+            )),
         };
         test_part(trigger, self.id.as_deref(), "").label(label.to_owned()).semantic_value(caption).min_width(0)
     }

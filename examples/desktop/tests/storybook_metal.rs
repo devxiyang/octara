@@ -49,6 +49,7 @@ fn metal_readback_distinguishes_palettes_stories_and_density() {
             assert!(changed > 2_000, "the two previews differ by only {changed} pixels");
         }
     }
-    let (compact, _) = picture(StorybookOptions { appearance: Appearance::Light, density: Density::Compact, story: Story::Actions });
+    let (compact, _) =
+        picture(StorybookOptions { appearance: Appearance::Light, density: Density::Compact, story: Story::Actions, ..Default::default() });
     assert_ne!(pages[1], compact);
 }

@@ -271,7 +271,7 @@ fn menu_panel(build: &mut BuildCx<'_>, panel: El, id: &str, state: HeadlessMenu<
                 menu_panel(build, menu_surface().style_patch(&styles.panel), &item_id, submenu, menu.clone(), &styles)
             })
         }
-        MenuItem::Separator => state.separator(hstack().height(1).background(ColorToken::Border)),
+        MenuItem::Separator => state.separator(hstack().height(hairline()).background(ColorToken::Separator)),
     }))
 }
 

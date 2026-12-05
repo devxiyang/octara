@@ -31,6 +31,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Package dependency boundaries
         run: python3 tools/check_layers.py
+      - name: Kit theme hygiene
+        run: python3 tools/check_theme_hygiene.py
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Check layout with host-supplied text measurement

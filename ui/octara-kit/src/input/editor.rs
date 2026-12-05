@@ -3,7 +3,7 @@
 use crate::TOUCH_TARGET;
 use crate::theme::{
     builder::Root,
-    parts::{editor_content, field_surface, input_group_outline},
+    parts::{FieldChrome, editor_content, field_chrome},
 };
 use octara::prelude::*;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ pub(super) fn text_editor(editor: TextInput, value: Binding<String>) -> TextInpu
 }
 
 pub(super) fn editor_group() -> El {
-    field_surface(input_group_outline(hstack()))
+    field_chrome(hstack(), FieldChrome::Outlined(State::FOCUS_WITHIN))
         .align(octara::Align::Center)
         .min_width(0)
         .for_input_mode(InputMode::Touch, |style| style.min_height(TOUCH_TARGET))

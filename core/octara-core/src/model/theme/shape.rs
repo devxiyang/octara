@@ -57,7 +57,7 @@ pub enum ControlShape {
     Rounded,
     /// Rounds the ends to match the control's shorter dimension.
     Pill,
-    /// Uses the small radius token.
+    /// Uses the extra-small radius token.
     Sharp,
 }
 
@@ -118,7 +118,7 @@ impl Default for Elevations {
                 shadow_layers([shade(2.0, 6.0, 0.08), shade(5.0, 18.0, 0.14)]),
                 shadow_layers([shade(5.0, 16.0, 0.12), shade(14.0, 38.0, 0.20)]),
             ],
-            rim_highlights: [None, rim(0.08), rim(0.10), rim(0.12)],
+            rim_highlights: [None, rim(0.024), rim(0.034), rim(0.045)],
         }
     }
 }

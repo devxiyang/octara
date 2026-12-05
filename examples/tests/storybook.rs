@@ -33,7 +33,7 @@ fn press(driver: &mut HeadlessDriver, id: WindowId, name: &str) {
 
 #[test]
 fn every_story_has_a_bounded_stage_in_both_appearances() {
-    assert_eq!(storybook::capture_cases().count(), 8);
+    assert_eq!(storybook::capture_cases().count(), 9);
     for appearance in [Appearance::Light, Appearance::Dark] {
         let (mut driver, id) = mount(StorybookOptions { appearance, ..Default::default() });
         let initial = Story::ALL.map(|story| node(&driver, id, &format!("storybook-page-{story}")));
@@ -109,12 +109,12 @@ fn previews_switch_touch_targets_and_keep_plain_editors_unframed() {
     let editor = node(&driver, id, "inputs-text-area");
     let inline = node(&driver, id, "inputs-plain-editor");
     let tree = window(&driver, id).tree();
-    assert_eq!(tree.visual(editor).background, Some(tree.theme().palette.canvas));
+    assert_eq!(tree.visual(editor).background, Some(tree.theme().get(ColorToken::ControlSurface)));
     assert_eq!(tree.visual(inline).background, Some(Color::TRANSPARENT));
     assert_eq!(tree.layout_style(inline).border, Edges::default());
     press(&mut driver, id, "storybook-appearance-option-dark");
     let tree = window(&driver, id).tree();
-    assert_eq!(tree.visual(editor).background, Some(tree.theme().palette.surface));
+    assert_eq!(tree.visual(editor).background, Some(tree.theme().get(ColorToken::ControlSurface)));
     assert_eq!(tree.visual(inline).background, Some(Color::TRANSPARENT));
 }
 
@@ -165,12 +165,16 @@ fn controls_keep_a_visible_silhouette_and_the_clean_divider_can_collapse() {
         let field = node(&driver, id, name);
         let runtime = window(&driver, id);
         let tree = runtime.tree();
-        assert_eq!(tree.visual(field).border, tree.theme().palette.border, "{name}");
+        assert_eq!(tree.visual(field).border, tree.theme().get(ColorToken::ControlBorder), "{name}");
         let radius = tree.layout_corner_radii(field, |node| runtime.geometry(node));
         assert!(radius.into_iter().all(|corner| corner >= 6.0), "{name}: {radius:?}");
     }
     let runtime = window(&driver, id);
     let tree = runtime.tree();
+    let checkbox = node(&driver, id, "inputs-checkbox");
+    let radio = node(&driver, id, "inputs-radio-group-option-daily");
+    assert!(tree.children(checkbox).iter().any(|&node| tree.visual(node).radius == [4.0; 4]));
+    assert!(tree.subtree(radio).any(|node| tree.visual(node).radius == [f32::INFINITY; 4]));
     assert!(tree.test_ids("storybook-split-primary-toggle").is_empty());
     assert!(tree.test_ids("storybook-split-secondary-toggle").is_empty());
     let sidebar = node(&driver, id, "storybook-sidebar");
@@ -186,6 +190,27 @@ fn controls_keep_a_visible_silhouette_and_the_clean_divider_can_collapse() {
     assert!(radius.into_iter().all(|corner| corner >= 6.0), "{radius:?}");
     press(&mut driver, id, "storybook-loading");
     let tree = window(&driver, id).tree();
-    assert!(!tree.is_interactive(send));
-    assert_eq!(tree.visual(send).opacity, 0.85);
+    assert!(tree.is_busy(send));
+    assert_eq!(tree.visual(send).opacity, 0.88);
+}
+
+#[test]
+fn shape_switches_in_place_and_keeps_header_controls_aligned() {
+    let (mut driver, id) = mount(StorybookOptions { story: Story::Actions, ..Default::default() });
+    let action = node(&driver, id, "actions-primary-regular");
+    let appearance = node(&driver, id, "storybook-appearance");
+    let shape_picker = node(&driver, id, "storybook-shape");
+    let runtime = window(&driver, id);
+    assert_eq!(runtime.geometry(appearance).unwrap().rect.y, runtime.geometry(shape_picker).unwrap().rect.y);
+
+    press(&mut driver, id, "storybook-shape-option-pill");
+    assert_eq!(window(&driver, id).tree().theme().metrics.control_shape, ControlShape::Pill);
+    assert_eq!(window(&driver, id).tree().visual(action).radius, [f32::INFINITY; 4]);
+
+    press(&mut driver, id, "storybook-shape-option-sharp");
+    let runtime = window(&driver, id);
+    let tree = runtime.tree();
+    assert_eq!(tree.theme().metrics.control_shape, ControlShape::Sharp);
+    assert_eq!(node(&driver, id, "actions-primary-regular"), action);
+    assert_eq!(tree.visual(action).radius, [4.0; 4]);
 }

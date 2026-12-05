@@ -1,7 +1,10 @@
 use crate::headless::{input::field as headless, input::field::FieldsetState};
 use crate::{
     input::test_part,
-    theme::builder::{Root, impl_styled},
+    theme::{
+        builder::{Root, impl_styled},
+        parts::{SurfaceChrome, surface_chrome},
+    },
 };
 use octara::prelude::*;
 
@@ -43,13 +46,11 @@ impl FormSection {
         let Self { root, id, legend, disabled, content } = self;
         let state = FieldsetState::new(b, disabled);
         let legend = test_part(state.legend(legend), id.as_deref(), "legend").font_weight(600).foreground(ColorToken::Label);
-        let frame = test_part(vstack(), id.as_deref(), "")
+        let frame = test_part(surface_chrome(vstack(), SurfaceChrome::Solid, Elevation::Subtle), id.as_deref(), "")
             .min_width(0)
             .spacing(spacing_steps(3.0))
             .padding(spacing_steps(4.0))
             .corner_radius(RadiusToken::Large)
-            .border(1.0)
-            .border_color(ColorToken::Border)
             .child(legend);
         root.apply(headless::fieldset(frame, state, content))
     }

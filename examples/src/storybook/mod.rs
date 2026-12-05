@@ -128,14 +128,26 @@ pub struct StorybookOptions {
     pub appearance: Appearance,
     pub density: Density,
     pub story: Story,
+    pub control_shape: ControlShape,
 }
 
 pub fn capture_cases() -> impl Iterator<Item = (String, StorybookOptions)> {
-    [Appearance::Light, Appearance::Dark].into_iter().flat_map(|appearance| {
-        [Story::Foundations, Story::Actions, Story::Inputs, Story::Compositions].into_iter().map(move |story| {
-            (format!("storybook-{}-{story}", appearance.key()), StorybookOptions { appearance, story, ..Default::default() })
+    [Appearance::Light, Appearance::Dark]
+        .into_iter()
+        .flat_map(|appearance| {
+            [Story::Foundations, Story::Actions, Story::Inputs, Story::Compositions].into_iter().map(move |story| {
+                (format!("storybook-{}-{story}", appearance.key()), StorybookOptions { appearance, story, ..Default::default() })
+            })
         })
-    })
+        .chain(std::iter::once((
+            "storybook-light-actions-pill".into(),
+            StorybookOptions {
+                appearance: Appearance::Light,
+                story: Story::Actions,
+                control_shape: ControlShape::Pill,
+                ..Default::default()
+            },
+        )))
 }
 
 pub fn view(build: &mut BuildCx<'_>) -> El {
@@ -181,7 +193,7 @@ fn section(title: &str) -> El {
         .spacing(12.0)
         .padding(16.0)
         .corner_radius(RadiusToken::Window)
-        .border(1.0)
+        .border(hairline())
         .border_color(ColorToken::Border)
         .background(ColorToken::Elevated)
         .child(text(title).semantic_role(SemanticRole::Heading).level(3).font(Font::Headline))

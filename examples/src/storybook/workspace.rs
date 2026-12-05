@@ -18,6 +18,8 @@ const DENSITIES: [(&str, &str, Density); 3] = [
     ("default", "Default", Density::Default),
     ("comfortable", "Comfortable", Density::Comfortable),
 ];
+const SHAPES: [(&str, &str, ControlShape); 3] =
+    [("rounded", "Rounded", ControlShape::Rounded), ("pill", "Pill", ControlShape::Pill), ("sharp", "Sharp", ControlShape::Sharp)];
 const SURFACES: [(&str, &str); 2] = [("canvas", "Canvas"), ("surface", "Surface")];
 const DEVICES: [(&str, &str); 2] = [("pointer", "Pointer"), ("touch", "Touch")];
 const ACCENTS: [(&str, &str); 3] = [("default", "Blue"), ("jade", "Jade"), ("violet", "Violet")];
@@ -28,6 +30,7 @@ pub(super) fn view(build: &mut BuildCx<'_>, options: StorybookOptions) -> El {
     let query = build.signal(String::new());
     let appearance = build.signal(Some(options.appearance.key()));
     let density = build.signal(DENSITIES.into_iter().find(|(_, _, density)| *density == options.density).map(|(key, _, _)| key));
+    let shape = build.signal(SHAPES.into_iter().find(|(_, _, shape)| *shape == options.control_shape).map(|(key, _, _)| key));
     let surface = build.signal(Some("canvas"));
     let mode = build.signal(Some("pointer"));
     let accent = build.signal(Some("default"));
@@ -38,7 +41,10 @@ pub(super) fn view(build: &mut BuildCx<'_>, options: StorybookOptions) -> El {
         let density_key = read.get(density);
         let density = DENSITIES.into_iter().find(|(key, _, _)| Some(*key) == density_key);
         let density = density.map_or(Density::Default, |(_, _, density)| density);
-        let theme = appearance.theme().with_density(density);
+        let shape_key = read.get(shape);
+        let shape = SHAPES.into_iter().find(|(key, _, _)| Some(*key) == shape_key);
+        let shape = shape.map_or(ControlShape::Rounded, |(_, _, shape)| shape);
+        let theme = appearance.theme().with_density(density).with_control_shape(shape);
         match read.get(accent) {
             Some("jade") => theme.with_accent(oklch(0.62, 0.15, 157.0)),
             Some("violet") => theme.with_accent(oklch(0.61, 0.17, 301.0)),
@@ -64,7 +70,8 @@ pub(super) fn view(build: &mut BuildCx<'_>, options: StorybookOptions) -> El {
         .child(group(build, "density", "Density", density.into(), DENSITIES.map(|(key, label, _)| (key, label))))
         .child(group(build, "surface", "Stage", surface.into(), SURFACES))
         .child(group(build, "device", "Interaction", mode.into(), DEVICES))
-        .child(group(build, "accent", "Accent", accent.into(), ACCENTS));
+        .child(group(build, "accent", "Accent", accent.into(), ACCENTS))
+        .child(group(build, "shape", "Shape", shape.into(), SHAPES.map(|(key, label, _)| (key, label))));
 
     let sidebar = sidebar(query, story, show_stories, split);
     let stage = stage(story, surface, mode, controls);
@@ -74,9 +81,9 @@ pub(super) fn view(build: &mut BuildCx<'_>, options: StorybookOptions) -> El {
         .padding(14.0)
         .style_with(move |read, style| {
             if read.get(narrow) {
-                style.fill_width().border_top(1).border_color(ColorToken::Border)
+                style.fill_width().border_top(hairline()).border_color(ColorToken::Border)
             } else {
-                style.width(206.0).fill_height().border_left(1).border_color(ColorToken::Border)
+                style.width(206.0).fill_height().border_left(hairline()).border_color(ColorToken::Border)
             }
         })
         .child(keyed(move |read| read.get(story), move |build, story| inspector(build, *story, controls[*story as usize])));
@@ -95,10 +102,11 @@ pub(super) fn view(build: &mut BuildCx<'_>, options: StorybookOptions) -> El {
         .foreground(ColorToken::Label)
         .child(
             vstack()
+                .test_id("storybook-toolbar")
                 .padding(16.0)
                 .spacing(10.0)
                 .background(ColorToken::Surface)
-                .border_bottom(1.0)
+                .border_bottom(hairline())
                 .border_color(ColorToken::Border)
                 .child(
                     hstack()
@@ -146,6 +154,7 @@ fn group<const N: usize>(
         "density" => 79.0,
         "accent" => 78.0,
         "device" => 62.0,
+        "shape" => 68.0,
         _ => 50.0,
     };
     segmented(value, build.list_from(options.map(|(key, label)| (key, Choice::new(label)))))

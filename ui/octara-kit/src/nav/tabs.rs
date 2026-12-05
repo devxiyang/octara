@@ -11,7 +11,7 @@ use crate::{
     row_value,
     theme::{
         builder::{Root, impl_styled},
-        parts::button_part,
+        parts::{ThumbChrome, button_part, thumb_chrome},
     },
 };
 use octara::prelude::*;
@@ -190,7 +190,7 @@ fn tab_bar(orientation: Orientation, style: &StylePatch, label: Option<String>, 
 }
 
 fn tab_highlight(motion: Animation, style: &StylePatch) -> El {
-    hstack().shape(Shape::Concentric).background(ColorToken::FillHover).layout_animation(motion).style_patch(style)
+    thumb_chrome(hstack(), ThumbChrome::Tab).layout_animation(motion).style_patch(style)
 }
 
 fn build_tab(choice: RowSignal<Choice>, size: ControlSize, style: &StylePatch, id: Option<String>) -> El {

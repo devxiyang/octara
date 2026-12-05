@@ -3,8 +3,12 @@ use crate::{
     TOUCH_TARGET,
     input::test_part,
     row_value,
-    theme::builder::{Root, impl_styled},
+    theme::{
+        builder::{Root, impl_styled},
+        parts::{CheckableKind, checkable_chrome},
+    },
 };
+use octara::model::style::Display;
 use octara::prelude::*;
 use std::{fmt::Display as KeyDisplay, hash::Hash};
 
@@ -91,38 +95,27 @@ fn row_part<K: Clone + Eq + Hash + KeyDisplay + 'static>(
     let value = state.value();
     let selected_key = key.clone();
     let selected = b.memo(move |r| r.with(value, |selected| selected.as_ref() == Some(&selected_key)));
-    let terminal = b.env().theme;
-    let mark = if b.read(|read| read.with(terminal, |theme| theme.terminal_cell_size().is_some())) {
-        text(move |read: &mut ReadCx<'_>| if read.get(selected) { "(●)" } else { "( )" })
-            .foreground(ColorToken::Accent)
-            .shrink(0.0)
-            .decorative()
-    } else {
-        radio_mark(selected)
-    };
+    let terminal_mark = text(move |read: &mut ReadCx<'_>| if read.get(selected) { "(●)" } else { "( )" })
+        .foreground(ColorToken::Accent)
+        .style(StyleProp::Display(Display::None))
+        .when(StyleCondition::Terminal, |p| p.style(StyleProp::Display(Display::Flex)))
+        .decorative();
+    let mark = hstack()
+        .shrink(0.0)
+        .child(radio_mark(selected).when(StyleCondition::Terminal, |p| p.style(StyleProp::Display(Display::None))))
+        .child(terminal_mark);
     let tag = format!("option-{key}");
     radio_row(test_part(state.radio(hstack(), key.clone()), id, &tag), item, mark, style_row)
 }
 
 fn radio_mark(selected: ReadSignal<bool>) -> El {
-    hstack()
+    checkable_chrome(hstack(), CheckableKind::Radio)
         .size(spacing_steps(4.0))
         .shrink(0.0)
         .align(octara::Align::Center)
         .distribute(octara::Distribute::Center)
-        .corner_radius(Radius::Full)
-        .border(1.0)
-        .border_color(ColorToken::Outline)
-        .background(ColorToken::Canvas)
         .style(StyleProp::Animation(Spring::new(0.15, 0.0).into()))
         .checked(selected)
-        .style_in_env(move |read, env, style| {
-            if !read.get(selected) {
-                return style;
-            }
-            let color = if read.get(env.appears_active) { ColorToken::Accent } else { ColorToken::LabelTertiary };
-            style.background(color).border_color(color)
-        })
         .child(
             hstack()
                 .size(spacing_steps(1.5))
@@ -143,9 +136,7 @@ fn radio_row(element: El, item: RowSignal<Choice>, mark: El, style_row: &StylePa
         .spacing(spacing_steps(3.0))
         .padding(octara::Edges::horizontal(spacing_steps(2.0)))
         .padding(octara::Edges::vertical(spacing_steps(1.5)))
-        .corner_radius(RadiusToken::Medium)
-        .border(1.0)
-        .border_color(ColorValue::Color(Color::TRANSPARENT))
+        .shape(Shape::Concentric)
         .font(Font::Subheadline)
         .foreground(ColorToken::Label)
         .style(StyleProp::Animation(Spring::new(0.15, 0.0).into()))

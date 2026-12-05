@@ -3,7 +3,7 @@ use crate::{
     KitLocale, TOUCH_TARGET,
     theme::{
         builder::{Root, impl_styled},
-        parts::focus_outline,
+        parts::{ThumbChrome, TrackChrome, focus_outline, thumb_chrome, track_chrome},
     },
 };
 use octara::prelude::*;
@@ -64,34 +64,16 @@ impl Slider {
         let position = b.memo(move |read| ((state.value(read) - min) / (max - min)) as f32);
         let radius = THUMB_DIAMETER / 2.0;
         let motion = Animation::snappy_with(0.18, 0.0);
-        let tint = |read: &mut ReadCx<'_>, env: Env, style: StylePatch| {
-            style.background(if read.get(env.appears_active) { ColorToken::Accent } else { ColorToken::LabelTertiary })
-        };
-        let rail = hstack()
-            .absolute()
-            .left(radius)
-            .right(radius)
-            .height(RAIL_HEIGHT)
-            .shape(Shape::Capsule)
-            .background(ColorToken::FillPressed)
-            .child(
-                hstack()
-                    .shape(Shape::Capsule)
-                    .height(RAIL_HEIGHT)
-                    .style_with(move |read, style| style.width(fraction(read.get(position))))
-                    .style_in_env(tint)
-                    .animation(Animation::fade(0.16))
-                    .layout_animation(motion),
-            );
-        let thumb = hstack()
+        let rail = track_chrome(hstack(), TrackChrome::Range).absolute().left(radius).right(radius).height(RAIL_HEIGHT).child(
+            thumb_chrome(hstack(), ThumbChrome::Fill)
+                .height(RAIL_HEIGHT)
+                .style_with(move |read, style| style.width(fraction(read.get(position))))
+                .animation(Animation::fade(0.16))
+                .layout_animation(motion),
+        );
+        let thumb = thumb_chrome(hstack(), ThumbChrome::Knob)
             .absolute()
             .size(THUMB_DIAMETER)
-            .shape(Shape::Circle)
-            .background(Color::WHITE)
-            .border(1.0)
-            .border_color(Color::TRANSPARENT)
-            .light(|style| style.border_color(ColorToken::Border))
-            .shadow(Elevation::Subtle)
             .style(StyleProp::PressedAncestorScale([1.12, 1.12]))
             .animation(motion)
             .layout_animation(motion)

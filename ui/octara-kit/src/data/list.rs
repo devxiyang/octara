@@ -269,13 +269,8 @@ impl ListItem {
             .animation(Animation::fade(0.12))
             .for_state(State::SELECTED, |style| style.background(ColorToken::FillPressed))
             .focus_visible(|style| style.ring(2).ring_color(ColorToken::Focus.alpha(0.55)))
-            .disabled_style(|style| style.opacity(0.5))
-            .style_in_env(|read, env, style| {
-                read.with(env.theme, |theme| match theme.terminal_cell_size() {
-                    Some(cell) => style.min_height(cell.height).padding(octara::Edges::xy(cell.width, 0.0)),
-                    None => style,
-                })
-            });
+            .disabled_style(|style| style.opacity(0.5));
+        let item = crate::theme::parts::terminal_row(item);
         let item = match self.actions {
             Some(actions) => item
                 .group(ROW_GROUP)

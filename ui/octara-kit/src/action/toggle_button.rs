@@ -89,7 +89,7 @@ impl ToggleButton {
             };
             let mut element = pressed
                 .button(element)
-                .for_state(State::CHECKED, |style| style.background(ColorToken::Accent.alpha(0.14)).foreground(ColorToken::Accent));
+                .for_state(State::CHECKED, |style| style.background(ColorToken::AccentSubtle).foreground(ColorToken::Label));
             if let Some(token) = self.haptic {
                 element = element.on_toggle(move |write| emit_haptic(write, token));
             }

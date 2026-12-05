@@ -6,7 +6,7 @@ use crate::{
     KitLocale, icon_button,
     theme::{
         builder::{Root, impl_styled},
-        parts::{concentric, elevated_surface},
+        parts::{SurfaceChrome, surface_chrome},
     },
 };
 use octara::Rect;
@@ -252,11 +252,11 @@ impl ModalParts {
             .style_patch(&self.body)
             .children(helper)
             .children(self.content.as_mut().map(|render| render(build)));
-        let panel = concentric(elevated_surface(vstack()), RadiusToken::Large, 4.0)
+        let panel = surface_chrome(vstack(), SurfaceChrome::Glass, Elevation::Modal)
+            .corner_radius(RadiusToken::Large)
             .test_id(id.clone())
             .padding(0)
             .min_width(0)
-            .material(Material::GlassRegular)
             .animation(Animation::snappy())
             .foreground(ColorToken::Label)
             .child(header)

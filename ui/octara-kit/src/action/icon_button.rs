@@ -1,10 +1,10 @@
 //! Icon-only controls with accessible names and tooltips.
 
-use super::button::{TOUCH_TARGET, control_methods, tactile};
+use super::button::{control_methods, tactile};
 use crate::theme::{
     builder::{Root, impl_styled},
     feedback::emit_haptic,
-    parts::button_root,
+    parts::{ActionChrome, action_chrome},
 };
 use octara::prelude::*;
 use std::sync::Arc;
@@ -105,16 +105,7 @@ impl IconButton {
 }
 
 pub(crate) fn icon_target() -> El {
-    tactile(button_root(hstack()), Some(0.92), true)
-        .align(octara::Align::Center)
-        .distribute(octara::Distribute::Center)
-        .size(spacing_steps(7.0))
-        .fixed()
-        .for_input_mode(InputMode::Touch, |p| p.min_width(TOUCH_TARGET).min_height(TOUCH_TARGET))
-        .shape(Shape::Concentric)
-        .foreground(ColorToken::LabelSecondary)
-        .for_state(State::HOVER, |p| p.background(ColorToken::FillHover).foreground(ColorToken::Label).animation(Animation::fade(0.05)))
-        .for_state(State::PRESSED, |p| p.background(ColorToken::FillPressed))
+    tactile(action_chrome(hstack(), ActionChrome::Icon, Shape::Concentric), Some(0.92), true)
 }
 
 impl_styled!(IconButton);

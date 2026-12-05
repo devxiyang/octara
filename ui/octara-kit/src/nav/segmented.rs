@@ -7,7 +7,7 @@ use crate::{
     row_value,
     theme::{
         builder::{Root, impl_styled},
-        parts::button_part,
+        parts::{ThumbChrome, TrackChrome, button_part, thumb_chrome, track_chrome},
     },
 };
 use octara::prelude::*;
@@ -112,24 +112,12 @@ impl<K: Clone + Eq + Hash + KeyDisplay + 'static> Segmented<K> {
         let state = RadioGroupState::new(build, choices, value);
         let scope = build.scope();
         let group = build_inner(label, id.as_deref(), &label_style);
-        let track = hstack()
-            .spacing(3)
-            .padding(2)
-            .corner_radius(RadiusToken::Medium)
-            .background(ColorToken::Fill)
-            .dark(|style| style.background(ColorToken::Canvas))
-            .style_patch(&track_style);
+        let track = track_chrome(hstack(), TrackChrome::Segmented).spacing(3).padding(2).style_patch(&track_style);
         let track = scrub(build, track, choices, value).child(each(choices, move |_, key, choice| {
             let button = segment_button(choice, size, &option_style, id.as_ref().map(|id| format!("{id}-option-{key}")));
             let style = indicator_style.clone();
             let button = selection_indicator(button, value, key.clone(), scope, id.clone(), move || {
-                hstack()
-                    .shape(Shape::Concentric)
-                    .background(ColorToken::Elevated)
-                    .light(|style| style.shadow(Elevation::Subtle))
-                    .dark(|style| style.border_top(1).border_color(ColorToken::Border))
-                    .layout_animation(motion)
-                    .style_patch(&style)
+                thumb_chrome(hstack(), ThumbChrome::Segment).layout_animation(motion).style_patch(&style)
             });
             state.radio(button, key.clone())
         }));

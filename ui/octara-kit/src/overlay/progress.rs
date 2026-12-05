@@ -4,8 +4,12 @@ use super::spinner::spinner;
 use crate::headless::data::progress::ProgressState;
 use crate::{
     KitLocale,
-    theme::builder::{Root, impl_styled},
+    theme::{
+        builder::{Root, impl_styled},
+        parts::{ThumbChrome, TrackChrome, thumb_chrome, track_chrome},
+    },
 };
+use octara::model::style::Display;
 use octara::prelude::*;
 use std::sync::Arc;
 
@@ -75,35 +79,31 @@ impl<S: Readable<Option<f64>>> IntoView for Progress<S> {
         scoped(move |build| {
             let Self { root, value, max, motion, track_style, indicator_style } = self;
             let state = ProgressState::new(value, max);
-            let theme = build.env().theme;
-            let cell = build.read(|read| read.with(theme, Theme::terminal_cell_size));
             let known = show(
                 move |read| state.value(read).is_some(),
                 move |_| {
-                    if cell.is_some() {
-                        return text(move |read: &mut ReadCx<'_>| {
-                            let filled = (state.value(read).unwrap_or_default() / max * 12.0).round() as usize;
-                            format!("{}{}", "━".repeat(filled.min(12)), "─".repeat(12_usize.saturating_sub(filled)))
-                        })
-                        .foreground(ColorToken::Accent)
-                        .decorative();
-                    }
-                    hstack()
+                    let terminal = text(move |read: &mut ReadCx<'_>| {
+                        let filled = (state.value(read).unwrap_or_default() / max * 12.0).round() as usize;
+                        format!("{}{}", "━".repeat(filled.min(12)), "─".repeat(12_usize.saturating_sub(filled)))
+                    })
+                    .foreground(ColorToken::Accent)
+                    .style(StyleProp::Display(Display::None))
+                    .when(StyleCondition::Terminal, |p| p.style(StyleProp::Display(Display::Flex)))
+                    .decorative();
+                    let track = track_chrome(hstack(), TrackChrome::Range)
                         .fill_width()
                         .height(spacing_steps(1.5))
-                        .shape(Shape::Capsule)
-                        .background(ColorToken::FillPressed)
                         .decorative()
                         .style_patch(&track_style)
+                        .when(StyleCondition::Terminal, |p| p.style(StyleProp::Display(Display::None)))
                         .child(
-                            hstack()
+                            thumb_chrome(hstack(), ThumbChrome::Fill)
                                 .height(fraction(1.0))
-                                .shape(Shape::Capsule)
-                                .background(ColorToken::Accent)
                                 .layout_animation(motion)
                                 .style_patch(&indicator_style)
                                 .style_with(move |read, style| style.width(fraction((state.value(read).unwrap_or(0.0) / max) as f32))),
-                        )
+                        );
+                    hstack().fill_width().distribute(Distribute::Center).child(terminal).child(track)
                 },
             );
             let pending = show(move |read| state.value(read).is_none(), |_| hstack().decorative().child(spinner()));
@@ -111,7 +111,9 @@ impl<S: Readable<Option<f64>>> IntoView for Progress<S> {
                 state.progress(
                     vstack()
                         .fill_width()
-                        .min_height(cell.map_or_else(|| spacing_steps(4.0), |cell| cell.height.into()))
+                        .min_height(spacing_steps(4.0))
+                        .when(StyleCondition::Terminal, |p| p.min_height(1))
+                        .when(StyleCondition::TerminalLogicalPixels, |p| p.min_height(16))
                         .distribute(octara::Distribute::Center)
                         .align(octara::Align::Center)
                         .label(KitLocale::get(build).progress)
