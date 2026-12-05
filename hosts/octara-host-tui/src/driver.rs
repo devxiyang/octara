@@ -114,6 +114,8 @@ impl Driver {
                 self.wheel.deadline(),
                 self.clipboard.map(|(_, _, until)| until),
                 (self.session.pending_output() || self.deferred.has_signals()).then_some(now),
+                #[cfg(all(unix, feature = "inspect"))]
+                self.inspector.as_ref().and_then(crate::inspect::Inspector::deadline),
             ]
             .into_iter()
             .flatten()
@@ -183,6 +185,10 @@ impl Driver {
                 self.session.app_mut().runtime_mut().advance_host_to(elapsed).map_err(io::Error::other)?;
             }
             self.deliver()?;
+            #[cfg(all(unix, feature = "inspect"))]
+            if let Some(inspector) = &self.inspector {
+                inspector.dispatch_actions(&mut self.session).map_err(io::Error::other)?;
+            }
             self.session.flush_history().map_err(io::Error::other)?;
             #[cfg(all(unix, feature = "inspect"))]
             if let Some(inspector) = &mut self.inspector {

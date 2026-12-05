@@ -9,6 +9,9 @@ pub struct TuiOptions {
     pub inspect_socket: Option<&'static str>,
     #[cfg(feature = "inspect")]
     pub inspect_from_env: bool,
+    /// Allow authenticated peers on the inspection socket to submit semantic actions.
+    #[cfg(feature = "inspect")]
+    pub inspect_actions: bool,
     pub screen: ScreenMode,
     pub target_fps: u8,
     pub copy_on_select: Option<bool>,
@@ -29,6 +32,8 @@ impl Default for TuiOptions {
             inspect_socket: None,
             #[cfg(feature = "inspect")]
             inspect_from_env: true,
+            #[cfg(feature = "inspect")]
+            inspect_actions: false,
             screen: ScreenMode::AlternateScreen,
             target_fps: 60,
             copy_on_select: None,

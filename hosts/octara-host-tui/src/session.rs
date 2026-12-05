@@ -156,6 +156,21 @@ impl TuiSession {
         self.app.dispatch(self.window, Input::Host(HostReply::SemanticAction { target, action }))
     }
 
+    #[cfg(all(unix, feature = "inspect"))]
+    pub(crate) fn accepts_inspected_target(&self, target: TargetGuard) -> bool {
+        self.is_open()
+            && self.app.runtime().window(self.window).is_some_and(|window| {
+                let tree = window.tree();
+                target.node().is_some_and(|node| {
+                    tree.contains_target(target)
+                        && tree.is_accessible_without_modal(node)
+                        && tree.is_interactive(node)
+                        && !tree.is_semantically_decorative(node)
+                        && !tree.is_semantically_sensitive(node)
+                })
+            })
+    }
+
     pub fn is_open(&self) -> bool {
         !self.closed && self.app.window(self.window).is_some()
     }

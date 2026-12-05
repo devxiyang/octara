@@ -80,19 +80,20 @@ impl HitGrid {
 
 #[cfg(all(unix, feature = "inspect"))]
 impl HitGrid {
-    pub(crate) fn inspect_runs(&self, limit: usize) -> Vec<(usize, usize, usize, String)> {
+    pub(crate) fn inspect_runs(&self, limit: usize, visible: impl Fn(NodeId) -> bool) -> Vec<(usize, usize, usize, String)> {
         if self.columns == 0 {
             return Vec::new();
         }
+        let visible = &visible;
         self.nodes
             .chunks(self.columns)
             .enumerate()
-            .flat_map(|(row, cells)| {
+            .flat_map(move |(row, cells)| {
                 let mut column = 0;
                 cells.chunk_by(|a, b| a == b).filter_map(move |run| {
                     let start = column;
                     column += run.len();
-                    run[0].map(|id| (row, start, run.len(), format!("{id:?}")))
+                    run[0].filter(|&id| visible(id)).map(|id| (row, start, run.len(), format!("{id:?}")))
                 })
             })
             .take(limit)

@@ -516,7 +516,7 @@ cargo run -q -p octara-cli -- inspect --manifest-path examples/Cargo.toml --json
 cargo run -q -p octara-cli -- audit --manifest-path examples/Cargo.toml --json
 ```
 
-Open the same semantic outline with `octara inspect --tui --connect SOCKET` or `octara inspect --gui --connect SOCKET`. For an opt-in TUI host, pass its `OCTARA_TUI_INSPECT_SOCKET` path directly to either flag. These read-only viewers show the outline, labels and available actions. Terminal sources also report grid, hit-test and frame timing diagnostics. Embedded TUI hosts can call `TuiSession::semantic_snapshot` and `TuiSession::dispatch_semantic` on the session thread.
+Open the same semantic outline with `octara inspect --tui --connect SOCKET` or `octara inspect --gui --connect SOCKET`. For an opt-in TUI host, pass its `OCTARA_TUI_INSPECT_SOCKET` path directly to either viewer flag. These viewers show the outline, labels and available actions. Terminal sources also report grid, hit-test and frame timing diagnostics. To send guarded actions to the terminal socket, enable `OCTARA_TUI_INSPECT_ACTIONS=1` and use the documented JSONL client. Embedded TUI hosts can call `TuiSession::semantic_snapshot` and `TuiSession::dispatch_semantic` on the session thread. [Terminal socket protocol and example](../../../hosts/octara-host-tui/README.md#live-inspection)
 
 Use `octara run` to send JSONL requests. Pass `--connect SOCKET` to connect to a running app inspector. This request lists its windows.
 

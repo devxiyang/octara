@@ -9,9 +9,10 @@ impl TuiHostEngine {
     }
 
     pub(crate) fn inspect_frame(&self, tree: &Tree, cpu_micros: Option<u64>) -> Value {
+        let visible = |id| tree.node(id).is_some() && !tree.is_semantically_sensitive(id);
         let bounds: Vec<_> = tree
             .nodes()
-            .filter(|(id, _)| !tree.is_semantically_sensitive(*id))
+            .filter(|(id, _)| visible(*id))
             .take(4096)
             .map(|(id, _)| {
                 json!({
@@ -22,7 +23,7 @@ impl TuiHostEngine {
             })
             .collect();
         let grid = &self.screen.grid;
-        let hits = self.hits.inspect_runs(32768);
+        let hits = self.hits.inspect_runs(32768, visible);
         let cells = (0..grid.rows).flat_map(|row| grid.row(row));
         let colored = cells.filter(|cell| cell.fg != 0 || cell.bg != 0).count();
         json!({
@@ -34,8 +35,8 @@ impl TuiHostEngine {
             "color_scheme": format!("{:?}", tree.theme().scheme),
             "color_tier": format!("{:?}", self.capabilities.color),
             "reduce_motion": tree.system_preferences().reduced_motion,
-            "focus": tree.focus().map(|id| format!("{id:?}")),
-            "selections": tree.document_selections().count(),
+            "focus": tree.focus().filter(|&id| visible(id)).map(|id| format!("{id:?}")),
+            "selections": tree.document_selections().filter(|(id, range)| visible(*id) && range.iter().all(|(node, _)| visible(*node))).count(),
             "grid": { "columns": grid.cols, "rows": grid.rows, "colored": colored, "cell_bytes": size_of::<crate::Cell>() },
             "bounds": bounds,
             "hits": hits,

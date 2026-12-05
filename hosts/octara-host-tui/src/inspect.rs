@@ -1,6 +1,12 @@
-//! Opt-in read-only semantic inspection over a Unix socket.
+//! Opt-in semantic inspection over an owner-only Unix socket.
+
+mod connection;
+#[cfg(test)]
+mod tests;
 
 use crate::{TuiHostEngine, TuiOptions, TuiSession};
+use connection::{Connection, PendingAction};
+use octara_core::{model::semantic::SemanticSnapshot, runtime::cycle::AppError};
 #[cfg(any(
     target_vendor = "apple",
     target_os = "linux",
@@ -12,8 +18,7 @@ use crate::{TuiHostEngine, TuiOptions, TuiSession};
 ))]
 use std::os::unix::io::AsRawFd;
 use std::{
-    fs,
-    io::{self, Read, Write},
+    fs, io,
     os::unix::{
         fs::{FileTypeExt, MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -22,6 +27,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, SyncSender, sync_channel},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -30,15 +36,32 @@ use std::{
 const MAX_CLIENTS: usize = 4;
 const ACCEPT_BATCH: usize = 8;
 const IO_TICK: Duration = Duration::from_millis(40);
-const STALL_TIMEOUT: Duration = Duration::from_secs(5);
+const SEMANTIC_REFRESH: Duration = Duration::from_millis(150);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(120);
+
+struct Frame {
+    epoch: u64,
+    publication: u64,
+    number: u64,
+    cpu_micros: Option<u64>,
+    semantic: SemanticSnapshot,
+    bytes: Arc<[u8]>,
+}
+
+#[derive(Default)]
+struct Frames {
+    // Authentication advances the epoch. A session-thread pull can only satisfy clients
+    // accepted before that pull began, even if more clients arrive during projection.
+    epoch: u64,
+    latest: Option<Arc<Frame>>,
+}
 
 #[derive(Default)]
 struct Shared {
     stopping: AtomicBool,
     watching: AtomicBool,
     wake_io: Condvar,
-    latest: Mutex<Option<Arc<[u8]>>>,
+    frames: Mutex<Frames>,
 }
 
 pub(crate) struct Inspector {
@@ -46,7 +69,9 @@ pub(crate) struct Inspector {
     identity: (u64, u64),
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
-    observed: Option<(u64, u64)>,
+    actions: Receiver<PendingAction>,
+    publication: u64,
+    refresh_at: Option<Instant>,
 }
 
 impl Inspector {
@@ -56,16 +81,29 @@ impl Inspector {
             .map(PathBuf::from)
             .or_else(|| options.inspect_from_env.then(|| std::env::var_os("OCTARA_TUI_INSPECT_SOCKET")).flatten().map(PathBuf::from));
         let Some(socket) = socket else { return Ok(None) };
+        let allow_actions = options.inspect_actions
+            || options.inspect_from_env && std::env::var_os("OCTARA_TUI_INSPECT_ACTIONS").is_some_and(|value| value == "1");
         let socket = private_socket_path(&socket)?;
         let listener = UnixListener::bind(&socket)?;
         let metadata = fs::symlink_metadata(&socket)?;
-        let mut inspector =
-            Self { socket, identity: (metadata.dev(), metadata.ino()), shared: Arc::default(), worker: None, observed: None };
+        let (send, actions) = sync_channel(MAX_CLIENTS);
+        let mut inspector = Self {
+            socket,
+            identity: (metadata.dev(), metadata.ino()),
+            shared: Arc::default(),
+            worker: None,
+            actions,
+            publication: 0,
+            refresh_at: None,
+        };
         fs::set_permissions(&inspector.socket, fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
         let state = inspector.shared.clone();
-        inspector.worker =
-            Some(thread::Builder::new().name("octara-tui-inspector".into()).spawn(move || serve(listener, state, wake_host))?);
+        inspector.worker = Some(
+            thread::Builder::new()
+                .name("octara-tui-inspector".into())
+                .spawn(move || serve(listener, state, wake_host, allow_actions.then_some(send)))?,
+        );
         Ok(Some(inspector))
     }
 
@@ -73,28 +111,60 @@ impl Inspector {
         self.shared.watching.load(Ordering::Acquire)
     }
 
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.refresh_at.filter(|_| self.watching())
+    }
+
+    pub(crate) fn dispatch_actions(&self, session: &mut TuiSession) -> Result<(), AppError> {
+        let mut pending = self.actions.try_iter().take(MAX_CLIENTS).peekable();
+        if pending.peek().is_some() {
+            for action in pending {
+                action.dispatch(session)?;
+            }
+            self.shared.wake_io.notify_one();
+        }
+        Ok(())
+    }
+
     pub(crate) fn observe(&mut self, session: &mut TuiSession, cpu_micros: Option<u64>) {
         if !self.watching() {
             return;
         }
+        let (epoch, previous) = {
+            let frames = self.shared.frames.lock().expect("inspector frame lock");
+            (frames.epoch, frames.latest.clone())
+        };
         let id = session.window();
-        let runtime = session.app().runtime();
-        let Some(window) = runtime.window(id) else { return };
+        let Some(window) = session.app().runtime().window(id) else { return };
         let Some(engine) = window.host_engine::<TuiHostEngine>() else { return };
-        let observation = (window.observation_revision(), engine.frame_number());
-        if self.observed == Some(observation) {
+        let number = engine.frame_number();
+        let revision = window.observation_revision();
+        let unchanged =
+            previous.as_ref().is_some_and(|frame| frame.epoch == epoch && frame.number == number && frame.semantic.revision == revision);
+        let now = Instant::now();
+        if unchanged && self.refresh_at.is_some_and(|deadline| now < deadline) {
             return;
         }
+        self.refresh_at = Some(now + SEMANTIC_REFRESH);
         let Some(semantic) = session.semantic_snapshot() else { return };
+        if unchanged && previous.as_ref().is_some_and(|frame| frame.semantic == semantic) {
+            return;
+        }
         let window = session.app().runtime().window(id).expect("observed window");
         let engine = window.host_engine::<TuiHostEngine>().expect("observed terminal engine");
-        let mut snapshot = serde_json::to_value(semantic).expect("serializable semantic snapshot");
+        let cpu_micros = previous.as_ref().filter(|frame| frame.number == number).map_or(cpu_micros, |frame| frame.cpu_micros);
+        let mut snapshot = serde_json::to_value(&semantic).expect("serializable semantic snapshot");
         snapshot["terminal"] = engine.inspect_frame(window.tree(), cpu_micros);
-        let mut bytes = snapshot.to_string().into_bytes();
-        bytes.push(b'\n');
-        self.shared.latest.lock().expect("inspector frame lock poisoned").replace(bytes.into());
-        self.observed = Some(observation);
-        self.shared.wake_io.notify_one();
+        let mut bytes = serde_json::to_vec(&snapshot).expect("serializable terminal snapshot");
+        // The connection adds the closing brace and, on its first frame, its own action session.
+        bytes.pop();
+        let mut frames = self.shared.frames.lock().expect("inspector frame lock");
+        if frames.epoch == epoch && self.watching() {
+            self.publication += 1;
+            frames.latest =
+                Some(Arc::new(Frame { epoch, publication: self.publication, number, cpu_micros, semantic, bytes: bytes.into() }));
+            self.shared.wake_io.notify_one();
+        }
     }
 }
 
@@ -159,47 +229,7 @@ fn peer_uid(_: &UnixStream) -> Option<libc::uid_t> {
     None
 }
 
-struct Connection {
-    stream: UnixStream,
-    sent: Option<Arc<[u8]>>,
-    offset: usize,
-    deadline: Instant,
-}
-
-impl Connection {
-    fn update(&mut self, latest: Option<&Arc<[u8]>>, now: Instant) -> bool {
-        // The endpoint has no inbound protocol. A closed or writing peer is retired.
-        if !matches!(self.stream.read(&mut [0]), Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted))
-        {
-            return false;
-        }
-        if let Some(latest) = latest
-            && self.sent.as_ref().is_none_or(|sent| self.offset == sent.len() && !Arc::ptr_eq(sent, latest))
-        {
-            self.deadline = now + STALL_TIMEOUT;
-            self.sent = Some(latest.clone());
-            self.offset = 0;
-        }
-        let Some(bytes) = &self.sent else { return now < self.deadline };
-        if self.offset >= bytes.len() {
-            return true;
-        }
-        if now >= self.deadline {
-            return false;
-        }
-        match self.stream.write(&bytes[self.offset..]) {
-            Ok(0) => false,
-            Ok(count) => {
-                self.offset += count;
-                self.deadline = now + STALL_TIMEOUT;
-                true
-            }
-            Err(error) => matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted),
-        }
-    }
-}
-
-fn serve(listener: UnixListener, shared: Arc<Shared>, wake_host: Arc<dyn Fn() + Send + Sync>) {
+fn serve(listener: UnixListener, shared: Arc<Shared>, wake_host: Arc<dyn Fn() + Send + Sync>, actions: Option<SyncSender<PendingAction>>) {
     let mut clients = Vec::<Connection>::new();
     while !shared.stopping.load(Ordering::Acquire) {
         let now = Instant::now();
@@ -207,18 +237,23 @@ fn serve(listener: UnixListener, shared: Arc<Shared>, wake_host: Arc<dyn Fn() + 
             let Ok((stream, _)) = listener.accept() else { break };
             if clients.len() < MAX_CLIENTS && peer_uid(&stream) == Some(unsafe { libc::geteuid() }) && stream.set_nonblocking(true).is_ok()
             {
-                clients.push(Connection { stream, sent: None, offset: 0, deadline: now + STALL_TIMEOUT });
+                let mut frames = shared.frames.lock().expect("inspector frame lock");
+                frames.epoch += 1;
+                clients.push(Connection::new(stream, frames.epoch, now, actions.is_some()));
                 shared.watching.store(true, Ordering::Release);
+                drop(frames);
                 wake_host();
             }
         }
-        let guard = shared.latest.lock().expect("inspector frame lock poisoned");
-        let latest = guard.clone();
-        drop(guard);
-        clients.retain_mut(|client| client.update(latest.as_ref(), now));
-        shared.watching.store(!clients.is_empty(), Ordering::Release);
-        let state = shared.latest.lock().expect("inspector frame lock poisoned");
-        drop(shared.wake_io.wait_timeout(state, IO_TICK));
+        let latest = shared.frames.lock().expect("inspector frame lock").latest.clone();
+        clients.retain_mut(|client| client.update(latest.as_deref(), actions.as_ref(), &*wake_host, now));
+        drop(latest);
+        let mut frames = shared.frames.lock().expect("inspector frame lock");
+        if clients.is_empty() {
+            shared.watching.store(false, Ordering::Release);
+            frames.latest = None;
+        }
+        drop(shared.wake_io.wait_timeout(frames, IO_TICK));
     }
 }
 
@@ -229,103 +264,5 @@ pub(crate) fn thread_cpu_micros() -> Option<u64> {
         Some((cpu.tv_sec as u64).saturating_mul(1_000_000).saturating_add(cpu.tv_nsec as u64 / 1000))
     } else {
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Capabilities, testing::TestHarness};
-    use std::{io::BufRead, os::unix::fs::DirBuilderExt};
-
-    #[test]
-    fn shared_socket_directory_is_rejected() {
-        assert_eq!(private_socket_path(Path::new("/tmp/octara-public.sock")).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-    }
-
-    #[test]
-    fn stalled_connection_expires_and_inbound_bytes_are_rejected() {
-        let (stream, mut peer) = UnixStream::pair().unwrap();
-        stream.set_nonblocking(true).unwrap();
-        let now = Instant::now();
-        let mut client = Connection { stream, sent: None, offset: 0, deadline: now };
-        assert!(!client.update(None, now));
-        client.deadline = now + STALL_TIMEOUT;
-        peer.write_all(b"unexpected").unwrap();
-        assert!(!client.update(None, now));
-    }
-
-    #[test]
-    fn terminal_session_dispatches_the_same_guarded_semantic_action() {
-        use octara::prelude::*;
-        use octara_core::model::semantic::SemanticAction;
-
-        let mut harness = TestHarness::new(TuiOptions::default(), Capabilities::default(), (24, 6), |build| {
-            let active = build.signal(false);
-            vstack().child((
-                hstack().semantic_key("activate").semantic_label("Activate").on_tap(move |write| write.set(active, true)),
-                text(move |read: &mut ReadCx<'_>| if read.get(active) { "Active" } else { "Inactive" }),
-            ))
-        })
-        .unwrap();
-        let target = harness
-            .session_mut()
-            .semantic_snapshot()
-            .unwrap()
-            .nodes
-            .into_iter()
-            .find(|node| node.key.as_deref() == Some("activate"))
-            .unwrap()
-            .target;
-        let stale = octara_core::model::identity::TargetGuard { tree: target.tree.next_generation().unwrap(), ..target };
-        let receipt = harness.session_mut().dispatch_semantic(stale, SemanticAction::Activate).unwrap();
-        assert!(!receipt.delivered && !receipt.handled);
-        let receipt = harness.session_mut().dispatch_semantic(target, SemanticAction::Activate).unwrap();
-        assert!(receipt.delivered && receipt.handled);
-        let outline = harness.session_mut().semantic_snapshot().unwrap();
-        assert!(outline.nodes.iter().any(|node| node.text.as_deref() == Some("Active")));
-    }
-
-    #[test]
-    fn socket_serves_read_only_hit_grid_and_removes_its_own_endpoint() {
-        let name = format!(
-            "/tmp/octara-inspect-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()
-        );
-        fs::DirBuilder::new().mode(0o700).create(&name).unwrap();
-        let socket = format!("{name}/frame.sock");
-        let options =
-            TuiOptions { inspect_socket: Some(Box::leak(socket.clone().into_boxed_str())), inspect_from_env: false, ..Default::default() };
-        let mut inspector = Inspector::open(options, Arc::new(|| {})).unwrap().unwrap();
-        let mut harness = TestHarness::new(options, Capabilities::default(), (12, 5), |_| {
-            octara::vstack().child(octara::text("Inspect")).child(octara::text("private terminal text").sensitive())
-        })
-        .unwrap();
-        let stream = UnixStream::connect(&socket).unwrap();
-        assert_eq!(fs::metadata(&socket).unwrap().mode() & 0o777, 0o600);
-        assert_eq!(peer_uid(&stream), Some(unsafe { libc::geteuid() }));
-        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let until = Instant::now() + Duration::from_secs(2);
-        while !inspector.watching() {
-            assert!(Instant::now() < until);
-            thread::sleep(Duration::from_millis(4));
-        }
-        inspector.observe(harness.session_mut(), Some(7));
-        let mut line = String::new();
-        std::io::BufReader::new(stream).read_line(&mut line).unwrap();
-        let json: serde_json::Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(json["terminal"]["grid"]["columns"], 12);
-        assert_eq!(json["terminal"]["grid"]["cell_bytes"], 16);
-        assert_eq!(json["terminal"]["cpu_us"], 7);
-        let semantic: octara_core::model::semantic::SemanticSnapshot = serde_json::from_str(&line).unwrap();
-        assert_eq!(semantic.protocol, octara_core::model::semantic::SEMANTIC_PROTOCOL);
-        assert!(semantic.nodes.iter().any(|node| node.text.as_deref() == Some("Inspect")));
-        assert!(semantic.nodes.iter().any(|node| node.sensitive && node.text.as_deref() == Some("<redacted>")));
-        assert!(!line.contains("private terminal text"));
-        assert!(!json["terminal"]["hits"].as_array().unwrap().is_empty());
-        drop(inspector);
-        assert!(!Path::new(&socket).exists());
-        fs::remove_dir(name).unwrap();
     }
 }
