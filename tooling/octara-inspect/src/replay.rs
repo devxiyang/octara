@@ -358,13 +358,14 @@ pub(crate) fn frame_entry(
     time: Option<Duration>,
     keyboard_open: Option<bool>,
 ) -> Entry {
+    let pending_work = app.runtime().has_host_work_at(time.unwrap_or_else(|| app.runtime().now()));
     let inputs = inputs
         .iter()
         .enumerate()
         .map(|(index, packet)| TimedInput {
             at: packet.timestamps.map(|time| time.last),
             first_at: packet.timestamps.filter(|time| time.first != time.last).map(|time| time.first),
-            input: private_input(app, window, &packet.event, index != 0)
+            input: private_input(app, window, &packet.event, pending_work || index != 0)
                 .map_or_else(|| RecordedInput::Input(Box::new(packet.event.clone())), RecordedInput::Redacted),
         })
         .collect();
@@ -403,18 +404,18 @@ pub(crate) fn host_entry(app: &App, event: HostEvent) -> Entry {
     Entry { at: app.runtime().now(), event: Event::HostEvent(event) }
 }
 
-fn private_input(app: &App, window: WindowId, input: &Input, earlier_input: bool) -> Option<Channel> {
+fn private_input(app: &App, window: WindowId, input: &Input, routing_may_change: bool) -> Option<Channel> {
     // Frame packets are recorded before dispatch. An earlier handler can move
     // focus, mount a private editor, or change the sensitivity of a live node.
     let channel = match input {
         Input::Interaction(event)
             if private_interaction(app, window, event)
-                || earlier_input && matches!(event, InteractionEvent::Key(key) if printable_key(key)) =>
+                || routing_may_change && matches!(event, InteractionEvent::Key(key) if printable_key(key)) =>
         {
             Channel::Interaction
         }
-        Input::Editor(event) if earlier_input || private_editor(app, window, event.session()) => Channel::Editor,
-        Input::Host(reply) if private_reply(app, window, reply) || earlier_input && carries_private_arguments(reply) => Channel::Host,
+        Input::Editor(event) if routing_may_change || private_editor(app, window, event.session()) => Channel::Editor,
+        Input::Host(reply) if private_reply(app, window, reply) || routing_may_change && carries_private_arguments(reply) => Channel::Host,
         Input::System(SystemEvent::OpenUrl(_)) => Channel::System,
         _ => return None,
     };
