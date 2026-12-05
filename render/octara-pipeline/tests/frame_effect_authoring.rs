@@ -391,7 +391,7 @@ fn concentric_radius_accounts_for_resolved_padding_in_transparent_wrappers() {
     assert_eq!(tree.visual(control).radius[0], f32::INFINITY);
     let delta = tree.apply_runtime(theme(ControlShape::Sharp));
     assert!(delta.paint_dirty.contains(&control));
-    assert_eq!(tree.visual(control).radius[0], tree.theme().radius_of(RadiusToken::Small));
+    assert_eq!(tree.visual(control).radius[0], tree.theme().radius_of(RadiusToken::ExtraSmall));
     assert_eq!(tree.visual(surface).radius[0], 27.0);
 }
 

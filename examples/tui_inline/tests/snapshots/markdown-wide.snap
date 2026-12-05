@@ -30,9 +30,9 @@ Details
 2:0..72 fg=#2b2e35 bg=- attrs=0
 5:0..7 fg=#e7e8ea bg=- attrs=1
 7:0..1 fg=#9eb9d5 bg=- attrs=0
-7:2..6 fg=#e8e8e9 bg=- attrs=1
+7:2..6 fg=#f1f2f4 bg=- attrs=1
 8:0..1 fg=#9eb9d5 bg=- attrs=0
-8:2..22 fg=#e8e8e9 bg=- attrs=0
+8:2..22 fg=#f1f2f4 bg=- attrs=0
 10:0..4 fg=#e7e8ea bg=- attrs=1
 10:6..11 fg=#e7e8ea bg=- attrs=1
 11:0..72 fg=#2b2e35 bg=- attrs=0
