@@ -3,19 +3,20 @@
 use super::{
     app,
     editor::{ContentView, EditorState},
-    scene,
+    fold, scene,
 };
 use crate::os::{PlatformEvent, PlatformKey, PlatformSender, PointerPhase};
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSRect, NSSet};
+use objc2_foundation::{NSRect, NSSet, NSSize};
+use objc2_quartz_core::{CAMetalLayer, CATransaction};
 use objc2_ui_kit::{
     UIEvent, UIEventButtonMask, UIKey, UIKeyModifierFlags, UIPress, UIPressPhase, UIPressesEvent, UIStatusBarStyle, UITouch, UITouchType,
     UITraitCollection, UIView, UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
 };
 use octara::runtime::WindowId;
-use octara_core::model::geometry::Point;
+use octara_core::model::geometry::{FoldState, Point, WindowViewport};
 use octara_core::model::input::{Button, Key, KeyEvent, Modifiers, PointerId, PointerKind};
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -28,7 +29,10 @@ pub(super) struct ViewState {
     pub(super) native_container: Retained<UIView>,
     pub(super) native_hit_test: RefCell<Option<crate::os::NativeHitTest>>,
     contacts: RefCell<HashMap<PointerId, Button>>,
-    extent: Cell<Option<([u32; 2], f32)>>,
+    pub(super) posture: Cell<Option<FoldState>>,
+    viewport: RefCell<Option<WindowViewport>>,
+    extent: Cell<Option<([u32; 2], f64)>>,
+    render_layer: RefCell<Option<Retained<CAMetalLayer>>>,
 }
 
 impl ContentView {
@@ -42,27 +46,67 @@ impl ContentView {
             native_container: native_container.clone(),
             native_hit_test: RefCell::default(),
             contacts: RefCell::default(),
+            posture: Cell::default(),
+            viewport: RefCell::default(),
             extent: Cell::default(),
+            render_layer: RefCell::default(),
         };
         // SAFETY: Initialize the UIView superclass with its frame on the UIKit thread.
         let view: Retained<Self> = unsafe { msg_send![super(main.alloc::<Self>().set_ivars(state)), initWithFrame: frame] };
         view.setMultipleTouchEnabled(true);
         view.addSubview(&native_container);
+        fold::observe(&view);
         view
     }
 
+    pub(super) fn attach_render_layer(&self, layer: Retained<CAMetalLayer>) {
+        self.ivars().render_layer.replace(Some(layer));
+        self.publish_geometry();
+    }
+
+    pub(super) fn viewport(&self) -> Option<WindowViewport> {
+        let mut viewport = scene::view_metrics(self)?;
+        fold::apply(self, self.ivars().posture.get(), &mut viewport);
+        Some(viewport)
+    }
+
     pub(super) fn publish_geometry(&self) {
-        let (size, scale) = (self.physical_size(), self.contentScaleFactor() as f32);
-        let state = self.ivars();
-        if !size.contains(&0) && state.extent.replace(Some((size, scale))) != Some((size, scale)) {
-            state.sender.send_event(PlatformEvent::WindowResized(state.id));
+        let size = self.physical_size();
+        let scale = self.contentScaleFactor();
+        if size.contains(&0) {
+            return;
         }
-        self.refresh_viewport();
+        let changed = {
+            let layer = self.ivars().render_layer.borrow();
+            layer.as_ref().is_some_and(|layer| {
+                let extent = NSSize::new(f64::from(size[0]), f64::from(size[1]));
+                if self.ivars().extent.replace(Some((size, scale))) == Some((size, scale)) {
+                    return false;
+                }
+                CATransaction::begin();
+                CATransaction::setDisableActions(true);
+                layer.setContentsScale(scale);
+                layer.setDrawableSize(extent);
+                CATransaction::commit();
+                true
+            })
+        };
+        if changed {
+            let state = self.ivars();
+            state.viewport.replace(self.viewport());
+            app::layout_changed(state.id);
+        } else {
+            self.refresh_viewport();
+        }
     }
 
     pub(super) fn refresh_viewport(&self) {
         let state = self.ivars();
-        state.sender.send_event(PlatformEvent::RefreshViewport { window: state.id });
+        let Some(viewport) = self.viewport() else { return };
+        if state.viewport.borrow().as_ref() != Some(&viewport) {
+            state.viewport.replace(Some(viewport));
+            state.sender.send_event(PlatformEvent::RefreshViewport { window: state.id });
+        }
     }
 
     pub(super) fn physical_size(&self) -> [u32; 2] {
@@ -152,6 +196,7 @@ define_class!(
         fn traits_changed(&self, previous: Option<&UITraitCollection>) {
             // SAFETY: Call the inherited controller lifecycle method.
             let _: () = unsafe { msg_send![super(self), traitCollectionDidChange: previous] };
+            self.ivars().view.setNeedsLayout();
             self.ivars().view.ivars().sender.send_event(PlatformEvent::RefreshSystemPreferences);
         }
     }

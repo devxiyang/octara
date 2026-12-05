@@ -1,6 +1,7 @@
 //! UIKit responder and text-input protocol registration.
 
 use super::*;
+use objc2_ui_kit::UITraitEnvironment;
 
 define_class!(
     // SAFETY: UIView initialization, responder overrides and state access run on
@@ -22,10 +23,22 @@ define_class!(
             hit.map(|hit| self.native_hit(point, hit))
         }
 
+        #[unsafe(method(updateConstraints))]
+        fn update_constraints(&self) {
+            // SAFETY: UIKit tracks reserved regions queried during this lifecycle callback.
+            self.refresh_viewport();
+            let _: () = unsafe { msg_send![super(self), updateConstraints] };
+        }
+
         #[unsafe(method(layoutSubviews))]
         fn layout(&self) {
             // SAFETY: Call UIView's layout before reading the resulting bounds.
             let _: () = unsafe { msg_send![super(self), layoutSubviews] };
+            // SAFETY: The view's trait collection is live on the UIKit thread.
+            let scale = unsafe { self.traitCollection().displayScale() };
+            if scale > 0.0 && self.contentScaleFactor() != scale {
+                self.setContentScaleFactor(scale);
+            }
             self.publish_geometry();
         }
 

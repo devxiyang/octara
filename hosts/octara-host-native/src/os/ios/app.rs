@@ -135,6 +135,21 @@ pub(super) fn send(event: PlatformEvent) {
     }
 }
 
+/// Reproject a resized UIKit view in the current Core Animation transaction.
+pub(super) fn layout_changed(window: octara::runtime::WindowId) {
+    let event = PlatformEvent::WindowLayout(window);
+    let Some(mut state) = run_state().borrow_mut().take() else {
+        send(event);
+        return;
+    };
+    let result = if state.started { state.driver.event(&mut *state.host, event).map(|_| ()) } else { Ok(()) };
+    *run_state().borrow_mut() = Some(state);
+    send(PlatformEvent::UserWake);
+    if let Err(error) = result {
+        finish(Some(error));
+    }
+}
+
 /// Answer UIKit's responder before it applies its fallback. Reentrant callbacks
 /// join the queue while the driver owns the host.
 pub(super) fn send_key(event: PlatformEvent) -> bool {

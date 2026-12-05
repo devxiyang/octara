@@ -76,6 +76,8 @@ pub enum PlatformEvent {
     WindowCloseRequested(WindowId),
     WindowDestroyed(WindowId),
     WindowResized(WindowId),
+    #[cfg(target_os = "ios")]
+    WindowLayout(WindowId),
     WindowMoved(WindowId),
     WindowFocused {
         window: WindowId,

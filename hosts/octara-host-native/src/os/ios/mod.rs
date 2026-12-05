@@ -3,6 +3,7 @@
 mod app;
 mod back;
 mod editor;
+mod fold;
 mod gestures;
 mod metal_view;
 mod preferences;
@@ -40,7 +41,7 @@ use octara_core::model::window::{StatusBarStyle, WindowGeometry, WindowLevel, Wi
 use octara_render::OutputColor;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
 use scene::AreaConnection;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -165,6 +166,7 @@ impl OsHost for IosHost {
         let gestures = gestures::Recognizers::new(&plain_content, sender.clone(), id);
         let render = metal_view::MetalView::new(&content);
         let layer = render.layer().downcast::<CAMetalLayer>().map_err(|_| "UIKit render view has no CAMetalLayer")?;
+        content.attach_render_layer(layer.clone());
         let clock = (!config.manual_clock).then(|| DisplayClock::new(&plain_content, &layer, id, sender.clone()));
         let mut host = IosWindow {
             editor,
@@ -181,7 +183,7 @@ impl OsHost for IosHost {
             suspended: !scene::active(),
             layer,
             transactional: false,
-            last_viewport: Cell::new(None),
+            last_viewport: RefCell::new(None),
         };
         host.set_transparent(transparent);
         Ok(Box::new(host))
@@ -218,7 +220,7 @@ struct IosWindow {
     suspended: bool,
     layer: Retained<CAMetalLayer>,
     transactional: bool,
-    last_viewport: Cell<Option<WindowViewport>>,
+    last_viewport: RefCell<Option<WindowViewport>>,
 }
 
 impl IosWindow {
@@ -373,8 +375,8 @@ impl WindowPresentation for IosWindow {
         true
     }
 
-    fn set_transactional_presentation(&mut self, _: u64, transactional: bool, _resizing: bool) {
-        self.transactional = transactional;
+    fn set_transactional_presentation(&mut self, _: u64, transactional: bool, resizing: bool) {
+        self.transactional = transactional || resizing;
     }
 
     fn try_acquire_drawable(
@@ -383,12 +385,10 @@ impl WindowPresentation for IosWindow {
         color: OutputColor,
         display_target: Option<std::time::Instant>,
     ) -> DrawableAcquisition {
-        if let Some(clock) = &self.clock {
-            return display_target
-                .and_then(|target| clock.take_drawable(target))
-                .map_or(DrawableAcquisition::WaitingForClock, |drawable| {
-                    surface.acquire_display_update(drawable, color, self.transactional)
-                });
+        if let Some((clock, target)) = self.clock.as_ref().zip(display_target) {
+            return clock.take_drawable(target).map_or(DrawableAcquisition::WaitingForClock, |drawable| {
+                surface.acquire_display_update(drawable, color, self.transactional)
+            });
         }
         surface.acquire_with_transaction(color, self.transactional)
     }
@@ -455,11 +455,11 @@ impl WindowTextInput for IosWindow {
 
 impl WindowScene for IosWindow {
     fn viewport(&self, fallback: WindowViewport) -> WindowViewport {
-        let Some(viewport) = scene::view_metrics(&self.content) else {
+        let Some(viewport) = self.content.viewport() else {
             // UIKit can briefly clear the root view's bounds while showing the window.
-            return self.last_viewport.get().unwrap_or(fallback);
+            return self.last_viewport.borrow().clone().unwrap_or(fallback);
         };
-        self.last_viewport.set(Some(viewport));
+        self.last_viewport.replace(Some(viewport.clone()));
         viewport
     }
 

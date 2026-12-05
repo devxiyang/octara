@@ -312,6 +312,13 @@ impl Shell {
                     host.mark_resize();
                 }
             }
+            #[cfg(target_os = "ios")]
+            PlatformEvent::WindowLayout(window) => {
+                if self.windows.get_mut(&window).is_some_and(HostWindow::resize_from_layout) {
+                    self.refresh_viewport(window)?;
+                    self.run_ready(os, None)?;
+                }
+            }
             PlatformEvent::WindowMoved(window) | PlatformEvent::RefreshViewport { window } => {
                 if let Some(host) = self.windows.get_mut(&window).filter(|host| host.resize_pending()) {
                     host.mark_resize();
