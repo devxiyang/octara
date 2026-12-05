@@ -157,3 +157,35 @@ fn controls_move_below_the_stage_on_a_narrow_window() {
     assert_eq!(stage.bottom(), controls.y);
     assert_eq!(stage.w, controls.w);
 }
+
+#[test]
+fn controls_keep_a_visible_silhouette_and_the_clean_divider_can_collapse() {
+    let (mut driver, id) = mount(StorybookOptions { story: Story::Inputs, ..Default::default() });
+    for name in ["inputs-text-field", "inputs-search-field", "inputs-secure-field"] {
+        let field = node(&driver, id, name);
+        let runtime = window(&driver, id);
+        let tree = runtime.tree();
+        assert_eq!(tree.visual(field).border, tree.theme().palette.border, "{name}");
+        let radius = tree.layout_corner_radii(field, |node| runtime.geometry(node));
+        assert!(radius.into_iter().all(|corner| corner >= 6.0), "{name}: {radius:?}");
+    }
+    let runtime = window(&driver, id);
+    let tree = runtime.tree();
+    assert!(tree.test_ids("storybook-split-primary-toggle").is_empty());
+    assert!(tree.test_ids("storybook-split-secondary-toggle").is_empty());
+    let sidebar = node(&driver, id, "storybook-sidebar");
+    press(&mut driver, id, "storybook-toggle-stories");
+    assert!(!window(&driver, id).tree().is_shown(sidebar));
+    press(&mut driver, id, "storybook-toggle-stories");
+    assert!(window(&driver, id).tree().is_shown(sidebar));
+
+    press(&mut driver, id, "storybook-nav-compositions");
+    let send = node(&driver, id, "storybook-compositions-send");
+    let runtime = window(&driver, id);
+    let radius = runtime.tree().layout_corner_radii(send, |node| runtime.geometry(node));
+    assert!(radius.into_iter().all(|corner| corner >= 6.0), "{radius:?}");
+    press(&mut driver, id, "storybook-loading");
+    let tree = window(&driver, id).tree();
+    assert!(!tree.is_interactive(send));
+    assert_eq!(tree.visual(send).opacity, 0.85);
+}

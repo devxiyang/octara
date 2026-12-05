@@ -43,6 +43,7 @@ pub struct SplitPane {
     align_to_fold: bool,
     follow_fold_orientation: bool,
     adaptive_collapse: Option<AdaptiveCollapse>,
+    collapse_buttons: bool,
 }
 
 /// Creates a split pane with caller-supplied primary and secondary content.
@@ -59,6 +60,7 @@ pub fn split_pane(state: SplitPaneState) -> SplitPane {
         align_to_fold: true,
         follow_fold_orientation: false,
         adaptive_collapse: None,
+        collapse_buttons: false,
     }
 }
 
@@ -96,6 +98,12 @@ impl SplitPane {
     /// Shows one retained pane at a time in the compact horizontal size class.
     pub fn adaptive_collapse(mut self, collapse: AdaptiveCollapse) -> Self {
         self.adaptive_collapse = Some(collapse);
+        self
+    }
+
+    /// Shows dedicated collapse buttons at the ends of the divider.
+    pub fn collapse_buttons(mut self, enabled: bool) -> Self {
+        self.collapse_buttons = enabled;
         self
     }
 
@@ -169,12 +177,25 @@ impl SplitPane {
             self.id.as_deref(),
             "divider",
         );
+        let handle = if self.collapse_buttons {
+            handle
+        } else if horizontal {
+            handle.min_width(9.0)
+        } else {
+            handle.min_height(9.0)
+        };
         let handle = state.divider(super::splitter::delayed_highlight(build, handle));
-        let controls = if horizontal { vstack() } else { hstack() }
-            .fixed()
-            .child(control(Pane::Primary, "primary-toggle", (locale.collapse_primary, locale.expand_primary), directions))
-            .child(handle)
-            .child(control(Pane::Secondary, "secondary-toggle", (locale.collapse_secondary, locale.expand_secondary), directions));
+        let controls =
+            if horizontal { vstack() } else { hstack() }
+                .fixed()
+                .child(
+                    self.collapse_buttons
+                        .then(|| control(Pane::Primary, "primary-toggle", (locale.collapse_primary, locale.expand_primary), directions)),
+                )
+                .child(handle)
+                .child(self.collapse_buttons.then(|| {
+                    control(Pane::Secondary, "secondary-toggle", (locale.collapse_secondary, locale.expand_secondary), directions)
+                }));
         let controls = controls.visible_when(move |read: &mut ReadCx<'_>| {
             compact_pane.and_then(|active| read.get(active)).is_none() && fold_gap.and_then(|gap| read.get(gap)).is_none()
         });

@@ -14,20 +14,22 @@ fn custom_tokens_scales_and_breakpoints() {
     assert_eq!(t.breakpoint_of(900.0), Breakpoint::Expanded);
     assert_eq!(t.breakpoint_of(10.0), Breakpoint::Compact);
     assert_eq!(t.text_scale_of(Font::Subheadline), Typography::default().subheadline);
-    assert_eq!(t.radius_of(RadiusToken::Small), 4.0);
+    assert_eq!(t.radius_of(RadiusToken::Small), 6.0);
+}
+
+fn lightness(color: Color) -> f32 {
+    color.discard_alpha().convert::<color::Oklch>().components[0]
 }
 
 #[test]
 fn system_palette_has_opaque_surfaces_and_ordered_labels() {
-    for (scheme, canvas, surface, elevated) in
-        [(ColorScheme::Light, 0xffffff, 0xf5f5f7, 0xffffff), (ColorScheme::Dark, 0x1c1c1e, 0x242426, 0x2c2c2e)]
-    {
-        let theme = Theme::system(scheme);
-        let p = theme.palette;
-        assert_eq!([p.canvas, p.surface, p.elevated], [canvas, surface, elevated].map(rgb));
-        assert!(contrast(over(p.label, p.canvas), p.canvas) >= 4.5);
-        let hierarchy = [p.label, p.label_secondary, p.label_tertiary, p.label_quaternary];
-        assert!(hierarchy.windows(2).all(|pair| pair[0].components[3] > pair[1].components[3]));
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        let p = Theme::system(scheme).palette;
+        assert!([p.canvas, p.surface, p.elevated, p.fill, p.fill_hover, p.fill_selected].iter().all(|c| c.components[3] == 1.0));
+        assert!(contrast(p.label, p.canvas) >= 4.5);
+        assert!(contrast(p.label_secondary, p.surface) >= 4.5);
+        let hierarchy = [p.label, p.label_secondary, p.label_tertiary, p.label_quaternary].map(lightness);
+        assert!(hierarchy.windows(2).all(|pair| { if scheme == ColorScheme::Dark { pair[0] > pair[1] } else { pair[0] < pair[1] } }));
     }
 }
 
@@ -97,7 +99,7 @@ fn scopes_inherit_density_motion_scale_and_inner_radii() {
     let inner = outer.clone().override_with(|theme| theme.metrics.concentric_radius = Some(2.0));
     let sibling = base.clone().with_density(Density::Comfortable);
     assert_eq!(outer.concentric_radius(), 10.0);
-    assert_eq!(inner.concentric_radius(), 2.0);
+    assert_eq!(inner.concentric_radius(), 6.0);
     assert_eq!(inner.density(), Density::Compact);
     assert_eq!(inner.metrics.spacing, 5.0);
     assert_eq!(inner.spacing_step(), 4.0);
@@ -231,15 +233,34 @@ fn system_surfaces_use_the_desktop_palette_without_retuning_terminal_or_contrast
     let dark = Theme::system(ColorScheme::Dark).palette;
     assert_eq!(light.accent, rgb(0x007aff));
     assert_eq!(dark.accent, rgb(0x0a84ff));
-    for (palette, neutral, expected) in
-        [(light, Color::BLACK, [0.045, 0.075, 0.11, 0.88, 0.55]), (dark, Color::WHITE, [0.07, 0.11, 0.15, 0.92, 0.58])]
-    {
-        assert_eq!(
-            [palette.fill, palette.fill_hover, palette.fill_pressed, palette.label, palette.label_secondary],
-            expected.map(|alpha| neutral.with_alpha(alpha)),
-        );
-        assert_eq!(palette.fill_selected, palette.fill_pressed);
-        assert_eq!([palette.border, palette.separator, palette.outline], [0.10, 0.07, 0.28].map(|alpha| neutral.with_alpha(alpha)));
+    let dark_ramp = [dark.canvas, dark.surface, dark.elevated, dark.fill, dark.fill_hover, dark.fill_selected];
+    for (actual, target) in dark_ramp.map(lightness).into_iter().zip([0.22, 0.255, 0.295, 0.325, 0.355, 0.385]) {
+        assert!((actual - target).abs() < 0.006, "{actual} vs {target}");
+    }
+    assert_eq!(dark.fill_pressed, dark.fill_selected);
+    assert!(lightness(light.surface) > lightness(light.fill));
+    assert!(lightness(light.fill) > lightness(light.fill_selected));
+
+    // The renderer blends these strokes in linear light.
+    for (palette, strongest_border) in [(light, 0.93), (dark, 0.40)] {
+        let surface = palette.elevated.convert::<color::LinearSrgb>().components;
+        let visible = |stroke: Color| {
+            let [r, g, b, a] = stroke.convert::<color::LinearSrgb>().components;
+            color::OpaqueColor::<color::LinearSrgb>::new([
+                r * a + surface[0] * (1.0 - a),
+                g * a + surface[1] * (1.0 - a),
+                b * a + surface[2] * (1.0 - a),
+            ])
+            .convert::<color::Srgb>()
+            .with_alpha(1.0)
+        };
+        let border = lightness(visible(palette.border));
+        if palette.canvas == Color::WHITE {
+            assert!(border > strongest_border);
+        } else {
+            assert!(border < strongest_border);
+        }
+        assert!(contrast(visible(palette.outline), palette.canvas) >= 3.0);
     }
     assert_eq!(Theme::terminal(ColorScheme::Light).palette.border, Color::BLACK.with_alpha(0.18));
     assert_eq!(Theme::terminal_logical_pixels(ColorScheme::Dark).palette.label, Color::WHITE.with_alpha(0.90));

@@ -204,7 +204,7 @@ fn collapsible_progress_and_split_use_controlled_state_and_clock() {
     let mut mounted = Mounted::new(driver, move |_| {
         vstack()
             .child(disclosure(open).id("details").header("Details").content(|_| text("Body")))
-            .child(split_pane(split).id("panes").primary("First").secondary("Second").height(80.0))
+            .child(split_pane(split).collapse_buttons(true).id("panes").primary("First").secondary("Second").height(80.0))
             .child(progress(value).max(10.0).test_id("progress"))
             .child(list().child(list_item("Current").selected(true)))
     });

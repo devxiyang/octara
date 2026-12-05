@@ -134,7 +134,11 @@ pub fn popup_surface<C>(element: El<C>) -> El<C> {
 
 /// Applies the Kit surface, border and focus ring to a standalone editor.
 pub fn editor_style(editor: TextInput) -> TextInput {
-    editor_content(input_outline(editor)).shape(Shape::Concentric).style_in_env(|read, env, style| {
+    field_surface(editor_content(input_outline(editor)))
+}
+
+pub(crate) fn field_surface<C>(element: El<C>) -> El<C> {
+    element.shape(Shape::Concentric).style_in_env(|read, env, style| {
         read.with(env.theme, |theme| {
             if theme.terminal_cell_size().is_some() {
                 return style.background(ColorToken::Fill);

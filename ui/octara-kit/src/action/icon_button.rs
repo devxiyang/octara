@@ -111,7 +111,7 @@ pub(crate) fn icon_target() -> El {
         .size(spacing_steps(7.0))
         .fixed()
         .for_input_mode(InputMode::Touch, |p| p.min_width(TOUCH_TARGET).min_height(TOUCH_TARGET))
-        .shape(Shape::Capsule)
+        .shape(Shape::Concentric)
         .foreground(ColorToken::LabelSecondary)
         .for_state(State::HOVER, |p| p.background(ColorToken::FillHover).foreground(ColorToken::Label).animation(Animation::fade(0.05)))
         .for_state(State::PRESSED, |p| p.background(ColorToken::FillPressed))

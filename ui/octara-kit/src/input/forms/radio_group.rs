@@ -112,7 +112,7 @@ fn radio_mark(selected: ReadSignal<bool>) -> El {
         .distribute(octara::Distribute::Center)
         .corner_radius(Radius::Full)
         .border(1.0)
-        .border_color(ColorToken::Border)
+        .border_color(ColorToken::Outline)
         .background(ColorToken::Canvas)
         .style(StyleProp::Animation(Spring::new(0.15, 0.0).into()))
         .checked(selected)

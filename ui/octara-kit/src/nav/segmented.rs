@@ -112,7 +112,13 @@ impl<K: Clone + Eq + Hash + KeyDisplay + 'static> Segmented<K> {
         let state = RadioGroupState::new(build, choices, value);
         let scope = build.scope();
         let group = build_inner(label, id.as_deref(), &label_style);
-        let track = hstack().spacing(4).padding(3).shape(Shape::Capsule).background(ColorToken::Fill).style_patch(&track_style);
+        let track = hstack()
+            .spacing(3)
+            .padding(2)
+            .corner_radius(RadiusToken::Medium)
+            .background(ColorToken::Fill)
+            .dark(|style| style.background(ColorToken::Canvas))
+            .style_patch(&track_style);
         let track = scrub(build, track, choices, value).child(each(choices, move |_, key, choice| {
             let button = segment_button(choice, size, &option_style, id.as_ref().map(|id| format!("{id}-option-{key}")));
             let style = indicator_style.clone();
@@ -120,7 +126,8 @@ impl<K: Clone + Eq + Hash + KeyDisplay + 'static> Segmented<K> {
                 hstack()
                     .shape(Shape::Concentric)
                     .background(ColorToken::Elevated)
-                    .shadow(Elevation::Subtle)
+                    .light(|style| style.shadow(Elevation::Subtle))
+                    .dark(|style| style.border_top(1).border_color(ColorToken::Border))
                     .layout_animation(motion)
                     .style_patch(&style)
             });
@@ -192,13 +199,16 @@ fn build_inner(label: Option<String>, id: Option<&str>, style: &StylePatch) -> E
 
 fn segment_button(choice: RowSignal<Choice>, size: ControlSize, style: &StylePatch, id: Option<String>) -> El {
     let button = button_part(
-        hstack()
-            .child(text(bind(move |read| row_value(choice, read, |item| item.label.clone()))).select_none().text_align(TextAlign::Center)),
+        hstack().child(
+            text(bind(move |read| row_value(choice, read, |item| item.label.clone())))
+                .select_none()
+                .line_limit(1)
+                .text_align(TextAlign::Center),
+        ),
         size,
         ButtonVariant::Ghost,
     )
     .description(bind(move |read| row_value(choice, read, |item| item.description.clone())))
-    .shape(Shape::Capsule)
     .expand()
     .z_index(1)
     .foreground(ColorToken::LabelSecondary)

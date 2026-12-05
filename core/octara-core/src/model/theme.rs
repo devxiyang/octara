@@ -187,7 +187,7 @@ impl Theme {
 
     /// The nearest container's inner radius, or the ordinary medium radius outside a radius scope.
     pub fn concentric_radius(&self) -> f32 {
-        self.metrics.concentric_radius.unwrap_or_else(|| self.radius_of(RadiusToken::Medium))
+        self.metrics.concentric_radius.unwrap_or_else(|| self.radius_of(RadiusToken::Medium)).max(self.radius_of(RadiusToken::Small))
     }
 
     pub fn density(&self) -> Density {
@@ -266,7 +266,8 @@ impl Theme {
     }
 
     pub fn set_concentric_radius(&mut self, radius: RadiusToken, padding_steps: f32) {
-        self.metrics.concentric_radius = Some((self.radius_of(radius) - padding_steps.max(0.0) * self.spacing_step()).max(2.0));
+        self.metrics.concentric_radius =
+            Some((self.radius_of(radius) - padding_steps.max(0.0) * self.spacing_step()).max(self.radius_of(RadiusToken::Small)));
     }
 
     /// Chooses a density for spacing and controls.

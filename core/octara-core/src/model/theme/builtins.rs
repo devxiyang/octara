@@ -2,22 +2,17 @@
 
 use super::{Color, ColorScheme, Palette, RadiusToken, Theme, rgb};
 
+include!(concat!(env!("OUT_DIR"), "/system_palette.rs"));
+
 impl Theme {
     pub fn system(scheme: ColorScheme) -> Self {
-        let mut theme = Self::base_system(scheme);
+        let (name, palette) = match scheme {
+            ColorScheme::Light => ("light", SYSTEM_LIGHT),
+            ColorScheme::Dark => ("dark", SYSTEM_DARK),
+        };
+        let mut theme = Self::base(name, scheme, palette);
+        theme.metrics.radii[RadiusToken::Small as usize] = 6.0;
         theme.metrics.radii[RadiusToken::Medium as usize] = 8.0;
-        let dark = scheme == ColorScheme::Dark;
-        let neutral = if dark { Color::WHITE } else { Color::BLACK };
-        let palette = &mut theme.palette;
-        palette.fill = neutral.with_alpha(if dark { 0.07 } else { 0.045 });
-        palette.fill_hover = neutral.with_alpha(if dark { 0.11 } else { 0.075 });
-        palette.fill_pressed = neutral.with_alpha(if dark { 0.15 } else { 0.11 });
-        palette.fill_selected = palette.fill_pressed;
-        palette.border = neutral.with_alpha(0.10);
-        palette.separator = neutral.with_alpha(0.07);
-        palette.outline = neutral.with_alpha(0.28);
-        palette.label = neutral.with_alpha(if dark { 0.92 } else { 0.88 });
-        palette.label_secondary = neutral.with_alpha(if dark { 0.58 } else { 0.55 });
         theme
     }
 

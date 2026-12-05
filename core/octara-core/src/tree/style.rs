@@ -200,7 +200,11 @@ fn radius(radius: Radius, theme: &Theme, parent: Option<f32>) -> f32 {
         Radius::Px(pixels) => pixels.max(0.0),
         Radius::Token(token) => theme.radius_of(token).max(0.0),
         Radius::Full => f32::INFINITY,
-        Radius::Concentric => parent.unwrap_or_else(|| theme.concentric_radius()),
+        Radius::Concentric => match parent {
+            Some(radius) if radius.is_finite() => radius.max(theme.radius_of(crate::model::theme::RadiusToken::Small)),
+            Some(capsule) => capsule,
+            None => theme.concentric_radius(),
+        },
     }
 }
 

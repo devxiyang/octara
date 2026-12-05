@@ -61,7 +61,7 @@ impl<T: CheckValue> Checkbox<T> {
             .distribute(octara::Distribute::Center)
             .corner_radius(RadiusToken::Small)
             .border(1.0)
-            .border_color(ColorToken::Border)
+            .border_color(ColorToken::Outline)
             .background(ColorToken::Canvas)
             .style_in_env(move |read, env, style| {
                 if read.get(value).checked() == Checked::Unchecked {

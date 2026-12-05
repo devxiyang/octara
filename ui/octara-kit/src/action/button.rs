@@ -158,7 +158,7 @@ impl Button {
         self.loading = Some(Loading {
             disabled: bind(move |read| read.get(loading)),
             opacity: bind(move |read| if read.get(loading) { 0.0 } else { 1.0 }),
-            indicator: loading_indicator(move |read| read.get(loading)),
+            indicator: Box::new(move |primary| loading_indicator(move |read| read.get(loading), primary)),
         });
         self
     }
@@ -247,7 +247,11 @@ impl Button {
         }
         if let Some(loading) = self.loading {
             content = content.opacity(loading.opacity).animation(Animation::fade(0.14));
-            element = element.position(Position::Relative).child(loading.indicator);
+            let primary = self.variant == ButtonVariant::Primary;
+            if primary {
+                element = element.disabled_style(|style| style.opacity(0.85));
+            }
+            element = element.position(Position::Relative).child((loading.indicator)(primary));
             return self.root.apply(decorate(element)).disabled_when(loading.disabled).child(content);
         }
         self.root.apply(decorate(element)).child(content)
@@ -267,10 +271,10 @@ pub(crate) fn tactile(element: El, scale: Option<f32>, asymmetric_hover: bool) -
 struct Loading {
     disabled: Prop<bool>,
     opacity: Prop<f32>,
-    indicator: El,
+    indicator: Box<dyn FnOnce(bool) -> El>,
 }
 
-fn loading_indicator(active: impl FnMut(&mut ReadCx<'_>) -> bool + 'static) -> El {
+fn loading_indicator(active: impl FnMut(&mut ReadCx<'_>) -> bool + 'static, primary: bool) -> El {
     hstack()
         .position(Position::Absolute)
         .inset(0)
@@ -278,7 +282,10 @@ fn loading_indicator(active: impl FnMut(&mut ReadCx<'_>) -> bool + 'static) -> E
         .distribute(octara::Distribute::Center)
         .pointer_events_none()
         .decorative()
-        .child(show(active, |_| crate::overlay::spinner::spinner()))
+        .child(show(active, move |_| {
+            let spinner = crate::overlay::spinner::spinner();
+            if primary { spinner.indicator_color(ColorToken::OnAccent).track_color(ColorToken::OnAccent.alpha(0.28)) } else { spinner }
+        }))
 }
 
 impl_styled!(Button);

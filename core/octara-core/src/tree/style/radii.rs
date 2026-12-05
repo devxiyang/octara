@@ -36,6 +36,7 @@ impl Tree {
             })
             .next()
             .unwrap_or_else(|| self.theme_at(node).concentric_radius());
+        let radius = radius.max(self.theme_at(node).radius_of(crate::model::theme::RadiusToken::Small));
         for corner in &mut corners {
             if *corner == f32::NEG_INFINITY {
                 *corner = radius;

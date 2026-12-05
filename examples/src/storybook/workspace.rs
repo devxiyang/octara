@@ -11,7 +11,7 @@ const APPEARANCES: [(&str, &str, Appearance); 4] = [
     ("system", "System", Appearance::System),
     ("light", "Light", Appearance::Light),
     ("dark", "Dark", Appearance::Dark),
-    ("high-contrast", "High Contrast", Appearance::HighContrast),
+    ("high-contrast", "Contrast", Appearance::HighContrast),
 ];
 const DENSITIES: [(&str, &str, Density); 3] = [
     ("compact", "Compact", Density::Compact),
@@ -20,7 +20,7 @@ const DENSITIES: [(&str, &str, Density); 3] = [
 ];
 const SURFACES: [(&str, &str); 2] = [("canvas", "Canvas"), ("surface", "Surface")];
 const DEVICES: [(&str, &str); 2] = [("pointer", "Pointer"), ("touch", "Touch")];
-const ACCENTS: [(&str, &str); 3] = [("default", "System Blue"), ("jade", "Jade"), ("violet", "Violet")];
+const ACCENTS: [(&str, &str); 3] = [("default", "Blue"), ("jade", "Jade"), ("violet", "Violet")];
 const SIZES: [(&str, &str); 3] = [("small", "Small"), ("regular", "Regular"), ("large", "Large")];
 
 pub(super) fn view(build: &mut BuildCx<'_>, options: StorybookOptions) -> El {
@@ -108,13 +108,16 @@ pub(super) fn view(build: &mut BuildCx<'_>, options: StorybookOptions) -> El {
                             button("Stories")
                                 .ghost()
                                 .leading(icon(icons::LIST.into()).size(16.0))
+                                .test_id("storybook-toggle-stories")
                                 .on_tap(move |write| {
-                                    let show = !write.get(show_stories);
-                                    write.set(show_stories, show);
-                                    split.show_secondary(write, !show);
-                                })
-                                .build()
-                                .visible_when(move |read: &mut ReadCx<'_>| read.get(compact) == SizeClass::Compact),
+                                    if write.get(compact) == SizeClass::Compact {
+                                        let show = !write.get(show_stories);
+                                        write.set(show_stories, show);
+                                        split.show_secondary(write, !show);
+                                    } else {
+                                        split.toggle(write, octara_kit::Pane::Primary);
+                                    }
+                                }),
                         )
                         .child(text(TITLE).semantic_role(SemanticRole::Heading).level(1).font(Font::Title2)),
                 )

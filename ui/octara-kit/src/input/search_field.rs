@@ -61,7 +61,6 @@ impl SearchField {
         );
         self.root.apply(
             editor_group()
-                .shape(Shape::Capsule)
                 .child(
                     icon(icons::MAGNIFYING_GLASS.into())
                         .padding_start(spacing_steps(1.0))

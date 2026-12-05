@@ -190,7 +190,7 @@ fn tab_bar(orientation: Orientation, style: &StylePatch, label: Option<String>, 
 }
 
 fn tab_highlight(motion: Animation, style: &StylePatch) -> El {
-    hstack().shape(Shape::Capsule).background(ColorToken::FillHover).layout_animation(motion).style_patch(style)
+    hstack().shape(Shape::Concentric).background(ColorToken::FillHover).layout_animation(motion).style_patch(style)
 }
 
 fn build_tab(choice: RowSignal<Choice>, size: ControlSize, style: &StylePatch, id: Option<String>) -> El {
