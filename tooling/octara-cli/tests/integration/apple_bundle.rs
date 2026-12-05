@@ -9,6 +9,8 @@ use std::{
     process::Command,
 };
 
+const IPAD_ORIENTATIONS_KEY: &str = "UISupportedInterfaceOrientations~ipad";
+
 const STUB: &str = r#"#!/usr/bin/env python3
 import json
 import os
@@ -54,10 +56,13 @@ elif program == "xcrun" and args[0] == "--sdk":
 elif program == "hdiutil":
     app = Path(value("-srcfolder")) / "fixture.app"
     assert (app / "Contents" / "Info.plist").is_file()
+    assert (app / "Contents" / "Resources" / "PrivacyInfo.xcprivacy").is_file()
     assert (app.parent / "Applications").is_symlink()
     Path(args[-1]).write_bytes(b"disk image")
 elif program == "ditto":
-    assert (Path(args[-2]) / "fixture.app" / "Info.plist").is_file()
+    app = Path(args[-2]) / "fixture.app"
+    assert (app / "Info.plist").is_file()
+    assert (app / "PrivacyInfo.xcprivacy").is_file()
     Path(args[-1]).write_bytes(b"ipa")
 elif program == "security":
     sys.stdout.buffer.write(Path(value("-i")).read_bytes())
@@ -212,11 +217,27 @@ metallibs = ["paint.metallib"]
         for path in ["paint.metallib", "assets/picture.png", "Assets.car"] {
             assert!(resources.join(path).is_file(), "{root} {path}");
         }
+        let manifest = Value::from_reader_xml(fs::File::open(resources.join("PrivacyInfo.xcprivacy")).unwrap()).unwrap();
+        let entries = manifest.as_dictionary().unwrap()["NSPrivacyAccessedAPITypes"].as_array().unwrap();
+        assert_eq!(entries.len(), 3);
+        for (category, reason) in [
+            ("NSPrivacyAccessedAPICategoryFileTimestamp", "C617.1"),
+            ("NSPrivacyAccessedAPICategorySystemBootTime", "35F9.1"),
+            ("NSPrivacyAccessedAPICategoryUserDefaults", "CA92.1"),
+        ] {
+            let entry = entries
+                .iter()
+                .map(|entry| entry.as_dictionary().unwrap())
+                .find(|entry| entry["NSPrivacyAccessedAPIType"].as_string() == Some(category))
+                .unwrap();
+            assert_eq!(entry["NSPrivacyAccessedAPITypeReasons"].as_array().unwrap(), &[Value::from(reason)]);
+        }
     }
     let ios = fixture.plist("ios/fixture.app/Info.plist");
     assert!(ios["UIApplicationSceneManifest"].as_dictionary().is_some());
     assert_eq!(ios["CADisableMinimumFrameDurationOnPhone"].as_boolean(), Some(true));
     assert!(fixture.path("mac/fixture.app/Contents/Resources/AppIcon.icns").is_file());
+    assert!(!fixture.plist("mac/fixture.app/Contents/Info.plist").contains_key(IPAD_ORIENTATIONS_KEY));
     assert!(fixture.plist("mac/fixture.entitlements")["com.apple.developer.associated-domains"].as_array().is_some());
     let commands = fixture.commands();
     assert!(commands.iter().any(|args| args.as_array().unwrap().contains(&json!("framework=AVFoundation"))));
@@ -225,6 +246,61 @@ metallibs = ["paint.metallib"]
     assert!(action("codesign", "--force") < action("hdiutil", "create"));
     assert!(action("hdiutil", "create") < action("xcrun", "notarytool"));
     assert!(action("xcrun", "notarytool") < action("xcrun", "stapler"));
+}
+
+#[test]
+fn apple_bundles_preserve_project_privacy_manifests() {
+    let fixture = Fixture::create();
+    let project = br#"<?xml version="1.0"?><plist version="1.0"><dict><key>NSPrivacyTracking</key><false/></dict></plist>"#;
+    let ios = br#"<?xml version="1.0"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array/></dict></plist>"#;
+    fs::write(fixture.path("PrivacyInfo.xcprivacy"), project).unwrap();
+    fs::write(fixture.path("resources/ios-privacy.xcprivacy"), ios).unwrap();
+    fs::write(fixture.path("octara.toml"), "[ios]\nprivacy_manifest = 'resources/ios-privacy.xcprivacy'\n").unwrap();
+
+    fixture.command(&["bundle", "macos"], "mac");
+    fixture.command(&["bundle", "ios"], "ios");
+    assert_eq!(fs::read(fixture.path("mac/fixture.app/Contents/Resources/PrivacyInfo.xcprivacy")).unwrap(), project);
+    assert_eq!(fs::read(fixture.path("ios/fixture.app/PrivacyInfo.xcprivacy")).unwrap(), ios);
+}
+
+#[test]
+fn ios_ipad_orientation_defaults_follow_merged_device_family_and_fullscreen_policy() {
+    let fixture = Fixture::create();
+    fs::write(fixture.path("octara.toml"), "[ios]\ninfo_plist = 'IosInfo.plist'\n").unwrap();
+    let portrait = Value::Array(vec!["UIInterfaceOrientationPortrait".into()]);
+    let custom = Value::Array(vec!["UIInterfaceOrientationLandscapeLeft".into()]);
+    let all_orientations = Value::Array(vec![
+        "UIInterfaceOrientationPortrait".into(),
+        "UIInterfaceOrientationPortraitUpsideDown".into(),
+        "UIInterfaceOrientationLandscapeLeft".into(),
+        "UIInterfaceOrientationLandscapeRight".into(),
+    ]);
+    let cases = [
+        ("default", &[] as &[i64], None, None, Some(&all_orientations)),
+        ("ipad-windowed", &[2], Some(false), None, Some(&all_orientations)),
+        ("iphone-only", &[1], None, None, None),
+        ("ipad-fullscreen", &[1, 2], Some(true), None, None),
+        ("ipad-custom", &[1, 2], None, Some(&custom), Some(&custom)),
+    ];
+    for (output, family, full_screen, authored, expected) in cases {
+        let mut base = Dictionary::new();
+        base.insert("UISupportedInterfaceOrientations".into(), portrait.clone());
+        if !family.is_empty() {
+            base.insert("UIDeviceFamily".into(), Value::Array(family.iter().copied().map(Value::from).collect()));
+        }
+        if let Some(full_screen) = full_screen {
+            base.insert("UIRequiresFullScreen".into(), full_screen.into());
+        }
+        if let Some(authored) = authored {
+            base.insert(IPAD_ORIENTATIONS_KEY.into(), authored.clone());
+        }
+        Value::Dictionary(base).to_file_xml(fixture.path("IosInfo.plist")).unwrap();
+        fixture.command(&["bundle", "ios"], output);
+        let bundled = fixture.plist(&format!("{output}/fixture.app/Info.plist"));
+        assert_eq!(bundled.get(IPAD_ORIENTATIONS_KEY), expected, "{output}");
+        assert_eq!(bundled.get("UISupportedInterfaceOrientations"), Some(&portrait), "{output}");
+        assert_eq!(bundled.get("UIRequiresFullScreen").and_then(Value::as_boolean), full_screen, "{output}");
+    }
 }
 
 #[test]

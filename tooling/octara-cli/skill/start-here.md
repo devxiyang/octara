@@ -572,6 +572,8 @@ For a generated runner, set `shell_hook = "my_app::hooks::create"` under `[appli
 
 On macOS, use `octara run ios --simulator` to build, install, and launch on a Simulator. A physical device needs an iOS signing identity and provisioning profile in `[ios]`. Apple bundles accept additional `metallibs` and optional signing settings. Linux uses `dpkg-deb` or `appimagetool` according to the `format` setting. Web bundling uses `wasm-bindgen`, optimizes with `wasm-opt` when available, and writes `web-headers.json` for the hosting service.
 
+Put a shared `PrivacyInfo.xcprivacy` beside the app's `Cargo.toml`, or set `privacy_manifest` under `[ios]` or `[macos]` to use a platform-specific file. When no project manifest applies, Octara bundles its default required-reason declarations.
+
 ### Capture and replay a reproduction
 
 Run `octara inspect record --connect SOCKET --output case.octara-repro` to save the running development session. The native HUD offers **Capture Repro**. Pass `--frame-budget-ms` or `--diagnostic` to capture when a frame crosses a budget or a registered diagnostic appears.

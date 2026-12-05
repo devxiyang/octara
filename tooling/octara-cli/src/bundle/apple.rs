@@ -4,7 +4,7 @@ mod deploy;
 mod icons;
 mod signing;
 
-use super::{Config, Context, Target, configured_file, require_artifact, tool};
+use super::{Config, Context, Target, configured_file, require_artifact, stage_file, tool};
 use crate::{
     app_package::{copy_file, invalid},
     modules::{BasePaths, write_plist},
@@ -24,6 +24,7 @@ pub(crate) use deploy::run_ios;
 pub(crate) struct Macos {
     info_plist: Option<PathBuf>,
     entitlements: Option<PathBuf>,
+    privacy_manifest: Option<PathBuf>,
     metallibs: Vec<PathBuf>,
     signing_identity: Option<String>,
     notary_profile: Option<String>,
@@ -34,6 +35,7 @@ pub(crate) struct Macos {
 pub(crate) struct Ios {
     info_plist: Option<PathBuf>,
     entitlements: Option<PathBuf>,
+    privacy_manifest: Option<PathBuf>,
     metallibs: Vec<PathBuf>,
     signing_identity: Option<String>,
     provisioning_profile: Option<PathBuf>,
@@ -143,10 +145,10 @@ impl Layout {
 
 pub(super) fn package(cx: &Context<'_>, target: Target) -> Result<(), String> {
     let platform = Platform::from_target(target);
-    let (merged, frameworks, metallibs) = if platform == Platform::Macos {
-        (&cx.merged.macos, &cx.merged.frameworks.macos, &cx.config.macos.metallibs)
+    let (merged, frameworks, metallibs, privacy_manifest) = if platform == Platform::Macos {
+        (&cx.merged.macos, &cx.merged.frameworks.macos, &cx.config.macos.metallibs, cx.config.macos.privacy_manifest.as_deref())
     } else {
-        (&cx.merged.ios, &cx.merged.frameworks.ios, &cx.config.ios.metallibs)
+        (&cx.merged.ios, &cx.merged.frameworks.ios, &cx.config.ios.metallibs, cx.config.ios.privacy_manifest.as_deref())
     };
     let mut info = merged.info_plist.clone();
     let minimum = minimum_os(&info, platform)?.to_owned();
@@ -161,6 +163,7 @@ pub(super) fn package(cx: &Context<'_>, target: Target) -> Result<(), String> {
     if let Some(icon) = &cx.config.application.icon {
         icons::compile(cx, &cx.path(icon)?, &layout.resources, platform, &minimum, &mut info)?;
     }
+    stage_privacy_manifest(cx, privacy_manifest, &layout.resources)?;
     info.sort_keys();
     let bundle_id = info.get("CFBundleIdentifier").and_then(Value::as_string).expect("bundle identifier was validated").to_owned();
     write_plist(&layout.plist, info).map_err(|error| path_error(&layout.plist, error))?;
@@ -210,7 +213,19 @@ fn bundle_info(info: &mut Dictionary, cx: &Context<'_>, platform: Platform) -> R
         if !info.contains_key("UIDeviceFamily") {
             info.insert("UIDeviceFamily".into(), Value::Array(vec![1_i64.into(), 2_i64.into()]));
         }
-        ios_devices(info)?;
+        let ipad_orientations = "UISupportedInterfaceOrientations~ipad";
+        if ios_devices(info)?.contains(&"ipad")
+            && info.get("UIRequiresFullScreen").and_then(Value::as_boolean) != Some(true)
+            && !info.contains_key(ipad_orientations)
+        {
+            let orientations = [
+                "UIInterfaceOrientationPortrait",
+                "UIInterfaceOrientationPortraitUpsideDown",
+                "UIInterfaceOrientationLandscapeLeft",
+                "UIInterfaceOrientationLandscapeRight",
+            ];
+            info.insert(ipad_orientations.into(), Value::Array(orientations.into_iter().map(Value::from).collect()));
+        }
         if !info.contains_key("UILaunchScreen") && !info.contains_key("UILaunchStoryboardName") {
             info.insert("UILaunchScreen".into(), Value::Dictionary(Dictionary::new()));
         }
@@ -270,6 +285,38 @@ fn stage_libraries(cx: &Context<'_>, libraries: &[PathBuf], resources: &Path) ->
         copy_file(&source, &resources.join(name)).map_err(|error| path_error(&source, error))?;
     }
     Ok(())
+}
+
+fn stage_privacy_manifest(cx: &Context<'_>, configured: Option<&Path>, resources: &Path) -> Result<(), String> {
+    let name = "PrivacyInfo.xcprivacy";
+    let destination = resources.join(name);
+    if let Some(configured) = configured {
+        return stage_file(&cx.path(configured)?, &destination);
+    }
+    let project_manifest = cx.app.manifest_dir.join(name);
+    match fs::symlink_metadata(&project_manifest) {
+        Ok(_) => return stage_file(&cx.path(Path::new(name))?, &destination),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(path_error(&project_manifest, error)),
+    }
+
+    let reasons = [
+        ("NSPrivacyAccessedAPICategoryFileTimestamp", "C617.1"),
+        ("NSPrivacyAccessedAPICategorySystemBootTime", "35F9.1"),
+        ("NSPrivacyAccessedAPICategoryUserDefaults", "CA92.1"),
+    ];
+    let entries = reasons
+        .into_iter()
+        .map(|(category, reason)| {
+            Value::Dictionary(
+                [("NSPrivacyAccessedAPIType", category.into()), ("NSPrivacyAccessedAPITypeReasons", Value::Array(vec![reason.into()]))]
+                    .into_iter()
+                    .collect(),
+            )
+        })
+        .collect();
+    let manifest = [("NSPrivacyAccessedAPITypes", Value::Array(entries))].into_iter().collect();
+    write_plist(&destination, manifest).map_err(|error| path_error(&destination, error))
 }
 
 fn archive_app(app: &Path, folder: &Path, archive: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
