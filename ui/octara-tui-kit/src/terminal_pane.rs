@@ -2,11 +2,12 @@
 
 mod keys;
 mod process;
+mod program_status;
 mod surface;
 
 use crate::TuiTheme;
 use octara::prelude::*;
-use octara::tui::TuiClipboardKey;
+use octara::tui::{ProgramStatus, TuiClipboardKey};
 use std::{
     ffi::OsString,
     path::PathBuf,
@@ -39,7 +40,18 @@ impl Default for TerminalPaneOptions {
 
 /// Owns its child process for the lifetime of the pane's mounted scope.
 pub fn terminal_pane(build: &mut BuildCx<'_>, options: TerminalPaneOptions) -> El {
-    let process::Started { pane, mut updates, child } = match process::start(&options) {
+    terminal_pane_with_status(build, options).0
+}
+
+/// Mounts a PTY pane and returns its current OSC 7501 status as a scoped signal.
+/// The signal starts at idle and follows the most recently updated surviving record.
+pub fn terminal_pane_with_status(build: &mut BuildCx<'_>, options: TerminalPaneOptions) -> (El, ReadSignal<ProgramStatus>) {
+    let status = build.signal(ProgramStatus::Idle);
+    (mount_pane(build, options, status), status.read_only())
+}
+
+fn mount_pane(build: &mut BuildCx<'_>, options: TerminalPaneOptions, status: Signal<ProgramStatus>) -> El {
+    let process::Started { pane, updates, child } = match process::start(&options) {
         Ok(pane) => pane,
         Err(error) => return vstack().fill().child(text(format!("Terminal could not start: {error}"))),
     };
@@ -57,14 +69,7 @@ pub fn terminal_pane(build: &mut BuildCx<'_>, options: TerminalPaneOptions) -> E
         let palette = TuiTheme::read(read, env);
         Arc::new(for_draw.capture(palette, focused))
     });
-    build.spawn("terminal output", move |task| async move {
-        while updates.recv().await.is_some() {
-            task.sleep(Duration::from_millis(8)).await;
-            if task.write(|write| refresh(write, revision)).is_none() {
-                return;
-            }
-        }
-    });
+    publish_output(build, pane.clone(), updates, status, revision);
     let resizing = pane.clone();
     build.watch(
         move |read| {
@@ -157,6 +162,29 @@ pub fn terminal_pane(build: &mut BuildCx<'_>, options: TerminalPaneOptions) -> E
             }
             input.key(event)
         })
+}
+
+fn publish_output(
+    build: &mut BuildCx<'_>,
+    pane: Arc<process::Pane>,
+    mut updates: Receiver<()>,
+    status: Signal<ProgramStatus>,
+    revision: Signal<u64>,
+) {
+    build.spawn("terminal output", move |task| async move {
+        while updates.recv().await.is_some() {
+            task.sleep(Duration::from_millis(8)).await;
+            if task
+                .write(|write| {
+                    write.set_if_changed(status, pane.program_status());
+                    refresh(write, revision);
+                })
+                .is_none()
+            {
+                return;
+            }
+        }
+    });
 }
 
 fn refresh(write: &mut WriteCx<'_>, revision: Signal<u64>) {

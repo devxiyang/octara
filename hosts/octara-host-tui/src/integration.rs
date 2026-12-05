@@ -3,10 +3,15 @@
 use crate::FrameWriter;
 use crate::clipboard::ClipboardFormat;
 use crate::tty::Output;
-use octara::tui::{ProcessHandoffSink, ProgressState, TuiDirectory, TuiNotification, TuiUrlOpener, TuiWindow, UrlOutcome};
+use octara::tui::{
+    ProcessHandoffSink, ProgramStatus, ProgressState, TuiDirectory, TuiNotification, TuiProgramStatus, TuiUrlOpener, TuiWindow, UrlOutcome,
+};
 #[cfg(not(windows))]
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -47,29 +52,49 @@ struct WindowState {
 
 pub(crate) struct Integration {
     output: Output,
+    wake: Arc<dyn Fn() + Send + Sync>,
     format: ClipboardFormat,
     kitty: bool,
     enabled: bool,
     remote: bool,
     state: Mutex<WindowState>,
+    program_status: Mutex<Option<QueuedStatus>>,
+}
+
+struct QueuedStatus {
+    command: Vec<u8>,
+    pending: bool,
 }
 
 impl Integration {
-    pub fn new(output: Output) -> Self {
+    pub fn new(output: Output, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let term = std::env::var("TERM").unwrap_or_default();
         let format = ClipboardFormat::detect();
         Self {
             output,
+            wake,
             format,
             kitty: term.contains("kitty"),
             enabled: term != "dumb",
             remote: std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some(),
             state: Mutex::default(),
+            program_status: Mutex::default(),
         }
     }
 
     fn send(&self, bytes: Vec<u8>) -> bool {
         self.enabled && self.output.clone().write_control(&self.format.passthrough(bytes)).unwrap_or(false)
+    }
+
+    pub fn flush_program_status(&self, resumed: bool) -> io::Result<()> {
+        let mut slot = self.program_status.lock().expect("program status lock poisoned");
+        if let Some(status) = slot.as_mut()
+            && (status.pending || resumed)
+        {
+            self.output.write_program_status(&status.command)?;
+            status.pending = false;
+        }
+        Ok(())
     }
 
     pub fn resumed(&self) {
@@ -83,6 +108,22 @@ impl Integration {
         if state.progress != ProgressState::Hidden {
             self.send(progress_command(state.progress));
         }
+    }
+}
+
+impl TuiProgramStatus for Integration {
+    fn set_status(&self, status: ProgramStatus, message: Option<&str>) {
+        if !self.enabled {
+            return;
+        }
+        let command = self.format.passthrough(crate::protocol::program_status(status, message));
+        let mut slot = self.program_status.lock().expect("program status lock poisoned");
+        if slot.as_ref().is_some_and(|status| status.command == command) {
+            return;
+        }
+        *slot = Some(QueuedStatus { command, pending: true });
+        drop(slot);
+        (self.wake)();
     }
 }
 

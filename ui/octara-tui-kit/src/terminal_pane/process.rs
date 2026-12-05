@@ -5,10 +5,14 @@ mod platform;
 #[path = "process/windows.rs"]
 mod platform;
 
-use super::{TerminalPaneOptions, keys, surface};
+use super::{
+    TerminalPaneOptions, keys,
+    program_status::{self, ProgramStatuses},
+    surface,
+};
 use crate::TuiTheme;
 use octara::prelude::*;
-use octara::tui::FrameBuffer;
+use octara::tui::{FrameBuffer, ProgramStatus};
 use std::{
     io,
     num::NonZeroU16,
@@ -92,6 +96,7 @@ type Coordinates = (u16, u16);
 struct Viewport {
     parser: vt100::Parser,
     selection: Option<(Coordinates, Coordinates)>,
+    program_status: ProgramStatuses,
 }
 
 pub(super) struct Pane {
@@ -104,21 +109,40 @@ pub(super) fn start(options: &TerminalPaneOptions) -> io::Result<Started> {
     let (rows, columns) = (16, 80);
     let (master, process) = platform::spawn(options, rows, columns)?;
     let parser = vt100::Parser::new(nonzero(rows), nonzero(columns), options.scrollback.min(16384));
-    let viewport = Arc::new(Mutex::new(Viewport { parser, selection: None }));
+    let viewport = Arc::new(Mutex::new(Viewport { parser, selection: None, program_status: ProgramStatuses::default() }));
     let (notice, updates) = bounded_channel(1);
     let (input, read_input) = sync_channel::<Vec<u8>>(64);
     let pane = Arc::new(Pane { viewport: viewport.clone(), input, master: Mutex::new(Some(master)) });
     let mut child = ManagedChild { process: Some(process), pane: pane.clone(), workers: Workers::default() };
     {
         let mut master = pane.master.lock().expect("PTY lock poisoned");
-        platform::start_io(master.as_mut().expect("opened PTY master"), read_input, viewport, notice, &mut child.workers)?;
+        let output = OutputReader { viewport, notice, input: pane.input.clone() };
+        platform::start_io(master.as_mut().expect("opened PTY master"), read_input, output, &mut child.workers)?;
     }
     Ok(Started { pane, updates, child })
 }
 
-fn update_output(viewport: &Mutex<Viewport>, notice: &Sender<()>, bytes: &[u8]) {
-    viewport.lock().expect("terminal screen lock poisoned").parser.process(bytes);
-    let _ = notice.send(());
+struct OutputReader {
+    viewport: Arc<Mutex<Viewport>>,
+    notice: Sender<()>,
+    input: SyncSender<Vec<u8>>,
+}
+
+impl OutputReader {
+    fn update(&self, bytes: &[u8]) {
+        let mut state = self.viewport.lock().expect("terminal screen lock poisoned");
+        state.program_status.observe(bytes, || {
+            let _ = self.input.try_send(program_status::REPLY.to_vec());
+        });
+        state.parser.process(bytes);
+        drop(state);
+        let _ = self.notice.send(());
+    }
+
+    fn finished(&self) {
+        self.viewport.lock().expect("terminal screen lock poisoned").program_status.foreground_ended();
+        let _ = self.notice.send(());
+    }
 }
 
 fn nonzero(value: u16) -> NonZeroU16 {
@@ -126,6 +150,10 @@ fn nonzero(value: u16) -> NonZeroU16 {
 }
 
 impl Pane {
+    pub fn program_status(&self) -> ProgramStatus {
+        self.viewport.lock().expect("terminal screen lock poisoned").program_status.current()
+    }
+
     pub fn resize(&self, rows: u16, columns: u16) {
         let mut state = self.viewport.lock().expect("terminal screen lock poisoned");
         if state.parser.screen().size() != (nonzero(rows), nonzero(columns))
@@ -204,10 +232,52 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn pty_status_updates_read_signal_on_the_octara_clock() {
+        use std::{cell::RefCell, rc::Rc};
+
+        let viewport = Arc::new(Mutex::new(Viewport {
+            parser: vt100::Parser::new(nonzero(1), nonzero(10), 0),
+            selection: None,
+            program_status: ProgramStatuses::default(),
+        }));
+        let (input, _) = sync_channel(1);
+        let (notice, updates) = bounded_channel(1);
+        let output = OutputReader { viewport: viewport.clone(), input: input.clone(), notice };
+        let pane = Arc::new(Pane { viewport, master: Mutex::new(None), input });
+        let recorded = Rc::new(RefCell::new(Vec::new()));
+        let mut app = octara::App::new(|_, _| unreachable!("signal test has no window"));
+        app.build({
+            let recorded = recorded.clone();
+            move |build| {
+                let status = build.signal(ProgramStatus::Idle);
+                let revision = build.signal(0_u64);
+                super::super::publish_output(build, pane, updates, status, revision);
+                let status = status.read_only();
+                build.watch(move |read| read.get(status), move |_, status, _| recorded.borrow_mut().push(*status));
+            }
+        })
+        .unwrap();
+        output.update(b"\x1b]7501;state=working\x07");
+        app.advance_to(Duration::ZERO).unwrap();
+        app.advance_to(Duration::from_millis(8)).unwrap();
+        output.update(b"\x1b]7501;state=working\x07");
+        app.advance_to(Duration::from_millis(8)).unwrap();
+        app.advance_to(Duration::from_millis(16)).unwrap();
+        output.finished();
+        app.advance_to(Duration::from_millis(16)).unwrap();
+        app.advance_to(Duration::from_millis(24)).unwrap();
+        assert_eq!(*recorded.borrow(), [ProgramStatus::Idle, ProgramStatus::Working, ProgramStatus::Idle]);
+    }
+
+    #[test]
     fn saturated_and_disconnected_input_does_not_report_consumption() {
         let (tx, rx) = sync_channel(1);
         let pane = Pane {
-            viewport: Arc::new(Mutex::new(Viewport { parser: vt100::Parser::new(nonzero(1), nonzero(10), 0), selection: None })),
+            viewport: Arc::new(Mutex::new(Viewport {
+                parser: vt100::Parser::new(nonzero(1), nonzero(10), 0),
+                selection: None,
+                program_status: ProgramStatuses::default(),
+            })),
             master: Mutex::new(None),
             input: tx,
         };
@@ -316,5 +386,31 @@ mod tests {
             thread::sleep(Duration::from_millis(4));
         }
         assert!(capture().contains("Got:x"));
+    }
+
+    #[test]
+    fn real_pty_answers_probes_and_keeps_final_status_after_exit() {
+        let script = r#"
+            stty raw -echo || exit 1
+            printf '\033]7501;?\033\\'
+            reply=$(dd bs=1 count=10 2>/dev/null)
+            [ "$reply" = "$(printf '\033]7501;?\033\\')" ] || exit 2
+            printf 'READY\033]7501;state=blocked:kind=auth\033\\'
+            dd bs=1 count=1 >/dev/null 2>&1
+            printf '\033]7501;state=done\007\033]7501;state=working:id=cleanup\007'
+        "#;
+        let command = vec!["/bin/sh".into(), "-c".into(), script.into()];
+        let started = start(&TerminalPaneOptions { command, ..Default::default() }).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while started.pane.program_status() != ProgramStatus::Blocked(octara::tui::BlockedReason::Auth) {
+            assert!(Instant::now() < deadline, "child did not receive the OSC 7501 capability reply");
+            thread::sleep(Duration::from_millis(4));
+        }
+        assert!(started.pane.key(&KeyEvent::new(Key::Char('x'), Modifiers::empty())));
+        while started.pane.program_status() != ProgramStatus::Done {
+            assert!(Instant::now() < deadline, "child exit did not remove transient status");
+            thread::sleep(Duration::from_millis(4));
+        }
+        assert_eq!(started.pane.viewport.lock().unwrap().parser.screen().contents(), "READY");
     }
 }

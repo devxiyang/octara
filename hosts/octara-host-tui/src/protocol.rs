@@ -1,9 +1,44 @@
-use octara::tui::{TuiPalette, TuiPointer};
+use octara::tui::{BlockedReason, ProgramStatus, TuiPalette, TuiPointer};
 use octara_core::model::theme::{Color, ColorScheme};
 use std::path::Path;
 
 pub(crate) const PALETTE_QUERY: &[u8] = b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\";
 pub(crate) const SCHEME_QUERY: &[u8] = b"\x1b[?996n";
+pub(crate) const PROGRAM_STATUS_IDLE: &[u8] = b"\x1b]7501;state=idle\x07";
+
+pub(crate) fn program_status(status: ProgramStatus, message: Option<&str>) -> Vec<u8> {
+    let state = match status {
+        ProgramStatus::Idle => "idle",
+        ProgramStatus::Working => "working",
+        ProgramStatus::Done => "done",
+        ProgramStatus::Blocked(_) => "blocked",
+        ProgramStatus::Error => "error",
+    };
+    let mut command = b"\x1b]7501;state=".to_vec();
+    command.extend_from_slice(state.as_bytes());
+    match status {
+        ProgramStatus::Blocked(BlockedReason::Permission) => command.extend_from_slice(b":kind=permission"),
+        ProgramStatus::Blocked(BlockedReason::Question) => command.extend_from_slice(b":kind=question"),
+        ProgramStatus::Blocked(BlockedReason::Auth) => command.extend_from_slice(b":kind=auth"),
+        _ => {}
+    }
+    if let Some(message) = message {
+        let mut line = String::new();
+        for ch in message.chars().filter(|ch| !ch.is_control()) {
+            if line.len() + ch.len_utf8() > 2048 {
+                break;
+            }
+            line.push(ch);
+        }
+        if !line.is_empty() {
+            command.extend_from_slice(b":msg=");
+            crate::encoding::encode(line.as_bytes(), &mut command);
+        }
+    }
+    // BEL keeps the OSC intact inside GNU Screen's DCS passthrough.
+    command.push(7);
+    command
+}
 
 pub(crate) fn scheme_reply(fields: &str) -> Option<ColorScheme> {
     match fields {
@@ -86,6 +121,25 @@ pub(crate) fn directory(path: &Path) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn program_status_encodes_typed_fields_and_sanitizes_free_text() {
+        assert_eq!(program_status(ProgramStatus::Idle, None), PROGRAM_STATUS_IDLE);
+        assert_eq!(program_status(ProgramStatus::Working, None), b"\x1b]7501;state=working\x07");
+        assert_eq!(program_status(ProgramStatus::Done, None), b"\x1b]7501;state=done\x07");
+        assert_eq!(program_status(ProgramStatus::Error, None), b"\x1b]7501;state=error\x07");
+        assert_eq!(program_status(ProgramStatus::Blocked(BlockedReason::Unspecified), None), b"\x1b]7501;state=blocked\x07");
+        assert_eq!(program_status(ProgramStatus::Blocked(BlockedReason::Auth), None), b"\x1b]7501;state=blocked:kind=auth\x07");
+        assert_eq!(program_status(ProgramStatus::Blocked(BlockedReason::Question), None), b"\x1b]7501;state=blocked:kind=question\x07");
+        assert_eq!(
+            program_status(ProgramStatus::Blocked(BlockedReason::Permission), Some("a:\x1b;\n\u{009b}b\x07")),
+            b"\x1b]7501;state=blocked:kind=permission:msg=YTo7Yg==\x07",
+        );
+
+        let command = program_status(ProgramStatus::Done, Some(&"界".repeat(800)));
+        let encoded = command.strip_prefix(b"\x1b]7501;state=done:msg=").unwrap().strip_suffix(b"\x07").unwrap();
+        assert_eq!(crate::encoding::decode(encoded).unwrap(), "界".repeat(682));
+    }
 
     #[test]
     fn palette_accepts_legacy_component_widths_and_exact_framing() {

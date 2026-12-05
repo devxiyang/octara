@@ -1,6 +1,6 @@
 //! Terminal capabilities exposed to an authored root through environment keys.
 
-use crate::model::terminal::{TuiCapabilities, TuiPalette};
+use crate::model::terminal::{ProgramStatus, TuiCapabilities, TuiPalette};
 use crate::runtime::{EnvKey, ReadSignal};
 use std::collections::VecDeque;
 use std::sync::{
@@ -142,6 +142,18 @@ pub struct TuiWindowKey;
 
 impl EnvKey for TuiWindowKey {
     type Value = Arc<dyn TuiWindow>;
+}
+
+/// Publishes the host program's root status to the controlling terminal.
+pub trait TuiProgramStatus: Send + Sync {
+    /// Queues the latest state and an optional human-readable message.
+    fn set_status(&self, status: ProgramStatus, message: Option<&str>);
+}
+
+pub struct TuiProgramStatusKey;
+
+impl EnvKey for TuiProgramStatusKey {
+    type Value = Arc<dyn TuiProgramStatus>;
 }
 
 pub trait TuiNotification: Send + Sync {

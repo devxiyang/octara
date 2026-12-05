@@ -54,6 +54,8 @@ struct Restoration {
     raw: Raw,
     reset: Mutex<Vec<u8>>,
     enable: Mutex<Vec<u8>>,
+    program_status_active: AtomicBool,
+    program_status_reset: Vec<u8>,
     parked: AtomicBool,
     #[cfg(feature = "inline-images")]
     graphics_cleanup: Mutex<Vec<u8>>,
@@ -61,18 +63,28 @@ struct Restoration {
 }
 
 impl Restoration {
+    fn reset_program_status(&self, deadline: Instant) -> io::Result<()> {
+        if self.program_status_active.load(Ordering::Acquire) {
+            self.raw.write_probe(&self.program_status_reset, deadline)?;
+            self.program_status_active.store(false, Ordering::Release);
+        }
+        Ok(())
+    }
+
     fn finish(&self, abort: bool) {
         if !self.restored.swap(true, Ordering::AcqRel) {
+            let deadline = Instant::now() + CLEANUP_TIMEOUT;
             if self.parked.load(Ordering::Acquire) {
+                let _ = self.reset_program_status(deadline);
                 self.raw.restore();
                 return;
             }
             // Cancel an unfinished CSI/APC and end synchronized output even
             // when a transport failure interrupted the write mid-sequence.
-            let deadline = Instant::now() + CLEANUP_TIMEOUT;
             if abort {
                 let _ = self.raw.write_probe(b"\x18\x1b\\\x1b[?2026l", deadline);
             }
+            let _ = self.reset_program_status(deadline);
             #[cfg(feature = "inline-images")]
             if let Ok(cleanup) = self.graphics_cleanup.try_lock() {
                 let _ = self.raw.write_probe(&cleanup, deadline);
@@ -118,7 +130,9 @@ impl Restoration {
             return Err(io::Error::new(io::ErrorKind::NotConnected, "terminal is already parked or closed"));
         }
         let resume = Resume(self);
-        self.raw.write_probe(&self.reset.lock().unwrap_or_else(|error| error.into_inner()), Instant::now() + CLEANUP_TIMEOUT)?;
+        let deadline = Instant::now() + CLEANUP_TIMEOUT;
+        self.reset_program_status(deadline)?;
+        self.raw.write_probe(&self.reset.lock().unwrap_or_else(|error| error.into_inner()), deadline)?;
         self.raw.park()?;
         let result = work();
         resume.finish()?;
@@ -128,6 +142,21 @@ impl Restoration {
 
 #[derive(Clone)]
 pub(crate) struct Output(Arc<Restoration>);
+
+impl Output {
+    pub fn write_program_status(&self, command: &[u8]) -> io::Result<()> {
+        if self.0.restored.load(Ordering::Acquire) || self.0.parked.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        // A partial write may already have changed the outer terminal's status.
+        self.0.program_status_active.store(true, Ordering::Release);
+        let result = self.0.raw.write(command);
+        if result.is_err() {
+            self.0.finish(true);
+        }
+        result
+    }
+}
 
 impl crate::FrameWriter for Output {
     fn write_control(&mut self, command: &[u8]) -> io::Result<bool> {
@@ -206,6 +235,9 @@ impl Terminal {
                 raw,
                 reset: Mutex::new(Vec::new()),
                 enable: Mutex::new(Vec::new()),
+                program_status_active: AtomicBool::new(false),
+                program_status_reset: crate::clipboard::ClipboardFormat::detect()
+                    .passthrough(crate::protocol::PROGRAM_STATUS_IDLE.to_vec()),
                 parked: AtomicBool::new(false),
                 #[cfg(feature = "inline-images")]
                 graphics_cleanup: Mutex::new(Vec::new()),

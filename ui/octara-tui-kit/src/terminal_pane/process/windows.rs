@@ -317,13 +317,7 @@ pub(super) fn cancel(handle: &JoinHandle<()>) {
     unsafe { CancelSynchronousIo(handle.as_raw_handle()) };
 }
 
-pub(super) fn start_io(
-    master: &mut Master,
-    input: InputReceiver<Vec<u8>>,
-    viewport: Arc<Mutex<Viewport>>,
-    notice: Sender<()>,
-    workers: &mut Workers,
-) -> io::Result<()> {
+pub(super) fn start_io(master: &mut Master, input: InputReceiver<Vec<u8>>, reader: OutputReader, workers: &mut Workers) -> io::Result<()> {
     let mut output = master.readable.try_clone()?;
     let mut writer = master.writable.take().ok_or(io::ErrorKind::BrokenPipe)?;
     workers.spawn("octara-pty-input", move |stop| {
@@ -344,10 +338,11 @@ pub(super) fn start_io(
         while !stop.load(Ordering::Acquire) {
             match output.read(&mut buffer) {
                 Ok(0) => break,
-                Ok(count) => update_output(&viewport, &notice, &buffer[..count]),
+                Ok(count) => reader.update(&buffer[..count]),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => break,
             }
         }
+        reader.finished();
     })
 }

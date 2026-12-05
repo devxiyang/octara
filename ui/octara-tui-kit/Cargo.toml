@@ -48,7 +48,8 @@ tree-sitter-diff = { version = "0.1", optional = true }
 
 
 [target.'cfg(any(unix, windows))'.dependencies]
-vt100 = { version = "0.18", optional = true }
+# Keep the VT renderer's OSC buffer bounded. The status observer validates its own frames.
+vt100 = { version = "0.18", default-features = false, optional = true }
 
 
 [target.'cfg(unix)'.dependencies]

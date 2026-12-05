@@ -100,13 +100,7 @@ pub(super) fn close_master(master: Master) {
 
 pub(super) fn cancel(_: &JoinHandle<()>) {}
 
-pub(super) fn start_io(
-    master: &mut Master,
-    input: InputReceiver<Vec<u8>>,
-    viewport: Arc<Mutex<Viewport>>,
-    notice: Sender<()>,
-    workers: &mut Workers,
-) -> io::Result<()> {
+pub(super) fn start_io(master: &mut Master, input: InputReceiver<Vec<u8>>, output: OutputReader, workers: &mut Workers) -> io::Result<()> {
     let master = master.as_raw_fd().ok_or(io::ErrorKind::Unsupported)?;
     let fd = unsafe { libc::fcntl(master, libc::F_DUPFD_CLOEXEC, 0) };
     if fd < 0 {
@@ -117,10 +111,13 @@ pub(super) fn start_io(
     if flags < 0 || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    workers.spawn("octara-pty-io", move |stop| pump(fd, input, &viewport, &notice, stop))
+    workers.spawn("octara-pty-io", move |stop| {
+        pump(fd, input, &output, stop);
+        output.finished();
+    })
 }
 
-fn pump(fd: OwnedFd, input: InputReceiver<Vec<u8>>, viewport: &Mutex<Viewport>, notice: &Sender<()>, stop: &AtomicBool) {
+fn pump(fd: OwnedFd, input: InputReceiver<Vec<u8>>, output: &OutputReader, stop: &AtomicBool) {
     let fd_number = fd.as_raw_fd();
     let mut buffer = [0; 8192];
     let mut pending = Vec::new();
@@ -147,7 +144,7 @@ fn pump(fd: OwnedFd, input: InputReceiver<Vec<u8>>, viewport: &Mutex<Viewport>, 
         if ready.revents & libc::POLLIN != 0 {
             let read = unsafe { libc::read(fd_number, buffer.as_mut_ptr().cast(), buffer.len()) };
             if read > 0 {
-                update_output(viewport, notice, &buffer[..read as usize]);
+                output.update(&buffer[..read as usize]);
             } else if read == 0 || !retry_io() {
                 return;
             }

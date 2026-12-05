@@ -3,6 +3,27 @@
 use crate::model::theme::{Color, ColorScheme, ColorValue};
 use std::{collections::BTreeMap, sync::Arc};
 
+/// The state reported by a program through OSC 7501.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProgramStatus {
+    #[default]
+    Idle,
+    Working,
+    Done,
+    Blocked(BlockedReason),
+    Error,
+}
+
+/// The input a blocked program is waiting for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockedReason {
+    Permission,
+    Question,
+    Auth,
+    /// The producer left out the reason or reported an unrecognized kind.
+    Unspecified,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UnitScale {
     #[default]

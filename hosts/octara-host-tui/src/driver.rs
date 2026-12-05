@@ -4,8 +4,8 @@ use crate::tty::{Ready, Startup, Terminal};
 use crate::wheel::{WheelFrames, WheelRoute};
 use crate::{InputDecoder, MouseEvent, TerminalEvent, TuiOptions, TuiSession};
 use octara::tui::{
-    ClipboardContent, ClipboardOutcome, TuiDirectory, TuiDirectoryKey, TuiNotificationKey, TuiPointer, TuiProcessHandoffKey, TuiUrlOpener,
-    TuiUrlOpenerKey, TuiWindowKey,
+    ClipboardContent, ClipboardOutcome, TuiDirectory, TuiDirectoryKey, TuiNotificationKey, TuiPointer, TuiProcessHandoffKey,
+    TuiProgramStatusKey, TuiUrlOpener, TuiUrlOpenerKey, TuiWindowKey,
 };
 use octara::{BuildCx, IntoView, WindowId};
 use octara_core::model::ask::{Answer, ClipboardItem, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
@@ -23,8 +23,9 @@ pub fn run<V: IntoView>(options: TuiOptions, build: impl FnOnce(&mut BuildCx<'_>
     if pending.closed {
         return Ok(());
     }
-    let handoff = Arc::new(Handoff::new(terminal.wake()));
-    let integration = Arc::new(Integration::new(terminal.output()));
+    let wake = terminal.wake();
+    let handoff = Arc::new(Handoff::new(wake.clone()));
+    let integration = Arc::new(Integration::new(terminal.output(), wake));
     let terminal_services = integration.clone();
     let process = handoff.clone();
     #[cfg(all(unix, feature = "inspect"))]
@@ -37,6 +38,7 @@ pub fn run<V: IntoView>(options: TuiOptions, build: impl FnOnce(&mut BuildCx<'_>
             cx.provide_env::<TuiWindowKey>(terminal_services.clone());
             cx.provide_env::<TuiNotificationKey>(terminal_services.clone());
             cx.provide_env::<TuiDirectoryKey>(terminal_services.clone());
+            cx.provide_env::<TuiProgramStatusKey>(terminal_services.clone());
             cx.provide_env::<TuiUrlOpenerKey>(terminal_services);
             build(cx)
         })
@@ -98,6 +100,7 @@ impl Driver {
         self.deliver()?;
         while self.session.is_open() {
             self.commands()?;
+            self.integration.flush_program_status(false)?;
             self.foreground_work(&mut bytes)?;
             if let Some(error) = self.session.take_output_error() {
                 return Err(error);
@@ -190,6 +193,7 @@ impl Driver {
         if let Some(error) = self.session.take_output_error() {
             return Err(error);
         }
+        self.integration.flush_program_status(false)?;
         Ok(())
     }
 
@@ -212,6 +216,7 @@ impl Driver {
 
     fn resume(&mut self, bytes: &mut [u8]) -> io::Result<()> {
         self.integration.resumed();
+        self.integration.flush_program_status(true)?;
         self.pointer = TuiPointer::Default;
         self.terminal.send(crate::protocol::SCHEME_QUERY)?;
         self.terminal.send(crate::protocol::PALETTE_QUERY)?;
