@@ -1,6 +1,16 @@
 //! Opt-in read-only terminal frame inspection over a Unix socket.
 
 use crate::{TuiHostEngine, TuiOptions, TuiSession};
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+use std::os::unix::io::AsRawFd;
 use std::{
     fs,
     io::{self, Read, Write},
@@ -8,16 +18,20 @@ use std::{
         fs::{FileTypeExt, MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const MAX_CLIENTS: usize = 4;
+const ACCEPT_BATCH: usize = 8;
+const IO_TICK: Duration = Duration::from_millis(40);
+const STALL_TIMEOUT: Duration = Duration::from_secs(5);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(120);
 
 #[derive(Default)]
 struct Shared {
@@ -42,6 +56,7 @@ impl Inspector {
             .map(PathBuf::from)
             .or_else(|| options.inspect_from_env.then(|| std::env::var_os("OCTARA_TUI_INSPECT_SOCKET")).flatten().map(PathBuf::from));
         let Some(socket) = socket else { return Ok(None) };
+        let socket = private_socket_path(&socket)?;
         let listener = UnixListener::bind(&socket)?;
         let metadata = fs::symlink_metadata(&socket)?;
         let mut inspector = Self { socket, identity: (metadata.dev(), metadata.ino()), shared: Arc::default(), worker: None, frame: None };
@@ -80,7 +95,13 @@ impl Drop for Inspector {
         self.shared.stopping.store(true, Ordering::Release);
         self.shared.wake_io.notify_one();
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+            while !worker.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(2));
+            }
+            if worker.is_finished() {
+                let _ = worker.join();
+            }
         }
         if let Ok(metadata) = fs::symlink_metadata(&self.socket)
             && metadata.file_type().is_socket()
@@ -91,14 +112,54 @@ impl Drop for Inspector {
     }
 }
 
+fn private_socket_path(socket: &Path) -> io::Result<PathBuf> {
+    let parent = socket.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let name = socket.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let parent = parent.canonicalize()?;
+    let metadata = parent.metadata()?;
+    if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "inspector socket requires an owner-only directory (0700)"));
+    }
+    Ok(parent.join(name))
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
+    let mut creds = std::mem::MaybeUninit::<libc::ucred>::uninit();
+    let mut length = size_of::<libc::ucred>() as libc::socklen_t;
+    let result =
+        unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, creds.as_mut_ptr().cast(), &mut length) };
+    (result == 0 && length as usize == size_of::<libc::ucred>()).then(|| unsafe { creds.assume_init().uid })
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
+fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
+    let (mut uid, mut gid) = (0, 0);
+    (unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
+}
+
+#[cfg(not(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+)))]
+fn peer_uid(_: &UnixStream) -> Option<libc::uid_t> {
+    None
+}
+
 struct Connection {
     stream: UnixStream,
     sent: Option<Arc<[u8]>>,
     offset: usize,
+    deadline: Instant,
 }
 
 impl Connection {
-    fn update(&mut self, latest: Option<&Arc<[u8]>>) -> bool {
+    fn update(&mut self, latest: Option<&Arc<[u8]>>, now: Instant) -> bool {
         // The endpoint has no inbound protocol. A closed or writing peer is retired.
         if !matches!(self.stream.read(&mut [0]), Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted))
         {
@@ -107,17 +168,22 @@ impl Connection {
         if let Some(latest) = latest
             && self.sent.as_ref().is_none_or(|sent| self.offset == sent.len() && !Arc::ptr_eq(sent, latest))
         {
+            self.deadline = now + STALL_TIMEOUT;
             self.sent = Some(latest.clone());
             self.offset = 0;
         }
-        let Some(bytes) = &self.sent else { return true };
+        let Some(bytes) = &self.sent else { return now < self.deadline };
         if self.offset >= bytes.len() {
             return true;
+        }
+        if now >= self.deadline {
+            return false;
         }
         match self.stream.write(&bytes[self.offset..]) {
             Ok(0) => false,
             Ok(count) => {
                 self.offset += count;
+                self.deadline = now + STALL_TIMEOUT;
                 true
             }
             Err(error) => matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted),
@@ -128,9 +194,12 @@ impl Connection {
 fn serve(listener: UnixListener, shared: Arc<Shared>, wake_host: Arc<dyn Fn() + Send + Sync>) {
     let mut clients = Vec::<Connection>::new();
     while !shared.stopping.load(Ordering::Acquire) {
-        while let Ok((stream, _)) = listener.accept() {
-            if clients.len() < MAX_CLIENTS && stream.set_nonblocking(true).is_ok() {
-                clients.push(Connection { stream, sent: None, offset: 0 });
+        let now = Instant::now();
+        for _ in 0..ACCEPT_BATCH {
+            let Ok((stream, _)) = listener.accept() else { break };
+            if clients.len() < MAX_CLIENTS && peer_uid(&stream) == Some(unsafe { libc::geteuid() }) && stream.set_nonblocking(true).is_ok()
+            {
+                clients.push(Connection { stream, sent: None, offset: 0, deadline: now + STALL_TIMEOUT });
                 shared.watching.store(true, Ordering::Release);
                 wake_host();
             }
@@ -138,10 +207,10 @@ fn serve(listener: UnixListener, shared: Arc<Shared>, wake_host: Arc<dyn Fn() + 
         let guard = shared.latest.lock().expect("inspector frame lock poisoned");
         let latest = guard.clone();
         drop(guard);
-        clients.retain_mut(|client| client.update(latest.as_ref()));
+        clients.retain_mut(|client| client.update(latest.as_ref(), now));
         shared.watching.store(!clients.is_empty(), Ordering::Release);
         let state = shared.latest.lock().expect("inspector frame lock poisoned");
-        drop(shared.wake_io.wait_timeout(state, Duration::from_millis(40)));
+        drop(shared.wake_io.wait_timeout(state, IO_TICK));
     }
 }
 
@@ -159,20 +228,41 @@ pub(crate) fn thread_cpu_micros() -> Option<u64> {
 mod tests {
     use super::*;
     use crate::{Capabilities, testing::TestHarness};
-    use std::{io::BufRead, time::Instant};
+    use std::{io::BufRead, os::unix::fs::DirBuilderExt};
+
+    #[test]
+    fn shared_socket_directory_is_rejected() {
+        assert_eq!(private_socket_path(Path::new("/tmp/octara-public.sock")).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn stalled_connection_expires_and_inbound_bytes_are_rejected() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        let now = Instant::now();
+        let mut client = Connection { stream, sent: None, offset: 0, deadline: now };
+        assert!(!client.update(None, now));
+        client.deadline = now + STALL_TIMEOUT;
+        peer.write_all(b"unexpected").unwrap();
+        assert!(!client.update(None, now));
+    }
 
     #[test]
     fn socket_serves_read_only_hit_grid_and_removes_its_own_endpoint() {
         let name = format!(
-            "/tmp/octara-inspect-test-{}-{}.sock",
+            "/tmp/octara-inspect-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()
         );
+        fs::DirBuilder::new().mode(0o700).create(&name).unwrap();
+        let socket = format!("{name}/frame.sock");
         let options =
-            TuiOptions { inspect_socket: Some(Box::leak(name.clone().into_boxed_str())), inspect_from_env: false, ..Default::default() };
+            TuiOptions { inspect_socket: Some(Box::leak(socket.clone().into_boxed_str())), inspect_from_env: false, ..Default::default() };
         let mut inspector = Inspector::open(options, Arc::new(|| {})).unwrap().unwrap();
         let harness = TestHarness::new(options, Capabilities::default(), (12, 5), |_| octara::text("Inspect")).unwrap();
-        let stream = UnixStream::connect(&name).unwrap();
+        let stream = UnixStream::connect(&socket).unwrap();
+        assert_eq!(fs::metadata(&socket).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(peer_uid(&stream), Some(unsafe { libc::geteuid() }));
         stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let until = Instant::now() + Duration::from_secs(2);
         while !inspector.watching() {
@@ -189,6 +279,7 @@ mod tests {
         assert!(!json["nodes"].as_array().unwrap().is_empty());
         assert!(!json["hits"].as_array().unwrap().is_empty());
         drop(inspector);
-        assert!(!std::path::Path::new(&name).exists());
+        assert!(!Path::new(&socket).exists());
+        fs::remove_dir(name).unwrap();
     }
 }

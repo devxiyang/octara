@@ -1,6 +1,6 @@
 use crate::clipboard::ClipboardFormat;
 use crate::integration::{Handoff, Integration};
-use crate::tty::{Startup, Terminal};
+use crate::tty::{Ready, Startup, Terminal};
 use crate::wheel::{WheelFrames, WheelRoute};
 use crate::{InputDecoder, MouseEvent, TerminalEvent, TuiOptions, TuiSession};
 use octara::tui::{
@@ -44,6 +44,7 @@ pub fn run<V: IntoView>(options: TuiOptions, build: impl FnOnce(&mut BuildCx<'_>
         handoff,
         integration,
         stop_requested: pending.suspend,
+        deferred: Ready { resize: pending.resize, resumed: pending.resumed, ..Ready::default() },
         terminal,
         decoder: InputDecoder::default(),
         events: Vec::new(),
@@ -75,6 +76,7 @@ struct Driver {
     handoff: Arc<Handoff>,
     integration: Arc<Integration>,
     stop_requested: bool,
+    deferred: Ready,
     #[cfg(all(unix, feature = "inspect"))]
     inspector: Option<crate::inspect::Inspector>,
     decoder: InputDecoder,
@@ -108,13 +110,14 @@ impl Driver {
                 burst.deadline(),
                 self.wheel.deadline(),
                 self.clipboard.map(|(_, _, until)| until),
-                self.session.pending_output().then_some(now),
+                (self.session.pending_output() || self.deferred.has_signals()).then_some(now),
             ]
             .into_iter()
             .flatten()
             .min()
             .map(|when| when.saturating_duration_since(now));
-            let ready = self.terminal.read(timeout, &mut bytes)?;
+            let mut ready = self.terminal.read(timeout, &mut bytes)?;
+            ready.merge_signals(std::mem::take(&mut self.deferred));
             #[cfg(all(unix, feature = "inspect"))]
             let cpu_before =
                 self.inspector.as_ref().filter(|inspector| inspector.watching()).and_then(|_| crate::inspect::thread_cpu_micros());
@@ -194,13 +197,13 @@ impl Driver {
         #[cfg(unix)]
         if std::mem::take(&mut self.stop_requested) {
             self.session.prepare_handoff()?;
-            self.terminal.send(&self.session.exit_sequence())?;
+            self.terminal.send_cleanup(&self.session.exit_sequence())?;
             self.terminal.stop()?;
             self.resume(bytes)?;
         }
         if let Some(work) = self.handoff.take() {
             self.session.prepare_handoff()?;
-            self.terminal.send(&self.session.exit_sequence())?;
+            self.terminal.send_cleanup(&self.session.exit_sequence())?;
             self.terminal.suspend_for(work)?;
             self.resume(bytes)?;
         }
@@ -239,6 +242,7 @@ impl Driver {
                 return Ok(None);
             }
             let ready = self.terminal.read(Some(remaining), bytes)?;
+            self.deferred.merge_signals(Ready { resize: ready.resize, suspend: ready.suspend, resumed: ready.resumed, ..Ready::default() });
             if ready.closed {
                 self.events.push(TerminalEvent::Close);
                 return Ok(None);

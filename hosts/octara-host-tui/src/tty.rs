@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use platform::Raw;
 
+const CLEANUP_TIMEOUT: Duration = Duration::from_millis(50);
 const TERMINAL_BUSY: &str = "a terminal host already owns the console";
 static OWNED: AtomicBool = AtomicBool::new(false);
 static PANIC_INSTALL: Once = Once::new();
@@ -29,6 +30,20 @@ pub(crate) struct Ready {
     pub closed: bool,
     pub suspend: bool,
     pub resumed: bool,
+}
+
+impl Ready {
+    pub(crate) fn merge_signals(&mut self, other: Self) {
+        self.resize |= other.resize;
+        self.interrupt |= other.interrupt;
+        self.closed |= other.closed;
+        self.suspend |= other.suspend;
+        self.resumed |= other.resumed;
+    }
+
+    pub(crate) fn has_signals(self) -> bool {
+        self.resize || self.interrupt || self.closed || self.suspend || self.resumed
+    }
 }
 
 pub(crate) struct Terminal {
@@ -54,17 +69,18 @@ impl Restoration {
             }
             // Cancel an unfinished CSI/APC and end synchronized output even
             // when a transport failure interrupted the write mid-sequence.
+            let deadline = Instant::now() + CLEANUP_TIMEOUT;
             if abort {
-                let _ = self.raw.write(b"\x18\x1b\\\x1b[?2026l");
+                let _ = self.raw.write_probe(b"\x18\x1b\\\x1b[?2026l", deadline);
             }
             #[cfg(feature = "inline-images")]
-            if let Ok(cleanup) = self.graphics_cleanup.lock() {
-                let _ = self.raw.write(&cleanup);
+            if let Ok(cleanup) = self.graphics_cleanup.try_lock() {
+                let _ = self.raw.write_probe(&cleanup, deadline);
             }
-            if let Ok(reset) = self.reset.lock()
+            if let Ok(reset) = self.reset.try_lock()
                 && !reset.is_empty()
             {
-                let _ = self.raw.write(&reset);
+                let _ = self.raw.write_probe(&reset, deadline);
             }
             self.raw.restore();
         }
@@ -76,7 +92,7 @@ struct Resume<'a>(&'a Restoration);
 impl Resume<'_> {
     fn finish(&self) -> io::Result<()> {
         let restoration = self.0;
-        if !restoration.parked.swap(false, Ordering::AcqRel) {
+        if !restoration.parked.swap(false, Ordering::AcqRel) || restoration.restored.load(Ordering::Acquire) {
             return Ok(());
         }
         let result = restoration
@@ -102,7 +118,7 @@ impl Restoration {
             return Err(io::Error::new(io::ErrorKind::NotConnected, "terminal is already parked or closed"));
         }
         let resume = Resume(self);
-        self.raw.write(&self.reset.lock().unwrap_or_else(|error| error.into_inner()))?;
+        self.raw.write_probe(&self.reset.lock().unwrap_or_else(|error| error.into_inner()), Instant::now() + CLEANUP_TIMEOUT)?;
         self.raw.park()?;
         let result = work();
         resume.finish()?;
@@ -122,7 +138,7 @@ impl crate::FrameWriter for Output {
     }
 
     fn suspend(&mut self, cleanup: &[u8], work: &mut dyn FnMut()) -> io::Result<Option<(u16, u16)>> {
-        self.0.raw.write(cleanup)?;
+        self.0.raw.write_probe(cleanup, Instant::now() + CLEANUP_TIMEOUT)?;
         self.0.suspend_for(work)?;
         self.0.raw.size().map(Some)
     }
@@ -154,13 +170,13 @@ impl crate::FrameWriter for Output {
         if self.0.restored.load(Ordering::Acquire) || self.0.parked.load(Ordering::Acquire) {
             return;
         }
-        let written = self.0.raw.write(cleanup).is_ok();
+        let written = self.0.raw.write_probe(cleanup, Instant::now() + CLEANUP_TIMEOUT).is_ok();
         if !written {
             self.0.finish(true);
         }
         #[cfg(feature = "inline-images")]
-        if written {
-            self.graphics_cleanup(&[]);
+        if written && let Ok(mut pending) = self.0.graphics_cleanup.try_lock() {
+            pending.clear();
         }
     }
 }
@@ -199,10 +215,8 @@ impl Terminal {
         PANIC_INSTALL.call_once(|| {
             let previous = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
-                let active = ACTIVE.lock().ok().and_then(|slot| slot.as_ref()?.upgrade());
-                if let Some(restoration) = active
-                    && !restoration.parked.load(Ordering::Acquire)
-                {
+                let active = ACTIVE.lock().unwrap_or_else(|error| error.into_inner()).as_ref().and_then(Weak::upgrade);
+                if let Some(restoration) = active {
                     restoration.finish(true);
                 }
                 previous(info);
@@ -227,11 +241,7 @@ impl Terminal {
                 break;
             }
             let ready = terminal.read(Some(remaining), &mut bytes)?;
-            pending.interrupt |= ready.interrupt;
-            pending.resize |= ready.resize;
-            pending.closed |= ready.closed;
-            pending.suspend |= ready.suspend;
-            pending.resumed |= ready.resumed;
+            pending.merge_signals(ready);
             if ready.closed || ready.interrupt {
                 break;
             }
@@ -271,6 +281,10 @@ impl Terminal {
 
     pub fn send(&self, bytes: &[u8]) -> io::Result<()> {
         self.restoration.raw.write(bytes)
+    }
+
+    pub fn send_cleanup(&self, bytes: &[u8]) -> io::Result<()> {
+        self.restoration.raw.write_probe(bytes, Instant::now() + CLEANUP_TIMEOUT)
     }
 
     pub fn query_cursor(&self, deadline: Instant) -> io::Result<()> {

@@ -18,10 +18,68 @@ pub use octara_core::model::text::RichSpan as Span;
 /// A string with styled UTF-8 ranges and links.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rich {
-    text: String,
+    text: RichSource,
     spans: Vec<(std::ops::Range<usize>, RichSpan)>,
     links: Vec<LinkSlot>,
     attachments: Vec<InlineAttachment>,
+}
+
+#[derive(Clone)]
+enum RichSource {
+    Owned(String),
+    Shared(Arc<str>),
+}
+
+impl Default for RichSource {
+    fn default() -> Self {
+        Self::Owned(String::new())
+    }
+}
+
+impl std::ops::Deref for RichSource {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match self {
+            Self::Owned(text) => text,
+            Self::Shared(text) => text,
+        }
+    }
+}
+
+impl PartialEq for RichSource {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl std::fmt::Debug for RichSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&**self, formatter)
+    }
+}
+
+impl RichSource {
+    fn push_str(&mut self, suffix: &str) {
+        if suffix.is_empty() {
+            return;
+        }
+        if let Self::Shared(text) = self {
+            let mut owned = String::with_capacity(text.len() + suffix.len());
+            owned.push_str(text);
+            *self = Self::Owned(owned);
+        }
+        if let Self::Owned(text) = self {
+            text.push_str(suffix);
+        }
+    }
+
+    fn into_shared(self) -> Arc<str> {
+        match self {
+            Self::Owned(text) => text.into(),
+            Self::Shared(text) => text,
+        }
+    }
 }
 
 pub fn rich() -> Rich {
@@ -112,10 +170,10 @@ impl Rich {
             }
         }
         if self.spans.is_empty() && self.links.is_empty() && self.attachments.is_empty() {
-            NodeChange::Text(self.text.into())
+            NodeChange::Text(self.text.into_shared())
         } else {
             NodeChange::RichText(Box::new(RichText {
-                text: self.text.into(),
+                text: self.text.into_shared(),
                 runs: self.spans,
                 links: self.links,
                 attachments: self.attachments,
@@ -140,7 +198,7 @@ impl From<&str> for Rich {
 
 impl From<String> for Rich {
     fn from(text: String) -> Self {
-        Self { text, ..Self::default() }
+        Self { text: RichSource::Owned(text), ..Self::default() }
     }
 }
 
@@ -152,7 +210,7 @@ impl From<&String> for Rich {
 
 impl From<Arc<str>> for Rich {
     fn from(text: Arc<str>) -> Self {
-        Self::from(text.as_ref())
+        Self { text: RichSource::Shared(text), ..Self::default() }
     }
 }
 
@@ -205,4 +263,20 @@ pub(crate) fn mount_buffer(cx: &mut MountCx<'_>, node: NodeRef, buffer: TextBuff
         len = value.len();
         vec![NodeChange::Text(value.into())]
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_rich_projection_reuses_shared_text_until_appended() {
+        let source: Arc<str> = Arc::from("retained");
+        let rich = Rich::from(source.clone()).style_range(0..source.len(), Span { weight: Some(700), ..Span::default() });
+        let NodeChange::RichText(value) = rich.clone().change(None) else { panic!("styled text") };
+        assert!(Arc::ptr_eq(&source, &value.text));
+        assert_eq!(rich.clone().text(" text").as_str(), "retained text");
+        assert_eq!(rich.as_str(), "retained");
+        assert_eq!(source.as_ref(), "retained");
+    }
 }

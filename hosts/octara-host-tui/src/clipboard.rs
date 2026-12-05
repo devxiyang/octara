@@ -3,6 +3,8 @@
 use crate::FrameWriter;
 use octara::tui::{ClipboardContent, ClipboardOutcome, ClipboardSink};
 
+#[path = "clipboard_helper.rs"]
+mod helper;
 #[path = "clipboard_read.rs"]
 mod read;
 use std::cell::RefCell;
@@ -106,14 +108,7 @@ impl<W: FrameWriter> ClipboardSink for TerminalClipboard<W> {
 
 #[cfg(target_os = "macos")]
 fn copy_local(text: &str) -> bool {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let Ok(mut child) = Command::new("/usr/bin/pbcopy").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
-        return false;
-    };
-    let written = child.stdin.take().is_some_and(|mut input| input.write_all(text.as_bytes()).is_ok());
-    child.wait().is_ok_and(|status| status.success()) && written
+    helper::write("/usr/bin/pbcopy", text.as_bytes(), std::time::Instant::now() + helper::TIMEOUT)
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -179,3 +179,33 @@ fn composer_shows_muted_hints_and_keeps_the_width_of_its_focus_chrome() {
     run.session_mut().app_mut().update_window(window, |write| write.blur()).unwrap();
     assert_ne!(run.snapshot().unwrap().cell(1, 1).unwrap().foreground, focused_border);
 }
+
+#[test]
+fn headerless_diff_fence_preserves_every_line() {
+    let run = TestHarness::new(TuiOptions::default(), Capabilities::default(), (50, 12), |build| {
+        markdown_view(build, "```diff\n-old line\n+new line\n plain context\n```")
+    })
+    .unwrap();
+    let plain = run.snapshot().unwrap().plain_text();
+    for line in ["-old line", "+new line", "plain context"] {
+        assert!(plain.contains(line), "{plain}");
+    }
+}
+
+#[test]
+fn code_copy_reports_unconfirmed_osc52_as_sent() {
+    let mut run = TestHarness::new(TuiOptions::default(), Capabilities::default(), (60, 12), |build| {
+        markdown_view(build, "```text\nterminal clipboard\n```")
+    })
+    .unwrap();
+    let screen = run.snapshot().unwrap().plain_text();
+    let (row, col) = screen
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| line.split_once("[Copy]").map(|(prefix, _)| (row, prefix.chars().count() + 1)))
+        .unwrap();
+    run.click(col, row).unwrap();
+    let screen = run.snapshot().unwrap().plain_text();
+    assert!(screen.contains("Sent ✓"), "{screen}");
+    assert!(!screen.contains("Copied ✓"), "{screen}");
+}

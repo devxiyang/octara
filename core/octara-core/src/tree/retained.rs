@@ -280,6 +280,20 @@ impl Tree {
 
     pub(super) fn replace_text(&mut self, node: NodeId, mut rich: RichText, delta: &mut TreeDelta) {
         let old = &mut self.tables.texts[node];
+        if old.links.is_empty() && rich.links.is_empty() && old.attachments.is_empty() && rich.attachments.is_empty() {
+            let same_runs = old.runs == rich.runs;
+            if same_runs && old.text == rich.text {
+                return;
+            }
+            old.text = rich.text;
+            if !same_runs {
+                old.runs = rich.runs;
+            }
+            old.text_rev = old.text_rev.wrapping_add(1);
+            delta.topology_dirty.insert(node);
+            self.content_changed(node, delta);
+            return;
+        }
         rich.attachments.sort_by_key(|attachment| (attachment.range.start, attachment.range.end));
         if old.links.is_empty()
             && rich.links.is_empty()

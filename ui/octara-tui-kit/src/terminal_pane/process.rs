@@ -1,16 +1,25 @@
+#[cfg(unix)]
+#[path = "process/unix.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "process/windows.rs"]
+mod platform;
+
 use super::{TerminalPaneOptions, keys, surface};
 use crate::TuiTheme;
 use octara::prelude::*;
 use octara::tui::FrameBuffer;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
-    io::{self, Read, Write},
+    io,
     num::NonZeroU16,
     sync::{
         Arc, Mutex,
-        mpsc::{SyncSender, sync_channel},
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver as InputReceiver, SyncSender, sync_channel},
     },
-    thread,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 pub(super) struct Started {
@@ -19,13 +28,64 @@ pub(super) struct Started {
     pub child: ManagedChild,
 }
 
-pub(super) struct ManagedChild(Box<dyn Child + Send + Sync>);
+pub(super) struct ManagedChild {
+    process: Option<Box<dyn Child + Send + Sync>>,
+    group: Option<platform::Group>,
+    pane: Arc<Pane>,
+    workers: Workers,
+}
 
 impl Drop for ManagedChild {
     fn drop(&mut self) {
-        if !matches!(self.0.try_wait(), Ok(Some(_))) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+        let master = self.pane.master.lock().unwrap_or_else(|error| error.into_inner()).take();
+        if let Some(group) = self.group.take() {
+            group.terminate(master.as_deref());
+        } else if let Some(process) = &mut self.process {
+            let _ = process.kill();
+        }
+        self.workers.stop();
+        if let Some(master) = master {
+            platform::close_master(master);
+        }
+        if let Some(mut process) = self.process.take() {
+            let deadline = Instant::now() + Duration::from_millis(75);
+            while matches!(process.try_wait(), Ok(None)) {
+                if Instant::now() >= deadline {
+                    let _ = thread::Builder::new().name("octara-pty-reaper".into()).spawn(move || {
+                        let _ = process.wait();
+                    });
+                    return;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Workers {
+    cancelled: Arc<AtomicBool>,
+    handles: Vec<JoinHandle<()>>,
+}
+
+impl Workers {
+    fn spawn(&mut self, name: &str, work: impl FnOnce(&AtomicBool) + Send + 'static) -> io::Result<()> {
+        let cancelled = self.cancelled.clone();
+        self.handles.push(thread::Builder::new().name(name.into()).spawn(move || work(&cancelled))?);
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_millis(75);
+        for handle in self.handles.drain(..) {
+            while !handle.is_finished() && Instant::now() < deadline {
+                platform::cancel(&handle);
+                thread::sleep(Duration::from_millis(2));
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+            }
         }
     }
 }
@@ -39,7 +99,7 @@ struct Viewport {
 
 pub(super) struct Pane {
     viewport: Arc<Mutex<Viewport>>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     input: SyncSender<Vec<u8>>,
 }
 
@@ -58,40 +118,25 @@ pub(super) fn start(options: &TerminalPaneOptions) -> io::Result<Started> {
     if let Some(directory) = &options.working_directory {
         command.cwd(directory);
     }
-    let mut output = pair.master.try_clone_reader().map_err(io::Error::other)?;
-    let mut writer = pair.master.take_writer().map_err(io::Error::other)?;
-    let child = ManagedChild(pair.slave.spawn_command(command).map_err(io::Error::other)?);
+    let process = pair.slave.spawn_command(command).map_err(io::Error::other)?;
     drop(pair.slave);
     let parser = vt100::Parser::new(nonzero(size.rows), nonzero(size.cols), options.scrollback.min(16384));
     let viewport = Arc::new(Mutex::new(Viewport { parser, selection: None }));
-    let write_to_screen = viewport.clone();
     let (notice, updates) = bounded_channel(1);
     let (input, read_input) = sync_channel::<Vec<u8>>(64);
-    thread::Builder::new().name("octara-pty-input".into()).spawn(move || {
-        while let Ok(chunk) = read_input.recv() {
-            if writer.write_all(&chunk).is_err() {
-                break;
-            }
-        }
-    })?;
-    thread::Builder::new().name("octara-pty-output".into()).spawn(move || {
-        let mut buffer = [0; 8192];
-        loop {
-            match output.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    let mut screen = write_to_screen.lock().expect("terminal screen lock poisoned");
-                    screen.parser.process(&buffer[..count]);
-                    drop(screen);
-                    let _ = notice.send(());
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => break,
-            }
-        }
-    })?;
-    let pane = Arc::new(Pane { viewport, input, master: Mutex::new(pair.master) });
+    let pane = Arc::new(Pane { viewport: viewport.clone(), input, master: Mutex::new(Some(pair.master)) });
+    let mut child = ManagedChild { process: Some(process), group: None, pane: pane.clone(), workers: Workers::default() };
+    child.group = Some(platform::Group::new(child.process.as_deref().expect("started PTY child"))?);
+    {
+        let master = pane.master.lock().expect("PTY lock poisoned");
+        platform::start_io(master.as_deref().expect("opened PTY master"), read_input, viewport, notice, &mut child.workers)?;
+    }
     Ok(Started { pane, updates, child })
+}
+
+fn update_output(viewport: &Mutex<Viewport>, notice: &Sender<()>, bytes: &[u8]) {
+    viewport.lock().expect("terminal screen lock poisoned").parser.process(bytes);
+    let _ = notice.send(());
 }
 
 fn nonzero(value: u16) -> NonZeroU16 {
@@ -106,7 +151,12 @@ impl Pane {
     pub fn resize(&self, rows: u16, columns: u16) {
         let mut state = self.viewport.lock().expect("terminal screen lock poisoned");
         if state.parser.screen().size() != (nonzero(rows), nonzero(columns))
-            && self.master.lock().expect("PTY lock poisoned").resize(dimensions(rows, columns)).is_ok()
+            && self
+                .master
+                .lock()
+                .expect("PTY lock poisoned")
+                .as_ref()
+                .is_some_and(|master| master.resize(dimensions(rows, columns)).is_ok())
         {
             state.parser.set_size(nonzero(rows), nonzero(columns));
             state.selection = None;
@@ -121,16 +171,18 @@ impl Pane {
     pub fn key(&self, event: &KeyEvent) -> bool {
         let mut state = self.viewport.lock().expect("terminal screen lock poisoned");
         let Some(bytes) = keys::encode(event, state.parser.screen().application_cursor()) else { return false };
+        if self.input.try_send(bytes).is_err() {
+            return false;
+        }
         state.parser.screen_mut().set_scrollback(0);
         state.selection = None;
-        let _ = self.input.try_send(bytes);
         true
     }
 
-    pub fn paste(&self, text: &str) {
+    pub fn paste(&self, text: &str) -> bool {
         let state = self.viewport.lock().expect("terminal screen lock poisoned");
         if text.len() > 1024 * 1024 {
-            return;
+            return false;
         }
         let mut bytes = Vec::new();
         if state.parser.screen().bracketed_paste() {
@@ -141,7 +193,7 @@ impl Pane {
         } else {
             bytes.extend(text.bytes().filter(|&byte| byte != 0x1b));
         }
-        let _ = self.input.try_send(bytes);
+        self.input.try_send(bytes).is_ok()
     }
 
     pub fn scroll(&self, older: bool) {
@@ -177,6 +229,53 @@ impl Pane {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn saturated_and_disconnected_input_does_not_report_consumption() {
+        let (tx, rx) = sync_channel(1);
+        let pane = Pane {
+            viewport: Arc::new(Mutex::new(Viewport { parser: vt100::Parser::new(nonzero(1), nonzero(10), 0), selection: None })),
+            master: Mutex::new(None),
+            input: tx,
+        };
+        let key = KeyEvent::new(Key::Char('x'), Modifiers::empty());
+        assert!(pane.key(&key));
+        assert!(!pane.key(&key));
+        assert!(!pane.paste("text"));
+        drop(rx);
+        assert!(!pane.key(&key));
+    }
+
+    #[test]
+    fn dropping_the_pane_closes_master_and_terminates_descendants() {
+        use std::fs;
+
+        let marker = std::env::temp_dir().join(format!("octara-pty-cleanup-{}-{:?}", std::process::id(), thread::current().id()));
+        let command = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            r#"( trap '' HUP; printf WORKER; sleep 1; printf orphaned > "$1" ) & wait"#.into(),
+            "octara-pty-test".into(),
+            marker.as_os_str().to_owned(),
+        ];
+        let Started { pane, child, .. } = start(&TerminalPaneOptions { command, ..Default::default() }).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        while !pane.viewport.lock().unwrap().parser.screen().contents().contains("WORKER") {
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(4));
+        }
+        let started = Instant::now();
+        drop(child);
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(pane.master.lock().unwrap().is_none());
+        assert!(!pane.key(&KeyEvent::new(Key::Char('x'), Modifiers::empty())));
+        thread::sleep(Duration::from_millis(1100));
+        let left_alive = marker.exists();
+        if left_alive {
+            fs::remove_file(&marker).unwrap();
+        }
+        assert!(!left_alive);
+    }
 
     #[test]
     fn real_pty_forwards_input_and_resizes_a_foreground_process() {

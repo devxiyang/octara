@@ -76,7 +76,7 @@ ALLOWED = {
     },
 }
 
-TUI_PTY = {"portable-pty", "vt100"}
+TUI_PTY = {"portable-pty", "vt100", "libc", "windows-sys"}
 TUI_SYNTAX = {
     "tree-sitter", "tree-sitter-bash", "tree-sitter-diff", "tree-sitter-javascript",
     "tree-sitter-json", "tree-sitter-md", "tree-sitter-python", "tree-sitter-rust",
@@ -135,11 +135,8 @@ TEMPORARY_RUST_LIMITS = {
     "core/octara-core/src/runtime/graph/list/mod.rs": (739, "U2"),
     "core/octara-core/src/runtime/graph/list/seq.rs": (842, "U2"),
     "core/octara-core/src/runtime/window.rs": (1437, "U2"),
-    "core/octara-core/src/tree/editor/document.rs": (656, "U2"),
     "tooling/octara-cli/src/api/source.rs": (1013, "U2"),
     "ui/octara-markdown/src/ast.rs": (742, "U2"),
-    "ui/octara-markdown/src/cache.rs": (650, "U2"),
-    "ui/octara-markdown/src/store.rs": (797, "U2"),
 }
 
 

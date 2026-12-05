@@ -16,7 +16,7 @@ markdown = ["dep:octara-markdown", "dep:unicode-width"]
 math-symbols = ["markdown"]
 external-editor = ["dep:shell-words"]
 theme-files = ["dep:serde", "dep:serde_json", "dep:toml"]
-pty = ["dep:portable-pty", "dep:vt100"]
+pty = ["dep:portable-pty", "dep:vt100", "dep:libc", "dep:windows-sys"]
 syntax-highlight = [
     "markdown", "dep:tree-sitter", "dep:tree-sitter-rust", "dep:tree-sitter-typescript",
     "dep:tree-sitter-javascript", "dep:tree-sitter-python", "dep:tree-sitter-json",
@@ -50,3 +50,10 @@ tree-sitter-diff = { version = "0.1", optional = true }
 [target.'cfg(any(unix, windows))'.dependencies]
 portable-pty = { version = "0.9", optional = true }
 vt100 = { version = "0.18", optional = true }
+
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading"] }

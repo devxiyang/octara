@@ -146,9 +146,9 @@ pub(super) fn rich_of(read: &mut ReadCx<'_>, block: &RenderBlock, inline: &Inlin
 /// attachment services.
 pub(crate) fn prefetch_rich(inline: &Inline, theme: &MarkdownTheme) -> Option<Rich> {
     match inline.styles.as_slice() {
-        [] => return Some(Rich::from(inline.text.as_str())),
+        [] => return Some(Rich::from(Arc::<str>::from(inline.text.as_str()))),
         [(range, Style::Strong)] => {
-            let rich = Rich::from(inline.text.as_str());
+            let rich = Rich::from(Arc::<str>::from(inline.text.as_str()));
             let span = Span { weight: Some(theme.strong_weight), color: theme.strong_color, ..Span::default() };
             return Some(if !range.is_empty() && inline.text.get(range.clone()).is_some() {
                 rich.style_range(range.clone(), span)

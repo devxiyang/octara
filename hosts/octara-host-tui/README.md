@@ -31,3 +31,8 @@ cargo test --locked -p octara-host-tui --features inline-images
 cargo test --locked -p tui_inline -p octara-tui-kit --all-features
 cargo bench --locked -p tui_inline --no-default-features --bench streaming
 ```
+
+On Unix, put the opt-in inspection socket inside a private directory owned by the
+terminal process's effective user (for example, create it with `mktemp -d` and pass
+a path within it). The endpoint accepts only same-user peers and disconnects
+clients that stall while receiving a frame.

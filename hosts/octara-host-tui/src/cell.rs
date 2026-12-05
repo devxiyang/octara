@@ -201,6 +201,10 @@ impl Grid {
         self.cells[y * self.cols + x]
     }
 
+    pub(crate) fn row_has_handles(&self, row: usize) -> bool {
+        self.complex[row]
+    }
+
     pub(crate) fn touched(&self, y: usize) -> bool {
         self.damage[y / 64] & (1 << (y % 64)) != 0
     }

@@ -114,8 +114,7 @@ pub fn terminal_pane(build: &mut BuildCx<'_>, options: TerminalPaneOptions) -> E
             }) else {
                 return false;
             };
-            paste.paste(text);
-            true
+            paste.paste(text)
         })
         .on_key(move |write, event| {
             if options.escape.matches(*event, Modifiers::CTRL) {

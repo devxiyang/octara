@@ -1,4 +1,5 @@
 use super::*;
+use crate::ast::{Inline, Kind, Style};
 
 impl DocumentStore {
     pub(crate) fn set_cache_theme(&mut self, theme: ThemeKey) {

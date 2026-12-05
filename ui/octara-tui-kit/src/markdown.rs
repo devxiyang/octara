@@ -164,7 +164,7 @@ impl MarkdownRenderer for TerminalMarkdown {
         });
         let options = CodeOptions { fold_after: Some(40), ..CodeOptions::default() };
         vstack().fill_width().min_width(0).child(keyed(
-            move |read| read.with(header, |(lang, _)| lang.as_ref() == "diff"),
+            move |read| read.with(header, |(lang, code)| lang.as_ref() == "diff" && code.lines().any(|line| line.starts_with("@@ "))),
             move |build, diff| {
                 if *diff {
                     let body = vstack().fill_width().min_width(0).child(keyed(

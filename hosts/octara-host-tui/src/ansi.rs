@@ -169,10 +169,19 @@ impl Ansi {
             if unchanged && old.is_some_and(|p| p.row_versions[y] == current.row_versions[y]) {
                 continue;
             }
+            let has_handles = current.row_has_handles(y) || old.is_some_and(|grid| grid.row_has_handles(y));
             let old = old.map(|grid| (grid, grid.row(y)));
             let equal = |x: usize| old.map_or(row[x] == Cell::default(), |(grid, prior)| equal_cell(grid, current, prior[x], row[x]));
             let mut x = 0;
             while x < row.len() {
+                const BLOCK: usize = 8;
+                if x + BLOCK <= row.len()
+                    && let Some((_, prior)) = old
+                    && equal_plain_block(&prior[x..x + BLOCK], &row[x..x + BLOCK], has_handles)
+                {
+                    x += BLOCK;
+                    continue;
+                }
                 if equal(x) {
                     x += 1;
                     continue;
@@ -322,6 +331,15 @@ impl Ansi {
     }
 }
 
+#[inline]
+fn equal_plain_block(a: &[Cell], b: &[Cell], has_handles: bool) -> bool {
+    fn bytes(cells: &[Cell]) -> &[u8] {
+        // Cell is repr(C), has no padding and initializes all sixteen bytes.
+        unsafe { std::slice::from_raw_parts(cells.as_ptr().cast(), std::mem::size_of_val(cells)) }
+    }
+    bytes(a) == bytes(b) && (!has_handles || !a.iter().any(|cell| cell.is_complex()))
+}
+
 fn equal_cell(previous: &Grid, current: &Grid, a: Cell, b: Cell) -> bool {
     if !equal_bits(&a, &b) {
         return false;
@@ -357,5 +375,19 @@ pub(crate) fn equal_bits(a: &Cell, b: &Cell) -> bool {
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     {
         a == b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_blocks_with_live_handles_still_need_arena_comparison() {
+        let mut cells = [Cell::default(); 8];
+        assert!(equal_plain_block(&cells, &cells, false));
+        assert!(equal_plain_block(&cells, &cells, true));
+        cells[7].grapheme = 1 << 31;
+        assert!(!equal_plain_block(&cells, &cells, true));
     }
 }

@@ -40,6 +40,7 @@ impl PasteAttachmentPolicy {
     pub fn attaches_text(self, text: &str) -> bool {
         let candidate = text.trim();
         let url = self.ignore_single_line_url
+            && !text.contains(['\r', '\n'])
             && !candidate.chars().any(char::is_whitespace)
             && candidate.split_once("://").is_some_and(|(scheme, host)| {
                 !host.is_empty() && !host.starts_with('/') && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
@@ -47,7 +48,7 @@ impl PasteAttachmentPolicy {
         self.enabled
             && !url
             && (self.max_inline_chars.is_some_and(|max| text.chars().take(max.saturating_add(1)).count() > max)
-                || self.max_inline_lines.is_some_and(|max| text.split('\n').take(max.saturating_add(1)).count() > max))
+                || self.max_inline_lines.is_some_and(|max| paste_line_count(text) > max))
     }
 }
 
@@ -371,7 +372,7 @@ impl Composer {
                         ComposerAttachment::PastedText {
                             id,
                             content: content.clone(),
-                            lines: content.split('\n').count(),
+                            lines: paste_line_count(content),
                             bytes: content.len(),
                         },
                     );
@@ -484,6 +485,16 @@ fn pill_surface(read: &mut ReadCx<'_>, env: Env, patch: StylePatch) -> StylePatc
     patch.background(theme.accent_surface).foreground(theme.accent_foreground)
 }
 
+fn paste_line_count(text: &str) -> usize {
+    let mut previous = 0;
+    let mut count = 1;
+    for byte in text.bytes() {
+        count += usize::from(byte == b'\r' || byte == b'\n' && previous != b'\r');
+        previous = byte;
+    }
+    count
+}
+
 fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.get(..16)? != b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" {
         return None;
@@ -514,6 +525,8 @@ mod tests {
         assert!(!policy.attaches_text(&"界".repeat(120)));
         assert!(policy.attaches_text(&"界".repeat(121)));
         assert!(policy.attaches_text("1\n2\n3\n4\n5"));
+        assert!(policy.attaches_text("1\r2\r3\r4\r5"));
+        assert_eq!(paste_line_count("1\r\n2\r3\n4\r5"), 5);
         assert!(!policy.attaches_text(&format!(" https://example.org/{} ", "x".repeat(150))));
         assert!(!PasteAttachmentPolicy { enabled: false, ..policy }.attaches_text(&"x".repeat(200)));
     }

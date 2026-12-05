@@ -214,6 +214,14 @@ impl Drop for MediaScheduler {
 
 impl AppRuntime {
     pub(crate) fn sync_media(&mut self) {
+        if self.media.jobs.is_empty()
+            && self.media.presented_targets.is_empty()
+            && self.windows.values().all(|window| !window.tree.has_media_sources())
+        {
+            // Discard late notifications from already retired jobs.
+            self.media.events.lock().expect("media events").clear();
+            return;
+        }
         let now = self.now();
         let finished = self.media.completions(now);
         let supports_variants = self.media.loader.has_variants();

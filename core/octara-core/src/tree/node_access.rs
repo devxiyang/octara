@@ -28,6 +28,10 @@ impl Tree {
         self.tables.media_sources.get(node)
     }
 
+    pub(crate) fn has_media_sources(&self) -> bool {
+        !self.tables.media_sources.is_empty() || !self.tables.inline_media.is_empty()
+    }
+
     pub fn media_sources(&self) -> impl Iterator<Item = (NodeId, &MediaSourceSlot)> + '_ {
         self.tables.media_sources.iter().filter(|(node, _)| self.is_live(*node))
     }

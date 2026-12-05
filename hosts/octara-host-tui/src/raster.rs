@@ -312,6 +312,9 @@ impl Raster<'_> {
     fn text(&mut self, node: NodeId, source: &crate::measure::Source<'_>, clip: Area, opacity: f32) {
         let Some(content) = self.layout.content_bounds(node) else { return };
         let clip = clip.intersect(self.mapping.area(content));
+        if !clip.nonempty() {
+            return;
+        }
         let offset = self.layout.scroll_offset(node);
         let style = self.tree.text_style(node);
         let visual = self.tree.visual(node);
@@ -345,6 +348,17 @@ impl Raster<'_> {
             }
         }
         let bg_color = theme.palette.selection;
+        let base_fg = alpha(visual.text, opacity);
+        let solid_base = (base_fg.components[3] >= 1.0).then(|| cell::composite(base_fg, 0, self.canvas));
+        let single_run = match runs {
+            [(range, span)] => Some((
+                range,
+                span.color.map(|color| color.resolve(theme).0),
+                span.background.map(|color| alpha(color.resolve(theme).0, opacity)),
+                self::attrs(span.weight.unwrap_or_default(), span.italic, span.underline, span.strike),
+            )),
+            _ => None,
+        };
         let mut marks = self.tree.has_search_marks().then(|| self.tree.search_marks(node).peekable());
 
         let mut foreground = None;
@@ -353,10 +367,10 @@ impl Raster<'_> {
         let mut touched = false;
         for (index, cluster) in lines.clusters[first..].iter().enumerate() {
             let y = top + cluster.row as i32;
-            if y >= clip.bottom || style.max_lines.is_some_and(|n| cluster.row >= usize::from(n)) {
-                break;
-            }
             if previous_row != cluster.row {
+                if y >= clip.bottom || style.max_lines.is_some_and(|n| cluster.row >= usize::from(n)) {
+                    break;
+                }
                 previous_row = cluster.row;
                 row_origin = left + placement.row_origin(lines, cluster.row);
                 touched = self.grid.touched(y as usize);
@@ -381,14 +395,24 @@ impl Raster<'_> {
             let mut fg = visual.text;
             let mut bg = self.grid.cell(x as usize, y as usize).bg;
             let mut attrs = base_attrs;
-            for (_, span) in runs.iter().filter(|(range, _)| range.contains(&cluster.byte)) {
-                if let Some(color) = span.color {
-                    fg = color.resolve(theme).0;
+            if let Some((range, text, background, style)) = &single_run {
+                if range.contains(&cluster.byte) {
+                    fg = text.unwrap_or(fg);
+                    if let Some(color) = background {
+                        bg = cell::composite(*color, bg, self.canvas);
+                    }
+                    attrs |= style;
                 }
-                if let Some(color) = span.background {
-                    bg = cell::composite(alpha(color.resolve(theme).0, opacity), bg, self.canvas);
+            } else {
+                for (_, span) in runs.iter().filter(|(range, _)| range.contains(&cluster.byte)) {
+                    if let Some(color) = span.color {
+                        fg = color.resolve(theme).0;
+                    }
+                    if let Some(color) = span.background {
+                        bg = cell::composite(alpha(color.resolve(theme).0, opacity), bg, self.canvas);
+                    }
+                    attrs |= self::attrs(span.weight.unwrap_or_default(), span.italic, span.underline, span.strike);
                 }
-                attrs |= self::attrs(span.weight.unwrap_or_default(), span.italic, span.underline, span.strike);
             }
             if let Some(marks) = &mut marks {
                 while marks.peek().is_some_and(|mark| mark.target.bytes.end <= cluster.byte) {
@@ -414,7 +438,9 @@ impl Raster<'_> {
             {
                 hits.cover(self.grid, Area { x, y, right: x + width as i32, bottom: y + 1 }, id);
             }
-            let fg = if let Some((color, background, packed)) = foreground
+            let fg = if let Some(packed) = solid_base.filter(|_| fg == visual.text) {
+                packed
+            } else if let Some((color, background, packed)) = foreground
                 && color == fg
                 && background == bg
             {

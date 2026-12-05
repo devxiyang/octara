@@ -111,7 +111,7 @@ pub(crate) fn code_content(
 /// Shared header and fold behavior for code and patch previews.
 pub(crate) fn code_shell(build: &mut BuildCx<'_>, source: ReadSignal<(Arc<str>, String)>, options: CodeOptions, body: El) -> El {
     let clipboard = build.env_key::<TuiClipboardKey>();
-    let copied = build.signal(false);
+    let copied = build.signal(ClipboardOutcome::Unsupported);
     let copy_task = build.signal(None::<TaskId>);
     let fold_after = options.fold_after;
     let folded = build.signal(false);
@@ -148,20 +148,26 @@ pub(crate) fn code_shell(build: &mut BuildCx<'_>, source: ReadSignal<(Arc<str>, 
         ))
         .child(clipboard.map(|clipboard| {
             ghost(
-                move |read: &mut ReadCx<'_>| if read.get(copied) { "Copied ✓" } else { "[Copy]" },
+                move |read: &mut ReadCx<'_>| match read.get(copied) {
+                    ClipboardOutcome::Confirmed => "Copied ✓",
+                    ClipboardOutcome::SentOsc52 => "Sent ✓",
+                    ClipboardOutcome::Unsupported => "[Copy]",
+                },
                 move |write| {
                     let (_, code) = write.get(source);
-                    if !matches!(clipboard.copy(&code), ClipboardOutcome::Confirmed | ClipboardOutcome::SentOsc52) {
-                        return;
-                    }
+                    let outcome = clipboard.copy(&code);
                     if let Some(task) = write.get(copy_task) {
                         write.cancel_task(task);
                     }
-                    write.set(copied, true);
+                    write.set(copied, outcome);
+                    if outcome == ClipboardOutcome::Unsupported {
+                        write.set(copy_task, None);
+                        return;
+                    }
                     let task = write.spawn("code copy feedback", move |task| async move {
                         task.sleep(Duration::from_millis(1400)).await;
                         task.write(|write| {
-                            write.set(copied, false);
+                            write.set(copied, ClipboardOutcome::Unsupported);
                             write.set(copy_task, None);
                         });
                     });
