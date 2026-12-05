@@ -248,7 +248,7 @@ impl Geometry {
         let scrolling::ScrollPlacement { mut base, shift, sticky_shift, pinned_to, in_motion: inherited_scroll_in_motion } =
             scrolling::place(node, tree, layout, bounds, scroll_owner, scroll_parent, parent);
         let anchor = self.sample_anchor(input, node, Size::new(rect.w, rect.h))?;
-        if let Some(anchor) = anchor {
+        if let Some(anchor) = &anchor {
             base = anchor.position;
         }
         let anchor = anchor.map(|anchor| (anchor.target, anchor.side));

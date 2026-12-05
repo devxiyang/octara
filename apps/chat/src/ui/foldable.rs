@@ -16,10 +16,18 @@ pub(super) fn panes(
         SplitPaneValue::new(260.0),
         SplitPaneOptions { min_primary: 180.0, max_primary: 420.0, ..Default::default() },
     );
-    build.watch(move |read| nav.current(read), move |write, page, _| split.show_secondary(write, *page == Page::Conversation));
+    build.watch(
+        move |read| nav.current(read),
+        move |write, page, previous| {
+            let conversation = *page == Page::Conversation;
+            split.show_secondary(write, conversation);
+            if conversation && previous == Some(&Page::Conversations) {
+                write.request_command_after_commit("chat.focus_composer");
+            }
+        },
+    );
     let close = move |write: &mut WriteCx<'_>| {
         nav.pop_to_root(write);
-        write.request_command_after_commit("chat.focus_composer");
     };
     let back = icon_button(icons::CARET_LEFT).label("Back to conversation").build().test_id("chat-listing-back").on_tap(close);
     let viewport = build.viewport();

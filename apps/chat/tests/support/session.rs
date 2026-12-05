@@ -14,7 +14,7 @@ pub struct Session {
 #[allow(dead_code)]
 impl Session {
     pub fn new(options: Options, view: impl FnOnce(&mut BuildCx<'_>, Chat) -> View + 'static) -> Self {
-        Self::with_viewport(options, WindowViewport::default(), view)
+        Self::with_viewport(options, WindowOptions::default().viewport, view)
     }
 
     pub fn with_viewport(options: Options, viewport: WindowViewport, view: impl FnOnce(&mut BuildCx<'_>, Chat) -> View + 'static) -> Self {
