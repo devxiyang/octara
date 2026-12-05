@@ -29,7 +29,7 @@ mod transcript_rows;
 use composer::composer;
 use settings_panel::{model_picker, settings_dialog};
 pub use transcript::reveal_message;
-use transcript::{TranscriptStreams, prepare_transcript, transcript_blocks, transcript_copy_menu, transcript_port, transcript_prefetch};
+use transcript::{TranscriptStreams, prepare_transcript, transcript_blocks, transcript_port};
 
 const FULL: Length = fraction(1.0);
 

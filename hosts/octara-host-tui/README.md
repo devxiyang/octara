@@ -12,7 +12,7 @@ cargo run --release --locked -p tui_inline --features syntax-highlight
 cargo run --release --locked -p tui_dashboard
 ```
 
-The agent opens a full-screen workspace with Ctrl+P commands, Ctrl+F transcript search, Ctrl+G external editing, and an F12 console. Its command palette switches among Octara Dark, Octara Light, and Terminal Adaptive. The pty feature adds a toggleable side terminal. The inline example uses the native scrollback buffer. Enter submits, Shift+Enter inserts a line, and Ctrl+C cancels an active response or exits. Type `@` for files or `/` for commands. The dashboard demonstrates a sortable 10,000-row data table, a draggable divider, and half-cell charts and image previews.
+The agent opens a full-screen workspace with Ctrl+P commands, Ctrl+F transcript search, Ctrl+G external editing, and an F12 console. Its command palette switches among Octara Dark, Octara Light, and Terminal Adaptive. The pty feature adds a toggleable side terminal. The inline example uses the native scrollback buffer. Enter submits, Shift+Enter inserts a line, and Ctrl+C cancels an active response or exits. Type `@` for files or `/` for commands. The dashboard demonstrates a sortable 10,000-row data table, virtual logs with a live filter, copyable metadata, and half-cell metric charts. The agent and dashboard shortcut bars also accept taps. Panels and the composer reduce horizontal padding below 60 columns.
 
 ## Host services
 
