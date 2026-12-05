@@ -202,7 +202,10 @@ fn portal_environment_inherits_the_anchor_scope_and_cannot_reenable_it() {
     let portal = tree.test_ids("portal-env")[0];
     assert_eq!(tree.text(portal).unwrap().text.as_ref(), "anchor");
     let origins = app.runtime_mut().env_sources(window, portal).unwrap();
-    assert_eq!(origins.iter().map(|origin| origin.fields.len()).sum::<usize>(), 16);
+    assert_eq!(origins.iter().map(|origin| origin.fields.len()).sum::<usize>(), 18);
+    for field in ["vertical_size_class", "display_fold"] {
+        assert!(origins.iter().any(|origin| origin.fields.iter().any(|name| name == field)));
+    }
     assert!(
         origins
             .iter()
