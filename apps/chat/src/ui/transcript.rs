@@ -84,6 +84,12 @@ pub(super) fn transcript_port(
     #[cfg(not(target_family = "wasm"))]
     let options = transcript_prefetch(options, blocks, geometry, compact);
     let port = transcript_copy_menu(b, vstack());
+    let fold = b.env().display_fold;
+    let compact_welcome = b.memo(move |read| {
+        read.get(compact)
+            || read.get(fold).is_some_and(|fold| fold.orientation == Orientation::Horizontal && fold.state != FoldState::Closed)
+                && read.get(geometry).is_some_and(|layout| layout.rect.h < 420.0)
+    });
     vstack()
         .width(FULL)
         .grow(1.0)
@@ -106,7 +112,7 @@ pub(super) fn transcript_port(
                     move |b, key, block| transcript_row(b, chat, *key, block, toasts),
                     |_, block| block.copy_text(),
                 ))
-                .child(show(move |r| r.len(messages) == 0, move |_| welcome(chat.draft, compact))),
+                .child(show(move |r| r.len(messages) == 0, move |_| welcome(chat.draft, compact_welcome))),
         )
         .child(show(
             move |r| r.len(messages) > 0,

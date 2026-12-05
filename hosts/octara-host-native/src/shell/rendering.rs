@@ -119,8 +119,8 @@ impl Shell {
         };
         let layout_draw = cfg!(target_os = "ios") && matches!(trigger, DrawTrigger::ResizeEnd(_));
         #[cfg(target_os = "ios")]
-        if layout_draw {
-            host.prepare_layout_draw()?;
+        if layout_draw && !host.prepare_layout_draw(generation) {
+            return Ok(());
         }
         let now = Instant::now();
         let sample =

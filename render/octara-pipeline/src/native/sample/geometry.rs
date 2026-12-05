@@ -6,7 +6,6 @@ use octara_core::model::geometry::{Point, Rect, Size, Vec2, WindowViewport};
 use octara_core::model::identity::EntityMap;
 use octara_core::model::input::ContactTarget;
 use octara_core::model::motion::{PropClass, TextRevealSample, TextRevealTrack, Track};
-use octara_core::model::overlay::AnchorTarget;
 use octara_core::model::style::{Display, Mat4};
 use octara_core::runtime::layout::LayoutKernel;
 use octara_core::tree::arbiter::ScrollbarHit;
@@ -15,6 +14,7 @@ use octara_render::frame::abi::{CLIP_ROOT, CLIP_X_ONLY, CLIP_Y_ONLY, ClipShape, 
 use std::time::Duration;
 
 mod affine;
+mod anchors;
 mod colors;
 mod properties;
 mod scrolling;
@@ -209,7 +209,7 @@ impl Geometry {
             layout,
             text,
             interaction,
-            ref viewport,
+            viewport: _,
             now,
             committed_at,
             interval,
@@ -247,14 +247,11 @@ impl Geometry {
         let parent = physical_parent.and_then(|id| self.nodes.get(id));
         let scrolling::ScrollPlacement { mut base, shift, sticky_shift, pinned_to, in_motion: inherited_scroll_in_motion } =
             scrolling::place(node, tree, layout, bounds, scroll_owner, scroll_parent, parent);
-        let mut anchor = None;
-        if let Some((target, placement)) = tree.overlay(node).and_then(|slot| slot.target)
-            && let Some(target) = self.anchor(input, target)
-        {
-            let placed = placement.place(target, Size::new(rect.w, rect.h), viewport.visible_bounds());
-            base = Point::new(placed.x, placed.y);
-            anchor = Some((target, placed.side));
+        let anchor = self.sample_anchor(input, node, Size::new(rect.w, rect.h))?;
+        if let Some(anchor) = anchor {
+            base = anchor.position;
         }
+        let anchor = anchor.map(|anchor| (anchor.target, anchor.side));
         let parent_base = parent.map_or(Point::new(0.0, 0.0), |parent| parent.base);
         let translation = visual.translation.filter(|_| !reduced_motion).map_or_else(Vec2::default, |track| track.offset(now_s));
         let mut local_transform = [1.0, 0.0, 0.0, 1.0, base.x - parent_base.x + translation.x, base.y - parent_base.y + translation.y];
@@ -473,15 +470,6 @@ impl Geometry {
 
     pub(super) fn schedule(&mut self, deadline: Duration) {
         self.next_deadline = Some(self.next_deadline.map_or(deadline, |current| current.min(deadline)));
-    }
-
-    fn anchor(&self, input: &GeometryInputs<'_>, target: AnchorTarget) -> Option<Rect> {
-        match target {
-            AnchorTarget::Node(node) => self.nodes.get(node).map(|sample| sample.bounds).or_else(|| input.layout.bounds(node)),
-            AnchorTarget::EditorCaret(node) => self.editor_caret(node, input.layout, input.text),
-            AnchorTarget::TextSelection(node) => self.selection(node, input.tree, input.layout, input.text),
-            AnchorTarget::Point(_) | AnchorTarget::Rect(_) => target.fixed_rect(),
-        }
     }
 
     pub(in crate::native) fn editor_caret(&self, node: NodeId, layout: &LayoutKernel, text: &TextEngine) -> Option<Rect> {

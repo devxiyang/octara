@@ -92,16 +92,18 @@ impl HostWindow {
     }
 
     #[cfg(target_os = "ios")]
-    pub fn prepare_layout_draw(&mut self) -> Result<(), String> {
+    pub fn prepare_layout_draw(&mut self, generation: &DeviceGeneration) -> bool {
         // UIKit's layout transaction remains open while the previous drawable retires.
-        self.surface.finish_previous_frame().map_err(|error| error.to_string())?;
+        if generation.is_lost() || self.surface.finish_previous_frame().is_err() {
+            generation.mark_lost();
+            return false;
+        }
         self.poll_frame_progress(Instant::now());
         // The command has retired even if its completion observer has yet to publish telemetry.
         self.pacing.retire_completed_resize_submission();
         self.gpu_wake = None;
         self.outlines.clear();
-        self.redraw_at = None;
-        Ok(())
+        true
     }
 
     pub fn plan_frame(&mut self, runtime: &WindowRuntime, generation: u64, time: &DrawTime) -> Option<SampleRequest> {

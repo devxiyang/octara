@@ -174,4 +174,6 @@ fn keyboard_clipping_a_horizontal_fold_keeps_a_popup_above_the_crease() {
     let node = runtime.tree().test_ids("keyboard-popover")[0];
     let bounds = runtime.geometry(node).unwrap().rect;
     assert!(bounds.h > 0.0 && bounds.bottom() <= 390.0, "{bounds:?}");
+    let painted = driver.with_sampled_frame(window, |sample| sample.visual_bounds(node)).unwrap().unwrap();
+    assert!(painted.h > 0.0 && painted.bottom() <= 390.0, "{painted:?}");
 }

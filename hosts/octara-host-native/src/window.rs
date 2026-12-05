@@ -308,6 +308,7 @@ impl HostWindow {
         if self.suspended || self.os.physical_size().contains(&0) {
             return false;
         }
+        self.redraw_at = None;
         self.apply_resize(false, false, Some(DrawTrigger::ResizeEnd(Instant::now())));
         true
     }

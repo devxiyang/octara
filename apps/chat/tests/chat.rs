@@ -412,3 +412,34 @@ fn navigation_reveals_virtual_endpoints_and_becomes_modal_on_small_windows() {
     assert_eq!(ui.snapshot().editor.unwrap().value.as_deref(), Some("A draft from compact mode"));
     ui.clean();
 }
+
+#[test]
+fn foldable_chat_keeps_the_same_composer_and_sidebar_after_switching_panes() {
+    let mut viewport = WindowViewport::new(Size::new(951.0, 669.0), 3.0);
+    viewport.horizontal_size_class = Some(SizeClass::Regular);
+    let ui = Session::with_viewport(Options::default(), viewport.clone(), view);
+    let sidebar = ui.node("sidebar").target;
+    let composer = ui.node("composer").target;
+    ui.command("chat.focus_composer");
+    ui.text("Retained across the hinge");
+    let mut closed = viewport.clone();
+    closed.size = Size::new(466.0, 678.0);
+    closed.horizontal_size_class = Some(SizeClass::Compact);
+    ui.host(HostReply::ViewportChanged(closed));
+    assert!(ui.press("conversations"));
+    assert_eq!(ui.node("sidebar").target, sidebar);
+    assert!(ui.press("chat-listing-back"));
+    assert_eq!(ui.snapshot().focus, Some(composer));
+
+    viewport.fold = Some(DisplayFold {
+        bounds: Rect::new(0.0, 315.0, 951.0, 40.0),
+        margins: InsetRect::default(),
+        orientation: Orientation::Horizontal,
+        state: FoldState::HalfOpened,
+    });
+    ui.host(HostReply::ViewportChanged(viewport));
+    assert_eq!(ui.node("sidebar").target, sidebar);
+    assert_eq!(ui.node("composer").target, composer);
+    assert_eq!(ui.snapshot().editor.unwrap().value.as_deref(), Some("Retained across the hinge"));
+    ui.clean();
+}

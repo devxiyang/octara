@@ -568,6 +568,8 @@ pub(crate) fn style(
                     }
                 }
                 let _ = write!(css, "max-width:{width}px;max-height:{height}px;overflow:auto;");
+                let (left, top, right, bottom) = (available.x - x, available.y - y, available.right() - x, available.bottom() - y);
+                let _ = write!(css, "clip-path:polygon({left}px {top}px,{right}px {top}px,{right}px {bottom}px,{left}px {bottom}px);");
             } else if let Some(limit) = limit {
                 let axis = match side {
                     Side::Top | Side::Bottom => "height",
