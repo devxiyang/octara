@@ -11,11 +11,15 @@ use std::time::Duration;
 impl AppRuntime {
     // Apply the staged theme before committing buffered tree changes.
     fn prepare_presentation(&mut self, routed: &mut VecDeque<Routed>) {
+        let system_scheme = self.host_color_scheme();
         for window in self.windows.values_mut() {
             for update in window.authoring.presentation_updates(&mut self.world) {
                 update.apply(window.pending_presentation.get_or_insert_with(|| window.options.presentation.clone()));
             }
-            let Some(presentation) = &window.pending_presentation else { continue };
+            let Some(presentation) = &mut window.pending_presentation else { continue };
+            if let Some(scheme) = system_scheme {
+                presentation.theme.resolve_system_color_scheme(scheme);
+            }
             let theme = &presentation.theme;
             let material = presentation.material;
             #[cfg(debug_assertions)]

@@ -60,6 +60,7 @@ pub struct Theme {
     pub name: &'static str,
     pub scheme: ColorScheme,
     pub palette: Palette,
+    pub(crate) follows_system_color_scheme: bool,
     palette_overrides: u32,
     custom: Inline<(&'static str, Color), { Theme::CUSTOM_COLOR_CAPACITY }>,
     pub typography: Typography,
@@ -82,6 +83,7 @@ impl Theme {
             name,
             scheme,
             palette,
+            follows_system_color_scheme: false,
             palette_overrides: 0,
             custom: Inline::new(("", Color::TRANSPARENT)),
             typography: Typography::default(),
@@ -145,8 +147,19 @@ impl Theme {
         self.glass_opacity.unwrap_or_else(|| normalize_glass_opacity(host_baseline))
     }
 
-    /// Rebase the system palette onto a new appearance while retaining customized colors.
+    /// Sets a fixed appearance while retaining customized colors.
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
+        self.follows_system_color_scheme = false;
+        self.rebase_color_scheme(scheme);
+    }
+
+    pub(crate) fn resolve_system_color_scheme(&mut self, scheme: ColorScheme) {
+        if self.follows_system_color_scheme {
+            self.rebase_color_scheme(scheme);
+        }
+    }
+
+    fn rebase_color_scheme(&mut self, scheme: ColorScheme) {
         if self.scheme == scheme {
             return;
         }
@@ -155,7 +168,9 @@ impl Theme {
         let mut next = base(scheme);
         for (index, token) in ColorToken::BUILTIN.into_iter().enumerate() {
             let color = self.get(token);
-            if self.palette_overrides & (1 << index) != 0 || color != previous.get(token) {
+            let mask = 1 << index;
+            if self.palette_overrides & mask != 0 || color != previous.get(token) {
+                self.palette_overrides |= mask;
                 next.palette.set(token, color);
             }
         }
@@ -299,8 +314,9 @@ impl Theme {
 }
 
 impl Default for Theme {
+    /// The system theme, resolved against host preferences when used for a window.
     fn default() -> Theme {
-        Theme::system(crate::model::theme::ColorScheme::Light)
+        Self { follows_system_color_scheme: true, ..Self::system(ColorScheme::Light) }
     }
 }
 

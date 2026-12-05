@@ -121,6 +121,9 @@ impl AppRuntime {
                 .entry(key.clone())
                 .or_insert_with(|| WindowGeometry { maximized: false, ..options.initial_geometry() });
         }
+        if let Some(scheme) = self.host_color_scheme() {
+            options.presentation.theme.resolve_system_color_scheme(scheme);
+        }
         let mut engine = (self.engine)(id, &options);
         engine.register_caches(&self.world.caches);
         engine.set_window_material(options.presentation.material);

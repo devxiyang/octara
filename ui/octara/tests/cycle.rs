@@ -552,3 +552,6 @@ fn host_size_classes_override_dimensions_without_invalidating_an_unchanged_fold(
     app.dispatch(id, Input::Host(HostReply::ViewportChanged(viewport))).unwrap();
     assert_eq!(count.load(Relaxed), initial_reads + 1);
 }
+
+#[path = "cycle/appearance.rs"]
+mod appearance;

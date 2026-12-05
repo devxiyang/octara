@@ -350,6 +350,10 @@ impl AppRuntime {
         self.host_preferences.clone().unwrap_or_default()
     }
 
+    pub(crate) fn host_color_scheme(&self) -> Option<crate::model::theme::ColorScheme> {
+        self.host_preferences.as_ref().map(|preferences| preferences.color_scheme)
+    }
+
     pub(crate) fn prefers_reduced_motion(&self) -> bool {
         self.host_preferences.as_ref().is_some_and(|preferences| preferences.reduced_motion)
     }
@@ -363,7 +367,11 @@ impl AppRuntime {
         if previous == Some(&preferences) {
             return;
         }
+        let scheme_changed = previous.is_none_or(|previous| previous.color_scheme != preferences.color_scheme);
         for window in self.windows.values_mut() {
+            if scheme_changed && window.options.presentation.theme.follows_system_color_scheme {
+                window.pending_presentation.get_or_insert_with(|| window.options.presentation.clone());
+            }
             window.set_style_preferences(&preferences);
             if previous.is_none_or(|previous| previous.reduced_motion != preferences.reduced_motion) {
                 window.engine.set_reduced_motion(preferences.reduced_motion);

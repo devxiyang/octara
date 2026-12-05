@@ -196,3 +196,31 @@ fn glass_opacity_normalizes_overrides_and_host_baselines() {
         }
     }
 }
+
+#[test]
+fn window_defaults_follow_the_host_and_keep_local_overrides() {
+    let dark = Theme::system(ColorScheme::Dark);
+    let light = Theme::system(ColorScheme::Light);
+    let mut following = Theme::default().spacing(7.0).color(ColorToken::Accent, light.palette.accent);
+    // A direct override can happen to equal the new system palette.
+    following.palette.surface = dark.palette.surface;
+    following.resolve_system_color_scheme(ColorScheme::Dark);
+    assert_eq!(following.scheme, ColorScheme::Dark);
+    assert_eq!(following.palette.canvas, dark.palette.canvas);
+    assert_eq!(following.palette.accent, light.palette.accent);
+    following.resolve_system_color_scheme(ColorScheme::Light);
+    assert_eq!(following.palette.canvas, light.palette.canvas);
+    assert_eq!(following.palette.surface, dark.palette.surface);
+    assert_eq!(following.metrics.spacing, 7.0);
+
+    for mut fixed in [light, dark, Theme::high_contrast(), Theme::terminal(ColorScheme::Light)] {
+        let original = fixed.clone();
+        fixed.resolve_system_color_scheme(ColorScheme::Dark);
+        fixed.resolve_system_color_scheme(ColorScheme::Light);
+        assert_eq!(fixed, original);
+    }
+
+    following.set_color_scheme(ColorScheme::Light);
+    following.resolve_system_color_scheme(ColorScheme::Dark);
+    assert_eq!(following.scheme, ColorScheme::Light);
+}
