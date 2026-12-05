@@ -103,7 +103,7 @@ pub(crate) fn style(
         Position::Sticky => "sticky",
     };
     let mut css = format!(
-        "box-sizing:border-box;color-scheme:{scheme};display:{display};position:{position};flex-direction:{direction};flex-wrap:{wrap};flex-grow:{};flex-shrink:{};",
+        "box-sizing:border-box;--octara-fold-clip:initial;--octara-motion-clip:initial;clip-path:var(--octara-fold-clip,var(--octara-motion-clip,none));color-scheme:{scheme};display:{display};position:{position};flex-direction:{direction};flex-wrap:{wrap};flex-grow:{};flex-shrink:{};",
         l.flex_grow, l.flex_shrink,
     );
     let has_text = matches!(kind, NodeKind::Text | NodeKind::TextInput | NodeKind::Link);
@@ -569,7 +569,8 @@ pub(crate) fn style(
                 }
                 let _ = write!(css, "max-width:{width}px;max-height:{height}px;overflow:auto;");
                 let (left, top, right, bottom) = (available.x - x, available.y - y, available.right() - x, available.bottom() - y);
-                let _ = write!(css, "clip-path:polygon({left}px {top}px,{right}px {top}px,{right}px {bottom}px,{left}px {bottom}px);");
+                let _ =
+                    write!(css, "--octara-fold-clip:polygon({left}px {top}px,{right}px {top}px,{right}px {bottom}px,{left}px {bottom}px);");
             } else if let Some(limit) = limit {
                 let axis = match side {
                     Side::Top | Side::Bottom => "height",

@@ -251,7 +251,7 @@ impl Geometry {
         if let Some(anchor) = &anchor {
             base = anchor.position;
         }
-        let anchor = anchor.map(|anchor| (anchor.target, anchor.side));
+        let (anchor, anchor_clip) = anchor.map_or((None, None), |anchor| (Some((anchor.target, anchor.side)), anchor.bounds));
         let parent_base = parent.map_or(Point::new(0.0, 0.0), |parent| parent.base);
         let translation = visual.translation.filter(|_| !reduced_motion).map_or_else(Vec2::default, |track| track.offset(now_s));
         let mut local_transform = [1.0, 0.0, 0.0, 1.0, base.x - parent_base.x + translation.x, base.y - parent_base.y + translation.y];
@@ -363,6 +363,10 @@ impl Geometry {
         let clip_owner = if inherits_parent_clip { parent } else { clip_ancestor.and_then(|owner| self.nodes.get(owner)) };
         let (mut clip, clip_bounds) = clip_owner.map_or((CLIP_ROOT, self.viewport), |owner| (owner.child_clip, owner.child_clip_bounds));
         let mut clip_bounds = clip_bounds;
+        if let Some(bounds) = anchor_clip {
+            clip = self.clip_anchor(tree.root(), clip, bounds);
+            clip_bounds = clip_bounds.intersect(&bounds);
+        }
         if let Some(clipped) = flip.and_then(|flip| flip.clip) {
             clip = self.add_clip(LogicalClip {
                 parent: clip,

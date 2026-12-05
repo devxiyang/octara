@@ -1,6 +1,6 @@
 //! Placement of native overlays against sampled anchors.
 
-use super::{Geometry, GeometryInputs};
+use super::{Geometry, GeometryInputs, LogicalClip};
 use octara_core::model::geometry::{Point, Rect, Side, Size};
 use octara_core::model::overlay::AnchorTarget;
 use octara_core::tree::NodeId;
@@ -9,6 +9,7 @@ pub(super) struct SampledAnchor {
     pub(super) position: Point,
     pub(super) target: Rect,
     pub(super) side: Side,
+    pub(super) bounds: Option<Rect>,
 }
 
 impl Geometry {
@@ -37,7 +38,12 @@ impl Geometry {
             side = placement.place(target, size, safe).side;
             position = placement.position(side, target, size, safe);
         }
-        Some(Some(SampledAnchor { position, target, side }))
+        Some(Some(SampledAnchor { position, target, side, bounds: (safe != visible).then_some(safe) }))
+    }
+
+    pub(super) fn clip_anchor(&mut self, root: NodeId, clip: u32, bounds: Rect) -> u32 {
+        // The tree's scene root is the window coordinate space, independent of overlay motion.
+        self.add_clip(LogicalClip { parent: clip, transform: root, rect: bounds, radii: [0.0; 4], axes: [true; 2], feather: 0 })
     }
 
     fn anchor(&self, input: &GeometryInputs<'_>, target: AnchorTarget) -> Option<Rect> {

@@ -132,12 +132,6 @@ impl SplitPane {
                 if fold.state == FoldState::Closed || !follow_fold_orientation && side_by_side != horizontal {
                     return None;
                 }
-                if compact_pane.and_then(|active| read.get(active)).is_some()
-                    || state.is_collapsed(read, Pane::Primary)
-                    || state.is_collapsed(read, Pane::Secondary)
-                {
-                    return None;
-                }
                 fold_gap(fold.bounds, read.get(bounds)?, state.frame(read)?, side_by_side)
             })
         });
@@ -184,25 +178,26 @@ impl SplitPane {
         let controls = controls.visible_when(move |read: &mut ReadCx<'_>| {
             compact_pane.and_then(|active| read.get(active)).is_none() && fold_gap.and_then(|gap| read.get(gap)).is_none()
         });
+        let pane_visible = move |read: &mut ReadCx<'_>, pane| {
+            compact_pane.and_then(|active| read.get(active)).map_or_else(|| !state.is_collapsed(read, pane), |active| active == pane)
+        };
         let space = hstack().fixed().decorative().style_with(move |read, style| {
             let Some(gap) = fold_gap.and_then(|gap| read.get(gap)) else { return style.display(Display::None) };
-            if gap.horizontal { style.width(gap.size) } else { style.height(gap.size) }
+            let size = gap.size + if pane_visible(read, Pane::Primary) { 0.0 } else { gap.leading };
+            if gap.horizontal { style.width(size) } else { style.height(size) }
         });
         let primary = hstack().min_width(0).min_height(0).fixed().style_with(move |read, style| {
-            if compact_pane.and_then(|active| read.get(active)).is_some() || state.is_collapsed(read, Pane::Secondary) {
+            let (horizontal, size) = if let Some(gap) = fold_gap.and_then(|gap| read.get(gap)) {
+                (gap.horizontal, gap.leading)
+            } else if !pane_visible(read, Pane::Secondary) {
                 return style.grow(1.0).basis(0.0);
-            }
-            let (horizontal, size) = fold_gap
-                .and_then(|gap| read.get(gap))
-                .map_or_else(|| (horizontal, state.primary_size(read)), |gap| (gap.horizontal, gap.leading));
+            } else {
+                (horizontal, state.primary_size(read))
+            };
             if horizontal { style.width(size) } else { style.height(size) }
         });
         let secondary = hstack().grow(1.0).basis(0.0).min_width(0).min_height(0);
-        let pane = |element: El, pane| {
-            state.named_pane(element, pane).visible_when(move |read: &mut ReadCx<'_>| {
-                compact_pane.and_then(|active| read.get(active)).map_or_else(|| !state.is_collapsed(read, pane), |active| active == pane)
-            })
-        };
+        let pane = |element: El, pane| state.named_pane(element, pane).visible_when(move |read: &mut ReadCx<'_>| pane_visible(read, pane));
         let root = (if horizontal { hstack() } else { vstack() })
             .min_width(0)
             .min_height(0)

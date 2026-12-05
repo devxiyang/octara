@@ -110,6 +110,20 @@ fn fold_and_compact_switch_retain_nodes_scroll_and_draft() {
     let below = runtime.tree().physical_parent(scroll_node).unwrap();
     assert_eq!(runtime.geometry(above).unwrap().rect.bottom(), 290.0);
     assert_eq!(runtime.geometry(below).unwrap().rect.y, 320.0);
+    driver.app_mut().update_window(window, |write| split.toggle(write, octara_kit::Pane::Primary)).unwrap();
+    let runtime = driver.app().runtime().window(window).unwrap();
+    assert!(!runtime.tree().is_shown(above));
+    assert_eq!(runtime.geometry(below).unwrap().rect.y, 320.0);
+    driver
+        .app_mut()
+        .update_window(window, |write| {
+            split.toggle(write, octara_kit::Pane::Primary);
+            split.toggle(write, octara_kit::Pane::Secondary);
+        })
+        .unwrap();
+    let runtime = driver.app().runtime().window(window).unwrap();
+    assert!(!runtime.tree().is_shown(below));
+    assert_eq!(runtime.geometry(above).unwrap().rect.bottom(), 290.0);
     let (draft, offset) = driver.app_mut().update_window(window, |write| (write.get(draft), write.get(offset))).unwrap();
     assert_eq!(draft, "keep this draft");
     assert_eq!(offset.y, 100.0);
@@ -175,6 +189,14 @@ fn keyboard_clipping_a_horizontal_fold_keeps_a_popup_above_the_crease() {
     let node = runtime.tree().test_ids("keyboard-popover")[0];
     let bounds = runtime.geometry(node).unwrap().rect;
     assert!(bounds.h > 0.0 && bounds.bottom() <= 320.0, "{bounds:?}");
-    let painted = driver.with_sampled_frame(window, |sample| sample.visual_bounds(node)).unwrap().unwrap();
-    assert!(painted.h > 0.0 && painted.bottom() <= 320.0, "{painted:?}");
+    driver
+        .with_sampled_frame(window, |sample| {
+            let painted = sample.visual_bounds(node).unwrap();
+            assert!(painted.h > 0.0 && painted.bottom() <= 320.0, "{painted:?}");
+            let frame = sample.observe().unwrap();
+            let draws: Vec<_> = frame.draws_for(node).collect();
+            assert!(!draws.is_empty());
+            assert!(draws.iter().all(|draw| draw.clip_bounds.bottom() <= 320.0));
+        })
+        .unwrap();
 }

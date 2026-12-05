@@ -354,10 +354,11 @@ impl DomFlip {
             let [tl, tr, br, bl] = clip.corner_radii(self.visual.radius);
             let right = self.target.w - clip.w;
             let bottom = self.target.h - clip.h;
-            let _ = style.set_property("clip-path", &format!("inset(0px {right}px {bottom}px 0px round {tl}px {tr}px {br}px {bl}px)"));
+            let _ = style
+                .set_property("--octara-motion-clip", &format!("inset(0px {right}px {bottom}px 0px round {tl}px {tr}px {br}px {bl}px)"));
             let _ = self.element.set_attribute("data-octara-flip-clip", &format!("{} {}", clip.w, clip.h));
         } else {
-            let _ = style.remove_property("clip-path");
+            let _ = style.set_property("--octara-motion-clip", "initial");
             let _ = self.element.remove_attribute("data-octara-flip-clip");
         }
     }

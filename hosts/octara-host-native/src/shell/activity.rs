@@ -424,7 +424,9 @@ impl Shell {
                     host.resume_gpu_wait(generation);
                 }
             }
-            PlatformEvent::Device { generation, notice: DeviceNotice::Failed(error) } if generation == self.generation => {
+            PlatformEvent::Device { generation, notice: DeviceNotice::Failed(error) }
+                if generation == self.generation && self.device_generation.as_ref().is_some_and(|device| !device.is_lost()) =>
+            {
                 return Err(error);
             }
             PlatformEvent::GlyphOutlinesReady { window, device_generation, surface_generation, request_seq } => {
