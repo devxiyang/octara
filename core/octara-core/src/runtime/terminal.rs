@@ -1,6 +1,6 @@
 //! Terminal capabilities exposed to an authored root through environment keys.
 
-use crate::model::terminal::TuiCapabilities;
+use crate::model::terminal::{TuiCapabilities, TuiPalette};
 use crate::runtime::{EnvKey, ReadSignal};
 use std::collections::VecDeque;
 use std::sync::{
@@ -8,6 +8,23 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
+
+pub struct TuiPaletteKey;
+
+impl EnvKey for TuiPaletteKey {
+    type Value = ReadSignal<TuiPalette>;
+}
+
+pub trait TuiDirectory: Send + Sync {
+    /// Publishes an absolute project path to the terminal without changing the process directory.
+    fn set_directory(&self, path: &std::path::Path) -> bool;
+}
+
+pub struct TuiDirectoryKey;
+
+impl EnvKey for TuiDirectoryKey {
+    type Value = Arc<dyn TuiDirectory>;
+}
 
 pub struct TuiCapabilitiesKey;
 

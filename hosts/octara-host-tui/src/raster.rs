@@ -5,7 +5,7 @@ use crate::cell::{self, Cell, Grid};
 use crate::compositor::{HitGrid, OpacityStack, ScissorStack};
 use crate::effects::Effects;
 use crate::measure::{CellTextMeasure, TextPlacement, UnitScale};
-use octara::tui::{BorderStyle, CellEffectHint};
+use octara::tui::{BorderStyle, CellEffectHint, UnderlineStyle};
 use octara_core::model::geometry::{Point, Rect};
 use octara_core::model::semantics::{Checked, Role};
 use octara_core::model::text::Wrap;
@@ -111,6 +111,9 @@ impl Raster<'_> {
         let opacity = opacity.push(visual.opacity * fade);
         let (Some(rect), Some(clip)) = (self.layout.bounds(node), self.clip(node)) else { return };
         let bounds = self.mapping.area(rect);
+        if metadata.is_some_and(|metadata| metadata.shadow) && opacity.current() > 0.0 {
+            self.shadow(bounds, scissor.current(), opacity.current(), node);
+        }
         let scissor = scissor.push(self.mapping.area(clip));
         let clip = scissor.current();
         let visible = bounds.intersect(clip);
@@ -282,6 +285,28 @@ impl Raster<'_> {
         }
     }
 
+    fn shadow(&mut self, bounds: Area, clip: Area, opacity: f32, node: NodeId) {
+        if self.monochrome || !bounds.nonempty() {
+            return;
+        }
+        let clip = clip.intersect(Area { x: 0, y: 0, right: self.grid.cols as i32, bottom: self.grid.rows as i32 });
+        let shadow = Color::new([0.0, 0.0, 0.0, 0.18 * opacity]);
+        let text = self.tree.theme_at(node).palette.label;
+        for area in [
+            Area { x: bounds.right, y: bounds.y + 1, right: bounds.right + 1, bottom: bounds.bottom },
+            Area { x: bounds.x + 1, y: bounds.bottom, right: bounds.right + 1, bottom: bounds.bottom + 1 },
+        ] {
+            let area = area.intersect(clip);
+            if area.nonempty() {
+                for y in area.y as usize..area.bottom as usize {
+                    if self.grid.touched(y) {
+                        self.grid.tint(y, area.x as usize..area.right as usize, shadow, self.canvas, text, false);
+                    }
+                }
+            }
+        }
+    }
+
     fn text(&mut self, node: NodeId, source: &crate::measure::Source<'_>, clip: Area, opacity: f32) {
         let Some(content) = self.layout.content_bounds(node) else { return };
         let clip = clip.intersect(self.mapping.area(content));
@@ -303,7 +328,20 @@ impl Raster<'_> {
         let (left, top) = self.mapping.point(content.x - offset.x, content.y - offset.y);
         let min_row = (clip.y - top).max(0) as usize;
         let first = lines.clusters.partition_point(|cluster| cluster.row < min_row);
-        let base_attrs = attrs(style.weight, style.italic, style.underline, style.strike) | if source.placeholder { cell::DIM } else { 0 };
+        let mut base_attrs =
+            attrs(style.weight, style.italic, style.underline, style.strike) | if source.placeholder { cell::DIM } else { 0 };
+        if let Some(underline) = self.tree.cell_metadata(node).and_then(|metadata| metadata.underline) {
+            base_attrs |= match underline.style {
+                UnderlineStyle::Straight => cell::STRAIGHT_UNDERLINE,
+                UnderlineStyle::Curly => cell::CURLY_UNDERLINE,
+                UnderlineStyle::Dotted => cell::DOTTED_UNDERLINE,
+                UnderlineStyle::Dashed => cell::DASHED_UNDERLINE,
+            };
+            if let Some(color) = underline.color {
+                let color = cell::composite(alpha(color.resolve(theme).0, opacity), 0, self.canvas);
+                base_attrs |= self.grid.add_underline_color(color);
+            }
+        }
         let bg_color = theme.palette.selection;
         let mut marks = self.tree.has_search_marks().then(|| self.tree.search_marks(node).peekable());
 

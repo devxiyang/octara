@@ -1,6 +1,7 @@
 use crate::ScreenMode;
 mod allocations;
 mod compositor;
+mod craft;
 #[cfg(feature = "inline-images")]
 mod graphics;
 mod handoff;

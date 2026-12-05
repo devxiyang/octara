@@ -21,6 +21,11 @@ pub enum TerminalEvent {
     },
     Paste(String),
     Focus(bool),
+    Appearance(octara_core::model::theme::ColorScheme),
+    PaletteColor {
+        foreground: bool,
+        rgb: [u16; 3],
+    },
     Mouse {
         col: usize,
         row: usize,
@@ -171,9 +176,11 @@ fn packet(bytes: &[u8], expire: bool, cursor_pending: bool) -> Option<(usize, Op
                 if let Some((end, n)) = string_end(&bytes[2..]) {
                     let event = (end <= MAX_OSC)
                         .then(|| {
-                            bytes[2..end + 2]
-                                .strip_prefix(b"52;c;")
-                                .and_then(|data| crate::encoding::decode(data).map(TerminalEvent::Clipboard))
+                            let payload = &bytes[2..end + 2];
+                            if let Some((foreground, rgb)) = crate::protocol::color_reply(payload) {
+                                return Some(TerminalEvent::PaletteColor { foreground, rgb });
+                            }
+                            payload.strip_prefix(b"52;c;").and_then(|data| crate::encoding::decode(data).map(TerminalEvent::Clipboard))
                         })
                         .flatten();
                     return Some((end + n + 2, event));
@@ -245,6 +252,11 @@ fn csi(bytes: &[u8], cursor_pending: bool) -> Option<TerminalEvent> {
     let fields = std::str::from_utf8(fields).ok()?;
     if let Some(mouse) = fields.strip_prefix('<') {
         return mouse_event(mouse, last);
+    }
+    if last == b'n'
+        && let Some(scheme) = crate::protocol::scheme_reply(fields)
+    {
+        return Some(TerminalEvent::Appearance(scheme));
     }
     if fields.starts_with(['?', '>', '=']) {
         return None;

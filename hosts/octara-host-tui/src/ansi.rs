@@ -45,6 +45,7 @@ struct Style {
     fg: u32,
     bg: u32,
     attrs: u16,
+    underline: u32,
 }
 
 #[derive(Default)]
@@ -55,6 +56,7 @@ pub(crate) struct Ansi {
     style: Style,
     tier: ColorTier,
     repeat: bool,
+    styled_underlines: bool,
 }
 
 impl Ansi {
@@ -64,6 +66,10 @@ impl Ansi {
         self.tier = tier;
         self.repeat = repeat;
         self.style = Style::default();
+    }
+
+    pub(crate) fn set_styled_underlines(&mut self, supported: bool) {
+        self.styled_underlines = supported;
     }
 
     pub(crate) fn anchor(&mut self, row: usize) {
@@ -189,20 +195,32 @@ impl Ansi {
         }
         if old.attrs != new.attrs {
             self.bytes.extend_from_slice(b"\x1b[0");
-            for (flag, sgr) in [
-                (cell::BOLD, ";1"),
-                (cell::DIM, ";2"),
-                (cell::ITALIC, ";3"),
-                (cell::UNDERLINE, ";4"),
-                (cell::CURLY_UNDERLINE, ";4:3"),
-                (cell::REVERSE, ";7"),
-                (cell::STRIKE, ";9"),
-            ] {
+            for (flag, sgr) in [(cell::BOLD, ";1"), (cell::DIM, ";2"), (cell::ITALIC, ";3"), (cell::REVERSE, ";7"), (cell::STRIKE, ";9")] {
                 if new.attrs & flag != 0 {
                     self.bytes.extend_from_slice(sgr.as_bytes());
                 }
             }
+            let decoration = new.attrs & cell::RICH_UNDERLINE;
+            let underline = if decoration != 0 && self.styled_underlines {
+                match decoration {
+                    cell::CURLY_UNDERLINE => b";4:3".as_slice(),
+                    cell::DOTTED_UNDERLINE => b";4:4".as_slice(),
+                    cell::DASHED_UNDERLINE => b";4:5".as_slice(),
+                    _ => b";4:1".as_slice(),
+                }
+            } else if new.attrs & cell::UNDERLINE != 0 || decoration != 0 {
+                b";4".as_slice()
+            } else {
+                b"".as_slice()
+            };
+            self.bytes.extend_from_slice(underline);
             self.bytes.push(b'm');
+        }
+        if new.underline != 0 && (old.attrs != new.attrs || old.underline != new.underline) {
+            let [r, g, b] = cell::channels(new.underline);
+            let _ = write!(self.bytes, "\x1b[58;2;{r};{g};{b}m");
+        } else if old.attrs == new.attrs && old.underline != 0 && new.underline == 0 {
+            self.bytes.extend_from_slice(b"\x1b[59m");
         }
         for (old_color, color, code) in [(old.fg, new.fg, 38), (old.bg, new.bg, 48)] {
             if (old.attrs != new.attrs && color != 0) || (old.attrs == new.attrs && old_color != color) {
@@ -244,7 +262,14 @@ impl Ansi {
                 ColorTier::Ansi16 if packed != 0 => 1 + u32::from(cell::ansi16(packed)),
                 _ => packed,
             };
-            self.set_style(Style { fg: color(candidate.fg), bg: color(candidate.bg), attrs: candidate.attrs & cell::STYLE_MASK });
+            let underline =
+                if self.styled_underlines && self.tier == ColorTier::TrueColor { grid.underline_color(candidate).unwrap_or(0) } else { 0 };
+            self.set_style(Style {
+                fg: color(candidate.fg),
+                bg: color(candidate.bg),
+                attrs: candidate.attrs & cell::STYLE_MASK,
+                underline,
+            });
 
             let run = &row[x..end];
             if erase && candidate == Cell::default() && run.len() >= 4 && run.iter().all(|&c| c == candidate) {
@@ -301,7 +326,10 @@ fn equal_cell(previous: &Grid, current: &Grid, a: Cell, b: Cell) -> bool {
     if !equal_bits(&a, &b) {
         return false;
     }
-    !a.is_complex() || (previous.graphemes.get(a.grapheme) == current.graphemes.get(b.grapheme) && previous.url(a) == current.url(b))
+    !a.is_complex()
+        || (previous.graphemes.get(a.grapheme) == current.graphemes.get(b.grapheme)
+            && previous.url(a) == current.url(b)
+            && previous.underline_color(a) == current.underline_color(b))
 }
 
 #[inline]

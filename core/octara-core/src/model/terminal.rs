@@ -1,6 +1,6 @@
 //! Cell-native metadata shared by terminal hosts and authoring libraries.
 
-use crate::model::theme::Color;
+use crate::model::theme::{Color, ColorScheme, ColorValue};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -69,6 +69,46 @@ pub struct TuiCapabilities {
     pub columns: u16,
     pub rows: u16,
     pub icons: IconProfile,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TuiPalette {
+    pub foreground: Option<Color>,
+    pub background: Option<Color>,
+    /// Authoritative scheme when the terminal supports color-scheme reports.
+    pub scheme: Option<ColorScheme>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TuiCaret {
+    #[default]
+    Bar,
+    Block,
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TuiPointer {
+    #[default]
+    Default,
+    Text,
+    HorizontalResize,
+    VerticalResize,
+    Link,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnderlineStyle {
+    Straight,
+    Curly,
+    Dotted,
+    Dashed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellUnderline {
+    pub style: UnderlineStyle,
+    pub color: Option<ColorValue>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -189,6 +229,9 @@ pub struct CellMetadata {
     pub title: Option<BorderTitle>,
     pub effect: Option<CellEffectHint>,
     pub frame: Option<Arc<FrameBuffer>>,
+    pub caret: Option<TuiCaret>,
+    pub shadow: bool,
+    pub underline: Option<CellUnderline>,
 }
 
 #[doc(hidden)]

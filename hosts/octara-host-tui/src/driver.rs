@@ -4,7 +4,8 @@ use crate::tty::{Startup, Terminal};
 use crate::wheel::{WheelFrames, WheelRoute};
 use crate::{InputDecoder, MouseEvent, TerminalEvent, TuiOptions, TuiSession};
 use octara::tui::{
-    ClipboardContent, ClipboardOutcome, TuiNotificationKey, TuiProcessHandoffKey, TuiUrlOpener, TuiUrlOpenerKey, TuiWindowKey,
+    ClipboardContent, ClipboardOutcome, TuiDirectory, TuiDirectoryKey, TuiNotificationKey, TuiPointer, TuiProcessHandoffKey, TuiUrlOpener,
+    TuiUrlOpenerKey, TuiWindowKey,
 };
 use octara::{BuildCx, IntoView, WindowId};
 use octara_core::model::ask::{Answer, ClipboardItem, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
@@ -35,6 +36,7 @@ pub fn run<V: IntoView>(options: TuiOptions, build: impl FnOnce(&mut BuildCx<'_>
             cx.provide_env::<TuiProcessHandoffKey>(process);
             cx.provide_env::<TuiWindowKey>(terminal_services.clone());
             cx.provide_env::<TuiNotificationKey>(terminal_services.clone());
+            cx.provide_env::<TuiDirectoryKey>(terminal_services.clone());
             cx.provide_env::<TuiUrlOpenerKey>(terminal_services);
             build(cx)
         })
@@ -49,8 +51,13 @@ pub fn run<V: IntoView>(options: TuiOptions, build: impl FnOnce(&mut BuildCx<'_>
         escape: None,
         wheel: WheelFrames::default(),
         scroll_speed: options.scroll_speed,
+        pointer: TuiPointer::Default,
+        pointer_enabled: options.mouse() && capabilities.pointer_shapes,
         cursor_supported: cursor_row.is_some() && !options.alternate(),
     };
+    if let Ok(directory) = std::env::current_dir() {
+        driver.integration.set_directory(&directory);
+    }
     driver.session.app_mut().runtime_mut().set_wake(Some(driver.terminal.wake()));
     driver.decoder.feed(&input, &mut driver.events);
     if pending.interrupt {
@@ -76,6 +83,8 @@ struct Driver {
     escape: Option<Instant>,
     wheel: WheelFrames,
     scroll_speed: f32,
+    pointer: TuiPointer,
+    pointer_enabled: bool,
     cursor_supported: bool,
 }
 
@@ -150,6 +159,9 @@ impl Driver {
             if focus != 0 {
                 self.flush_wheel()?;
             }
+            if self.events[..focus].iter().any(|event| matches!(event, TerminalEvent::Focus(false))) {
+                self.set_pointer(TuiPointer::Default)?;
+            }
             for event in self.events.drain(..focus) {
                 self.session.event(event).map_err(io::Error::other)?;
             }
@@ -197,6 +209,9 @@ impl Driver {
 
     fn resume(&mut self, bytes: &mut [u8]) -> io::Result<()> {
         self.integration.resumed();
+        self.pointer = TuiPointer::Default;
+        self.terminal.send(crate::protocol::SCHEME_QUERY)?;
+        self.terminal.send(crate::protocol::PALETTE_QUERY)?;
         let size = self.terminal.size()?;
         let cursor = self.resized_cursor(bytes)?;
         self.session.after_handoff(Some(size), cursor).map_err(io::Error::other)
@@ -247,6 +262,14 @@ impl Driver {
         Ok(())
     }
 
+    fn set_pointer(&mut self, shape: TuiPointer) -> io::Result<()> {
+        if self.pointer_enabled && self.pointer != shape {
+            self.terminal.send(crate::protocol::pointer(shape))?;
+            self.pointer = shape;
+        }
+        Ok(())
+    }
+
     fn deliver(&mut self) -> io::Result<()> {
         let now = Instant::now();
         if self.wheel.deadline().is_some_and(|deadline| now >= deadline) {
@@ -263,6 +286,14 @@ impl Driver {
                 continue;
             }
             self.flush_wheel()?;
+            match event {
+                TerminalEvent::Mouse { col, row, kind: MouseEvent::Move, .. } if self.pointer_enabled => {
+                    self.set_pointer(self.session.pointer_shape(col, row))?;
+                }
+                TerminalEvent::Focus(false) => self.set_pointer(TuiPointer::Default)?,
+                TerminalEvent::Appearance(_) => self.terminal.send(crate::protocol::PALETTE_QUERY)?,
+                _ => {}
+            }
             #[cfg(unix)]
             if let TerminalEvent::Key { event, phase: crate::KeyPhase::Press, .. } = &event
                 && event.key == octara::Key::Char('z')

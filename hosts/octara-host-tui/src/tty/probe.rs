@@ -1,7 +1,7 @@
+use crate::protocol;
 use crate::{Capabilities, ColorTier};
-use octara_core::model::theme::Color;
 
-pub(super) const QUERY: &[u8] = b"\x1b[?2026$p\x1b[?2027$p\x1b[?u\x1b]11;?\x1b\\\x1b[6n";
+pub(super) const QUERY: &[u8] = b"\x1b[?2026$p\x1b[?2027$p\x1b[?u\x1b[6n";
 #[cfg(feature = "inline-images")]
 pub(super) const GRAPHICS_QUERY: &[u8] = b"\x1b_Gi=4294967295,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\";
 pub(super) const DA: &[u8] = b"\x1b[c";
@@ -30,7 +30,18 @@ impl Probe {
         } else {
             ColorTier::Ansi16
         };
-        Self { capabilities: Capabilities { color, repeat: true_color, ..Capabilities::default() }, ..Self::default() }
+        let program = std::env::var("TERM_PROGRAM").unwrap_or_default().to_ascii_lowercase();
+        let matches = |names: &[&str]| names.iter().any(|name| term.contains(name) || program.contains(name));
+        Self {
+            capabilities: Capabilities {
+                color,
+                repeat: true_color,
+                styled_underlines: matches(&["kitty", "ghostty", "wezterm", "foot", "iterm", "alacritty"]),
+                pointer_shapes: matches(&["kitty", "ghostty", "foot", "iterm"]),
+                ..Capabilities::default()
+            },
+            ..Self::default()
+        }
     }
 
     pub(super) fn parse(&mut self, chunk: &[u8]) {
@@ -81,6 +92,11 @@ impl Probe {
                     }
                     return true;
                 }
+            } else if let Some(scheme) =
+                packet.strip_prefix("\x1b[").and_then(|packet| packet.strip_suffix('n')).and_then(protocol::scheme_reply)
+            {
+                self.capabilities.reported_scheme = Some(scheme);
+                return true;
             } else if reply.ends_with('u') {
                 self.capabilities.kitty_keyboard = true;
                 return true;
@@ -89,18 +105,15 @@ impl Probe {
                 return true;
             }
         }
-        if let Some(reply) = packet.strip_prefix("\x1b]11;rgb:") {
-            let mut rgb = reply.trim_end_matches(['\x1b', '\\', '\x07']).split('/').map(|component| {
-                (!component.is_empty() && component.len() <= 4)
-                    .then(|| {
-                        u16::from_str_radix(component, 16)
-                            .ok()
-                            .map(|value| f32::from(value) / (16_u32.pow(component.len() as u32) - 1) as f32)
-                    })
-                    .flatten()
-            });
-            if let [Some(Some(r)), Some(Some(g)), Some(Some(b))] = [rgb.next(), rgb.next(), rgb.next()] {
-                self.capabilities.background = Some(Color::new([r, g, b, 1.0]));
+        if let Some((foreground, rgb)) = packet
+            .strip_prefix("\x1b]")
+            .and_then(|packet| packet.strip_suffix("\x1b\\").or_else(|| packet.strip_suffix('\x07')))
+            .and_then(|packet| protocol::color_reply(packet.as_bytes()))
+        {
+            if foreground {
+                self.capabilities.foreground = Some(protocol::color(rgb));
+            } else {
+                self.capabilities.background = Some(protocol::color(rgb));
             }
             return true;
         }

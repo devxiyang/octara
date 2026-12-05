@@ -1,7 +1,7 @@
 //! Cell-native declarations consumed by terminal hosts.
 
 use super::El;
-use crate::tui::{BorderStyle, BorderTitle, CellEffectHint, CellMetadata, FrameBuffer};
+use crate::tui::{BorderStyle, BorderTitle, CellEffectHint, CellMetadata, CellUnderline, FrameBuffer, TuiCaret};
 use std::sync::Arc;
 
 impl<C> El<C> {
@@ -21,6 +21,27 @@ impl<C> El<C> {
 
     pub fn cell_effect(mut self, effect: CellEffectHint) -> Self {
         self.terminal_metadata().effect = Some(effect);
+        self
+    }
+
+    pub fn cell_shadow(mut self) -> Self {
+        self.terminal_metadata().shadow = true;
+        self
+    }
+
+    pub fn cell_underline(mut self, underline: CellUnderline) -> Self {
+        self.terminal_metadata().underline = Some(underline);
+        self
+    }
+
+    pub fn cell_caret(mut self, caret: TuiCaret) -> Self {
+        self.terminal_metadata().caret = Some(caret);
+        self
+    }
+
+    pub fn cell_caret_with(mut self, caret: impl FnMut(&mut octara_core::runtime::ReadCx<'_>) -> TuiCaret + 'static) -> Self {
+        self.terminal_metadata();
+        self.props.rare_mut().terminal_caret = Some(Box::new(caret));
         self
     }
 

@@ -72,6 +72,7 @@ fn warmed_cell_arena_hit_grid_and_frame_emitter_allocate_zero() {
                     terminal: (200, 60),
                     history: Default::default(),
                     caret: None,
+                    tint: None,
                     options: TuiOptions { screen: crate::ScreenMode::AlternateScreen, ..TuiOptions::default() },
                     capabilities: Capabilities { color: crate::ColorTier::TrueColor, ..Capabilities::default() },
                 },

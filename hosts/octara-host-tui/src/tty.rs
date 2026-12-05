@@ -211,6 +211,8 @@ impl Terminal {
         *ACTIVE.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(Arc::downgrade(&terminal.restoration));
 
         let mut query = probe::QUERY.to_vec();
+        query.extend_from_slice(crate::protocol::PALETTE_QUERY);
+        query.extend_from_slice(crate::protocol::SCHEME_QUERY);
         #[cfg(feature = "inline-images")]
         query.extend_from_slice(probe::GRAPHICS_QUERY);
         query.extend_from_slice(probe::DA);
@@ -300,6 +302,14 @@ pub(crate) fn mode_sequences(options: TuiOptions, capabilities: Capabilities, mo
     }
     enable.extend_from_slice(b"\x1b[?2004h\x1b[?1004h");
     reset.extend_from_slice(b"\x1b[?2026l\x1b[?2004l\x1b[?1004l\x1b[?7h\x1b[0m\x1b[0 q\x1b[?25h");
+    enable.extend_from_slice(b"\x1b[?2031h");
+    reset.extend_from_slice(b"\x1b[?2031l");
+    if capabilities.pointer_shapes && options.mouse() {
+        reset.extend_from_slice(crate::protocol::pointer(octara::tui::TuiPointer::Default));
+    }
+    if options.tint_cursor {
+        reset.extend_from_slice(b"\x1b]112\x1b\\");
+    }
     if options.mouse() {
         enable.extend_from_slice(b"\x1b[?1003h\x1b[?1006h");
         reset.extend_from_slice(b"\x1b[?1006l\x1b[?1003l");

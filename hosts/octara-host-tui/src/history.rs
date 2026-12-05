@@ -26,6 +26,7 @@ pub(crate) struct History {
     row: usize,
     mounted: bool,
     paragraph: Option<Rich>,
+    prompt: bool,
     paragraph_cols: usize,
     paragraph_measure: ParagraphMeasure,
 }
@@ -62,6 +63,7 @@ impl History {
             row: 0,
             mounted: false,
             paragraph: None,
+            prompt: false,
             paragraph_cols: 0,
             paragraph_measure: ParagraphMeasure::default(),
         })
@@ -106,6 +108,7 @@ impl History {
         capabilities: Capabilities,
     ) -> io::Result<HistoryRows<'_>> {
         self.output.begin(capabilities.color, capabilities.repeat);
+        self.output.set_styled_underlines(capabilities.styled_underlines);
         self.output.bytes.clear();
         if !self.mounted && (self.paragraph.is_some() || sink.paragraph_pending()) {
             return self.render_paragraphs(sink, viewport, theme, options, capabilities);
@@ -194,7 +197,12 @@ impl History {
         let mut physical_rows = 0;
         for _ in 0..MAX_VIEWS_PER_BATCH {
             if self.paragraph.is_none() {
-                let Some(paragraph) = sink.take_paragraph() else { break };
+                if sink.take_turn_end() {
+                    self.output.bytes.extend_from_slice(b"\x1b]133;D\x1b\\");
+                    continue;
+                }
+                let Some((paragraph, prompt)) = sink.take_paragraph() else { break };
+                self.prompt = prompt;
                 self.paragraph_measure.layout(paragraph.as_str(), cols, capabilities.width());
                 self.paragraph_cols = cols;
                 self.paragraph = Some(paragraph);
@@ -234,6 +242,9 @@ impl History {
                     self.band.draw(cluster.col, 0, glyph, width, Cell { fg, bg, attrs, flags, ..Default::default() });
                 }
                 let checkpoint = self.output.bytes.len();
+                if self.prompt && self.row == 0 {
+                    self.output.bytes.extend_from_slice(b"\x1b]133;A\x1b\\x1b]133;B\x1b\\");
+                }
                 let physical = self.output.history_row_in(&self.band, 0, cols);
                 if self.output.bytes.len() > MAX_FRAME_BYTES {
                     self.output.bytes.truncate(checkpoint);
@@ -250,6 +261,10 @@ impl History {
                 break;
             }
             self.paragraph = None;
+            if self.prompt {
+                self.output.bytes.extend_from_slice(b"\x1b]133;C\x1b\\");
+                self.prompt = false;
+            }
             if rows == MAX_ROWS_PER_FRAME {
                 break;
             }

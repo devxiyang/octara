@@ -5,12 +5,18 @@ pub(crate) const BOLD: u16 = 1;
 pub(crate) const ITALIC: u16 = 2;
 pub(crate) const DIM: u16 = 4;
 pub(crate) const UNDERLINE: u16 = 8;
-pub(crate) const CURLY_UNDERLINE: u16 = 16;
+pub(crate) const STRAIGHT_UNDERLINE: u16 = 16;
+pub(crate) const CURLY_UNDERLINE: u16 = 512;
+pub(crate) const DOTTED_UNDERLINE: u16 = 1024;
+pub(crate) const DASHED_UNDERLINE: u16 = CURLY_UNDERLINE | DOTTED_UNDERLINE;
+pub(crate) const RICH_UNDERLINE: u16 = STRAIGHT_UNDERLINE | DASHED_UNDERLINE;
+const UNDERLINE_COLOR_SHIFT: u32 = 11;
+const UNDERLINE_COLOR_MASK: u16 = u16::MAX << UNDERLINE_COLOR_SHIFT;
 pub(crate) const STRIKE: u16 = 32;
 pub(crate) const REVERSE: u16 = 64;
 pub(crate) const WIDE: u16 = 128;
 pub(crate) const CONTINUATION: u16 = 256;
-pub(crate) const STYLE_MASK: u16 = 127;
+pub(crate) const STYLE_MASK: u16 = 127 | RICH_UNDERLINE;
 const ARENA: u32 = 1 << 31;
 const RGB: u32 = 1 << 24;
 const BORDER_MASK: u16 = 15;
@@ -36,7 +42,7 @@ impl Default for Cell {
 
 impl Cell {
     pub(crate) fn is_complex(self) -> bool {
-        self.grapheme & ARENA != 0 || self.flags >> LINK_SHIFT != 0
+        self.grapheme & ARENA != 0 || self.flags >> LINK_SHIFT != 0 || self.attrs & UNDERLINE_COLOR_MASK != 0
     }
 
     pub(crate) fn link(self) -> usize {
@@ -153,6 +159,8 @@ pub(crate) struct Grid {
     cells: Vec<Cell>,
     pub graphemes: GraphemeArena,
     links: Vec<std::sync::Arc<str>>,
+    underline_colors: [u32; 31],
+    underline_color_count: usize,
     damage: Vec<u64>,
     complex: Vec<bool>,
     pub(crate) row_versions: Vec<u64>,
@@ -179,6 +187,7 @@ impl Grid {
         self.cells.fill(Cell::default());
         self.graphemes.reset();
         self.links.clear();
+        self.underline_color_count = 0;
         self.damage.fill(u64::MAX);
         self.complex.fill(false);
         self.row_versions.fill(version);
@@ -200,6 +209,7 @@ impl Grid {
         self.resize(other.cols, other.rows);
         self.graphemes.reset();
         self.links.clear();
+        self.underline_color_count = 0;
         self.damage.copy_from_slice(damage);
         self.row_versions.copy_from_slice(&other.row_versions);
 
@@ -226,10 +236,29 @@ impl Grid {
                         let link = self.add_link(url);
                         cell.flags = (cell.flags & BORDER_MASK) | link;
                     }
+                    if let Some(color) = other.underline_color(cell) {
+                        cell.attrs = (cell.attrs & !UNDERLINE_COLOR_MASK) | self.add_underline_color(color);
+                    }
                     self.cells[start + i] = cell;
                 }
             }
         }
+    }
+
+    pub(crate) fn add_underline_color(&mut self, color: u32) -> u16 {
+        let used = &self.underline_colors[..self.underline_color_count];
+        if let Some(index) = used.iter().position(|&current| current == color) {
+            return ((index + 1) as u16) << UNDERLINE_COLOR_SHIFT;
+        }
+        let Some(slot) = self.underline_colors.get_mut(self.underline_color_count) else { return 0 };
+        *slot = color;
+        self.underline_color_count += 1;
+        (self.underline_color_count as u16) << UNDERLINE_COLOR_SHIFT
+    }
+
+    pub(crate) fn underline_color(&self, cell: Cell) -> Option<u32> {
+        let index = usize::from(cell.attrs >> UNDERLINE_COLOR_SHIFT).checked_sub(1)?;
+        self.underline_colors[..self.underline_color_count].get(index).copied()
     }
 
     pub(crate) fn add_link(&mut self, url: &std::sync::Arc<str>) -> u16 {

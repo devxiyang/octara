@@ -18,6 +18,14 @@ pub trait ScrollbackCommitSink {
     fn commit_paragraph(&self, paragraph: Rich) -> bool {
         self.commit(text(paragraph).fill_width().into())
     }
+
+    fn begin_turn(&self, prompt: Rich) -> bool {
+        self.commit_paragraph(prompt)
+    }
+
+    fn end_turn(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone)]
@@ -34,6 +42,16 @@ impl ScrollbackCommit {
 
     pub fn commit_paragraph(&self, paragraph: Rich) -> bool {
         self.0.commit_paragraph(paragraph)
+    }
+
+    /// Commits a finalized prompt and begins its semantic output block.
+    pub fn begin_turn(&self, prompt: Rich) -> bool {
+        self.0.begin_turn(prompt)
+    }
+
+    /// Queues a semantic command end after all previously committed output.
+    pub fn end_turn(&self) -> bool {
+        self.0.end_turn()
     }
 }
 

@@ -132,6 +132,39 @@ impl TuiHostEngine {
         self.options.split_footer() && (self.sink.pending() || self.history.as_deref().is_some_and(History::pending))
     }
 
+    pub(crate) fn set_palette(&mut self, palette: octara::tui::TuiPalette) {
+        self.all_dirty |= self.capabilities.background != palette.background;
+        self.capabilities.background = palette.background;
+        self.capabilities.foreground = palette.foreground;
+        self.capabilities.reported_scheme = palette.scheme;
+    }
+
+    pub(crate) fn pointer_shape(&self, tree: &Tree, col: usize, row: usize) -> octara::tui::TuiPointer {
+        use octara::tui::TuiPointer;
+        use octara_core::model::{input::CursorStyle, semantics::Role};
+        let Some(hit) = self.pointer(col, row).and_then(|pos| self.hits.hit(pos, self.mapping)) else {
+            return TuiPointer::Default;
+        };
+        std::iter::successors(Some(hit), |&node| tree.logical_parent(node))
+            .find_map(|node| {
+                let cursor = match tree.visual(node).cursor {
+                    Some(CursorStyle::IBeam) => TuiPointer::Text,
+                    Some(CursorStyle::ResizeLeftRight | CursorStyle::ResizeColumn) => TuiPointer::HorizontalResize,
+                    Some(CursorStyle::ResizeUpDown | CursorStyle::ResizeRow) => TuiPointer::VerticalResize,
+                    Some(CursorStyle::PointingHand) => TuiPointer::Link,
+                    _ if tree.editor(node).is_some() => TuiPointer::Text,
+                    _ if tree.link(node).is_some()
+                        || tree.semantics(node).is_some_and(|slot| matches!(slot.role, Some(Role::Button | Role::Tab | Role::Link))) =>
+                    {
+                        TuiPointer::Link
+                    }
+                    _ => return None,
+                };
+                Some(cursor)
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) fn wants_output(&self) -> bool {
         #[cfg(feature = "inline-images")]
         if self.active && self.screen.graphics.pending() {
@@ -178,7 +211,14 @@ impl TuiHostEngine {
             self.damage.resize(rows.div_ceil(64), 0);
             self.damage.fill(0);
             let scale = self.options.units.y();
-            for rect in self.previous_damage.iter().copied().chain(self.dirty.iter().filter_map(|node| self.layout.bounds(node))) {
+            for rect in self.previous_damage.iter().copied().chain(self.dirty.iter().filter_map(|node| {
+                self.layout.bounds(node).map(|mut rect| {
+                    if tree.cell_metadata(node).is_some_and(|metadata| metadata.shadow) {
+                        rect.h += scale;
+                    }
+                    rect
+                })
+            })) {
                 let first = ((rect.y / scale).floor() as usize).saturating_sub(top);
                 let last = ((rect.bottom() / scale).ceil() as usize).saturating_sub(top).min(rows);
                 for row in first..last {
@@ -255,14 +295,26 @@ impl TuiHostEngine {
             let rows = if self.active { self.grid.rows } else { 0 };
             self.screen.graphics.collect(tree, &self.layout, self.mapping, self.grid.cols, rows);
         }
-        let caret = self.caret.filter(|_| self.active).and_then(|(_, rect)| {
+        let caret = self.caret.filter(|_| self.active).and_then(|(node, rect)| {
+            use octara::tui::TuiCaret;
+            let shape = match tree.cell_metadata(node).and_then(|metadata| metadata.caret) {
+                Some(TuiCaret::Bar) => crate::CursorShape::Bar,
+                Some(TuiCaret::Block) => crate::CursorShape::Block,
+                Some(TuiCaret::Hidden) => return None,
+                None => self.options.cursor,
+            };
             let (x, y) = self.mapping.point(rect.x, rect.y);
-            (x >= 0 && y >= 0 && (x as usize) < self.grid.cols && (y as usize) < self.grid.rows).then_some((
-                x as usize,
-                y as usize,
-                self.options.cursor,
-            ))
+            (x >= 0 && y >= 0 && (x as usize) < self.grid.cols && (y as usize) < self.grid.rows).then_some((x as usize, y as usize, shape))
         });
+        let tint = if self.options.tint_cursor
+            && self.capabilities.color == crate::ColorTier::TrueColor
+            && let Some((_, _, crate::CursorShape::Bar)) = caret
+        {
+            let accent = tree.theme_at(self.caret.expect("visible caret").0).palette.accent;
+            Some(crate::cell::channels(crate::cell::composite(accent, 0, accent)))
+        } else {
+            None
+        };
         let history = if has_history {
             self.history.as_mut().expect("history initialized").render(
                 &self.sink,
@@ -277,7 +329,7 @@ impl TuiHostEngine {
         if let Some(writer) = &mut self.writer {
             self.screen.present(
                 &mut self.grid,
-                Frame { terminal: self.terminal, history, caret, options: self.options, capabilities: self.capabilities },
+                Frame { terminal: self.terminal, history, caret, tint, options: self.options, capabilities: self.capabilities },
                 writer.as_mut(),
             )
         } else {
@@ -335,7 +387,14 @@ impl HostEngine for TuiHostEngine {
                     .chain(scroll.iter())
                     .chain(topology.iter())
                     .chain(delta.retired.iter().map(|retired| retired.node()))
-                    .filter_map(|node| self.layout.previous_bounds(node)),
+                    .filter_map(|node| {
+                        self.layout.previous_bounds(node).map(|mut rect| {
+                            if !tree.is_live(node) || tree.cell_metadata(node).is_some_and(|metadata| metadata.shadow) {
+                                rect.h += scale.y();
+                            }
+                            rect
+                        })
+                    }),
             );
             self.dirty.union_with(geometry);
             self.dirty.union_with(scroll);

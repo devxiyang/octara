@@ -369,10 +369,16 @@ fn mount_element(
     mount_prop(cx, node, rare.disabled, NodeChange::Disabled);
     mount_prop(cx, node, rare.native_props, NodeChange::NativeProps);
     if let Some(metadata) = rare.terminal {
-        if let Some(mut frame) = rare.terminal_frame {
+        let (mut frame, mut caret) = (rare.terminal_frame, rare.terminal_caret);
+        if frame.is_some() || caret.is_some() {
             cx.bind(node, move |read| {
                 let mut metadata = metadata.clone();
-                metadata.frame = Some(frame(read));
+                if let Some(frame) = &mut frame {
+                    metadata.frame = Some(frame(read));
+                }
+                if let Some(caret) = &mut caret {
+                    metadata.caret = Some(caret(read));
+                }
                 NodeChange::Terminal(metadata)
             });
         } else {

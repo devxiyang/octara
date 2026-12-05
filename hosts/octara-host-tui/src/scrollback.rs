@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 enum Entry {
     View(View),
-    Paragraph(Rich),
+    Paragraph(Rich, bool),
+    EndTurn,
 }
 
 #[derive(Clone, Default)]
@@ -24,7 +25,11 @@ impl ScrollbackSink {
     /// Queues already parsed paragraph runs for terminal history.
     /// Inline attachments use the standard offscreen view path.
     pub fn commit_paragraph(&self, paragraph: Rich) -> bool {
-        if paragraph.attachments().is_empty() { self.push(Entry::Paragraph(paragraph)) } else { self.commit(text(paragraph).fill_width()) }
+        if paragraph.attachments().is_empty() {
+            self.push(Entry::Paragraph(paragraph, false))
+        } else {
+            self.commit(text(paragraph).fill_width())
+        }
     }
 
     fn push(&self, entry: Entry) -> bool {
@@ -48,16 +53,26 @@ impl ScrollbackSink {
     }
 
     pub(crate) fn paragraph_pending(&self) -> bool {
-        matches!(self.0.borrow().front(), Some(Entry::Paragraph(_)))
+        matches!(self.0.borrow().front(), Some(Entry::Paragraph(..) | Entry::EndTurn))
     }
 
-    pub(crate) fn take_paragraph(&self) -> Option<Rich> {
+    pub(crate) fn take_paragraph(&self) -> Option<(Rich, bool)> {
         let mut queue = self.0.borrow_mut();
-        if !matches!(queue.front(), Some(Entry::Paragraph(_))) {
+        if !matches!(queue.front(), Some(Entry::Paragraph(..))) {
             return None;
         }
-        let Some(Entry::Paragraph(paragraph)) = queue.pop_front() else { unreachable!() };
-        Some(paragraph)
+        let Some(Entry::Paragraph(paragraph, prompt)) = queue.pop_front() else { unreachable!() };
+        Some((paragraph, prompt))
+    }
+
+    pub(crate) fn take_turn_end(&self) -> bool {
+        let mut queue = self.0.borrow_mut();
+        if matches!(queue.front(), Some(Entry::EndTurn)) {
+            queue.pop_front();
+            true
+        } else {
+            false
+        }
     }
 
     pub(crate) fn pending(&self) -> bool {
@@ -72,5 +87,13 @@ impl ScrollbackCommitSink for ScrollbackSink {
 
     fn commit_paragraph(&self, paragraph: Rich) -> bool {
         ScrollbackSink::commit_paragraph(self, paragraph)
+    }
+
+    fn begin_turn(&self, prompt: Rich) -> bool {
+        self.push(Entry::Paragraph(prompt, true))
+    }
+
+    fn end_turn(&self) -> bool {
+        self.push(Entry::EndTurn)
     }
 }

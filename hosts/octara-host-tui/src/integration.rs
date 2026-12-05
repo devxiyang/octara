@@ -3,7 +3,7 @@
 use crate::FrameWriter;
 use crate::clipboard::ClipboardFormat;
 use crate::tty::Output;
-use octara::tui::{ProcessHandoffSink, ProgressState, TuiNotification, TuiUrlOpener, TuiWindow, UrlOutcome};
+use octara::tui::{ProcessHandoffSink, ProgressState, TuiDirectory, TuiNotification, TuiUrlOpener, TuiWindow, UrlOutcome};
 #[cfg(not(windows))]
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -41,6 +41,7 @@ impl ProcessHandoffSink for Handoff {
 #[derive(Default)]
 struct WindowState {
     title: Option<String>,
+    directory: Option<std::path::PathBuf>,
     progress: ProgressState,
 }
 
@@ -75,6 +76,9 @@ impl Integration {
         let state = self.state.lock().expect("terminal integration lock poisoned");
         if let Some(title) = &state.title {
             self.send(title_command(title));
+        }
+        if let Some(bytes) = state.directory.as_deref().and_then(crate::protocol::directory) {
+            self.send(bytes);
         }
         if state.progress != ProgressState::Hidden {
             self.send(progress_command(state.progress));
@@ -204,6 +208,25 @@ mod tests {
             ["javascript:alert(1)", "file:///tmp/demo", "//sample.org", "https:///etc", "https:// user", "https://x\x1b", "https://user@x"]
         {
             assert!(!web_url(url), "{url}");
+        }
+    }
+}
+
+impl TuiDirectory for Integration {
+    fn set_directory(&self, path: &std::path::Path) -> bool {
+        if self.remote {
+            return false;
+        }
+        let Some(bytes) = crate::protocol::directory(path) else { return false };
+        let mut state = self.state.lock().expect("terminal integration lock poisoned");
+        if state.directory.as_deref() == Some(path) {
+            return true;
+        }
+        if self.send(bytes) {
+            state.directory = Some(path.to_owned());
+            true
+        } else {
+            false
         }
     }
 }

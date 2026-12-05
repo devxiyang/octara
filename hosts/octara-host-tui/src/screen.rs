@@ -2,12 +2,13 @@ use crate::ansi::{Ansi, CursorShape, FrameWriter};
 use crate::cell::Grid;
 use crate::history::HistoryRows;
 use crate::{Capabilities, InlineExitPolicy, ScreenMode, TuiOptions};
-use std::io;
+use std::{io, io::Write};
 
 pub(crate) struct Frame<'a> {
     pub terminal: (usize, usize),
     pub history: HistoryRows<'a>,
     pub caret: Option<(usize, usize, CursorShape)>,
+    pub tint: Option<[u8; 3]>,
     pub options: TuiOptions,
     pub capabilities: Capabilities,
 }
@@ -20,6 +21,7 @@ pub(crate) struct Screen {
     pub anchor: Option<usize>,
     pub resize_cursor: Option<usize>,
     caret: Option<(usize, usize, CursorShape)>,
+    tint: Option<[u8; 3]>,
     ansi: Ansi,
     #[cfg(feature = "inline-images")]
     pub graphics: crate::graphics::Graphics,
@@ -35,7 +37,7 @@ impl Screen {
     }
 
     pub(crate) fn present(&mut self, grid: &mut Grid, frame: Frame<'_>, writer: &mut dyn FrameWriter) -> io::Result<bool> {
-        let Frame { terminal, history, caret, options, capabilities } = frame;
+        let Frame { terminal, history, caret, tint, options, capabilities } = frame;
         let (cols, rows) = terminal;
         let resized = self.terminal != terminal;
         let inline = options.split_footer();
@@ -45,11 +47,18 @@ impl Screen {
         let graphics_changed = capabilities.kitty_graphics && (self.graphics.changed() || reset);
         #[cfg(not(feature = "inline-images"))]
         let graphics_changed = false;
-        if !reset && !graphics_changed && self.caret == caret && self.grid.row_versions == grid.row_versions {
+        if !reset
+            && !graphics_changed
+            && history.bytes.is_empty()
+            && self.caret == caret
+            && self.tint == tint
+            && self.grid.row_versions == grid.row_versions
+        {
             return Ok(false);
         }
         let ansi = &mut self.ansi;
         ansi.begin(capabilities.color, capabilities.repeat);
+        ansi.set_styled_underlines(capabilities.styled_underlines);
         let recovering = inline && resized && self.terminal.1 != 0;
         let mut physical_anchor = if inline { self.anchor } else { Some(0) };
         if inline {
@@ -90,9 +99,9 @@ impl Screen {
             } else {
                 ansi.erase_down();
             }
-            ansi.bytes.extend_from_slice(history.bytes);
             physical_anchor = physical_anchor.map(|anchor| (anchor + history.rows).min(rows - 1));
         }
+        ansi.bytes.extend_from_slice(history.bytes);
         let retained = if reset { 0 } else { previous };
         if recovering && history.rows == 0 {
             // Repaint where the emulator left the live view. LF at the margin
@@ -129,6 +138,13 @@ impl Screen {
             // can then discard the rows below it when the screen shrinks.
             ansi.position(0, 0);
         }
+        if self.tint != tint {
+            if let Some([r, g, b]) = tint {
+                let _ = write!(ansi.bytes, "\x1b]12;#{r:02x}{g:02x}{b:02x}\x1b\\");
+            } else {
+                ansi.bytes.extend_from_slice(b"\x1b]112\x1b\\");
+            }
+        }
         ansi.finish(caret);
         writer.write_frame(&ansi.bytes)?;
         #[cfg(feature = "inline-images")]
@@ -139,6 +155,7 @@ impl Screen {
         self.anchor = physical_anchor;
         self.terminal = terminal;
         self.caret = caret;
+        self.tint = tint;
         std::mem::swap(&mut self.grid, grid);
         Ok(true)
     }
@@ -147,6 +164,7 @@ impl Screen {
         self.terminal = (0, 0);
         self.cursor_row = 0;
         self.caret = None;
+        self.tint = None;
         self.anchor = cursor;
         self.resize_cursor = None;
         #[cfg(feature = "inline-images")]

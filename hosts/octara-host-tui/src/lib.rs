@@ -31,6 +31,7 @@ mod encoding;
 mod input;
 #[cfg(any(unix, windows))]
 mod integration;
+mod protocol;
 
 pub use input::{InputDecoder, KeyPhase, MouseEvent, TerminalEvent};
 

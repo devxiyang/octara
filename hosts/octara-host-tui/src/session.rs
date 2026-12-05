@@ -3,7 +3,7 @@ use crate::wheel::{TuiScrollPhysics, WheelBurst, WheelReport, WheelRoute};
 use crate::{Capabilities, FrameWriter, KeyPhase, MouseEvent, ScrollbackSink, TerminalEvent, TuiHostEngine, TuiOptions};
 use octara::tui::{
     ClipboardContent, ClipboardOutcome, ClipboardSink, ConsoleLogSink, ScrollbackCommit, TuiCapabilities, TuiCapabilitiesKey,
-    TuiClipboardKey, TuiConsoleLogKey, TuiScrollbackKey,
+    TuiClipboardKey, TuiConsoleLogKey, TuiPalette, TuiPaletteKey, TuiPointer, TuiScrollbackKey,
 };
 use octara::{App, BuildCx, IntoView, Signal, WindowId, WindowOptions};
 use octara_core::model::ask::ClipboardItem;
@@ -22,6 +22,8 @@ pub struct TuiSession {
     window: WindowId,
     options: TuiOptions,
     capabilities: Signal<TuiCapabilities>,
+    palette: Signal<TuiPalette>,
+    terminal: Capabilities,
     log: ConsoleLogSink,
     clipboard: Rc<dyn ClipboardSink>,
     wheel: WheelBurst,
@@ -93,19 +95,23 @@ impl TuiSession {
                 rows: size.1,
                 icons: options.icons,
             });
-            signal_slot.set(Some(caps));
+            let palette = cx.signal(capabilities.palette());
+            signal_slot.set(Some((caps, palette)));
+            cx.provide_env::<TuiPaletteKey>(palette.read_only());
             cx.provide_env::<TuiCapabilitiesKey>(caps.read_only());
             cx.provide_env::<TuiConsoleLogKey>(log);
             cx.provide_env::<TuiClipboardKey>(clipboard_env);
             build(cx)
         })?;
         app.runtime_mut().set_scroll_physics(window, TuiScrollPhysics)?;
-        let capabilities = capability_slot.get().expect("terminal window built");
+        let (capability_signal, palette) = capability_slot.get().expect("terminal window built");
         Ok(Self {
             app,
             window,
             options,
-            capabilities,
+            capabilities: capability_signal,
+            palette,
+            terminal: capabilities,
             log: console,
             clipboard,
             wheel: WheelBurst::default(),
@@ -229,6 +235,14 @@ impl TuiSession {
                 self.log.log(if active { "Terminal focused" } else { "Terminal unfocused" });
                 self.app.dispatch(self.window, Input::Interaction(InteractionEvent::WindowActive(active)))?;
             }
+            TerminalEvent::Appearance(scheme) => {
+                self.update_palette(TuiPalette { scheme: Some(scheme), ..self.terminal.palette() })?;
+            }
+            TerminalEvent::PaletteColor { foreground, rgb } => {
+                let mut palette = self.terminal.palette();
+                crate::protocol::put_color(&mut palette, foreground, rgb);
+                self.update_palette(palette)?;
+            }
             TerminalEvent::Paste(text) => {
                 // A bracketed payload is one host gesture and one EditorSession edit.
                 self.app.dispatch(self.window, Input::Host(HostReply::Paste(PasteEvent { items: vec![ClipboardItem::Text(text)] })))?;
@@ -262,6 +276,32 @@ impl TuiSession {
             _ => {}
         }
         self.flush_history()
+    }
+
+    fn update_palette(&mut self, palette: TuiPalette) -> Result<(), AppError> {
+        let before = self.terminal.palette();
+        if before == palette {
+            return Ok(());
+        }
+        let previous_scheme = self.options.theme(self.terminal).scheme;
+        self.terminal.foreground = palette.foreground;
+        self.terminal.background = palette.background;
+        self.terminal.reported_scheme = palette.scheme;
+        let theme = self.options.theme(self.terminal);
+        self.app.runtime_mut().with_host_engine_mut::<TuiHostEngine, _>(self.window, |_, engine| engine.set_palette(palette));
+        let signal = self.palette;
+        self.app.update_window(self.window, |write| {
+            write.set_if_changed(signal, palette);
+            if theme.scheme != previous_scheme {
+                write.set_window_theme(theme);
+            }
+        })
+    }
+
+    pub(crate) fn pointer_shape(&self, col: usize, row: usize) -> TuiPointer {
+        let Some(window) = self.app.runtime().window(self.window) else { return TuiPointer::Default };
+        let Some(engine) = window.host_engine::<TuiHostEngine>() else { return TuiPointer::Default };
+        engine.pointer_shape(window.tree(), col, row)
     }
 
     pub(crate) fn resize_at(&mut self, cols: u16, rows: u16, cursor: Option<usize>) -> Result<(), AppError> {

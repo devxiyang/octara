@@ -149,6 +149,7 @@ struct RareProps {
     native_props: Option<Prop<TypedNativeProps>>,
     terminal: Option<Box<octara_core::model::terminal::CellMetadata>>,
     terminal_frame: Option<ReadValue<Arc<octara_core::model::terminal::FrameBuffer>>>,
+    terminal_caret: Option<ReadValue<octara_core::model::terminal::TuiCaret>>,
     image_state: Option<Signal<ImageState>>,
 }
 

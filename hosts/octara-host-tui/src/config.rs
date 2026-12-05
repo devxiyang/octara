@@ -18,6 +18,7 @@ pub struct TuiOptions {
     pub mouse: Option<bool>,
     pub units: UnitScale,
     pub cursor: CursorShape,
+    pub tint_cursor: bool,
     pub color_scheme: Option<ColorScheme>,
 }
 
@@ -37,6 +38,7 @@ impl Default for TuiOptions {
             mouse: None,
             units: UnitScale::Cell,
             cursor: CursorShape::Bar,
+            tint_cursor: false,
             color_scheme: None,
         }
     }
@@ -81,6 +83,10 @@ pub struct Capabilities {
     pub grapheme_clusters: bool,
     pub kitty_keyboard: bool,
     pub background: Option<Color>,
+    pub foreground: Option<Color>,
+    pub reported_scheme: Option<ColorScheme>,
+    pub styled_underlines: bool,
+    pub pointer_shapes: bool,
     pub color: ColorTier,
     pub repeat: bool,
     #[cfg(feature = "inline-images")]
@@ -94,6 +100,10 @@ impl Default for Capabilities {
             grapheme_clusters: false,
             kitty_keyboard: false,
             background: None,
+            foreground: None,
+            reported_scheme: None,
+            styled_underlines: false,
+            pointer_shapes: false,
             color: ColorTier::Ansi256,
             repeat: false,
             #[cfg(feature = "inline-images")]
@@ -104,6 +114,9 @@ impl Default for Capabilities {
 
 impl Capabilities {
     pub fn scheme(self) -> ColorScheme {
+        if let Some(scheme) = self.reported_scheme {
+            return scheme;
+        }
         if let Some(color) = self.background {
             let [r, g, b, _] = color.components;
             if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 {
@@ -111,6 +124,10 @@ impl Capabilities {
             }
         }
         ColorScheme::Dark
+    }
+
+    pub(crate) fn palette(self) -> octara::tui::TuiPalette {
+        octara::tui::TuiPalette { foreground: self.foreground, background: self.background, scheme: self.reported_scheme }
     }
 
     pub(crate) fn width(self) -> WidthPolicy {
