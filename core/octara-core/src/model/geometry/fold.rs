@@ -55,22 +55,20 @@ impl WindowViewport {
 
     /// Returns a usable rectangle on the anchor's side of the fold, excluding system occlusions.
     pub fn overlay_bounds_for(&self, anchor: Option<Point>) -> Rect {
-        if self.fold.is_none() && self.occlusions.is_empty() {
-            return self.safe_bounds();
-        }
         let safe = self.visible_bounds();
+        if self.fold.is_none() && self.occlusions.is_empty() {
+            return safe;
+        }
         let Some((first, second)) = self.split_segments() else { return clear_rect(safe, &self.occlusions, anchor) };
-        let first = first.intersect(&safe);
-        let second = second.intersect(&safe);
         if let Some(anchor) = anchor {
             let on_first = match self.fold.expect("split uses a fold").orientation {
                 Orientation::Vertical => anchor.x < (first.right() + second.x) * 0.5,
                 Orientation::Horizontal => anchor.y < (first.bottom() + second.y) * 0.5,
             };
-            return clear_rect(if on_first { first } else { second }, &self.occlusions, Some(anchor));
+            return clear_rect((if on_first { first } else { second }).intersect(&safe), &self.occlusions, Some(anchor));
         }
-        let first = clear_rect(first, &self.occlusions, None);
-        let second = clear_rect(second, &self.occlusions, None);
+        let first = clear_rect(first.intersect(&safe), &self.occlusions, None);
+        let second = clear_rect(second.intersect(&safe), &self.occlusions, None);
         if area(first) >= area(second) { first } else { second }
     }
 }
@@ -163,6 +161,20 @@ mod tests {
         assert_eq!(bottom, Rect::new(292.0, 320.0, 480.0, 180.0));
         let top = viewport.overlay_bounds_for(Some(Point::new(520.0, 240.0)));
         assert_eq!(top, Rect::new(12.0, 24.0, 760.0, 276.0));
+    }
+
+    #[test]
+    fn keyboard_does_not_move_the_hinge_used_to_choose_a_segment() {
+        let mut viewport = book();
+        viewport.fold = Some(DisplayFold {
+            bounds: Rect::new(0.0, 300.0, 800.0, 20.0),
+            orientation: Orientation::Horizontal,
+            ..viewport.fold.unwrap()
+        });
+        viewport.keyboard_inset = 460.0;
+        let near_hinge = viewport.overlay_bounds_for(Some(Point::new(520.0, 290.0)));
+        assert_eq!(near_hinge, Rect::new(12.0, 24.0, 760.0, 156.0));
+        assert!(viewport.overlay_bounds_for(Some(Point::new(520.0, 340.0))).is_empty());
     }
 
     #[test]

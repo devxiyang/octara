@@ -71,7 +71,6 @@ impl HostEngine for NativeEngine {
         self.text.begin_stage();
         self.text.retire(delta);
         let retire = retire.and_then(CpuTimer::elapsed).unwrap_or_default();
-        let layout_viewport = WindowViewport { size: viewport.unobscured_size(), keyboard_inset: 0.0, ..viewport.clone() };
         let sampled_at = Duration::from_secs_f64(now);
         self.query_cache.stage(tree.id(), viewport.clone(), sampled_at);
         self.layout.begin_resize_reconciliation(sampled_at);
@@ -81,16 +80,15 @@ impl HostEngine for NativeEngine {
             (cold, self.text.fork_for_layout_check())
         });
         let layout_time = self.profile.is_some().then(CpuTimer::start);
-        let updates = if self.text.can_reuse_projection()
-            && self.layout.patch_retained_geometry(tree, delta, layout_viewport.clone(), &mut self.text)
-        {
-            if delta.scroll_dirty.is_empty() {
-                self.text.clear_project_changes();
-            }
-            Vec::new()
-        } else {
-            self.layout.project_with_shaping(tree, delta, layout_viewport.clone(), &mut self.text)
-        };
+        let updates =
+            if self.text.can_reuse_projection() && self.layout.patch_retained_geometry(tree, delta, viewport.clone(), &mut self.text) {
+                if delta.scroll_dirty.is_empty() {
+                    self.text.clear_project_changes();
+                }
+                Vec::new()
+            } else {
+                self.layout.project_with_shaping(tree, delta, viewport.clone(), &mut self.text)
+            };
         let layout_time = layout_time.and_then(CpuTimer::elapsed);
         if let (Some(profile), Some(layout_time)) = (&mut self.profile, layout_time) {
             let text = self.text.take_layout_time();
@@ -112,7 +110,7 @@ impl HostEngine for NativeEngine {
             profile.record_paint(paint_time);
         }
         if let Some((mut cold, mut text)) = oracle.filter(|_| self.layout.allows_cold_layout_check()) {
-            cold.project_with_shaping(tree, delta, layout_viewport, &mut text);
+            cold.project_with_shaping(tree, delta, viewport.clone(), &mut text);
             self.check_layout(tree, &cold);
         }
         self.native.project(tree, &self.layout, viewport);

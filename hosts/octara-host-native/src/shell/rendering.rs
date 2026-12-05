@@ -117,6 +117,11 @@ impl Shell {
         else {
             return Ok(());
         };
+        let layout_draw = cfg!(target_os = "ios") && matches!(trigger, DrawTrigger::ResizeEnd(_));
+        #[cfg(target_os = "ios")]
+        if layout_draw {
+            host.prepare_layout_draw()?;
+        }
         let now = Instant::now();
         let sample =
             if self.config.manual_clock { self.app.runtime().now() } else { trigger.target().saturating_duration_since(self.started) };
@@ -141,6 +146,9 @@ impl Shell {
                     Candidate::Frame(frame) => {
                         host.retain_prepared(Some(*frame));
                         break;
+                    }
+                    Candidate::Outlines(missing) if layout_draw => {
+                        assets.install_outlines(missing.prepare()).map_err(|error| error.to_string())?;
                     }
                     Candidate::Outlines(missing) => {
                         if let Some(outcome) = host.wait_for_outlines(missing, &assets, &self.sender, now, interval)? {

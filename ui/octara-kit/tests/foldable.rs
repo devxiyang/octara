@@ -45,6 +45,7 @@ fn fold_and_compact_switch_retain_nodes_scroll_and_draft() {
                 split_pane(split)
                     .id("split")
                     .adaptive_collapse(AdaptiveCollapse::Secondary)
+                    .follow_fold_orientation(true)
                     .fill_height()
                     .grow(1.0)
                     .primary(input().fill_width().value(draft).test_id("draft"))
@@ -95,9 +96,20 @@ fn fold_and_compact_switch_retain_nodes_scroll_and_draft() {
     assert!(inspect(&driver, "draft").1);
     assert_eq!(inspect(&driver, "scroll").0, scroll_node);
     assert!(!inspect(&driver, "scroll").1);
-    driver.dispatch(window, Input::Host(HostReply::ViewportChanged(viewport))).unwrap();
+    driver.dispatch(window, Input::Host(HostReply::ViewportChanged(viewport.clone()))).unwrap();
     assert!(inspect(&driver, "draft").1 && inspect(&driver, "scroll").1);
     assert_eq!(right_parent(&driver), 310.0);
+    let mut tent = viewport;
+    tent.fold =
+        Some(DisplayFold { orientation: Orientation::Horizontal, bounds: Rect::new(0.0, 290.0, 800.0, 30.0), ..tent.fold.unwrap() });
+    driver.dispatch(window, Input::Host(HostReply::ViewportChanged(tent))).unwrap();
+    assert_eq!(inspect(&driver, "draft").0, draft_node);
+    assert_eq!(inspect(&driver, "scroll").0, scroll_node);
+    let runtime = driver.app().runtime().window(window).unwrap();
+    let above = runtime.tree().physical_parent(draft_node).unwrap();
+    let below = runtime.tree().physical_parent(scroll_node).unwrap();
+    assert_eq!(runtime.geometry(above).unwrap().rect.bottom(), 290.0);
+    assert_eq!(runtime.geometry(below).unwrap().rect.y, 320.0);
     let (draft, offset) = driver.app_mut().update_window(window, |write| (write.get(draft), write.get(offset))).unwrap();
     assert_eq!(draft, "keep this draft");
     assert_eq!(offset.y, 100.0);
@@ -136,4 +148,30 @@ fn popup_and_dialog_stay_inside_their_fold_segments() {
     driver.app_mut().update_window(window, |write| write.set(open, true)).unwrap();
     let panel = bounds(&driver, "dialog");
     assert!(panel.x >= 12.0 && panel.right() <= 390.0, "{panel:?}");
+}
+
+#[test]
+fn keyboard_clipping_a_horizontal_fold_keeps_a_popup_above_the_crease() {
+    let mut driver = HeadlessDriver::default();
+    let mut viewport = book();
+    viewport.keyboard_inset = 240.0;
+    viewport.fold =
+        Some(DisplayFold { bounds: Rect::new(0.0, 390.0, 800.0, 20.0), orientation: Orientation::Horizontal, ..viewport.fold.unwrap() });
+    let window = driver
+        .app_mut()
+        .open_window(WindowOptions { viewport, ..Default::default() }, |build| {
+            let popup = PopoverState::new(build, true);
+            vstack().fill().child(vstack().height(345).fixed()).child(
+                popover(popup)
+                    .test_id("keyboard")
+                    .trigger(hstack().size(25))
+                    .style_panel(|style| style.height(200))
+                    .content(|_| "Popup above keyboard"),
+            )
+        })
+        .unwrap();
+    let runtime = driver.app().runtime().window(window).unwrap();
+    let node = runtime.tree().test_ids("keyboard-popover")[0];
+    let bounds = runtime.geometry(node).unwrap().rect;
+    assert!(bounds.h > 0.0 && bounds.bottom() <= 390.0, "{bounds:?}");
 }

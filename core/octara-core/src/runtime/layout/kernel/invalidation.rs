@@ -307,7 +307,7 @@ impl LayoutKernel {
             }
             let mut compute = Compute::new(self, tree, text);
             if node == tree.root() {
-                compute.root(node, projection.viewport.size);
+                compute.root(node, projection.viewport.unobscured_size());
             } else if let Some(previous) = compute.kernel.boundary_states.get(node).map(|state| (**state).clone()) {
                 let (output, probes_changed) = compute.boundary(node, previous.input);
                 drop(compute);

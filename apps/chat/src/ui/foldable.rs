@@ -40,6 +40,7 @@ pub(super) fn panes(
         .id("chat-split")
         .adaptive_collapse(AdaptiveCollapse::Secondary)
         .align_to_fold(true)
+        .follow_fold_orientation(true)
         .fill()
         .primary(primary)
         .secondary(conversation(build, chat, listing, compact, toasts).fill())

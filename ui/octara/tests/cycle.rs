@@ -502,3 +502,50 @@ fn rich_editor_binding_settles_value_and_ranges_in_the_same_revision() {
 
 #[path = "cycle/behavior.rs"]
 mod behavior;
+
+#[test]
+fn host_size_classes_override_dimensions_without_invalidating_an_unchanged_fold() {
+    use std::sync::atomic::AtomicUsize;
+
+    let (mut app, _) = app();
+    let count = Arc::new(AtomicUsize::new(0));
+    let reads = count.clone();
+    let mut viewport = WindowViewport::new(Size::new(800.0, 450.0), 2.0);
+    viewport.horizontal_size_class = Some(SizeClass::Compact);
+    viewport.vertical_size_class = Some(SizeClass::Regular);
+    let id = app
+        .open_window(WindowOptions { viewport: viewport.clone(), ..Default::default() }, move |build| {
+            let env = build.env();
+            assert_eq!(build.sample(env.size_class), SizeClass::Compact);
+            assert_eq!(build.sample(env.vertical_size_class), SizeClass::Regular);
+            vstack()
+                .child(text(move |read: &mut ReadCx<'_>| {
+                    reads.fetch_add(1, Relaxed);
+                    format!("{:?}", read.get(env.display_fold))
+                }))
+                .child(
+                    text(move |read: &mut ReadCx<'_>| format!("{:?}/{:?}", read.get(env.size_class), read.get(env.vertical_size_class)))
+                        .test_id("classes"),
+                )
+        })
+        .unwrap();
+    let initial_reads = count.load(Relaxed);
+    viewport.horizontal_size_class = None;
+    viewport.vertical_size_class = None;
+    app.dispatch(id, Input::Host(HostReply::ViewportChanged(viewport.clone()))).unwrap();
+    assert_eq!(count.load(Relaxed), initial_reads);
+    let tree = app.window(id).unwrap().runtime().tree();
+    assert_eq!(tree.text(tree.test_ids("classes")[0]).unwrap().text.as_ref(), "Regular/Compact");
+
+    viewport.fold = Some(DisplayFold {
+        bounds: Rect::new(388.0, 0.0, 24.0, 450.0),
+        margins: InsetRect::default(),
+        state: FoldState::HalfOpened,
+        orientation: Orientation::Vertical,
+    });
+    app.dispatch(id, Input::Host(HostReply::ViewportChanged(viewport.clone()))).unwrap();
+    assert_eq!(count.load(Relaxed), initial_reads + 1);
+    viewport.size.height += 10.0;
+    app.dispatch(id, Input::Host(HostReply::ViewportChanged(viewport))).unwrap();
+    assert_eq!(count.load(Relaxed), initial_reads + 1);
+}

@@ -74,10 +74,19 @@ fn pixel_digest(picture: &Picture) -> [u8; 32] {
 
 fn layout_digest(window: &WindowRuntime) -> [u8; 32] {
     let mut digest = Sha256::new();
-    let WindowViewport { size, scale, safe_area, keyboard_inset, .. } = window.options().viewport;
+    let viewport = &window.options().viewport;
+    let WindowViewport { size, scale, safe_area, keyboard_inset, .. } = *viewport;
     floats(&mut digest, [size.width, size.height, scale, keyboard_inset]);
     if let Some(rect) = mark_optional(&mut digest, safe_area) {
         floats(&mut digest, rect_coordinates(rect));
+    }
+    if viewport.horizontal_size_class.is_some()
+        || viewport.vertical_size_class.is_some()
+        || viewport.fold.is_some()
+        || !viewport.occlusions.is_empty()
+    {
+        digest.update(b"viewport display geometry");
+        digest.update(serde_json::to_vec(viewport).expect("serializable viewport display geometry"));
     }
     let tree = window.tree();
     for (node, _) in tree.nodes() {

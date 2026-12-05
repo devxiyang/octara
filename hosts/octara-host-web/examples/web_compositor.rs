@@ -269,9 +269,9 @@ mod browser {
         let source = receipt.node(item).unwrap();
         let mut initial = tree.initial_delta();
         initial.merge(mounted);
-        engine.project(&tree, &initial, viewport, 0.0).unwrap();
+        engine.project(&tree, &initial, viewport.clone(), 0.0).unwrap();
         assert!(engine.paint_receipts().is_empty());
-        engine.commit(&mut tree, viewport, Duration::ZERO);
+        engine.commit(&mut tree, viewport.clone(), Duration::ZERO);
         let initial = [PaintReceipt { source, outcome: PaintOutcome::Rendered }];
         assert_eq!(engine.paint_receipts(), initial);
         let element = surface.query_selector("[data-octara-id=rollback-paint]")?.unwrap();
@@ -281,15 +281,15 @@ mod browser {
         let mut tx = tree.transaction();
         tx.change(tree.node_ref(source), paint(CustomPass::new(CustomPassMode::Retained).into()));
         let (_, changed) = tree.apply(tx.finish()).unwrap();
-        engine.project(&tree, &changed, viewport, 1.0).unwrap();
+        engine.project(&tree, &changed, viewport.clone(), 1.0).unwrap();
         assert_eq!(engine.paint_receipts(), initial);
         assert!(!element.get_attribute("style").unwrap().contains("backdrop-filter"));
         engine.rollback();
         assert_eq!(engine.paint_receipts(), initial);
         assert_eq!(element.get_attribute("style").unwrap(), initial_style);
 
-        engine.project(&tree, &changed, viewport, 1.0).unwrap();
-        engine.commit(&mut tree, viewport, Duration::from_secs(1));
+        engine.project(&tree, &changed, viewport.clone(), 1.0).unwrap();
+        engine.commit(&mut tree, viewport.clone(), Duration::from_secs(1));
         assert_eq!(
             engine.paint_receipts(),
             [PaintReceipt { source, outcome: PaintOutcome::Fallback { reason: PaintFallback::UnsupportedProgram } }]
@@ -297,7 +297,7 @@ mod browser {
         let mut tx = tree.transaction();
         tx.retire(tree.node_ref(source), Retirement::Destroy);
         let (_, retired) = tree.apply(tx.finish()).unwrap();
-        engine.project(&tree, &retired, viewport, 2.0).unwrap();
+        engine.project(&tree, &retired, viewport.clone(), 2.0).unwrap();
         engine.commit(&mut tree, viewport, Duration::from_secs(2));
         assert!(engine.paint_receipts().is_empty());
         Ok(())
@@ -357,12 +357,12 @@ mod browser {
         for (node, handle) in nodes.into_iter().zip(&handles) {
             initial.merge(tree.apply_runtime(update(node, handle)));
         }
-        engine.project(&tree, &initial, viewport, 0.0).unwrap();
+        engine.project(&tree, &initial, viewport.clone(), 0.0).unwrap();
         assert!(sources.iter().all(|source| source.is_connected()));
         engine.rollback();
         assert!(sources.iter().all(|source| !source.is_connected()));
-        engine.project(&tree, &initial, viewport, 0.0).unwrap();
-        engine.commit(&mut tree, viewport, Duration::ZERO);
+        engine.project(&tree, &initial, viewport.clone(), 0.0).unwrap();
+        engine.commit(&mut tree, viewport.clone(), Duration::ZERO);
 
         let containers = sources.each_ref().map(|source| source.parent_node().unwrap());
         let placements = containers.each_ref().map(|container| container.parent_node().unwrap());
@@ -380,12 +380,12 @@ mod browser {
         for (node, handle) in nodes.into_iter().zip(handles.iter().rev()) {
             swapped.merge(tree.apply_runtime(update(node, handle)));
         }
-        engine.project(&tree, &swapped, viewport, 0.0).unwrap();
+        engine.project(&tree, &swapped, viewport.clone(), 0.0).unwrap();
         assert_swapped(true);
         engine.rollback();
         assert_swapped(false);
-        engine.project(&tree, &swapped, viewport, 0.0).unwrap();
-        engine.commit(&mut tree, viewport, Duration::ZERO);
+        engine.project(&tree, &swapped, viewport.clone(), 0.0).unwrap();
+        engine.commit(&mut tree, viewport.clone(), Duration::ZERO);
         assert_swapped(true);
 
         let transformed = placements[1].unchecked_ref::<HtmlElement>();
@@ -393,7 +393,7 @@ mod browser {
         let mut tx = tree.transaction();
         tx.retire(tree.node_ref(nodes[1]), Retirement::VisibleExit);
         let (_, exit) = tree.apply(tx.finish()).unwrap();
-        let feedback = engine.project(&tree, &exit, viewport, 0.0).unwrap();
+        let feedback = engine.project(&tree, &exit, viewport.clone(), 0.0).unwrap();
         if expect_motion {
             assert!(feedback.next_deadline.is_some());
             let exiting = transformed.get_bounding_client_rect();
@@ -408,12 +408,12 @@ mod browser {
         let mut tx = tree.transaction();
         tx.retire(tree.node_ref(nodes[1]), Retirement::Destroy);
         let (_, retired) = tree.apply(tx.finish()).unwrap();
-        engine.project(&tree, &retired, viewport, 0.0).unwrap();
+        engine.project(&tree, &retired, viewport.clone(), 0.0).unwrap();
         assert!(containers[0].parent_node().is_none());
         engine.rollback();
         assert_swapped(true);
         assert!(sources[0].is_connected());
-        engine.project(&tree, &retired, viewport, 0.0).unwrap();
+        engine.project(&tree, &retired, viewport.clone(), 0.0).unwrap();
         engine.commit(&mut tree, viewport, Duration::ZERO);
         assert!(containers[0].parent_node().is_none());
         assert!(!sources[0].is_connected());

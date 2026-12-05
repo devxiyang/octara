@@ -365,6 +365,25 @@ impl Placement {
         Placed { x, y, side, limit, clamped: neither_fits && !self.fit }
     }
 
+    /// Fits both axes inside a reserved segment, including when the anchor is obscured.
+    #[doc(hidden)]
+    pub fn place_within(self, anchor: Rect, natural: Size, bounds: Rect) -> Placed {
+        let placement = self.fit(true).viewport_inset(self.viewport_inset.min(bounds.w.min(bounds.h) * 0.25));
+        let usable = Size::new((bounds.w - 2.0 * placement.viewport_inset).max(0.0), (bounds.h - 2.0 * placement.viewport_inset).max(0.0));
+        let mut placed = placement.place(anchor, natural, bounds);
+        let mut size = Size::new(natural.width.min(usable.width), natural.height.min(usable.height));
+        let (actual, authored) = match placed.side {
+            Side::Top | Side::Bottom => (&mut size.height, natural.height),
+            Side::Left | Side::Right => (&mut size.width, natural.width),
+        };
+        if let Some(limit) = placed.limit {
+            *actual = actual.min(limit);
+        }
+        placed.limit = (authored > *actual).then_some(*actual);
+        let position = placement.position(placed.side, anchor, size, bounds);
+        Placed { x: position.x, y: position.y, ..placed }
+    }
+
     /// Positions an already measured overlay on its chosen side of the anchor.
     pub fn position(self, side: Side, anchor: Rect, size: Size, bounds: Rect) -> Point {
         let Size { width, height } = size;
@@ -392,6 +411,15 @@ impl Placement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_anchor_inside_an_occlusion_cannot_expand_the_usable_popup_extent() {
+        let bounds = Rect::new(0.0, 0.0, 120.0, 38.0);
+        let anchor = Rect::new(30.0, 100.0, 20.0, 10.0);
+        let placed = Placement::BELOW.place_within(anchor, Size::new(90.0, 80.0), bounds);
+        assert_eq!(placed.limit, Some(22.0));
+        assert!(placed.y + placed.limit.unwrap() <= bounds.bottom());
+    }
 
     #[test]
     fn placement_flips_and_fits_inside_an_offset_safe_area() {

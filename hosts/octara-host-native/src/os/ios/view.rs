@@ -76,23 +76,16 @@ impl ContentView {
         if size.contains(&0) {
             return;
         }
-        let changed = {
-            let layer = self.ivars().render_layer.borrow();
-            layer.as_ref().is_some_and(|layer| {
-                let extent = NSSize::new(f64::from(size[0]), f64::from(size[1]));
-                if self.ivars().extent.replace(Some((size, scale))) == Some((size, scale)) {
-                    return false;
-                }
-                CATransaction::begin();
-                CATransaction::setDisableActions(true);
-                layer.setContentsScale(scale);
-                layer.setDrawableSize(extent);
-                CATransaction::commit();
-                true
-            })
-        };
-        if changed {
-            let state = self.ivars();
+        let state = self.ivars();
+        let next = Some((size, scale));
+        let layer = (state.extent.get() != next).then(|| state.render_layer.borrow().clone()).flatten();
+        if let Some(layer) = layer {
+            state.extent.set(next);
+            CATransaction::begin();
+            CATransaction::setDisableActions(true);
+            let _transaction = std::mem::DropGuard::new((), |()| CATransaction::commit());
+            layer.setContentsScale(scale);
+            layer.setDrawableSize(NSSize::new(f64::from(size[0]), f64::from(size[1])));
             state.viewport.replace(self.viewport());
             app::layout_changed(state.id);
         } else {

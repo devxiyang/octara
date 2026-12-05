@@ -542,12 +542,11 @@ pub(crate) fn style(
         if slot.placed.is_none() {
             css.push_str("visibility:hidden;");
         }
-        let safe = viewport.safe_bounds();
+        let safe = viewport.visible_bounds();
         let available = viewport.overlay_bounds_for(slot.placed.map(|placed| Point::new(placed.x, placed.y)));
         let restricted = available != safe;
+        let inset = if restricted { placement.viewport_inset.min(available.w.min(available.h) * 0.25) } else { placement.viewport_inset };
         if placement.fit || restricted {
-            let inset =
-                if restricted { placement.viewport_inset.min(available.w.min(available.h) * 0.25) } else { placement.viewport_inset };
             let (property, extent) = match placement.side {
                 Side::Top | Side::Bottom => ("max-width", available.w),
                 Side::Left | Side::Right => ("max-height", available.h),
@@ -559,7 +558,17 @@ pub(crate) fn style(
         }
         if let Some(Placed { x, y, side, limit, .. }) = slot.placed {
             let _ = write!(css, "left:{x}px;top:{y}px;");
-            if let Some(limit) = limit {
+            if restricted {
+                let mut width = (available.right() - x - inset).max(0.0);
+                let mut height = (available.bottom() - y - inset).max(0.0);
+                if let Some(limit) = limit {
+                    match side {
+                        Side::Top | Side::Bottom => height = height.min(limit),
+                        Side::Left | Side::Right => width = width.min(limit),
+                    }
+                }
+                let _ = write!(css, "max-width:{width}px;max-height:{height}px;overflow:auto;");
+            } else if let Some(limit) = limit {
                 let axis = match side {
                     Side::Top | Side::Bottom => "height",
                     Side::Left | Side::Right => "width",

@@ -107,7 +107,7 @@ impl LayoutKernel {
         updates: &mut Vec<RuntimeOp>,
     ) {
         let viewport = projection.viewport.clone();
-        let safe_bounds = viewport.safe_bounds();
+        let safe_bounds = viewport.visible_bounds();
         while let Some((_, node)) = projection.anchors.pop_first() {
             projection.placed.insert(node);
             let slot = tree.overlay(node);
@@ -117,7 +117,13 @@ impl LayoutKernel {
             };
             self.work.anchors += 1;
             let target_bounds = tree.is_shown(node).then(|| self.anchor_bounds(tree, text, target)).flatten();
-            let Some(target) = target_bounds else {
+            let target_bounds = target_bounds
+                .map(|target| {
+                    let center = Point::new(target.x + target.w * 0.5, target.y + target.h * 0.5);
+                    (target, viewport.overlay_bounds_for(Some(center)))
+                })
+                .filter(|(_, safe)| !safe.is_empty() || *safe == safe_bounds);
+            let Some((target, safe)) = target_bounds else {
                 self.placement.set(node, Some(AnchorPlacement::Suppressed));
                 if self.frames.contains_key(node) {
                     self.walk_frames(tree, text, node, projection);
@@ -130,7 +136,6 @@ impl LayoutKernel {
             if !tree.is_live(node) || !tree.physical_parent(node).is_some_and(|parent| self.frames.contains_key(parent)) {
                 continue;
             }
-            let safe = viewport.overlay_bounds_for(Some(Point::new(target.x + target.w * 0.5, target.y + target.h * 0.5)));
             let placement = if safe != safe_bounds {
                 placement.fit(true).viewport_inset(placement.viewport_inset.min(safe.w.min(safe.h) * 0.25))
             } else {
@@ -213,7 +218,7 @@ impl LayoutKernel {
         let size = tree
             .physical_parent(node)
             .and_then(|parent| self.frames.get(parent))
-            .map_or(viewport.size, |frame| rect_size(frame.local_client));
+            .map_or(viewport.unobscured_size(), |frame| rect_size(frame.local_client));
         Compute::new(self, tree, text).root(node, size);
     }
 

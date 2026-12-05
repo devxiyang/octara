@@ -248,7 +248,7 @@ impl DomEngine {
                 });
             }
         }
-        let safe_bounds = viewport.safe_bounds();
+        let safe_bounds = viewport.visible_bounds();
         let mut unsettled = FxHashSet::default();
         for &node in anchors {
             let Some(slot) = tree.overlay(node) else { continue };
@@ -287,12 +287,8 @@ impl DomEngine {
                 }
                 continue;
             }
-            let placement = if safe == safe_bounds {
-                placement
-            } else {
-                placement.fit(true).viewport_inset(placement.viewport_inset.min(safe.w.min(safe.h) * 0.25))
-            };
-            let placed = placement.place(anchor, natural, safe);
+            let placed =
+                if safe == safe_bounds { placement.place(anchor, natural, safe) } else { placement.place_within(anchor, natural, safe) };
             if slot.placed != Some(placed) {
                 feedback.updates.push(RuntimeOp::SetPlacement { node, placed: Some(placed) });
                 unsettled.insert(node);

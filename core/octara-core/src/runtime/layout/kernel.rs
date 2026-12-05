@@ -294,8 +294,9 @@ impl LayoutKernel {
 
         let previous_viewport = self.viewport.replace(viewport.clone());
         let viewport_changed = previous_viewport.as_ref() != Some(&viewport);
-        let size_changed = previous_viewport.as_ref().is_none_or(|previous| previous.size != viewport.size);
-        let window = Rect::new(0.0, 0.0, viewport.size.width, viewport.size.height);
+        let extent = viewport.unobscured_size();
+        let size_changed = previous_viewport.as_ref().is_none_or(|previous| previous.unobscured_size() != extent);
+        let window = Rect::new(0.0, 0.0, extent.width, extent.height);
         if self.window != window {
             self.window = window;
             self.invalidate_clip_cache();

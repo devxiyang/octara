@@ -248,6 +248,17 @@ impl MetalSurface {
         Ok(DrawnFrame { target, stamp, profile, progress })
     }
 
+    #[cfg(target_os = "ios")]
+    #[doc(hidden)]
+    pub fn finish_previous_frame(&self) -> Result<(), crate::MetalError> {
+        if let Some(window) = self.window.borrow_mut().as_mut()
+            && !window.state.ready_for_frame()
+        {
+            window.state.wait_for_frame()?;
+        }
+        Ok(())
+    }
+
     pub fn poll_completion(&self) {
         if let Ok(mut window) = self.window.try_borrow_mut()
             && let Some(window) = window.as_mut()

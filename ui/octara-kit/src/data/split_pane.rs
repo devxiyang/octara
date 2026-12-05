@@ -41,6 +41,7 @@ pub struct SplitPane {
     secondary_style: StylePatch,
     divider_style: StylePatch,
     align_to_fold: bool,
+    follow_fold_orientation: bool,
     adaptive_collapse: Option<AdaptiveCollapse>,
 }
 
@@ -56,6 +57,7 @@ pub fn split_pane(state: SplitPaneState) -> SplitPane {
         secondary_style: StylePatch::default(),
         divider_style: StylePatch::default(),
         align_to_fold: true,
+        follow_fold_orientation: false,
         adaptive_collapse: None,
     }
 }
@@ -82,6 +84,12 @@ impl SplitPane {
     /// Fits side-by-side panes around a vertical fold, or stacked panes around a horizontal one.
     pub fn align_to_fold(mut self, align: bool) -> Self {
         self.align_to_fold = align;
+        self
+    }
+
+    /// Also changes the layout axis when an active fold divides the other way.
+    pub fn follow_fold_orientation(mut self, follow: bool) -> Self {
+        self.follow_fold_orientation = follow;
         self
     }
 
@@ -115,11 +123,13 @@ impl SplitPane {
                 (read.get(env.size_class) == SizeClass::Compact).then(|| state.active_pane(read).unwrap_or_else(|| collapse.initial()))
             })
         });
+        let follow_fold_orientation = self.follow_fold_orientation;
         let bounds = self.align_to_fold.then(|| build.signal(None::<Rect>));
         let fold_gap = bounds.map(|bounds| {
             build.memo(move |read| {
                 let fold = read.get(env.display_fold)?;
-                if fold.state == FoldState::Closed || (fold.orientation == Orientation::Vertical) != horizontal {
+                let side_by_side = fold.orientation == Orientation::Vertical;
+                if fold.state == FoldState::Closed || !follow_fold_orientation && side_by_side != horizontal {
                     return None;
                 }
                 if compact_pane.and_then(|active| read.get(active)).is_some()
@@ -128,7 +138,7 @@ impl SplitPane {
                 {
                     return None;
                 }
-                fold_gap(fold.bounds, read.get(bounds)?, state.frame(read)?, horizontal)
+                fold_gap(fold.bounds, read.get(bounds)?, state.frame(read)?, side_by_side)
             })
         });
         let locale = KitLocale::get(build);
@@ -175,14 +185,16 @@ impl SplitPane {
             compact_pane.and_then(|active| read.get(active)).is_none() && fold_gap.and_then(|gap| read.get(gap)).is_none()
         });
         let space = hstack().fixed().decorative().style_with(move |read, style| {
-            let Some((_, width)) = fold_gap.and_then(|gap| read.get(gap)) else { return style.display(Display::None) };
-            if horizontal { style.width(width) } else { style.height(width) }
+            let Some(gap) = fold_gap.and_then(|gap| read.get(gap)) else { return style.display(Display::None) };
+            if gap.horizontal { style.width(gap.size) } else { style.height(gap.size) }
         });
         let primary = hstack().min_width(0).min_height(0).fixed().style_with(move |read, style| {
             if compact_pane.and_then(|active| read.get(active)).is_some() || state.is_collapsed(read, Pane::Secondary) {
                 return style.grow(1.0).basis(0.0);
             }
-            let size = fold_gap.and_then(|gap| read.get(gap)).map_or_else(|| state.primary_size(read), |(leading, _)| leading);
+            let (horizontal, size) = fold_gap
+                .and_then(|gap| read.get(gap))
+                .map_or_else(|| (horizontal, state.primary_size(read)), |gap| (gap.horizontal, gap.leading));
             if horizontal { style.width(size) } else { style.height(size) }
         });
         let secondary = hstack().grow(1.0).basis(0.0).min_width(0).min_height(0);
@@ -199,6 +211,14 @@ impl SplitPane {
             .child(controls)
             .child(space)
             .child(pane(secondary.style_patch(&self.secondary_style).child(self.secondary), Pane::Secondary));
+        let root = if follow_fold_orientation {
+            root.style_with(move |read, style| {
+                let horizontal = fold_gap.and_then(|gap| read.get(gap)).map_or(horizontal, |gap| gap.horizontal);
+                style.direction(if horizontal { FlexDirection::Row } else { FlexDirection::Column })
+            })
+        } else {
+            root
+        };
         let root = if let Some(bounds) = bounds { root.observe_layout_bounds(bounds) } else { root };
         let root = match self.id {
             Some(id) => root.test_id(id),
@@ -214,7 +234,14 @@ impl IntoView for SplitPane {
     }
 }
 
-fn fold_gap(fold: Rect, bounds: Rect, layout: LayoutBox, horizontal: bool) -> Option<(f32, f32)> {
+#[derive(Clone, Copy, PartialEq)]
+struct FoldGap {
+    horizontal: bool,
+    leading: f32,
+    size: f32,
+}
+
+fn fold_gap(fold: Rect, bounds: Rect, layout: LayoutBox, horizontal: bool) -> Option<FoldGap> {
     let (start, end, seam_start, seam_end, overlaps) = if horizontal {
         (
             bounds.x + layout.border.left + layout.padding.left,
@@ -232,7 +259,11 @@ fn fold_gap(fold: Rect, bounds: Rect, layout: LayoutBox, horizontal: bool) -> Op
             fold.w > 0.0 && fold.x < bounds.right() && fold.right() > bounds.x,
         )
     };
-    (overlaps && seam_start > start && seam_end < end && seam_end >= seam_start).then_some((seam_start - start, seam_end - seam_start))
+    (overlaps && seam_start > start && seam_end < end && seam_end >= seam_start).then_some(FoldGap {
+        horizontal,
+        leading: seam_start - start,
+        size: seam_end - seam_start,
+    })
 }
 
 fn test_part(el: El, id: Option<&str>, part: &str) -> El {
