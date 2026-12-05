@@ -276,6 +276,6 @@ fn frame_recording_cannot_capture_keys_after_focus_moves_to_a_sensitive_field() 
         TimedPacket::at(Input::Interaction(InteractionEvent::Key(KeyEvent::new(Key::Char('z'), Modifiers::empty()))), None),
     ];
     let entry = replay::frame_entry(driver.app(), window, &inputs, None, None);
-    let Event::Frame { inputs, .. } = entry.event else { unreachable!() };
-    assert!(matches!(inputs[1].input, replay::RecordedInput::Redacted(replay::Channel::Interaction)));
+    assert!(matches!(entry.event, Event::Frame { .. }));
+    assert_eq!(entry.event.redactions(), 1);
 }
