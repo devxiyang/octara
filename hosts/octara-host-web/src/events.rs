@@ -4,6 +4,7 @@ use super::*;
 
 impl Driver {
     pub(super) fn connect(self: &Rc<Self>) -> Result<(), JsValue> {
+        self.watch_resolution()?;
         for query in [&self.dark_mode, &self.reduced_motion, &self.reduced_transparency, &self.high_contrast].into_iter().flatten() {
             self.listen(query.as_ref(), "change", false, |driver, _| {
                 driver.refresh_preferences.set(true);
@@ -191,6 +192,29 @@ impl Driver {
         observer.observe(&self.mount);
         self.dom.install_observer(observer.clone());
         self.resize.replace(Some(Resize { observer, text_scale_probe, _callback: callback }));
+        Ok(())
+    }
+
+    fn watch_resolution(self: &Rc<Self>) -> Result<(), JsValue> {
+        // A monitor or zoom change can alter DPR while the mount stays the same CSS size.
+        let dpr = self.browser.device_pixel_ratio();
+        let Some(query) = self.browser.match_media(&format!("(resolution: {dpr}dppx)"))? else { return Ok(()) };
+        let target: EventTarget = query.into();
+        let weak = Rc::downgrade(self);
+        let callback = Closure::<dyn Fn(Event)>::new(move |_| {
+            let Some(driver) = weak.upgrade().filter(|driver| !driver.stopped.get()) else { return };
+            driver.schedule_frame();
+            // Replace the query after its callback returns.
+            spawn_local(async move {
+                if !driver.stopped.get()
+                    && let Err(error) = driver.watch_resolution()
+                {
+                    web_sys::console::error_1(&error);
+                }
+            });
+        });
+        target.add_event_listener_with_callback("change", callback.as_ref().unchecked_ref())?;
+        self.resolution_watch.set(Some(Listener { target, name: "change", capture: false, callback }));
         Ok(())
     }
 

@@ -87,6 +87,7 @@ pub enum RuntimeOp {
         touch: bool,
     },
     SetWindowActive(bool),
+    SetViewportScale(f32),
     ThemeChanged(Box<Theme>),
     #[cfg(debug_assertions)]
     LayoutProbe {
@@ -115,6 +116,7 @@ impl Tree {
             RuntimeOp::SetState { .. }
                 | RuntimeOp::SetFocus { .. }
                 | RuntimeOp::SetViewportContext { .. }
+                | RuntimeOp::SetViewportScale(_)
                 | RuntimeOp::SetInputMode { .. }
                 | RuntimeOp::SetWindowActive(_)
                 | RuntimeOp::ThemeChanged(_)
@@ -311,6 +313,14 @@ impl Tree {
                     &mut delta,
                 );
                 self.reconcile_focus(&mut delta);
+            }
+            RuntimeOp::SetViewportScale(scale) => {
+                let scale = crate::model::style::hairline_scale(scale);
+                if self.viewport_scale != scale {
+                    self.viewport_scale = scale;
+                    let conditions = sensitivity::HAIRLINE;
+                    self.resolve_subtree(self.root, StyleInvalidation { conditions, ..StyleInvalidation::default() }, &mut delta);
+                }
             }
             RuntimeOp::ThemeChanged(theme) => {
                 let changed = sensitivity::theme(&self.theme, &theme);

@@ -12,7 +12,8 @@ use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
 
 mod length;
-pub use length::{LayoutLength, Length};
+pub(crate) use length::hairline_scale;
+pub use length::{LayoutLength, Length, hairline};
 mod compiled;
 pub use compiled::CompiledStyle;
 

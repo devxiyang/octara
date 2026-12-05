@@ -32,3 +32,6 @@ unicode-segmentation = { workspace = true, optional = true }
 
 [target.'cfg(any(unix, windows))'.dependencies]
 memmap2 = { version = "0.9.12", optional = true }
+
+[dev-dependencies]
+octara-render = { workspace = true, features = ["software"] }

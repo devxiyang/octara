@@ -3,6 +3,7 @@
 mod compiled;
 mod conditions;
 mod intern;
+mod props;
 mod radii;
 pub(crate) mod sensitivity;
 mod storage;
@@ -15,13 +16,12 @@ pub use intern::{LayoutStyleId, StyleIds, TextStyleId, VisualStyleId};
 mod kernel_tests;
 
 use crate::model::{
-    geometry::Size,
     input::CursorStyle,
     motion::{Animation, GeometryMatch, PeriodicMotion, Transition, TranslationTrack},
     scroll::{ScrollAxes, ScrollPolicy},
     style::{
-        ColorTarget, CompiledStyle, Direction, FontSize, Inherited, LayoutStyle, Length, LineHeight, Ring, Shadows, State, StyleCondition,
-        StyleProp, Tracking, Transform3D, UserSelect, Visual,
+        CompiledStyle, Direction, FontSize, Inherited, LayoutStyle, LineHeight, Ring, Shadows, State, StyleCondition, StyleProp,
+        Tracking, Transform3D, UserSelect, Visual,
     },
     text::{TextAlign, TextStyle, Wrap},
     theme::{
@@ -30,172 +30,6 @@ use crate::model::{
 };
 use radii::radius;
 use smallvec::SmallVec;
-
-fn apply<'a>(
-    prop: &'a StyleProp,
-    layout: &mut LayoutStyle,
-    visual: &mut Unresolved,
-    inline: &mut SmallVec<[&'a StyleProp; 8]>,
-    theme: &Theme,
-) {
-    match prop {
-        StyleProp::Display(d) => layout.display = *d,
-        StyleProp::Divider => layout.divider = true,
-        StyleProp::ScrollEdge(edge, effect) => {
-            let bit = 1 << *edge as u8;
-            match effect {
-                crate::model::scroll::ScrollEdge::None => visual.scroll_edges &= !bit,
-                crate::model::scroll::ScrollEdge::Soft => visual.scroll_edges |= bit,
-            }
-        }
-        StyleProp::Direction(d) => layout.flex_direction = *d,
-        StyleProp::TextDirection(d) => visual.direction = *d,
-        StyleProp::FlexWrap(w) => layout.flex_wrap = *w,
-        StyleProp::AlignItems(a) => layout.align_items = *a,
-        StyleProp::AlignSelf(a) => layout.align_self = *a,
-        StyleProp::Justify(j) => layout.justify_content = *j,
-        StyleProp::Gap(g) => {
-            let gap = g.resolved(theme).unwrap_or_default();
-            layout.gap = Size { width: gap, height: gap };
-        }
-        StyleProp::GapX(g) => layout.gap.width = g.resolved(theme).unwrap_or_default(),
-        StyleProp::GapY(g) => layout.gap.height = g.resolved(theme).unwrap_or_default(),
-        StyleProp::PaddingTop(p) => layout.padding.top = p.resolved(theme).unwrap_or_default(),
-        StyleProp::PaddingBottom(p) => layout.padding.bottom = p.resolved(theme).unwrap_or_default(),
-        StyleProp::Width(d) => layout.size.width = d.resolved(theme),
-        StyleProp::Height(d) => layout.size.height = d.resolved(theme),
-        StyleProp::MinWidth(d) => layout.min_size.width = d.resolved(theme),
-        StyleProp::MinHeight(d) => layout.min_size.height = d.resolved(theme),
-        StyleProp::MaxWidth(d) => layout.max_size.width = d.resolved(theme),
-        StyleProp::MaxHeight(d) => layout.max_size.height = d.resolved(theme),
-        StyleProp::Basis(d) => layout.flex_basis = d.resolved(theme),
-        StyleProp::AspectRatio(r) => layout.aspect_ratio = *r,
-        StyleProp::Position(p) => layout.position = *p,
-        StyleProp::Contain(value) => layout.contain = *value,
-        StyleProp::GridColumns(n) => layout.grid_columns = *n,
-        StyleProp::GridRows(n) => layout.grid_rows = *n,
-        StyleProp::ColStart(p) => layout.grid_column.start = *p,
-        StyleProp::ColEnd(p) => layout.grid_column.end = *p,
-        StyleProp::RowStart(p) => layout.grid_row.start = *p,
-        StyleProp::RowEnd(p) => layout.grid_row.end = *p,
-        StyleProp::OverflowX(o) => layout.overflow_x = *o,
-        StyleProp::OverflowY(o) => layout.overflow_y = *o,
-        StyleProp::ScrollPolicy(policy) => visual.scroll_policy = Some(**policy),
-        StyleProp::StaticScrollPolicy(policy) => visual.scroll_policy = Some(**policy),
-        StyleProp::ScrollAnchor(anchor) => visual.scroll_policy.get_or_insert_default().anchor = *anchor,
-        StyleProp::Scrollbar(visibility) => visual.scrollbar = *visibility,
-        StyleProp::Top(d) => layout.inset.top = d.resolved(theme),
-        StyleProp::Bottom(d) => layout.inset.bottom = d.resolved(theme),
-        StyleProp::Grow(g) => layout.flex_grow = *g,
-        StyleProp::Shrink(s) => layout.flex_shrink = *s,
-        StyleProp::BorderTop(w) => layout.border.top = w.resolved(theme).unwrap_or_default(),
-        StyleProp::BorderBottom(w) => layout.border.bottom = w.resolved(theme).unwrap_or_default(),
-        StyleProp::PaddingLeft(_)
-        | StyleProp::PaddingRight(_)
-        | StyleProp::PaddingStart(_)
-        | StyleProp::PaddingEnd(_)
-        | StyleProp::Left(_)
-        | StyleProp::Right(_)
-        | StyleProp::InsetStart(_)
-        | StyleProp::InsetEnd(_)
-        | StyleProp::BorderLeft(_)
-        | StyleProp::BorderRight(_)
-        | StyleProp::BorderStart(_)
-        | StyleProp::BorderEnd(_) => inline.push(prop),
-        StyleProp::InlineColor(..) | StyleProp::Color(..) | StyleProp::StaticColor(..) => {
-            if let Some((target, color)) = prop.color() {
-                match target {
-                    ColorTarget::Background => visual.background = Some(Fill::Solid(color)),
-                    ColorTarget::Text => visual.text = color,
-                    ColorTarget::Border => visual.border = color,
-                    ColorTarget::Ring => visual.ring_color = Some(color),
-                }
-            }
-        }
-        StyleProp::Gradient(_) | StyleProp::StaticGradient(_) => visual.background = prop.gradient().map(Fill::Linear),
-        StyleProp::ClearBackground => visual.background = None,
-        StyleProp::InteractionFill(color) => visual.interaction_fill = Some(**color),
-        StyleProp::Material(token) => visual.material = Some(*token),
-        StyleProp::RingWidth(w) => visual.ring_width = nonnegative_px(*w, theme),
-        StyleProp::RingOffset(o) => visual.ring_offset = nonnegative_px(*o, theme),
-        StyleProp::RadiusTopLeft(r) => visual.radius[0] = radius(*r, theme, visual.parent_corner_radius),
-        StyleProp::RadiusTopRight(r) => visual.radius[1] = radius(*r, theme, visual.parent_corner_radius),
-        StyleProp::RadiusBottomRight(r) => visual.radius[2] = radius(*r, theme, visual.parent_corner_radius),
-        StyleProp::RadiusBottomLeft(r) => visual.radius[3] = radius(*r, theme, visual.parent_corner_radius),
-        StyleProp::ZIndex(index) => visual.z_index = *index,
-        StyleProp::FontSize(FontSize::Len(n)) if n.resolve_pixels(theme).is_none() => {}
-        StyleProp::FontSize(size) => visual.font_size = *size,
-        StyleProp::LineHeight(h) => visual.line_height = Some(*h),
-        StyleProp::FontWeight(w) => visual.font_weight = *w,
-        StyleProp::FontSans => visual.family = Family::Sans,
-        StyleProp::FontMono => visual.family = Family::Mono,
-        StyleProp::FontFamily(f) => visual.family = **f,
-        StyleProp::StaticFontFamily(f) => visual.family = **f,
-        StyleProp::Italic(italic) => visual.italic = *italic,
-        StyleProp::Underline(underline) => visual.underline = *underline,
-        StyleProp::Strike(strike) => visual.strike = *strike,
-        StyleProp::LetterSpacing(px) => visual.letter_spacing = Some(Tracking::Px(*px)),
-        StyleProp::LetterSpacingEm(em) => visual.letter_spacing = Some(Tracking::Em(*em)),
-        StyleProp::TabularNums(tabular_nums) => visual.tabular_nums = *tabular_nums,
-        StyleProp::TextWrap(w) => visual.wrap = *w,
-        StyleProp::MaxLines(n) => visual.max_lines = *n,
-        StyleProp::TextAlign(a) => visual.align = *a,
-        StyleProp::Opacity(o) => visual.opacity = *o,
-        StyleProp::Transform3D(transform) => visual.transform = transform.as_deref().copied(),
-        StyleProp::StaticTransform3D(transform) => visual.transform = Some(**transform),
-        StyleProp::PressedAncestorScale(value) => {
-            visual.pressed_ancestor_scale = value.iter().all(|value| value.is_finite() && *value > 0.0).then_some(*value);
-        }
-        StyleProp::PressScale(factor) => {
-            let factor = factor.unwrap_or(theme.motion.press_scale);
-            if factor.is_finite() && factor > 0.0 {
-                visual.transform.get_or_insert_default().scale = [factor, factor, 1.0];
-            }
-        }
-        StyleProp::Scale(factor) => visual.transform.get_or_insert_default().scale = [*factor, *factor, 1.0],
-        StyleProp::Offset([x, y]) => visual.transform.get_or_insert_default().translation = [*x, *y, 0.0],
-        StyleProp::Rotation(degrees) => visual.transform.get_or_insert_default().rotation[2] = *degrees,
-        StyleProp::TranslationTrack(track) => visual.translation = track.as_deref().copied(),
-        StyleProp::StaticTranslationTrack(track) => visual.translation = Some(**track),
-        StyleProp::Elevation(token) => visual.shadow = token.map_or(Shadows::None, Shadows::Token),
-        StyleProp::Shadow(shadows) => visual.shadow = Shadows::Custom(**shadows),
-        StyleProp::StaticShadow(shadows) => visual.shadow = Shadows::Custom(**shadows),
-        StyleProp::PointerEvents(enabled) => visual.pointer_events = Some(*enabled),
-        StyleProp::UserSelect(selection) => visual.user_select = Some(*selection),
-        StyleProp::Cursor(cursor) => visual.cursor = Some(*cursor),
-        StyleProp::Animation(animation) => visual.animation = *animation,
-        StyleProp::LayoutAnimation(animation) => visual.layout_animation = *animation,
-        StyleProp::MatchedGeometry(key) => visual.matched_geometry = Some(**key),
-        StyleProp::Transition(transition) => visual.transition = Some(**transition),
-        StyleProp::PeriodicMotion(periodic) => visual.periodic_motion = Some(**periodic),
-    }
-}
-
-// Logical and physical declarations share edge slots once the cascade has chosen a direction.
-fn apply_inline(prop: &StyleProp, rtl: bool, layout: &mut LayoutStyle, theme: &Theme) {
-    use StyleProp::*;
-    match (prop, rtl) {
-        (PaddingLeft(p), _) | (PaddingStart(p), false) | (PaddingEnd(p), true) => {
-            layout.padding.left = p.resolved(theme).unwrap_or_default();
-        }
-        (PaddingRight(p), _) | (PaddingEnd(p), false) | (PaddingStart(p), true) => {
-            layout.padding.right = p.resolved(theme).unwrap_or_default();
-        }
-        (Left(d), _) | (InsetStart(d), false) | (InsetEnd(d), true) => layout.inset.left = d.resolved(theme),
-        (Right(d), _) | (InsetEnd(d), false) | (InsetStart(d), true) => layout.inset.right = d.resolved(theme),
-        (BorderLeft(w), _) | (BorderStart(w), false) | (BorderEnd(w), true) => {
-            layout.border.left = w.resolved(theme).unwrap_or_default();
-        }
-        (BorderRight(w), _) | (BorderEnd(w), false) | (BorderStart(w), true) => {
-            layout.border.right = w.resolved(theme).unwrap_or_default();
-        }
-        _ => unreachable!("only inline edges are deferred"),
-    }
-}
-
-fn nonnegative_px(length: Length, theme: &Theme) -> f32 {
-    length.resolve_pixels(theme).filter(|value| value.is_finite()).unwrap_or_default().max(0.0)
-}
 
 /// Visual properties with colors still as tokens (lengths are already in pixels).
 #[derive(Clone, Copy)]
@@ -411,6 +245,7 @@ pub struct StyleResolver<'a> {
     responsive_breakpoint: Option<ResponsiveBreakpoint>,
     touch: bool,
     inactive_window: bool,
+    scale: f32,
     reduced_motion: bool,
     reduced_transparency: bool,
 }
@@ -432,11 +267,17 @@ struct Declarations<'a> {
 
 impl<'a> StyleResolver<'a> {
     pub fn new(theme: &'a Theme, breakpoint: Breakpoint, responsive_breakpoint: Option<ResponsiveBreakpoint>, touch: bool) -> Self {
-        Self { theme, breakpoint, responsive_breakpoint, touch, inactive_window: false, reduced_motion: false, reduced_transparency: false }
+        Self { theme, breakpoint, responsive_breakpoint, touch, scale: 1.0, inactive_window: false, reduced_motion: false, reduced_transparency: false }
     }
 
     pub(crate) fn window_active(mut self, active: bool) -> Self {
         self.inactive_window = !active;
+        self
+    }
+
+    /// Uses the viewport's physical pixels per logical pixel when resolving hairlines.
+    pub fn with_scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
         self
     }
 
@@ -498,7 +339,7 @@ impl<'a> StyleResolver<'a> {
                     continue;
                 }
                 scroll_axes_authored |= matches!(prop, StyleProp::ScrollPolicy(_) | StyleProp::StaticScrollPolicy(_));
-                apply(prop, &mut layout, &mut visual, &mut inline, self.theme);
+                props::apply(prop, &mut layout, &mut visual, &mut inline, self);
             }
         };
         let static_overrides = preset.map_or(&[][..], |style| style.overrides);
@@ -514,7 +355,7 @@ impl<'a> StyleResolver<'a> {
                 .map(|&(when, props)| (when, props))
                 .chain(overrides.iter().map(|(when, props)| (*when, props.as_slice())))
         };
-        let mut apply_when = |when| {
+        let apply_when = |when| {
             for (_, props) in declarations().filter(|(condition, _)| *condition == when) {
                 apply_props(props);
             }
@@ -531,7 +372,7 @@ impl<'a> StyleResolver<'a> {
             visual.direction = from.direction;
         }
         for &prop in &inline {
-            apply_inline(prop, visual.direction == Direction::Rtl, &mut layout, self.theme);
+            props::apply_inline(prop, visual.direction == Direction::Rtl, &mut layout, self);
         }
         if let Some(mut policy) = visual.scroll_policy {
             if scroll_axes_authored {

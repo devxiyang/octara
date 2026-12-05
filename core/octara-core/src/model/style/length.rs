@@ -27,10 +27,12 @@ impl Default for LayoutLength {
     }
 }
 
-/// A length as written: pixels, a fraction of the parent, automatic, or theme steps.
+/// An authored length in pixels, physical pixels, parent fractions, or theme spacing steps.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Length {
     Px(f32),
+    /// One physical pixel, or one cell in terminal cell mode.
+    Hairline,
     /// A fraction of the parent: `Pct(0.5)` is half.
     Pct(f32),
     /// A fraction of the containing dimension plus a signed logical-pixel offset.
@@ -41,6 +43,11 @@ pub enum Length {
     Auto,
     /// Steps of the theme's spacing unit, for example `padding(spacing_steps(4.0))`.
     Spacing(f32),
+}
+
+/// One physical pixel, or one cell in terminal cell mode.
+pub const fn hairline() -> Length {
+    Length::Hairline
 }
 
 /// A plain number is a length in logical pixels.
@@ -122,20 +129,38 @@ impl Length {
         offset.into().resolve_pixels(theme).map(|px| Self::calc(pct, px))
     }
 
-    /// Pixels, or `None` for a fraction or `Auto`.
-    pub fn resolve_pixels(self, t: &Theme) -> Option<f32> {
+    /// Pixels at 1× scale, or `None` for a fraction or `Auto`.
+    pub fn resolve_pixels(self, theme: &Theme) -> Option<f32> {
+        self.resolve_pixels_at_scale(theme, 1.0)
+    }
+
+    /// Logical pixels at the given viewport scale, or `None` for a fraction or `Auto`.
+    pub fn resolve_pixels_at_scale(self, t: &Theme, scale: f32) -> Option<f32> {
         match self {
             Length::Px(n) => Some(n),
+            Length::Hairline => {
+                let cell_mode = t.terminal_cell_size() == Some(crate::model::geometry::Size::new(1.0, 1.0));
+                Some(if cell_mode { 1.0 } else { 1.0 / hairline_scale(scale) })
+            }
             Length::Spacing(n) => Some(n * t.spacing_step()),
             Length::Calc { pct: 0.0, px } => Some(px),
             Length::Pct(_) | Length::Calc { .. } | Length::Auto => None,
         }
     }
     pub fn resolved(self, theme: &Theme) -> Option<LayoutLength> {
+        self.resolved_at_scale(theme, 1.0)
+    }
+
+    /// Resolves theme units and hairlines, preserving containing-size terms.
+    pub fn resolved_at_scale(self, theme: &Theme, scale: f32) -> Option<LayoutLength> {
         match self {
             Length::Pct(fraction) => Some(LayoutLength::Pct(fraction)),
             Length::Calc { pct, px } => Some(LayoutLength::Calc { pct, px }),
-            value => value.resolve_pixels(theme).map(LayoutLength::Px),
+            value => value.resolve_pixels_at_scale(theme, scale).map(LayoutLength::Px),
         }
     }
+}
+
+pub(crate) fn hairline_scale(scale: f32) -> f32 {
+    if scale.is_finite() { scale.max(1.0) } else { 1.0 }
 }

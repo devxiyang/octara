@@ -376,3 +376,43 @@ fn retained_conditions_follow_platform_state_and_scoped_preview() {
         assert_eq!(tree.layout_style(preview).size.height, height);
     }
 }
+
+#[test]
+fn hairline_scale_invalidates_cached_presets_and_inherited_text() {
+    use crate::model::style::{FontSize, LineHeight, hairline};
+
+    static PRESET: CompiledStyle = CompiledStyle::new(
+        [0; 3],
+        &[StyleProp::BorderStart(hairline()), StyleProp::PaddingTop(hairline())],
+        &[StyleProp::RingWidth(hairline()), StyleProp::RingOffset(hairline())],
+        &[StyleProp::FontSize(FontSize::Len(hairline())), StyleProp::LineHeight(LineHeight::Len(hairline()))],
+        &[],
+    );
+    let mut tree = Tree::new(TreeId::new([63, 92], 3), Theme::system(ColorScheme::Light));
+    let mut tx = tree.transaction();
+    let parent = tx.create(NodeSpec::new(NodeContent::Box));
+    let child = tx.create(NodeSpec::new(NodeContent::Text("hairline".into())));
+    let plain = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.change(parent, NodeChange::Style(Box::new(AuthoredStyle { compiled: Some(&PRESET), ..Default::default() })));
+    tx.place(tree.node_ref(tree.root()), 0, parent);
+    tx.place(parent, 0, child);
+    tx.place(tree.node_ref(tree.root()), 1, plain);
+    let (receipt, _) = tree.apply(tx.finish()).unwrap();
+    let [parent, child, plain] = [parent, child, plain].map(|node| receipt.node(node).unwrap());
+
+    for scale in [2.0, 3.0, 1.0, 2.0] {
+        let delta = tree.apply_runtime(RuntimeOp::SetViewportScale(scale));
+        let width = 1.0 / scale;
+        let style = tree.layout_style(parent);
+        assert_eq!(style.border.left, LayoutLength::Px(width));
+        assert_eq!(style.padding.top, LayoutLength::Px(width));
+        let ring = tree.visual(parent).ring.unwrap();
+        assert_eq!((ring.width, ring.offset), (width, width));
+        let text = tree.text_style(child);
+        assert_eq!((text.font_size, text.line_height), (width, width));
+        assert!(delta.layout_dirty.contains(&parent));
+        assert!(delta.paint_dirty.contains(&parent));
+        assert!(!delta.layout_dirty.contains(&plain));
+    }
+    assert_eq!(tree.compiled_styles.hits, 2);
+}

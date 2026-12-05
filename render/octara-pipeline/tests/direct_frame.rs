@@ -1,5 +1,8 @@
 #![cfg(feature = "paint")]
 
+#[path = "direct_frame/hairline.rs"]
+mod hairline;
+
 #[path = "direct_frame/motion.rs"]
 mod motion;
 

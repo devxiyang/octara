@@ -48,6 +48,7 @@ impl WindowRuntime {
         let env = root_env.install_window(&mut build, &options.presentation.theme, &options.viewport, options.touch);
         let mut tree = Tree::new(tree_id, options.presentation.theme.clone());
         let mut pending = tree.initial_delta();
+        pending.merge(tree.apply_runtime(RuntimeOp::SetViewportScale(options.viewport.scale)));
         pending.merge(tree.apply_runtime(RuntimeOp::SetViewportContext {
             breakpoint: breakpoint_value,
             width: options.viewport.size.width,

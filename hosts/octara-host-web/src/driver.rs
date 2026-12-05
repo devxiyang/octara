@@ -301,6 +301,7 @@ impl Driver {
             return;
         }
         self.listeners.borrow_mut().clear();
+        self.resolution_watch.take();
         self.page.stop();
         self.history.take();
         self.resize.take();

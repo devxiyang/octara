@@ -6,7 +6,7 @@ use octara_core::model::motion::{Animation, GeometryMatch, PeriodicMotion, Trans
 use octara_core::model::style::{
     AlignItems, Contain, Direction, Display, FlexDirection, FlexWrap, JustifyContent, Overflow, Position, StyleProp, Transform3D,
 };
-pub use octara_core::model::style::{FontSize, Length, LineHeight, Radius, Ring, Shadows, State, StyleCondition};
+pub use octara_core::model::style::{FontSize, Length, LineHeight, Radius, Ring, Shadows, State, StyleCondition, hairline};
 use octara_core::model::text::{TextAlign, Wrap};
 use octara_core::model::theme::{ColorValue, Family, Fill, Font, Material};
 use smallvec::SmallVec;

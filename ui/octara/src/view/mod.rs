@@ -44,8 +44,8 @@ pub use octara_macros::{Store, ui};
 pub use pace::paced;
 pub use prop::{IntoProp, Prop, bind};
 pub use style::{
-    FontSize, Length, LineHeight, Radius, Ring, Shadows, State, StyleCondition, StylePatch, Styled, calc, fraction, logical_pixels,
-    spacing_steps,
+    FontSize, Length, LineHeight, Radius, Ring, Shadows, State, StyleCondition, StylePatch, Styled, calc, fraction, hairline,
+    logical_pixels, spacing_steps,
 };
 pub use text::{IntoText, Rich, Span, rich};
 pub use tooltip::WindowTooltipLayer;

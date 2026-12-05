@@ -95,3 +95,19 @@ fn fade_uses_a_bounded_clock_and_stops_when_unfocused() {
     assert_eq!(mock.0.borrow().line(0), "overlay");
     assert!(session.app().runtime().next_deadline().is_none());
 }
+
+#[test]
+fn hairline_border_reserves_and_paints_one_terminal_cell() {
+    let mock = Mock::new(12, 6);
+    let options = TuiOptions::default();
+    let mut session = init(&mock, options, Capabilities::default(), |_| vstack().width(6).height(3).border(hairline()).child(text("test")));
+    let window = session.window();
+    for scale in [1.0, 2.0, 3.0] {
+        let viewport = octara::model::geometry::WindowViewport { scale, ..options.window(12, 6) };
+        session.app_mut().dispatch(window, octara::Input::Host(octara::HostReply::ViewportChanged(viewport))).unwrap();
+        let terminal = mock.0.borrow();
+        assert_eq!(terminal.line(0), "┌────┐");
+        assert_eq!(terminal.line(1), "│test│");
+        assert_eq!(terminal.line(2), "└────┘");
+    }
+}

@@ -1,4 +1,4 @@
-use crate::model::style::{CompiledStyle, State, StyleCondition, StyleProp};
+use crate::model::style::{CompiledStyle, Length, StyleCondition, StyleProp};
 use crate::model::theme::{Breakpoint, ColorToken, ColorValue, ResponsiveBreakpoint, Theme};
 
 use crate::tree::tables::AuthoredStyle;
@@ -17,6 +17,7 @@ pub(crate) const WINDOW_ACTIVE: u64 = 1 << 60;
 pub(crate) const GROUP_MASK: u64 = 1 << 62;
 const CUSTOM_COLOR: u64 = 1 << 61;
 const TOKEN_START: u32 = 27;
+pub(crate) const HAIRLINE: u64 = 1 << 63;
 const BORDER_INDEX: usize = ColorToken::Border.builtin_index().unwrap() as usize;
 const _: () = assert!(
     matches!(ColorToken::BUILTIN[BORDER_INDEX], ColorToken::Border)
@@ -63,7 +64,40 @@ fn props(props: &[StyleProp]) -> u64 {
         } else if let Some(gradient) = prop.gradient() {
             color(gradient.from.color) | color(gradient.to.color)
         } else {
+            use StyleProp::*;
             match prop {
+                Gap(Length::Hairline)
+                | GapX(Length::Hairline)
+                | GapY(Length::Hairline)
+                | PaddingTop(Length::Hairline)
+                | PaddingRight(Length::Hairline)
+                | PaddingBottom(Length::Hairline)
+                | PaddingLeft(Length::Hairline)
+                | PaddingStart(Length::Hairline)
+                | PaddingEnd(Length::Hairline)
+                | Width(Length::Hairline)
+                | Height(Length::Hairline)
+                | MinWidth(Length::Hairline)
+                | MinHeight(Length::Hairline)
+                | MaxWidth(Length::Hairline)
+                | MaxHeight(Length::Hairline)
+                | Basis(Length::Hairline)
+                | Top(Length::Hairline)
+                | Right(Length::Hairline)
+                | Bottom(Length::Hairline)
+                | Left(Length::Hairline)
+                | InsetStart(Length::Hairline)
+                | InsetEnd(Length::Hairline)
+                | BorderTop(Length::Hairline)
+                | BorderRight(Length::Hairline)
+                | BorderBottom(Length::Hairline)
+                | BorderLeft(Length::Hairline)
+                | BorderStart(Length::Hairline)
+                | BorderEnd(Length::Hairline)
+                | RingWidth(Length::Hairline)
+                | RingOffset(Length::Hairline)
+                | FontSize(crate::model::style::FontSize::Len(Length::Hairline))
+                | LineHeight(crate::model::style::LineHeight::Len(Length::Hairline)) => HAIRLINE,
                 StyleProp::OverflowX(overflow) | StyleProp::OverflowY(overflow) if overflow.scrolls() => token(ColorToken::LabelTertiary),
                 StyleProp::ScrollPolicy(_) | StyleProp::StaticScrollPolicy(_) => token(ColorToken::LabelTertiary),
                 StyleProp::Animation(_) | StyleProp::LayoutAnimation(_) | StyleProp::Transition(_) => METRICS,

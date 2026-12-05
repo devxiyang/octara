@@ -17,6 +17,7 @@ pub(super) struct CompiledKey {
     pub(super) parent: StyleIds,
     pub(super) state: State,
     pub(super) viewport: (Breakpoint, Option<ResponsiveBreakpoint>, bool),
+    pub(super) hairline_scale_bits: u32,
     pub(super) preferences: (bool, bool),
     pub(super) appears_active: bool,
     pub(super) group: Option<(Option<NodeId>, u64)>,
@@ -24,7 +25,7 @@ pub(super) struct CompiledKey {
 
 impl CompiledKey {
     pub(super) fn new(preset: &'static CompiledStyle, context: CompiledContext) -> Self {
-        let CompiledContext { theme_revision, parent, state, viewport, preferences, appears_active, group } = context;
+        let CompiledContext { theme_revision, parent, state, viewport, hairline_scale_bits, preferences, appears_active, group } = context;
         Self {
             preset: std::ptr::from_ref(preset).addr(),
             hashes: [preset.layout_hash, preset.visual_hash, preset.text_hash],
@@ -32,6 +33,7 @@ impl CompiledKey {
             parent,
             state,
             viewport,
+            hairline_scale_bits,
             preferences,
             appears_active,
             group,
@@ -44,6 +46,7 @@ pub(super) struct CompiledContext {
     pub(super) parent: StyleIds,
     pub(super) state: State,
     pub(super) viewport: (Breakpoint, Option<ResponsiveBreakpoint>, bool),
+    pub(super) hairline_scale_bits: u32,
     pub(super) preferences: (bool, bool),
     pub(super) appears_active: bool,
     pub(super) group: Option<(Option<NodeId>, u64)>,

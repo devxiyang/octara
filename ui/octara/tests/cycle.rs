@@ -555,3 +555,26 @@ fn host_size_classes_override_dimensions_without_invalidating_an_unchanged_fold(
 
 #[path = "cycle/appearance.rs"]
 mod appearance;
+
+#[test]
+fn hairlines_follow_initial_and_scale_only_viewport_changes() {
+    use octara::model::style::LayoutLength;
+
+    let (mut app, _) = app();
+    let mut viewport = WindowViewport::new(Size::new(800.0, 450.0), 3.0);
+    let id = app
+        .open_window(WindowOptions { viewport: viewport.clone(), ..Default::default() }, |_| {
+            vstack().test_id("hairline").border(hairline()).width(30)
+        })
+        .unwrap();
+
+    for scale in [3.0, 2.0, 1.0, 0.75] {
+        if viewport.scale != scale {
+            viewport.scale = scale;
+            app.dispatch(id, Input::Host(HostReply::ViewportChanged(viewport.clone()))).unwrap();
+        }
+        let tree = app.window(id).unwrap().runtime().tree();
+        let node = tree.test_ids("hairline")[0];
+        assert_eq!(tree.layout_style(node).border.top, LayoutLength::Px(1.0 / scale.max(1.0)));
+    }
+}

@@ -60,9 +60,11 @@ impl AppRuntime {
                     let breakpoint = window.tree.theme().breakpoint_of(viewport.size.width);
                     let mut write = self.world.write(window.scope, Some(id));
                     let width = viewport.size.width;
+                    let scale = viewport.scale;
                     window.env.update_viewport(&mut write, &viewport, window.tree.theme());
                     write.set_if_changed(window.viewport_source, viewport);
                     let touch = window.arbiter.touch_mode() || window.options.touch;
+                    self.apply_operation(id, RuntimeOp::SetViewportScale(scale), routed);
                     self.apply_operation(id, RuntimeOp::SetViewportContext { breakpoint, width, touch }, routed);
                 }
                 true

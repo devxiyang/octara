@@ -334,6 +334,11 @@ impl Emitter<'_> {
                     } else {
                         (*rect, *radii)
                     };
+                    let rect = if *role == Some(super::geometry::ColorRole::Border) && !geometry.animated_transform {
+                        snap_one_pixel_border(rect, *border, matrix, self.scale)
+                    } else {
+                        rect
+                    };
                     let color = pack(geometry.colors.color(*role, *color));
                     if color[1] >> 16 == 0 {
                         continue;
@@ -565,4 +570,16 @@ fn glyph_visible(band: Option<&TextBand>, baseline: Point, size: f32, visible: i
 
 fn glyph_bounds(baseline: Point, size: f32, [x0, y0, x1, y1]: [f32; 4]) -> Rect {
     Rect::new(baseline.x + x0 * size, baseline.y + y0 * size, (x1 - x0) * size, (y1 - y0) * size)
+}
+
+fn snap_one_pixel_border(rect: Rect, border: f32, matrix: [f32; 6], scale: f32) -> Rect {
+    let [xx, yx, xy, yy, x, y] = matrix;
+    if [xx, yx, xy, yy] != [1.0, 0.0, 0.0, 1.0] || (border * scale - 1.0).abs() > f32::EPSILON {
+        return rect;
+    }
+    let snap = |edge: f32, origin: f32| ((edge + origin) * scale).round() / scale - origin;
+    let left = snap(rect.x, x);
+    let top = snap(rect.y, y);
+    let snapped = Rect::new(left, top, snap(rect.right(), x) - left, snap(rect.bottom(), y) - top);
+    if snapped.is_empty() { rect } else { snapped }
 }

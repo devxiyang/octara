@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::style::LayoutLength;
+use crate::model::style::{LayoutLength, Length};
 
 #[test]
 fn resolves_override_order_and_passes_text_style_to_descendants() {
