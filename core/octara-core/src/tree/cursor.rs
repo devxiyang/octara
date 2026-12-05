@@ -142,7 +142,7 @@ mod tests {
         let mut tx = tree.transaction();
         tx.change(
             tree.node_ref(child),
-            NodeChange::Semantics(Box::new(SemanticsSlot { role: Some(SemanticRole::Item), cursor: Some(Wait), ..Default::default() })),
+            NodeChange::Semantics(Box::new(SemanticsSlot { role: Some(SemanticRole::Button), cursor: Some(Wait), ..Default::default() })),
         );
         tree.apply(tx.finish()).unwrap();
         assert_eq!(resolve_cursor(&tree, Some(child)), Wait);

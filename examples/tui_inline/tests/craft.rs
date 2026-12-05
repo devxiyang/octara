@@ -158,7 +158,7 @@ fn composer_shows_muted_hints_and_keeps_the_width_of_its_focus_chrome() {
     assert!(screen.plain_text().contains("Draft"));
     assert_eq!(screen.cell(1, 1).unwrap().grapheme, "╭");
     assert_eq!(screen.cell(0, 1).unwrap().grapheme, " ");
-    assert_eq!(screen.cell(4, 2).unwrap().grapheme, "C");
+    assert_eq!(screen.cell(3, 2).unwrap().grapheme, "C");
     let focused_border = screen.cell(1, 1).unwrap().foreground;
 
     run.input(b"x").unwrap();
@@ -171,8 +171,8 @@ fn composer_shows_muted_hints_and_keeps_the_width_of_its_focus_chrome() {
     assert!(attached.plain_text().contains("Pasted text #1"));
     assert!(attached.plain_text().contains("Send ↵"));
     assert!(!attached.plain_text().contains(['▎', '▏', '▕']));
-    assert_eq!(attached.cell(4, 3).unwrap().grapheme, " ");
-    assert_eq!(attached.cell(4, 4).unwrap().grapheme, "C");
+    assert_eq!(attached.cell(3, 3).unwrap().grapheme, " ");
+    assert_eq!(attached.cell(3, 4).unwrap().grapheme, "C");
 
     run.session_mut().app_mut().update(|write| write.set(saved.get().unwrap(), true)).unwrap();
     assert!(run.snapshot().unwrap().plain_text().contains("Stop ⎋"));
