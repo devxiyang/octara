@@ -10,10 +10,10 @@ use std::{
 
 const MAX_DRAFT_BYTES: u64 = 1024 * 1024;
 
-pub(super) fn shortcut(build: &mut BuildCx<'_>, draft: Binding<String>) {
-    let Some(handoff) = build.env_key::<TuiProcessHandoffKey>() else { return };
+pub(super) fn shortcut(build: &mut BuildCx<'_>, field: TextInput, draft: Binding<String>) -> TextInput {
+    let Some(handoff) = build.env_key::<TuiProcessHandoffKey>() else { return field };
     let log = build.env_key::<TuiConsoleLogKey>().unwrap_or_default();
-    build.on_chord(Chord { key: Key::Char('g'), modifiers: Modifiers::CTRL, platform_mod: false }, move |write| {
+    let open = move |write: &mut WriteCx<'_>| {
         let original = write.get(draft);
         let expected = original.clone();
         let (send, mut receive) = bounded_channel(1);
@@ -39,7 +39,9 @@ pub(super) fn shortcut(build: &mut BuildCx<'_>, draft: Binding<String>) {
         } else {
             log.log("External editor request is already pending");
         }
-    });
+    };
+    build.on_chord(Chord { key: Key::Char('g'), modifiers: Modifiers::CTRL, platform_mod: false }, open.clone());
+    field.on_command("tui.editor", open)
 }
 
 fn edit(original: &str) -> io::Result<String> {

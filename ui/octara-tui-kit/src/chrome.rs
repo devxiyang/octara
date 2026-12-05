@@ -2,9 +2,11 @@
 
 use crate::{BorderStyle, BorderTitle, TuiTheme};
 use octara::prelude::*;
+use octara::tui::TuiCapabilitiesKey;
 
-pub(crate) fn optical_padding() -> Edges<Option<Length>> {
-    [Some(1.0.into()), Some(2.0.into()), Some(1.0.into()), Some(2.0.into())].into()
+pub(crate) fn horizontal_padding(read: &mut ReadCx<'_>) -> Length {
+    let narrow = read.env_key::<TuiCapabilitiesKey>().is_some_and(|caps| read.get(caps).columns < 60);
+    Length::Px(if narrow { 1.0 } else { 2.0 })
 }
 
 pub(crate) fn header_rule(build: &mut BuildCx<'_>) -> El {
@@ -24,9 +26,15 @@ pub(crate) fn header_rule(build: &mut BuildCx<'_>) -> El {
 }
 
 pub fn panel(border: BorderStyle, title: Option<BorderTitle>) -> El {
-    let mut panel = vstack().cell_border(border).fill_width().padding(optical_padding()).style_in_env(|read, env, patch| {
+    let mut panel = vstack().cell_border(border).fill_width().style_in_env(|read, env, patch| {
         let theme = TuiTheme::read(read, env);
-        patch.background(theme.surface).border_color(theme.separator).foreground(theme.primary)
+        let horizontal = Some(horizontal_padding(read));
+        let vertical = Some(Length::Px(1.0));
+        patch
+            .padding(Edges::from([vertical, horizontal, vertical, horizontal]))
+            .background(theme.surface)
+            .border_color(theme.separator)
+            .foreground(theme.primary)
     });
     match border {
         BorderStyle::None => {}
@@ -55,14 +63,48 @@ pub fn status_bar(content: impl IntoView) -> El {
 }
 
 pub fn keybind_bar(bindings: &[(&str, &str)]) -> El {
-    let mut bar = hstack().fill_width().height(1).shrink(0.0).padding(Edges::horizontal(Length::Px(1.0))).spacing(2).selectable(false);
-    for &(key, action) in bindings {
-        bar = bar.child(
-            hstack()
-                .spacing(1)
-                .child(text(key.to_owned()).style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).secondary)))
-                .child(text(action.to_owned()).style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).muted))),
-        );
+    keybind_strip().height(1).children(bindings.iter().map(|&(key, label)| keybind_label(key, label)))
+}
+
+/// A keyboard hint paired with the name of a mounted Octara command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeybindAction<'a> {
+    pub key: &'a str,
+    pub label: &'a str,
+    pub command: &'a str,
+}
+
+impl<'a> KeybindAction<'a> {
+    pub const fn new(key: &'a str, label: &'a str, command: &'a str) -> Self {
+        Self { key, label, command }
     }
-    bar
+}
+
+/// Shows tappable shortcuts. Activate an entry to request its mounted command.
+pub fn keybind_bar_actions(bindings: &[KeybindAction<'_>]) -> El {
+    keybind_strip().min_height(1).wrap(octara::FlexWrap::Wrap).children(bindings.iter().map(|binding| {
+        let command = binding.command.to_owned();
+        keybind_label(binding.key, binding.label)
+            .height(1)
+            .shrink(0.0)
+            .focusable()
+            .preserve_focus_on_press()
+            .cursor(CursorStyle::PointingHand)
+            .semantic_role(SemanticRole::Button)
+            .semantic_label(binding.label.to_owned())
+            .hover(|patch| patch.underline(true))
+            .focus_visible(|patch| patch.underline(true))
+            .on_tap(move |write| write.request_command(&command))
+    }))
+}
+
+fn keybind_strip() -> El {
+    hstack().fill_width().shrink(0.0).padding(Edges::horizontal(Length::Px(1.0))).spacing(2).selectable(false)
+}
+
+fn keybind_label(key: &str, label: &str) -> El {
+    hstack()
+        .spacing(1)
+        .child(text(key.to_owned()).style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).secondary)))
+        .child(text(label.to_owned()).style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).muted)))
 }

@@ -2,8 +2,8 @@ use octara::prelude::*;
 use octara::tui::{ProgramStatus, TuiProgramStatusKey, TuiWindowKey};
 use octara_host_tui::TuiOptions;
 use octara_tui_kit::{
-    BorderStyle, ColumnSize, DataColumn, KeyValue, LogDetails, LogEntry, LogLevel, SparklineOptions, ThemeSurfaceMode, TuiTheme,
-    TuiThemeKey, data_table, key_value_view, keybind_bar, log_viewer, metric_tile, panel, split_pane, status_bar,
+    BorderStyle, ColumnSize, DataColumn, KeyValue, KeybindAction, LogDetails, LogEntry, LogLevel, SparklineOptions, ThemeSurfaceMode,
+    TuiTheme, TuiThemeKey, data_table, key_value_view, keybind_bar_actions, log_viewer, metric_tile, panel, split_pane, status_bar,
 };
 use std::{io, time::Duration};
 
@@ -123,7 +123,17 @@ fn dashboard(build: &mut BuildCx<'_>, animate: bool) -> El {
             })
             .grow(1.0),
         )
-        .child(keybind_bar(&[("Tab", "Navigate"), ("/", "Filter logs"), ("Space", "Follow logs"), ("Ctrl+C", "Exit")]))
+        .child(keybind_bar_actions(&[
+            KeybindAction::new("/", "Filter logs", "ops.filter"),
+            KeybindAction::new("Space", "Follow logs", "worker-events.toggle-follow"),
+            KeybindAction::new("Ctrl+C", "Exit", "ops.exit"),
+        ]))
+        .on_command("ops.filter", |write| write.focus("worker-events-filter"))
+        .on_command("ops.exit", |write| {
+            if let Some(window) = write.window_id() {
+                write.close_window(window);
+            }
+        })
 }
 
 fn roll_sample(write: &mut WriteCx<'_>, series: Signal<Vec<f64>>, value: f64) {

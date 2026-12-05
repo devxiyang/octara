@@ -9,9 +9,9 @@ use octara_host_tui::TuiOptions;
 use octara_markdown::{Completion, MarkdownComposer, TriggerQuery};
 use octara_tui_kit::{
     ApprovalDecision, BorderStyle, Command, Composer, ComposerAttachment, ComposerOptions, ComposerSteering, DiffLayout, DiffOptions,
-    DiffSource, EditorKeymap, PasteAttachmentPolicy, SelectionModel, ThemeSurfaceMode, ThinkingSummary, ToolStatus, TreeItem,
-    TreeViewState, TuiTheme, TuiThemeKey, approval_bar, command_palette, composer_with_steering, console_overlay, diff_view, keybind_bar,
-    markdown_view, panel, scroll_box, split_pane, status_bar, thinking_block, tool_card, tree_view,
+    DiffSource, EditorKeymap, KeybindAction, PasteAttachmentPolicy, SelectionModel, ThemeSurfaceMode, ThinkingSummary, ToolStatus,
+    TreeItem, TreeViewState, TuiTheme, TuiThemeKey, approval_bar, command_palette, composer_with_steering, console_overlay, diff_view,
+    keybind_bar, markdown_view, panel, scroll_box, split_pane, status_bar, thinking_block, tool_card, tree_view,
 };
 use std::{io, sync::Arc, time::Duration};
 
@@ -227,6 +227,7 @@ fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>, review: bool) -> El 
     }
     let scroll = scroll_box(build, "transcript", true);
     let search = scroll.search().clone();
+    let find = search.clone();
     build.on_chord(Chord { key: Key::Char('f'), modifiers: Modifiers::CTRL, platform_mod: false }, move |write| search.open(write));
     let pinned = scroll.is_pinned_bottom();
     let jump = scroll.clone();
@@ -303,10 +304,14 @@ fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>, review: bool) -> El 
         .child(workspace.grow(1.0).min_height(0))
         .child(approval)
         .child(editor)
-        .child(status_bar((
-            keybind_bar(&[("Ctrl+P", "Commands"), ("Ctrl+F", "Find"), ("Ctrl+G", "Editor"), ("F12", "Console")]).grow(1.0),
-            text(move |read: &mut ReadCx<'_>| if read.get(pinned) { "" } else { "End to follow" }),
-        )))
+        .child(show(move |read| !read.get(pinned), |_| status_bar(text("End to follow"))))
+        .child(keybind_bar_actions(&[
+            KeybindAction::new("Ctrl+P", "Commands", "tui.commands"),
+            KeybindAction::new("Ctrl+F", "Find", "tui.find"),
+            KeybindAction::new("Ctrl+G", "Editor", "tui.editor"),
+            KeybindAction::new("F12", "Console", "tui.console"),
+        ]))
+        .on_command("tui.find", move |write| find.open(write))
         .on_command("theme.dark", move |write| write.set(appearance, Appearance::Dark))
         .on_command("theme.light", move |write| write.set(appearance, Appearance::Light))
         .on_command("theme.adaptive", move |write| write.set(appearance, Appearance::Adaptive))

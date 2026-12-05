@@ -167,6 +167,8 @@ where
     let source = rows.into_read_list();
     let rows = source.filter_with(build, criteria, |entry, filter| filter.matches(entry));
     let navigation = controls.clone();
+    let toggle = controls.clone();
+    let follow_command = format!("{id}.toggle-follow");
     let port = vstack()
         .id(id.clone())
         .test_id(id.clone())
@@ -188,7 +190,8 @@ where
             };
             patch.style(StyleProp::ScrollAnchor(anchor))
         })
-        .on_key(move |write, event| navigation.on_key(write, event));
+        .on_key(move |write, event| navigation.on_key(write, event))
+        .on_command(follow_command, move |write| toggle.toggle_live(write));
     let toolbar = log_toolbar(level, controls.clone());
     let following = controls.clone();
     let port = port

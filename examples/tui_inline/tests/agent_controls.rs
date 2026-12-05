@@ -196,3 +196,47 @@ fn metric_tile_and_sparkline_redraw_when_samples_change() {
     assert_eq!(narrow.cell(7, 2).unwrap().grapheme, "▁");
     assert_eq!(narrow.cell(7, 5).unwrap().grapheme, "▁");
 }
+
+#[test]
+fn tappable_keybind_dispatches_the_mounted_command() {
+    use octara_tui_kit::{KeybindAction, keybind_bar_actions};
+
+    let mut harness = TestHarness::new(TuiOptions::default(), Capabilities::default(), (44, 7), |build| {
+        let count = build.signal(0);
+        vstack()
+            .child(keybind_bar_actions(&[KeybindAction::new("Ctrl+F", "Find", "test.find")]))
+            .child(text(move |read: &mut ReadCx<'_>| format!("Opened {}", read.get(count))))
+            .on_command("test.find", move |write| write.update(count, |count| *count += 1))
+    })
+    .unwrap();
+    let frame = harness.snapshot().unwrap().plain_text();
+    let (row, col) = frame.lines().enumerate().find_map(|(row, line)| line.find("Find").map(|col| (row, col))).unwrap();
+    harness.click(col, row).unwrap();
+    assert!(harness.snapshot().unwrap().plain_text().contains("Opened 1"));
+}
+
+#[test]
+fn panel_and_composer_tighten_after_resizing_below_sixty_columns() {
+    use octara_tui_kit::{BorderStyle, composer, panel};
+
+    let mut harness = TestHarness::new(TuiOptions::default(), Capabilities::default(), (60, 16), |build| {
+        let draft = build.signal(String::from("Ready"));
+        let composer_state = Composer::new(build, draft, PasteAttachmentPolicy::default());
+        let editor = composer(build, composer_state, ComposerOptions::default(), |_, editor| editor.test_id("draft-position"));
+        vstack().child(panel(BorderStyle::None, None).child(text("Panel content").test_id("panel-position"))).child(editor)
+    })
+    .unwrap();
+    let position = |run: &TestHarness, id| {
+        let session = run.session();
+        let window = session.app().window(session.window()).unwrap();
+        let window = window.runtime();
+        window.geometry(window.tree().test_ids(id)[0]).unwrap().rect.x
+    };
+    assert_eq!(position(&harness, "panel-position"), 2.0);
+    let wide = position(&harness, "draft-position");
+    harness.resize(59, 16).unwrap();
+    assert_eq!(position(&harness, "panel-position"), 1.0);
+    assert_eq!(position(&harness, "draft-position"), wide - 1.0);
+    harness.resize(60, 16).unwrap();
+    assert_eq!(position(&harness, "draft-position"), wide);
+}

@@ -108,13 +108,16 @@ fn fuzzy_score(query: &str, candidate: &str) -> Option<usize> {
     None
 }
 
+/// Opens with Ctrl+P or the mounted `tui.commands` command.
 pub fn command_palette<C>(build: &mut BuildCx<'_>, owner: El<C>, commands: impl Into<Arc<[Command]>>) -> El<C> {
     let state = DialogState::new(build, false);
     let query = build.signal(String::new());
-    build.on_chord(Chord { key: Key::Char('p'), modifiers: Modifiers::CTRL, platform_mod: false }, move |write| {
+    let open = move |write: &mut WriteCx<'_>| {
         write.set(query, String::new());
         state.set_open(write, true);
-    });
+    };
+    build.on_chord(Chord { key: Key::Char('p'), modifiers: Modifiers::CTRL, platform_mod: false }, open);
+    let owner = owner.on_command("tui.commands", open);
     let commands = commands.into();
     dialog(state, owner, "Command palette", move |build| {
         let commands = commands.clone();
@@ -221,13 +224,16 @@ pub fn command_palette<C>(build: &mut BuildCx<'_>, owner: El<C>, commands: impl 
     })
 }
 
+/// Toggles with F12 or the mounted `tui.console` command.
 pub fn console_overlay<C>(build: &mut BuildCx<'_>, owner: El<C>) -> El<C> {
     let state = DialogState::new(build, false);
     let console = build.env_key::<TuiConsoleLogKey>();
-    build.on_chord(Chord { key: Key::F(12), modifiers: Modifiers::empty(), platform_mod: false }, move |write| {
+    let toggle = move |write: &mut WriteCx<'_>| {
         let open = write.read(|read| state.is_open(read));
         state.set_open(write, !open);
-    });
+    };
+    build.on_chord(Chord { key: Key::F(12), modifiers: Modifiers::empty(), platform_mod: false }, toggle);
+    let owner = owner.on_command("tui.console", toggle);
     dialog(state, owner, "Terminal console", move |build| {
         let Some(console) = console.clone() else {
             return vstack().child(text("No terminal log provider"));

@@ -167,11 +167,11 @@ fn mount_composer(
     steering: Option<ComposerSteering>,
     configure: impl FnOnce(&mut BuildCx<'_>, TextInput) -> TextInput,
 ) -> El {
-    #[cfg(feature = "external-editor")]
-    external_editor::shortcut(build, state.value);
     let input =
         textarea().bind_value(state.value).cursor(CursorStyle::IBeam).rows(options.min_rows, options.max_rows).fill_width().min_width(0);
     let field = configure(build, input);
+    #[cfg(feature = "external-editor")]
+    let field = external_editor::shortcut(build, field, state.value);
     let running = steering.as_ref().map(ComposerSteering::running);
     let field = match steering {
         Some(steering) => steering.editor(build, state, field),
@@ -321,7 +321,6 @@ impl Composer {
             .min_width(0)
             .cell_border(BorderStyle::Rounded)
             .border(1)
-            .padding(Edges::horizontal(Length::Px(2.0)))
             .style_in_env(move |read, env, patch| {
                 let theme = TuiTheme::read(read, env);
                 let border = if read.get(focused) && read.get(env.appears_active) {
@@ -329,7 +328,11 @@ impl Composer {
                 } else {
                     theme.separator
                 };
-                patch.background(theme.surface).foreground(theme.primary).border_color(border)
+                patch
+                    .padding(Edges::horizontal(crate::chrome::horizontal_padding(read)))
+                    .background(theme.surface)
+                    .foreground(theme.primary)
+                    .border_color(border)
             })
             .child(strip)
             .child(field)

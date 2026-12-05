@@ -29,7 +29,7 @@ mod markdown;
 mod syntax;
 
 pub use approval_bar::{ApprovalDecision, approval_bar};
-pub use chrome::{keybind_bar, panel, status_bar};
+pub use chrome::{KeybindAction, keybind_bar, keybind_bar_actions, panel, status_bar};
 pub use code::{CodeOptions, PlainHighlighter, code_view};
 pub use composer::{
     Composer, ComposerAttachment, ComposerOptions, ComposerSteering, EditorKeymap, PasteAttachmentPolicy, composer, composer_with_steering,
