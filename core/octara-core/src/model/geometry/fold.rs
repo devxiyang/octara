@@ -53,6 +53,12 @@ impl WindowViewport {
         }
     }
 
+    /// Whether anchored overlays must be clipped to a display region.
+    #[doc(hidden)]
+    pub fn restricts_overlays(&self) -> bool {
+        !self.occlusions.is_empty() || self.split_segments().is_some()
+    }
+
     /// Returns a usable rectangle on the anchor's side of the fold, excluding system occlusions.
     pub fn overlay_bounds_for(&self, anchor: Option<Point>) -> Rect {
         let safe = self.visible_bounds();

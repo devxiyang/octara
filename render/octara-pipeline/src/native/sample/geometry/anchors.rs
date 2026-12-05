@@ -38,7 +38,7 @@ impl Geometry {
             side = placement.place(target, size, safe).side;
             position = placement.position(side, target, size, safe);
         }
-        Some(Some(SampledAnchor { position, target, side, bounds: (safe != visible).then_some(safe) }))
+        Some(Some(SampledAnchor { position, target, side, bounds: viewport.restricts_overlays().then_some(safe) }))
     }
 
     pub(super) fn clip_anchor(&mut self, root: NodeId, clip: u32, bounds: Rect) -> u32 {

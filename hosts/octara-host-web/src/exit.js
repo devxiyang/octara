@@ -39,7 +39,8 @@ export function octara_exit_style(element, visibleOnly) {
     }
     const clip = [top - rect.top, rect.right - right, rect.bottom - bottom, left - rect.left]
         .map(value => `${value}px`).join(" ");
-    return `${frozen}position:fixed;left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px;clip-path:inset(${clip});`;
+    return `${frozen}position:fixed;left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px;
+        --octara-motion-clip:inset(${clip});clip-path:var(--octara-fold-clip,var(--octara-motion-clip));`;
 }
 
 export function octara_exit_opacity(element) {
@@ -107,7 +108,8 @@ export function octara_exit_pose(element) {
 
 export function octara_exit_start(element, opacity, poses, duration) {
     const keyframes = { opacity: Array.from(opacity) };
-    if (poses.length) {
+    const foldClip = element.style.getPropertyValue("--octara-fold-clip").trim();
+    if (poses.length && (!foldClip || foldClip === "initial")) {
         keyframes.transform = keyframes.opacity.map((_, index) =>
             matrixCSS(poses.subarray(index * 16, (index + 1) * 16)));
     }

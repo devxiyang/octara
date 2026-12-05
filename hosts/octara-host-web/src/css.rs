@@ -542,9 +542,8 @@ pub(crate) fn style(
         if slot.placed.is_none() {
             css.push_str("visibility:hidden;");
         }
-        let safe = viewport.visible_bounds();
         let available = viewport.overlay_bounds_for(slot.placed.map(|placed| Point::new(placed.x, placed.y)));
-        let restricted = available != safe;
+        let restricted = viewport.restricts_overlays();
         let inset = if restricted { placement.viewport_inset.min(available.w.min(available.h) * 0.25) } else { placement.viewport_inset };
         if placement.fit || restricted {
             let (property, extent) = match placement.side {

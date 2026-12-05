@@ -8,6 +8,8 @@ use octara_inspect::HeadlessDriver;
 use octara_kit::{
     AdaptiveCollapse, DialogState, PopoverState, SplitPaneOptions, SplitPaneState, SplitPaneValue, dialog, popover, split_pane,
 };
+use octara_pipeline::DrawRole;
+use octara_render::frame::abi::CLIP_ROOT;
 
 fn book() -> WindowViewport {
     WindowViewport {
@@ -168,7 +170,7 @@ fn popup_and_dialog_stay_inside_their_fold_segments() {
 fn keyboard_clipping_a_horizontal_fold_keeps_a_popup_above_the_crease() {
     let mut driver = HeadlessDriver::default();
     let mut viewport = book();
-    viewport.keyboard_inset = 301.0;
+    viewport.keyboard_inset = 320.0;
     viewport.fold =
         Some(DisplayFold { bounds: Rect::new(0.0, 320.0, 800.0, 20.0), orientation: Orientation::Horizontal, ..viewport.fold.unwrap() });
     let window = driver
@@ -197,6 +199,17 @@ fn keyboard_clipping_a_horizontal_fold_keeps_a_popup_above_the_crease() {
             let draws: Vec<_> = frame.draws_for(node).collect();
             assert!(!draws.is_empty());
             assert!(draws.iter().all(|draw| draw.clip_bounds.bottom() <= 320.0));
+            let shadow = draws.iter().find(|draw| draw.role == DrawRole::Shadow).unwrap();
+            let streams = frame.view().streams;
+            let chain = std::iter::successors(Some(shadow.item.clip_chain_id), |&id| {
+                (id != CLIP_ROOT).then(|| streams.clip_nodes[id as usize].parent_id)
+            });
+            assert!(chain.take_while(|&id| id != CLIP_ROOT).any(|id| {
+                let node = streams.clip_nodes[id as usize];
+                let shape = streams.clip_shapes[node.shape_id as usize];
+                let transform = streams.transforms[node.transform_id as usize];
+                node.flags == 0 && shape.rect == [12.0, 24.0, 772.0, 320.0] && transform.m == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+            }));
         })
         .unwrap();
 }
