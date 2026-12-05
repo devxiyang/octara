@@ -80,7 +80,10 @@ pub(crate) fn button_part<C>(element: El<C>, size: ControlSize, variant: ButtonV
                         ColorScheme::Light => {
                             style.background(ColorToken::Elevated).border_color(ColorToken::Border).shadow(Elevation::Subtle)
                         }
-                        ColorScheme::Dark => style.background(ColorToken::Fill).border_color(ColorToken::Border.alpha(0.7)),
+                        ColorScheme::Dark => {
+                            let edge = theme.get(ColorToken::Border);
+                            style.background(ColorToken::Fill).border_color(edge.with_alpha(edge.components[3] * 0.65))
+                        }
                     }
                 })
             })

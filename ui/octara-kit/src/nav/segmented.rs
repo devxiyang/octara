@@ -198,6 +198,7 @@ fn segment_button(choice: RowSignal<Choice>, size: ControlSize, style: &StylePat
         ButtonVariant::Ghost,
     )
     .description(bind(move |read| row_value(choice, read, |item| item.description.clone())))
+    .shape(Shape::Capsule)
     .expand()
     .z_index(1)
     .foreground(ColorToken::LabelSecondary)
