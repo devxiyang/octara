@@ -60,7 +60,7 @@ mod macos {
         Minimized(u64, Instant),
         Unminimized(u64),
         WaitOccluded(Instant),
-        Occluded(u64, Instant),
+        Occluded { frame: u64, since: Instant, requested: Instant },
         Uncovered(u64),
     }
 
@@ -132,19 +132,27 @@ mod macos {
                     cover.orderFrontRegardless();
                     self.state = Stage::WaitOccluded(Instant::now());
                 }
-                Stage::WaitOccluded(_) if window.isVisible() && !visible => {
-                    self.state = Stage::Occluded(frame, Instant::now());
-                }
-                Stage::WaitOccluded(start) if start.elapsed() >= Duration::from_secs(1) && covers(&cover, &window) => {
+                Stage::WaitOccluded(requested)
+                    if requested.elapsed() >= Duration::from_secs(1) && window.isVisible() && covers(&cover, &window) =>
+                {
                     self.simulated = Some(InjectedVisibility::inject(window.clone(), Visibility::Occluded));
-                    self.state = Stage::Occluded(frame, Instant::now());
+                    self.state = Stage::Occluded { frame, since: Instant::now(), requested };
                 }
-                Stage::Occluded(previous, start) => {
+                Stage::WaitOccluded(requested) if window.isVisible() && !visible => {
+                    self.state = Stage::Occluded { frame, since: Instant::now(), requested };
+                }
+                Stage::Occluded { requested, .. } if self.simulated.is_none() && (!window.isVisible() || visible) => {
+                    // The WindowServer can briefly report occlusion while ordering
+                    // the cover. A visible window may present normally until it settles.
+                    self.state = Stage::WaitOccluded(requested);
+                }
+                Stage::Occluded { frame: previous, since, .. } => {
                     assert!(window.isVisible() && !visible);
+                    assert!(covers(&cover, &window), "the occluder no longer covers the entire test window");
                     assert_eq!(frame, previous, "scheduled a frame while occluded");
-                    if start.elapsed() >= CHECK {
+                    if since.elapsed() >= CHECK {
                         let label = if self.simulated.is_some() { "Simulated AppKit occluded state" } else { "AppKit occluded window" };
-                        println!("{label} with active pulse and spin: 0 frames in {} ms", start.elapsed().as_millis());
+                        println!("{label} with active pulse and spin: 0 frames in {} ms", since.elapsed().as_millis());
                         self.simulated.take();
                         cover.orderOut(None);
                         window.makeKeyAndOrderFront(None);
