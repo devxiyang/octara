@@ -258,3 +258,24 @@ fn archive_denies_exact_verification_when_a_private_system_input_was_filtered() 
     assert!(!trace.contains("private-credential"));
     assert!(matches!(archive.verify(ENTRY, definition(Some(309))), Err(ReproError::Redacted { count: 1 })));
 }
+
+#[test]
+fn frame_recording_cannot_capture_keys_after_focus_moves_to_a_sensitive_field() {
+    let mut driver = HeadlessDriver::default();
+    let window = driver
+        .app_mut()
+        .open_window(WindowOptions::default(), |_| {
+            vstack().child(input().autofocus().test_id("public")).child(input().sensitive().test_id("private"))
+        })
+        .unwrap();
+    let tree = driver.app().runtime().window(window).unwrap().tree();
+    assert_eq!(tree.focus(), Some(tree.test_ids("public")[0]));
+    let target = tree.guard(tree.test_ids("private")[0]);
+    let inputs = [
+        TimedPacket::at(Input::Host(HostReply::FocusChanged { target: Some(target), visible: true }), None),
+        TimedPacket::at(Input::Interaction(InteractionEvent::Key(KeyEvent::new(Key::Char('z'), Modifiers::empty()))), None),
+    ];
+    let entry = replay::frame_entry(driver.app(), window, &inputs, None, None);
+    let Event::Frame { inputs, .. } = entry.event else { unreachable!() };
+    assert!(matches!(inputs[1].input, replay::RecordedInput::Redacted(replay::Channel::Interaction)));
+}

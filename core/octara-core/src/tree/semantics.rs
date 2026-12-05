@@ -1,6 +1,8 @@
-//! Accessibility scope shared by native and Web projections.
+//! Visibility and privacy rules shared by semantic projections.
 
 use crate::tree::{DirtyBitmap, NodeFlags, NodeId, Tree};
+use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
 
 /// A snapshot of accessible nodes and the physical ancestors needed to reach them.
 /// During a modal, ancestors outside the active scope carry topology only.
@@ -85,18 +87,74 @@ impl Tree {
 impl Tree {
     /// Decorative content is omitted from the semantic outline and cannot receive semantic actions.
     pub fn is_semantically_decorative(&self, node: NodeId) -> bool {
-        self.logical_ancestors(node).any(|id| self.node(id).is_some_and(|core| core.flags.contains(NodeFlags::DECORATIVE)))
+        self.any_semantic_ancestor(node, |id| self.node(id).is_some_and(|core| core.flags.contains(NodeFlags::DECORATIVE)))
     }
 
-    pub(crate) fn is_semantically_sensitive_root(&self, node: NodeId) -> bool {
+    /// Whether the node itself establishes a private semantic subtree.
+    pub fn is_semantically_sensitive_root(&self, node: NodeId) -> bool {
         self.node(node).is_some_and(|core| core.flags.contains(NodeFlags::SENSITIVE))
             || self.editor(node).is_some_and(|editor| editor.is_secure())
     }
 
     /// Whether semantic observations must redact this node, including relocated descendants.
     pub fn is_semantically_sensitive(&self, node: NodeId) -> bool {
-        self.logical_ancestors(node).any(|id| self.is_semantically_sensitive_root(id))
-            || std::iter::successors(self.physical_parent(node), |&id| self.physical_parent(id))
-                .any(|id| self.is_semantically_sensitive_root(id))
+        self.any_semantic_ancestor(node, |id| self.is_semantically_sensitive_root(id))
+    }
+
+    fn any_semantic_ancestor(&self, node: NodeId, matches: impl Fn(NodeId) -> bool) -> bool {
+        let mut current = Some(node);
+        let mut deferred = SmallVec::<[NodeId; 4]>::new();
+        // Most nodes have a single ancestry path. Only deduplicate when a portal branches it.
+        let mut visited = None::<FxHashSet<NodeId>>;
+        while let Some(node) = current {
+            if visited.as_mut().is_some_and(|visited| !visited.insert(node)) {
+                current = deferred.pop();
+                continue;
+            }
+            if matches(node) {
+                return true;
+            }
+            let parent = self.physical_parent(node);
+            let owner = self.portal_owner(node);
+            if let (Some(parent), Some(owner)) = (parent, owner)
+                && parent != owner
+            {
+                visited.get_or_insert_default().insert(node);
+                deferred.push(owner);
+            }
+            current = parent.or(owner).or_else(|| deferred.pop());
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::identity::TreeId;
+    use crate::tree::{NodeChange, NodeContent, NodeRef, NodeSpec, transaction::OverlaySpec};
+
+    #[test]
+    fn privacy_follows_mixed_portal_and_physical_ancestry() {
+        let mut tree = Tree::new(TreeId::new([4, 6], 1), Default::default());
+        let root = tree.node_ref(tree.root());
+        let overlay = tree.node_ref(tree.overlay_root());
+        let mut tx = tree.transaction();
+        let secret = tx.create(NodeSpec::new(NodeContent::Box));
+        let owner = tx.create(NodeSpec::new(NodeContent::Box));
+        let portal = tx.create(NodeSpec::new(NodeContent::Box));
+        tx.change(secret, NodeChange::Flags(NodeFlags::SENSITIVE | NodeFlags::DECORATIVE));
+        tx.place(root, 0, secret);
+        tx.place(secret, 0, owner);
+        tx.place(overlay, 0, portal);
+        let mount = |owner: NodeRef| NodeChange::Overlay(OverlaySpec { mount: Some((owner, 0)), ..Default::default() });
+        tx.change(owner, mount(root));
+        tx.change(portal, mount(owner.into()));
+        let (receipt, _) = tree.apply(tx.finish()).unwrap();
+        let portal = receipt.node(portal).unwrap();
+        assert!(tree.is_semantically_sensitive(portal));
+        assert!(tree.is_semantically_decorative(portal));
+        assert!(!tree.is_semantically_sensitive_root(portal));
+        assert!(!tree.is_semantically_sensitive(tree.root()));
     }
 }

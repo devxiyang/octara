@@ -286,6 +286,7 @@ pub(crate) fn update_semantics(
     let inert = tree.is_inert(node) || (!in_modal && !modal_ancestors.contains(&node));
     let expose = in_modal && !inert && !core.flags.contains(NodeFlags::DECORATIVE);
     let disabled = tree.is_disabled(node);
+    let sensitive = tree.is_semantically_sensitive(node);
     let role = semantics.and_then(|slot| slot.role).or(match core.kind {
         NodeKind::Image | NodeKind::Media => Some(SemanticRole::Media),
         NodeKind::Link => Some(SemanticRole::Link),
@@ -308,10 +309,16 @@ pub(crate) fn update_semantics(
             Some("presentation")
         }
     )?;
-    set!("aria-label", semantics.filter(|_| expose).and_then(|slot| slot.label.as_deref()))?;
-    set!("aria-description", semantics.filter(|_| expose).and_then(|slot| slot.description.as_deref().or(slot.tooltip.as_deref())))?;
-    set!("aria-valuetext", semantics.filter(|_| expose).and_then(|slot| slot.value.as_deref()))?;
-    set!("data-octara-id", tree.provenance(node).and_then(|source| source.test_id.as_deref()))?;
+    let visible_semantics = semantics.filter(|_| expose && !sensitive);
+    let label = if expose && sensitive {
+        Some(octara_core::model::semantic::REDACTED)
+    } else {
+        visible_semantics.and_then(|slot| slot.label.as_deref())
+    };
+    set!("aria-label", label)?;
+    set!("aria-description", visible_semantics.and_then(|slot| slot.description.as_deref().or(slot.tooltip.as_deref())))?;
+    set!("aria-valuetext", visible_semantics.and_then(|slot| slot.value.as_deref()))?;
+    set!("data-octara-id", tree.provenance(node).filter(|_| !sensitive).and_then(|source| source.test_id.as_deref()))?;
     set!("data-octara-action", tree.has_activation_handler(node).then_some(""))?;
     set!("data-octara-preserve-focus", core.flags.contains(NodeFlags::PRESERVE_FOCUS).then_some(""))?;
     set!("aria-hidden", (inert || core.flags.contains(NodeFlags::DECORATIVE)).then_some("true"))?;
@@ -339,7 +346,6 @@ pub(crate) fn update_semantics(
         None
     };
     set!("tabindex", index.map(|index| index.to_string()).as_deref())?;
-    let visible_semantics = semantics.filter(|_| expose);
     let orientation = visible_semantics.and_then(|slot| {
         slot.orientation.or_else(|| {
             let group = slot.focus_group.filter(|_| role == Some(SemanticRole::TabList))?;
@@ -373,7 +379,8 @@ pub(crate) fn update_semantics(
     set!("aria-checked", checked_string.filter(|_| role != Some(SemanticRole::Button)))?;
     set!("aria-pressed", checked_string.filter(|_| role == Some(SemanticRole::Button)))?;
     if let Some(input) = element.dyn_ref::<web_sys::HtmlInputElement>().filter(|input| input.type_() == "checkbox") {
-        undo.check(input, checked == Some(Checked::Checked), checked == Some(Checked::Mixed));
+        let state = semantics.and_then(|slot| slot.checked);
+        undo.check(input, state == Some(Checked::Checked), state == Some(Checked::Mixed));
     }
     for (name, state) in [
         ("aria-expanded", visible_semantics.and_then(|slot| slot.expanded)),
@@ -405,7 +412,11 @@ pub(crate) fn update_relations(
     node: NodeId,
     modal: Option<NodeId>,
 ) -> Result<(), JsValue> {
-    let exposed = |node| tree.is_accessible_without_modal(node) && modal.is_none_or(|modal| tree.is_in_modal_scope(node, modal));
+    let exposed = |node| {
+        tree.is_accessible_without_modal(node)
+            && !tree.is_semantically_sensitive(node)
+            && modal.is_none_or(|modal| tree.is_in_modal_scope(node, modal))
+    };
     let relations = tree.semantics(node).filter(|_| exposed(node)).map(|slot| &slot.relations);
     for (name, target) in [
         ("aria-labelledby", relations.and_then(|r| r.labelled_by.as_deref())),

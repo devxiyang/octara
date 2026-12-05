@@ -444,10 +444,12 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
     let mut tree = Tree::new(TreeId::new([4, 7], 9), Theme::default());
     let mut delta = tree.initial_delta();
     let mut tx = tree.transaction();
+    let private_group = tx.create(NodeSpec::new(NodeContent::Box));
     let check = tx.create(NodeSpec::new(NodeContent::Box));
     let description = tx.create(NodeSpec::new(NodeContent::Text("Partly checked".into())));
     let root = tree.node_ref(tree.root());
-    tx.place(root, 0, check);
+    tx.place(root, 0, private_group);
+    tx.place(private_group, 0, check);
     tx.place(root, 1, description);
     tx.change(check, NodeChange::TestId(Some("mixed-check".into())));
     tx.change(check, NodeChange::Flags(octara::tree::NodeFlags::NATIVE_CHECKBOX));
@@ -456,6 +458,7 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
         NodeChange::Semantics(Box::new(SemanticsSlot {
             role: Some(SemanticRole::Toggle),
             checked: Some(checked),
+            value: Some("Authored metadata".into()),
             relations: Relations { described_by: Some("description".into()), ..Default::default() },
             ..Default::default()
         }))
@@ -492,6 +495,20 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
     assert!(!input.checked() && !input.indeterminate());
     assert_eq!(input.get_attribute("aria-checked").as_deref(), Some("false"));
     assert!(input.get_attribute("aria-describedby").is_none());
+    let parent = tree.node_ref(receipt.node(private_group).unwrap());
+    let mut tx = tree.transaction();
+    tx.change(parent, NodeChange::Flags(octara::tree::NodeFlags::SENSITIVE));
+    let (_, delta) = tree.apply(tx.finish()).unwrap();
+    settle(&mut engine, &mut tree, delta);
+    assert!(input.get_attribute("aria-valuetext").is_none());
+    assert!(input.get_attribute("data-octara-id").is_none());
+    assert_eq!(input.get_attribute("aria-label").as_deref(), Some("<redacted>"));
+    let mut tx = tree.transaction();
+    tx.change(parent, NodeChange::Flags(octara::tree::NodeFlags::empty()));
+    let (_, delta) = tree.apply(tx.finish()).unwrap();
+    settle(&mut engine, &mut tree, delta);
+    assert_eq!(input.get_attribute("aria-valuetext").as_deref(), Some("Authored metadata"));
+    assert_eq!(input.get_attribute("data-octara-id").as_deref(), Some("mixed-check"));
     surface.remove();
 
     // A conditional child may start absent. The authored control still owns

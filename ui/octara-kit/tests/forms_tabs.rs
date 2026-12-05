@@ -25,7 +25,7 @@ fn lookup(driver: &HeadlessDriver, window: WindowId, name: &str) -> TargetRef {
 
 fn action(driver: &mut HeadlessDriver, window: WindowId, name: &str, action: AgentAction) {
     let target = lookup(driver, window, name);
-    let receipt = driver.execute(AgentRequest::new(Some(window), AgentCommand::Act { target, action: action }));
+    let receipt = driver.execute(AgentRequest::new(Some(window), AgentCommand::Act { target, action }));
     assert!(receipt.ok && receipt.handled == Some(true), "{receipt:?}");
 }
 

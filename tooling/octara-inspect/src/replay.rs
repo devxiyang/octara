@@ -403,29 +403,30 @@ pub(crate) fn host_entry(app: &App, event: HostEvent) -> Entry {
     Entry { at: app.runtime().now(), event: Event::HostEvent(event) }
 }
 
-fn private_input(app: &App, window: WindowId, input: &Input, may_change_focus: bool) -> Option<Channel> {
+fn private_input(app: &App, window: WindowId, input: &Input, earlier_input: bool) -> Option<Channel> {
+    // Frame packets are recorded before dispatch. An earlier handler can move
+    // focus, mount a private editor, or change the sensitivity of a live node.
     let channel = match input {
         Input::Interaction(event)
             if private_interaction(app, window, event)
-                || may_change_focus
-                    && matches!(event, InteractionEvent::Key(key) if printable_key(key))
-                    && has_secure_editor(app, window) =>
+                || earlier_input && matches!(event, InteractionEvent::Key(key) if printable_key(key)) =>
         {
             Channel::Interaction
         }
-        Input::Editor(event) if private_editor(app, window, event.session()) => Channel::Editor,
-        Input::Host(reply) if private_reply(app, window, reply) => Channel::Host,
+        Input::Editor(event) if earlier_input || private_editor(app, window, event.session()) => Channel::Editor,
+        Input::Host(reply) if private_reply(app, window, reply) || earlier_input && carries_private_arguments(reply) => Channel::Host,
         Input::System(SystemEvent::OpenUrl(_)) => Channel::System,
         _ => return None,
     };
     Some(channel)
 }
 
-fn has_secure_editor(app: &App, window: WindowId) -> bool {
-    app.runtime().window(window).is_none_or(|window| {
-        let tree = window.tree();
-        tree.nodes().any(|(node, _)| tree.editor(node).is_some_and(|editor| editor.is_secure()))
-    })
+fn carries_private_arguments(reply: &HostReply) -> bool {
+    match reply {
+        HostReply::SemanticAction { action, .. } => semantic_arguments(action),
+        HostReply::DocumentSelection { selection } => selection.is_some(),
+        _ => false,
+    }
 }
 
 pub(crate) fn request_entry(app: &App, request: &AgentRequest) -> Entry {
@@ -545,8 +546,11 @@ fn private_request(app: &App, request: &AgentRequest) -> bool {
 }
 
 fn private_semantic(app: &App, window: Option<WindowId>, target: TargetGuard, action: &SemanticAction) -> bool {
+    semantic_arguments(action) && private_target(app, window, target)
+}
+
+fn semantic_arguments(action: &SemanticAction) -> bool {
     matches!(action, SemanticAction::SetText(_) | SemanticAction::Select(_) | SemanticAction::Invoke { .. })
-        && private_target(app, window, target)
 }
 
 fn private_target(app: &App, window: Option<WindowId>, target: TargetGuard) -> bool {

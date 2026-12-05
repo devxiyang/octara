@@ -131,7 +131,7 @@ pub(crate) fn run(window: &WindowRuntime, world: &ReactiveWorld, rules: &[Arc<dy
             geometry: window.geometry(id),
             text_clip,
             shown: tree.is_shown(id),
-            decorative: tree_flags.contains(NodeFlags::DECORATIVE) && decorative(tree, id),
+            decorative: tree_flags.contains(NodeFlags::DECORATIVE) && tree.is_semantically_decorative(id),
             inert: tree_flags.contains(NodeFlags::INERT) && tree.is_inert(id),
             in_modal_scope: modal.is_none_or(|modal| tree.is_in_modal_scope(id, modal)),
             authored_interactive,
@@ -167,12 +167,6 @@ pub(crate) fn run(window: &WindowRuntime, world: &ReactiveWorld, rules: &[Arc<dy
 
 fn exposes_semantics(node: &AuditNode<'_>) -> bool {
     node.shown && !node.decorative && !node.inert && node.in_modal_scope
-}
-
-fn decorative(tree: &Tree, node: NodeId) -> bool {
-    std::iter::successors(Some(node), |&node| tree.physical_parent(node))
-        .chain(std::iter::successors(tree.logical_parent(node), |&node| tree.logical_parent(node)))
-        .any(|node| tree.node(node).is_some_and(|core| core.flags.contains(NodeFlags::DECORATIVE)))
 }
 
 fn role(kind: NodeKind, semantics: Option<&SemanticsSlot>, activation: bool) -> Option<SemanticRole> {
@@ -220,7 +214,7 @@ fn accessible_name(
         return Some(name);
     }
     if let Some(name) = tree.semantics(id).and_then(|slot| slot.relations.labelled_by.as_deref()) {
-        // A named relationship replaces the implicit caption in the native projection.
+        // An explicit label relationship replaces the implicit caption.
         let [target] = tree.named_nodes(name) else { return None };
         if *target != id && !is_sensitive(*target) && exposes_node(tree, *target, modal) {
             return own_name(tree, *target);
@@ -257,5 +251,7 @@ fn own_name(tree: &Tree, id: NodeId) -> Option<&str> {
 }
 
 fn exposes_node(tree: &Tree, node: NodeId, modal: Option<NodeId>) -> bool {
-    tree.is_accessible_without_modal(node) && !decorative(tree, node) && modal.is_none_or(|modal| tree.is_in_modal_scope(node, modal))
+    tree.is_accessible_without_modal(node)
+        && !tree.is_semantically_decorative(node)
+        && modal.is_none_or(|modal| tree.is_in_modal_scope(node, modal))
 }

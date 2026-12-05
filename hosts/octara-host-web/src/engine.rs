@@ -16,7 +16,7 @@ use crate::image::CanvasSize;
 use crate::measure::{Geometry, MeasureBuffer, MeasureMode};
 use crate::undo::{self, DomUndoLog, InputState};
 use octara::runtime::engine::{CommitOutput, HostEngine, ProjectError, ProjectFeedback, ScrollRange};
-use octara::tree::{NodeFlags, NodeId, Tree, TreeDelta};
+use octara::tree::{DirtyBitmap, NodeFlags, NodeId, Tree, TreeDelta};
 use octara_core::model::capture::{PaintOutcome, PaintReceipt};
 use octara_core::model::geometry::{LayoutBox, Point, Rect, WindowViewport};
 use octara_core::model::input::ContactTarget;
@@ -54,6 +54,7 @@ struct EntryState {
     feathering: bool,
     text_clip: Option<TextClip>,
     inert: bool,
+    sensitive_root: bool,
 }
 
 impl EntryState {
@@ -137,6 +138,7 @@ pub struct DomEngine {
     inline_images: FxHashSet<NodeId>,
     inline_pixel_generation: u64,
     relations: FxHashSet<NodeId>,
+    sensitive_roots: FxHashSet<NodeId>,
     clipped: FxHashMap<NodeId, TextClip>,
     measure: MeasureBuffer,
     exits: FxHashMap<NodeId, exit::ExitAnimation>,
@@ -203,6 +205,7 @@ impl DomEngine {
             inline_images: FxHashSet::default(),
             inline_pixel_generation: 0,
             relations: FxHashSet::default(),
+            sensitive_roots: FxHashSet::default(),
             clipped: FxHashMap::default(),
             measure: MeasureBuffer::default(),
             exits: FxHashMap::default(),
@@ -276,6 +279,34 @@ impl DomEngine {
         pending.entries.entry(node).or_insert_with(|| self.entries.get(&node).cloned());
     }
 
+    fn expand_sensitive_semantics(&self, tree: &Tree, delta: &TreeDelta, moved: bool, semantics: &mut DirtyBitmap) {
+        let changed = semantics
+            .iter()
+            .chain(delta.editor_dirty.iter())
+            .any(|node| tree.is_semantically_sensitive_root(node) != self.sensitive_roots.contains(&node));
+        // Portal ownership and physical ancestry can both propagate a private marker.
+        let ancestry_changed =
+            !self.sensitive_roots.is_empty() && (moved || !delta.topology_dirty.is_empty() || !delta.overlay_dirty.is_empty());
+        if changed || ancestry_changed {
+            semantics.extend(tree.subtree(tree.root()));
+        }
+    }
+
+    fn remember_semantic_indexes(&mut self, tree: &Tree, node: NodeId) {
+        let Some(entry) = self.entries.get(&node) else { return };
+        let inert = tree.is_inert(node);
+        let sensitive_root = tree.is_semantically_sensitive_root(node);
+        let inert_changed = entry.inert != inert;
+        if inert_changed || entry.sensitive_root != sensitive_root {
+            self.remember(node);
+            let entry = self.entries.get_mut(&node).expect("retained semantics");
+            entry.inert = inert;
+            entry.sensitive_root = sensitive_root;
+            self.register_indexes(node);
+            self.pending().inert_dirty |= inert_changed;
+        }
+    }
+
     fn register_indexes(&mut self, node: NodeId) {
         let entry = self.entries.get(&node);
         set_member(&mut self.authored_inert, node, entry.is_some_and(|entry| entry.inert));
@@ -297,6 +328,7 @@ impl DomEngine {
         );
         set_member(&mut self.inline_images, node, entry.is_some_and(|entry| entry.inline_images));
         set_member(&mut self.relations, node, entry.is_some_and(|entry| entry.relates));
+        set_member(&mut self.sensitive_roots, node, entry.is_some_and(|entry| entry.sensitive_root));
         if let Some(clip) = entry.and_then(|entry| entry.text_clip) {
             self.clipped.insert(node, clip);
         } else {
