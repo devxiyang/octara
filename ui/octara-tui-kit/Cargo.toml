@@ -13,6 +13,7 @@ categories.workspace = true
 [features]
 default = []
 markdown = ["dep:octara-markdown"]
+theme-files = ["dep:serde", "dep:serde_json", "dep:toml"]
 pty = ["dep:portable-pty", "dep:vt100"]
 syntax-highlight = [
     "markdown", "dep:tree-sitter", "dep:tree-sitter-rust", "dep:tree-sitter-typescript",
@@ -21,6 +22,9 @@ syntax-highlight = [
 ]
 
 [dependencies]
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"], optional = true }
 octara.workspace = true
 octara-core.workspace = true
 octara-kit = { workspace = true, default-features = false, features = ["headless"] }

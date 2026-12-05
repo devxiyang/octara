@@ -12,6 +12,8 @@ mod scroll;
 mod search;
 mod split;
 mod theme;
+#[cfg(feature = "theme-files")]
+mod theme_file;
 
 #[cfg(feature = "markdown")]
 mod markdown;
@@ -30,6 +32,8 @@ pub use scroll::{ScrollBox, scroll_bar, scroll_box};
 pub use search::{SearchMatch, SearchState};
 pub use split::{SplitPaneOptions, split_pane, split_pane_with};
 pub use theme::{SyntaxPalette, ThemeSeed, ThemeSurfaceMode, TuiIcon, TuiTheme, TuiThemeKey};
+#[cfg(feature = "theme-files")]
+pub use theme_file::ThemeLoadError;
 
 pub use octara::tui::{BorderStyle, BorderTitle, FrameBuffer, FrameCell, IconProfile, TitleAlignment};
 pub use octara_kit::headless::{DialogState, SelectionModel, ToastOptions, ToastQueue, TreeViewState};

@@ -1,7 +1,7 @@
 //! Neutral terminal surfaces and semantic glyphs.
 
 use octara::prelude::*;
-use octara::tui::{IconProfile, TuiCapabilitiesKey, mix_oklab};
+use octara::tui::{IconProfile, TuiCapabilitiesKey, TuiPaletteKey, mix_oklab};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SyntaxPalette {
@@ -44,6 +44,7 @@ pub struct TuiTheme {
     pub search_match: Color,
     pub search_active: Color,
     pub syntax: SyntaxPalette,
+    pub(crate) adaptive_surfaces: [bool; 2],
 }
 
 impl TuiTheme {
@@ -76,6 +77,7 @@ impl TuiTheme {
                 diff_removed_word: rgb(0x952e40),
                 search_match: rgb(0xe6e2c5),
                 search_active: rgb(0xcfb94c),
+                adaptive_surfaces: [false; 2],
                 syntax: SyntaxPalette {
                     keyword: rgb(0x6f458f),
                     string: rgb(0x3e6a43),
@@ -115,6 +117,7 @@ impl TuiTheme {
                 diff_removed_word: rgb(0xedb4bc),
                 search_match: rgb(0x48432c),
                 search_active: rgb(0xa89652),
+                adaptive_surfaces: [false; 2],
                 syntax: SyntaxPalette {
                     keyword: rgb(0xc3a0de),
                     string: rgb(0xa8c894),
@@ -173,12 +176,25 @@ impl TuiTheme {
 
     pub fn with_surface_mode(mut self, mode: ThemeSurfaceMode) -> Self {
         if mode == ThemeSurfaceMode::TerminalAdaptive {
-            let bias = if self.canvas.components[0] < self.primary.components[0] { Color::WHITE } else { Color::BLACK };
-            self.surface = mix_oklab(self.canvas, bias, 0.045).with_alpha(0.74);
-            self.elevated = mix_oklab(self.canvas, bias, 0.088).with_alpha(0.84);
-            self.canvas = Color::TRANSPARENT;
+            let polarity = if self.canvas.components[0] < self.primary.components[0] { ColorScheme::Dark } else { ColorScheme::Light };
+            self.adaptive_surfaces = [true; 2];
+            self.anchor_surfaces(self.canvas, polarity);
+            self.canvas = self.canvas.with_alpha(0.0);
+        } else {
+            self.adaptive_surfaces = [false; 2];
+            self.canvas = self.canvas.with_alpha(1.0);
         }
         self
+    }
+
+    fn anchor_surfaces(&mut self, background: Color, polarity: ColorScheme) {
+        let bias = if polarity == ColorScheme::Dark { Color::WHITE } else { Color::BLACK };
+        if self.adaptive_surfaces[0] {
+            self.surface = mix_oklab(background, bias, 0.045).with_alpha(0.74);
+        }
+        if self.adaptive_surfaces[1] {
+            self.elevated = mix_oklab(background, bias, 0.088).with_alpha(0.84);
+        }
     }
 
     pub fn read(read: &mut ReadCx<'_>, env: Env) -> Self {
@@ -186,6 +202,15 @@ impl TuiTheme {
             Some(theme) => read.get(theme),
             None => Self::for_scheme(read.get(env.color_scheme)),
         };
+        if theme.adaptive_surfaces != [false; 2]
+            && let Some(palette) = read.env_key::<TuiPaletteKey>()
+        {
+            let palette = read.get(palette);
+            if let Some(background) = palette.background {
+                let polarity = palette.scheme.unwrap_or_else(|| read.get(env.color_scheme));
+                theme.anchor_surfaces(background, polarity);
+            }
+        }
         if !read.get(env.appears_active) {
             let neutral = mix_oklab(theme.surface, theme.primary, 0.31);
             theme.accent = mix_oklab(theme.accent, neutral, 0.62);
