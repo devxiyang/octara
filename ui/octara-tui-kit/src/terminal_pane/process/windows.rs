@@ -56,9 +56,11 @@ impl Process {
 }
 
 pub(super) struct Master {
-    console: Console,
+    // If the close worker cannot start, drop the pipes before ClosePseudoConsole.
+    // The caller has already closed the job and cancelled the I/O workers.
     readable: File,
     writable: Option<File>,
+    console: Console,
 }
 
 struct Console(HPCON);
