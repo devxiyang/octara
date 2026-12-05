@@ -14,6 +14,7 @@ categories.workspace = true
 default = []
 markdown = ["dep:octara-markdown", "dep:unicode-width"]
 math-symbols = ["markdown"]
+external-editor = ["dep:shell-words"]
 theme-files = ["dep:serde", "dep:serde_json", "dep:toml"]
 pty = ["dep:portable-pty", "dep:vt100"]
 syntax-highlight = [
@@ -23,6 +24,7 @@ syntax-highlight = [
 ]
 
 [dependencies]
+shell-words = { version = "1.1", optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 unicode-width = { version = "0.2.2", optional = true }

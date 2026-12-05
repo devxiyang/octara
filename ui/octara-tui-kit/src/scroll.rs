@@ -167,18 +167,20 @@ pub fn scroll_bar(build: &mut BuildCx<'_>, state: ScrollBox) -> View {
         (0..rows).map(|index| (index, (start..end).contains(&index))).collect::<Vec<_>>()
     });
     let drag_base = build.signal(0.0_f32);
+    let dragging = build.signal(false);
     each(track, move |_, &index, thumb| {
         let press = state.clone();
         let drag = state.clone();
-        text(move |read: &mut ReadCx<'_>| if read.get(thumb) { "┃" } else { "│" })
+        text(move |read: &mut ReadCx<'_>| if read.get(thumb) { "│" } else { " " })
             .height(1)
             .width(1)
             .shrink(0.0)
             .selectable(false)
             .style_in_env(move |read, env, patch| {
                 let theme = TuiTheme::read(read, env);
-                patch.foreground(if read.get(thumb) { theme.muted } else { theme.separator })
+                patch.foreground(if read.get(dragging) { theme.secondary } else { theme.muted })
             })
+            .hover(|patch| patch.foreground(ColorToken::LabelSecondary))
             .on_tap(move |write| {
                 let measure = write.read(|read| press.measure(read));
                 let (start, end) = measure.thumb();
@@ -194,7 +196,12 @@ pub fn scroll_bar(build: &mut BuildCx<'_>, state: ScrollBox) -> View {
             .on_drag(move |write, event| {
                 let measure = write.read(|read| drag.measure(read));
                 let (start, end) = measure.thumb();
+                if matches!(event.phase, DragPhase::End | DragPhase::Cancel) {
+                    write.set_if_changed(dragging, false);
+                    return;
+                }
                 if event.phase == DragPhase::Start {
+                    write.set_if_changed(dragging, true);
                     let offset =
                         if write.get(thumb) { measure.offset } else { index as f32 / measure.rows.max(1) as f32 * measure.maximum };
                     write.set(drag_base, offset);

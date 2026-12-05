@@ -113,3 +113,54 @@ fn search_brings_an_offscreen_match_into_a_tail_following_view() {
     let snapshot = run.snapshot().unwrap().plain_text();
     assert!(snapshot.contains("A needle"), "{snapshot}");
 }
+
+#[test]
+fn scroll_chrome_only_draws_the_thumb_when_content_overflows() {
+    for (content_rows, expected) in [(4, 0), (30, 3)] {
+        let run = TestHarness::new(TuiOptions::default(), Capabilities::default(), (32, 10), move |build| {
+            let port = scroll_box(build, "quiet-scroll", false);
+            port.view(build, vstack().children((0..content_rows).map(|i| text(format!("Line {i}")).height(1).shrink(0.0)))).fill()
+        })
+        .unwrap();
+        let screen = run.snapshot().unwrap().plain_text();
+        assert_eq!(screen.matches('│').count(), expected, "{screen}");
+        assert!(!screen.contains('┃'), "{screen}");
+    }
+}
+
+#[test]
+fn composer_shows_muted_hints_and_keeps_the_width_of_its_focus_chrome() {
+    use octara_host_tui::ColorTier;
+    use octara_tui_kit::{Composer, ComposerOptions, PasteAttachmentPolicy, composer};
+    let saved = std::rc::Rc::new(std::cell::Cell::new(None));
+    let capture = saved.clone();
+    let mut run = TestHarness::new(
+        TuiOptions::default(),
+        Capabilities { color: ColorTier::TrueColor, ..Capabilities::default() },
+        (42, 12),
+        move |build| {
+            let value = build.signal(String::new());
+            let streaming = build.signal(false);
+            capture.set(Some(streaming));
+            let state = Composer::new(build, value, PasteAttachmentPolicy::default());
+            composer(
+                build,
+                state,
+                ComposerOptions { streaming: Some(streaming.read_only()), status: Some(text("Draft").into_view()), ..Default::default() },
+                |_, field| field.autofocus().placeholder("Compose"),
+            )
+        },
+    )
+    .unwrap();
+    let screen = run.snapshot().unwrap();
+    assert!(screen.plain_text().contains("Enter ↵"));
+    assert!(screen.plain_text().contains("Draft"));
+    let row = (0..screen.rows).find(|&row| screen.cell(0, row).unwrap().grapheme == "▎").unwrap();
+    assert_ne!(screen.cell(0, row).unwrap().foreground, None);
+    assert_eq!(screen.cell(3, row + 1).unwrap().grapheme, "C");
+    run.session_mut().app_mut().update(|write| write.set(saved.get().unwrap(), true)).unwrap();
+    assert!(run.snapshot().unwrap().plain_text().contains("Esc Stop"));
+    let pasted = format!("\u{1b}[200~{}\u{1b}[201~", "long draft ".repeat(12));
+    run.input(pasted.as_bytes()).unwrap();
+    assert!(run.snapshot().unwrap().plain_text().contains("Pasted text #1"));
+}

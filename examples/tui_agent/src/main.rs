@@ -1,4 +1,3 @@
-mod external_editor;
 mod showcase;
 
 use octara::prelude::*;
@@ -9,9 +8,9 @@ use octara::tui::{
 use octara_host_tui::TuiOptions;
 use octara_markdown::{Completion, MarkdownComposer, TriggerQuery};
 use octara_tui_kit::{
-    BorderStyle, Command, Composer, ComposerAttachment, DiffLayout, DiffOptions, DiffSource, EditorKeymap, PasteAttachmentPolicy,
-    SelectionModel, ThemeSurfaceMode, ToolStatus, TreeItem, TreeViewState, TuiTheme, TuiThemeKey, command_palette, console_overlay,
-    diff_view, keybind_bar, markdown_view, panel, scroll_box, split_pane, status_bar, text_area, tool_card, tree_view,
+    BorderStyle, Command, Composer, ComposerAttachment, ComposerOptions, DiffLayout, DiffOptions, DiffSource, EditorKeymap,
+    PasteAttachmentPolicy, SelectionModel, ThemeSurfaceMode, ToolStatus, TreeItem, TreeViewState, TuiTheme, TuiThemeKey, command_palette,
+    composer, console_overlay, diff_view, keybind_bar, markdown_view, panel, scroll_box, split_pane, status_bar, tool_card, tree_view,
 };
 use std::{io, sync::Arc, time::Duration};
 
@@ -214,9 +213,10 @@ fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>) -> El {
     });
     let draft = build.signal(String::new());
     let state = Composer::new(build, draft, PasteAttachmentPolicy::default());
-    external_editor::cursor_shortcut(build, draft);
-    let field = composer(build, conversation, services, state, draft);
-    let editor = state.view(build, field);
+    let streaming = conversation.streaming.read_only();
+    let editor = composer(build, state, ComposerOptions { streaming: Some(streaming), ..Default::default() }, move |build, field| {
+        configure_composer(build, field, conversation, services, state, draft)
+    });
     let header = status_bar((
         text("Octara").font_weight(Weight::Semibold),
         text("Workspace").grow(1.0),
@@ -337,29 +337,36 @@ fn turn_text(turn: &Turn) -> String {
     }
 }
 
-fn composer(build: &mut BuildCx<'_>, conversation: Conversation, services: Services, state: Composer, draft: Signal<String>) -> TextInput {
+fn configure_composer(
+    build: &mut BuildCx<'_>,
+    editor: TextInput,
+    conversation: Conversation,
+    services: Services,
+    state: Composer,
+    draft: Signal<String>,
+) -> TextInput {
     let composer = MarkdownComposer::bind(build, draft);
-    let editor = text_area(draft).rows(2, 5).test_id("agent-composer").autofocus().placeholder("Message the local agent").on_key(
-        move |write, event| {
-            if event.key == Key::Char('c') && event.modifiers == Modifiers::CTRL && write.get(conversation.streaming) {
-                conversation.cancel(write, &services);
-                return true;
+    let editor = editor.test_id("agent-composer").autofocus().placeholder("Message the local agent").on_key(move |write, event| {
+        let cancel =
+            (event.key == Key::Char('c') && event.modifiers == Modifiers::CTRL) || (event.key == Key::Escape && event.modifiers.is_empty());
+        if cancel && write.get(conversation.streaming) {
+            conversation.cancel(write, &services);
+            return true;
+        }
+        if event.key != Key::Enter || !event.modifiers.is_empty() {
+            return false;
+        }
+        if !write.get(conversation.streaming) {
+            let (prompt, attachments) = state.take_submission(write);
+            if !prompt.trim().is_empty() || !attachments.is_empty() {
+                conversation.start(write, prompt, attachments, services.clone());
             }
-            if event.key != Key::Enter || !event.modifiers.is_empty() {
-                return false;
-            }
-            if !write.get(conversation.streaming) {
-                let (prompt, attachments) = state.take_submission(write);
-                if !prompt.trim().is_empty() || !attachments.is_empty() {
-                    conversation.start(write, prompt, attachments, services.clone());
-                }
-            }
-            true
-        },
-    );
+        }
+        true
+    });
     composer.editor_with_completion_menu(
         build,
-        state.editor(editor),
+        editor,
         |_, query| suggestions(query),
         move |write, completion| {
             if let Some(command) = completion.action_key() {

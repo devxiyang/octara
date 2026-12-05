@@ -13,7 +13,7 @@ syntax-highlight = ["octara-tui-kit/syntax-highlight"]
 [dependencies]
 octara.workspace = true
 octara-host-tui.workspace = true
-octara-tui-kit = { workspace = true, features = ["markdown"] }
+octara-tui-kit = { workspace = true, features = ["markdown", "external-editor"] }
 octara-markdown = { workspace = true, features = ["composer"] }
 
 [dev-dependencies]

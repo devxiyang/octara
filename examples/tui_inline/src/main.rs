@@ -3,7 +3,9 @@ use octara_host_tui::{ScreenMode, TuiOptions};
 use octara_markdown::{
     Completion, DocumentPrefetch, MarkdownComposer, MarkdownRendererKey, MarkdownTheme, ParseOptions, StreamingFilter, markdown_block,
 };
-use octara_tui_kit::{BorderStyle, TuiTheme, markdown_view, panel, terminal_markdown_renderer, text_area};
+use octara_tui_kit::{
+    BorderStyle, Composer, ComposerOptions, PasteAttachmentPolicy, TuiTheme, composer, markdown_view, panel, terminal_markdown_renderer,
+};
 use octara_tui_kit::{ThemeSurfaceMode, TuiThemeKey};
 use std::{io, sync::Arc, time::Duration};
 
@@ -50,13 +52,16 @@ fn agent(build: &mut BuildCx<'_>) -> El {
     let tail = build.signal(Tail::default());
     let streaming = build.signal(false);
     let generation = build.signal(0_u64);
-    let composer = MarkdownComposer::bind(build, value);
+    let markdown = MarkdownComposer::bind(build, value);
+    let state = Composer::new(build, value, PasteAttachmentPolicy::default());
     let profile = DocumentPrefetch::for_build(build, MarkdownTheme::compact(), ParseOptions::default());
     let (submit_sink, command_sink) = (sink.clone(), sink.clone());
     let editor =
-        text_area(value).rows(2, 4).autofocus().test_id("composer").placeholder("Message the demo agent").on_key(move |write, event| {
-            if event.key == Key::Char('c') && event.modifiers == Modifiers::CTRL {
-                if write.get(streaming) {
+        composer(build, state, ComposerOptions { streaming: Some(streaming.read_only()), ..Default::default() }, move |build, field| {
+            let editor = field.autofocus().test_id("composer").placeholder("Message the demo agent").on_key(move |write, event| {
+                let interrupt = event.key == Key::Char('c') && event.modifiers == Modifiers::CTRL;
+                let escape = event.key == Key::Escape && event.modifiers.is_empty();
+                if (interrupt || escape) && write.get(streaming) {
                     let next = write.get(generation) + 1;
                     write.set(generation, next);
                     write.set(streaming, false);
@@ -69,53 +74,59 @@ fn agent(build: &mut BuildCx<'_>) -> El {
                     write.set(tail, Tail::default());
                     return true;
                 }
-                if !write.with(value, String::is_empty) {
-                    composer.set_markdown(write, "");
+                if interrupt && !write.with(value, String::is_empty) {
+                    markdown.set_markdown(write, "");
                     return true;
                 }
-                return false;
-            }
-            if event.key != Key::Enter || (!matches!(event.modifiers, Modifiers::CTRL | Modifiers::META) && !event.modifiers.is_empty()) {
-                return false;
-            }
-            let prompt = write.get(value);
-            if prompt.trim().is_empty() || write.get(streaming) {
-                return true;
-            }
-            composer.set_markdown(write, "");
-            if !submit_sink.begin_turn(rich().span("You › ", Span { weight: Some(700), ..Span::default() }).text(prompt)) {
-                return true;
-            }
-            let token = write.get(generation) + 1;
-            write.set(generation, token);
-            write.set(streaming, true);
-            start_stream(write, submit_sink.clone(), profile.clone(), tail, streaming, generation, token);
-            true
+                if event.key != Key::Enter || (!matches!(event.modifiers, Modifiers::CTRL | Modifiers::META) && !event.modifiers.is_empty())
+                {
+                    return false;
+                }
+                let text = write.get(value);
+                let attachments = write.get(state.attachments());
+                if (text.trim().is_empty() && attachments.is_empty()) || write.get(streaming) {
+                    return true;
+                }
+                let mut prompt = rich().span("You › ", Span { weight: Some(700), ..Span::default() }).text(text);
+                for attachment in attachments {
+                    prompt = prompt.text("\n").text(attachment.label());
+                }
+                if !submit_sink.begin_turn(prompt) {
+                    return true;
+                }
+                state.take_submission(write);
+                let token = write.get(generation) + 1;
+                write.set(generation, token);
+                write.set(streaming, true);
+                start_stream(write, submit_sink.clone(), profile.clone(), tail, streaming, generation, token);
+                true
+            });
+            markdown.editor_with_completion_menu(
+                build,
+                editor,
+                |_, query| suggestions(query),
+                move |write, completion| match completion.action_key() {
+                    Some("help") => {
+                        command_sink
+                            .commit(history_card("Help", "Enter submits · Shift+Enter adds a line · Esc stops · Ctrl+G opens your editor"));
+                    }
+                    Some("quit") => write.close_window(write.window_id().expect("agent window")),
+                    _ => {}
+                },
+                |_, item, selected| {
+                    text(move |read: &mut ReadCx<'_>| read.with(item, |item| item.label.clone()))
+                        .fill_width()
+                        .height(1)
+                        .padding_start(1)
+                        .selectable(false)
+                        .style_in_env(move |read, env, patch| {
+                            let theme = TuiTheme::read(read, env);
+                            if read.get(selected) { patch.background(theme.selection).underline(true) } else { patch }
+                        })
+                },
+                octara_tui_kit::completion_menu(),
+            )
         });
-    let editor = composer.editor_with_completion_menu(
-        build,
-        editor,
-        |_, query| suggestions(query),
-        move |write, completion| match completion.action_key() {
-            Some("help") => {
-                command_sink.commit(history_card("Help", "Enter submits · Shift+Enter or Ctrl+J adds a line · Ctrl+C cancels"));
-            }
-            Some("quit") => write.close_window(write.window_id().expect("agent window")),
-            _ => {}
-        },
-        |_, item, selected| {
-            text(move |read: &mut ReadCx<'_>| read.with(item, |item| item.label.clone()))
-                .fill_width()
-                .height(1)
-                .padding_start(1)
-                .selectable(false)
-                .style_in_env(move |read, env, patch| {
-                    let theme = TuiTheme::read(read, env);
-                    if read.get(selected) { patch.background(theme.selection).underline(true) } else { patch }
-                })
-        },
-        octara_tui_kit::completion_menu(),
-    );
 
     sink.commit(history_card("Octara", "Local streaming demo  ·  @ files  ·  / commands"));
     vstack()

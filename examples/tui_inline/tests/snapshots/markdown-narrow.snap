@@ -31,7 +31,7 @@ Value: 一二三四五六
 
 -- styles --
 1:0..8 fg=#e7e8ea bg=- attrs=1
-2:0..42 fg=#41454c bg=- attrs=0
+2:0..42 fg=#2b2e35 bg=- attrs=0
 5:0..7 fg=#e7e8ea bg=- attrs=1
 7:0..1 fg=#9eb9d5 bg=- attrs=0
 7:2..6 fg=#e8e8e9 bg=- attrs=1

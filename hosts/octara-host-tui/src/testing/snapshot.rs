@@ -19,6 +19,11 @@ pub struct ScreenSnapshot {
 }
 
 impl ScreenSnapshot {
+    /// Builds a snapshot from row-major cells captured by a terminal frontend.
+    pub fn from_cells(columns: usize, rows: usize, cells: Vec<SnapshotCell>) -> Option<Self> {
+        (columns.checked_mul(rows) == Some(cells.len())).then_some(Self { columns, rows, cells })
+    }
+
     pub(crate) fn from_grid(grid: &Grid) -> Self {
         let color = |packed| (packed != 0).then(|| cell::channels(packed));
         let cells = (0..grid.rows)

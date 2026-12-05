@@ -10,11 +10,12 @@ use std::{
 
 const MAX_DRAFT_BYTES: u64 = 1024 * 1024;
 
-pub fn cursor_shortcut(build: &mut BuildCx<'_>, draft: Signal<String>) {
+pub(super) fn shortcut(build: &mut BuildCx<'_>, draft: Binding<String>) {
     let Some(handoff) = build.env_key::<TuiProcessHandoffKey>() else { return };
     let log = build.env_key::<TuiConsoleLogKey>().unwrap_or_default();
     build.on_chord(Chord { key: Key::Char('g'), modifiers: Modifiers::CTRL, platform_mod: false }, move |write| {
         let original = write.get(draft);
+        let expected = original.clone();
         let (send, mut receive) = bounded_channel(1);
         if handoff.request(Box::new(move || {
             let _ = send.send(edit(&original));
@@ -23,7 +24,13 @@ pub fn cursor_shortcut(build: &mut BuildCx<'_>, draft: Signal<String>) {
             write.spawn("external draft editor", move |task| async move {
                 match receive.recv().await {
                     Some(Ok(value)) => {
-                        task.write(|write| write.set(draft, value));
+                        task.write(|write| {
+                            if write.with(draft, |current| *current == expected) {
+                                write.set(draft, value);
+                            } else {
+                                log.log("Draft changed while the external editor was open");
+                            }
+                        });
                     }
                     Some(Err(error)) => log.log(format!("External editor: {error}")),
                     None => {}
@@ -68,13 +75,13 @@ impl DraftDirectory {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("octara-draft-{}-{timestamp}-{serial}", std::process::id()));
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+            fs::DirBuilder::new().mode(0o700).create(&path)?;
         }
-        builder.create(&path)?;
+        #[cfg(not(unix))]
+        fs::create_dir(&path)?;
         Ok(Self(path))
     }
 }

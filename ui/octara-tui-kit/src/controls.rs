@@ -28,18 +28,23 @@ pub(crate) fn button_surface(action: impl Fn(&mut WriteCx<'_>) + 'static) -> El 
 }
 
 pub fn text_input(value: impl Into<Binding<String>>) -> TextInput {
-    editor(input().bind_value(value))
+    editor_chrome(terminal_editor(input().bind_value(value)))
 }
 
 pub fn text_area(value: impl Into<Binding<String>>) -> TextInput {
-    editor(textarea().bind_value(value))
+    editor_chrome(bare_text_area(value))
 }
 
-fn editor(editor: TextInput) -> TextInput {
+pub(crate) fn bare_text_area(value: impl Into<Binding<String>>) -> TextInput {
+    terminal_editor(textarea().bind_value(value))
+}
+
+fn terminal_editor(editor: TextInput) -> TextInput {
+    editor.cell_caret(octara::tui::TuiCaret::Bar).cursor(CursorStyle::IBeam).fill_width()
+}
+
+fn editor_chrome(editor: TextInput) -> TextInput {
     editor
-        .cell_caret(octara::tui::TuiCaret::Bar)
-        .cursor(CursorStyle::IBeam)
-        .fill_width()
         .padding(Edges::horizontal(Length::Px(1.0)))
         .style_in_env(|read, env, patch| {
             let theme = TuiTheme::read(read, env);

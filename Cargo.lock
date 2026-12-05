@@ -3117,6 +3117,7 @@ dependencies = [
  "portable-pty",
  "serde",
  "serde_json",
+ "shell-words",
  "toml",
  "tree-sitter",
  "tree-sitter-bash",
@@ -4666,7 +4667,6 @@ dependencies = [
  "octara-host-tui",
  "octara-markdown",
  "octara-tui-kit",
- "shell-words",
 ]
 
 [[package]]

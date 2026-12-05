@@ -23,7 +23,7 @@ mod syntax;
 
 pub use chrome::{keybind_bar, panel, status_bar};
 pub use code::{CodeOptions, PlainHighlighter, code_view};
-pub use composer::{Composer, ComposerAttachment, EditorKeymap, PasteAttachmentPolicy};
+pub use composer::{Composer, ComposerAttachment, ComposerOptions, EditorKeymap, PasteAttachmentPolicy, composer};
 pub use controls::{TreeItem, button, checkbox, list, select, switch, tabs, text_area, text_input, tree_view};
 pub use data_table::{ColumnSize, DataColumn, data_table};
 pub use developer::{ToolStatus, tool_card};

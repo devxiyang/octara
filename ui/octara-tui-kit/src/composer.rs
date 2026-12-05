@@ -1,11 +1,13 @@
 //! Structured terminal paste, prompt history, and keyboard profiles.
 
-use crate::{DialogState, TuiTheme, button, dialog};
+use crate::{BorderStyle, DialogState, TuiTheme, button, chrome::optical_padding, dialog};
 use octara::prelude::*;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(feature = "external-editor")]
+mod external_editor;
 mod keys;
 pub use keys::EditorKeymap;
 use keys::{EditorKeys, KeyAction};
@@ -126,6 +128,39 @@ impl History {
     }
 }
 
+/// Appearance and input bounds of a composer.
+pub struct ComposerOptions {
+    pub min_rows: u16,
+    pub max_rows: u16,
+    pub show_metadata: bool,
+    /// Drives the stop hint. The caller handles stopping its own work.
+    pub streaming: Option<ReadSignal<bool>>,
+    /// Extra content displayed beside the retained keyboard mode.
+    pub status: Option<View>,
+}
+
+impl Default for ComposerOptions {
+    fn default() -> Self {
+        Self { min_rows: 1, max_rows: 6, show_metadata: true, streaming: None, status: None }
+    }
+}
+
+/// Mounts a complete composer around a shared draft, history, and attachment state.
+/// Configure the input to add submission, completion, or application-specific shortcuts.
+pub fn composer(
+    build: &mut BuildCx<'_>,
+    state: Composer,
+    options: ComposerOptions,
+    configure: impl FnOnce(&mut BuildCx<'_>, TextInput) -> TextInput,
+) -> El {
+    #[cfg(feature = "external-editor")]
+    external_editor::shortcut(build, state.value);
+    let input =
+        textarea().bind_value(state.value).cursor(CursorStyle::IBeam).rows(options.min_rows, options.max_rows).fill_width().min_width(0);
+    let input = state.editor(configure(build, input));
+    state.view_with_options(build, input, options)
+}
+
 /// Owns attachments and editing state in the caller's build scope.
 #[derive(Clone, Copy)]
 pub struct Composer {
@@ -160,6 +195,10 @@ impl Composer {
         self.keymap.read_only()
     }
 
+    pub fn attachments(self) -> ReadSignal<Vec<Arc<ComposerAttachment>>> {
+        self.attachments.read_only()
+    }
+
     pub fn take_submission(self, write: &mut WriteCx<'_>) -> (String, Vec<ComposerAttachment>) {
         let value = write.get(self.value);
         write.mutate(self.history, |history| {
@@ -192,6 +231,18 @@ impl Composer {
     }
 
     pub fn view(self, build: &mut BuildCx<'_>, field: TextInput) -> El {
+        self.view_with_options(build, field, ComposerOptions::default())
+    }
+
+    fn view_with_options(self, build: &mut BuildCx<'_>, field: TextInput, options: ComposerOptions) -> El {
+        let focused = build.signal(false);
+        let field = field
+            .on_focus(move |write| {
+                write.set_if_changed(focused, true);
+            })
+            .on_blur(move |write| {
+                write.set_if_changed(focused, false);
+            });
         let preview = build.signal(None::<Arc<ComposerAttachment>>);
         let state = DialogState::new(build, false);
         let rows = build.derive_list(move |read| read.get(self.attachments).into_iter().enumerate().collect::<Vec<_>>());
@@ -217,24 +268,61 @@ impl Composer {
                     .child(button("×", move |write| self.remove(write, index)).label("Remove attachment").style_in_env(pill_surface))
                     .child(pill_edge("▕"))
             }));
-        let root = vstack().fill_width().child(strip).child(field).child(show(
-            move |read| read.get(self.keymap) != EditorKeymap::Standard,
-            move |_| {
-                text(move |read: &mut ReadCx<'_>| match read.get(self.keymap) {
-                    EditorKeymap::Emacs => "Emacs",
-                    EditorKeymap::Vim if read.get(self.keys).insert() => "Vim Insert",
-                    EditorKeymap::Vim => "Vim Normal",
-                    EditorKeymap::Standard => "",
-                })
-                .selectable(false)
-                .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).muted))
-            },
-        ));
+        let metadata = options.show_metadata.then(|| self.metadata(options.streaming, options.status));
+        let shell = vstack()
+            .fill_width()
+            .min_width(0)
+            .cell_border(BorderStyle::LeftBar)
+            .border_left(1)
+            .padding(optical_padding())
+            .style_in_env(move |read, env, patch| {
+                let theme = TuiTheme::read(read, env);
+                let bar = if read.get(focused) && read.get(env.appears_active) { theme.accent } else { theme.separator };
+                patch.background(theme.surface).foreground(theme.primary).border_color(bar)
+            })
+            .child(strip)
+            .child(field)
+            .child(metadata);
+        let root = vstack().fill_width().min_width(0).shrink(0.0).padding(Edges::top(Length::Px(1.0))).child(shell);
         dialog(state, root, "Attachment preview", move |_| {
             vstack().max_height(14).overflow_y(Overflow::Scroll).child(
                 text(move |read: &mut ReadCx<'_>| read.get(preview).map_or_else(String::new, |item| item.preview())).selectable(true),
             )
         })
+    }
+
+    fn metadata(self, streaming: Option<ReadSignal<bool>>, status: Option<View>) -> El {
+        hstack()
+            .height(1)
+            .min_width(0)
+            .fill_width()
+            .spacing(1)
+            .selectable(false)
+            .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).muted))
+            .child(
+                hstack()
+                    .grow(1.0)
+                    .min_width(0)
+                    .spacing(1)
+                    .child(
+                        text(move |read: &mut ReadCx<'_>| match read.get(self.keymap) {
+                            EditorKeymap::Emacs => "Emacs",
+                            EditorKeymap::Vim if read.get(self.keys).insert() => "Vim Insert",
+                            EditorKeymap::Vim => "Vim Normal",
+                            EditorKeymap::Standard => "",
+                        })
+                        .shrink(0.0),
+                    )
+                    .child(status),
+            )
+            .child(
+                text(
+                    move |read: &mut ReadCx<'_>| {
+                        if streaming.is_some_and(|streaming| read.get(streaming)) { "Esc Stop" } else { "Enter ↵" }
+                    },
+                )
+                .shrink(0.0),
+            )
     }
 
     fn paste(self, write: &mut WriteCx<'_>, items: &[ClipboardItem]) -> bool {

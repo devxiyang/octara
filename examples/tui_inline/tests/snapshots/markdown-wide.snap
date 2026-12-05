@@ -27,7 +27,7 @@ Details
 
 -- styles --
 1:0..8 fg=#e7e8ea bg=- attrs=1
-2:0..72 fg=#41454c bg=- attrs=0
+2:0..72 fg=#2b2e35 bg=- attrs=0
 5:0..7 fg=#e7e8ea bg=- attrs=1
 7:0..1 fg=#9eb9d5 bg=- attrs=0
 7:2..6 fg=#e8e8e9 bg=- attrs=1
@@ -35,7 +35,7 @@ Details
 8:2..22 fg=#e8e8e9 bg=- attrs=0
 10:0..4 fg=#e7e8ea bg=- attrs=1
 10:6..11 fg=#e7e8ea bg=- attrs=1
-11:0..72 fg=#41454c bg=- attrs=0
+11:0..72 fg=#2b2e35 bg=- attrs=0
 12:0..4 fg=#e7e8ea bg=- attrs=0
 12:6..18 fg=#e7e8ea bg=- attrs=0
 14:0..72 fg=- bg=#1d1e22 attrs=0
