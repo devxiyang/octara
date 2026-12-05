@@ -31,7 +31,7 @@ impl Default for TuiOptions {
             screen: ScreenMode::AlternateScreen,
             target_fps: 60,
             copy_on_select: None,
-            scroll_speed: 3.0,
+            scroll_speed: 1.0,
             reduce_motion: false,
             icons: IconProfile::Unicode,
             mouse: None,

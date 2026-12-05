@@ -1,7 +1,8 @@
 use crate::clipboard::ClipboardFormat;
 use crate::integration::{Handoff, Integration};
 use crate::tty::{Startup, Terminal};
-use crate::{InputDecoder, TerminalEvent, TuiOptions, TuiSession};
+use crate::wheel::{WheelFrames, WheelRoute};
+use crate::{InputDecoder, MouseEvent, TerminalEvent, TuiOptions, TuiSession};
 use octara::tui::{
     ClipboardContent, ClipboardOutcome, TuiNotificationKey, TuiProcessHandoffKey, TuiUrlOpener, TuiUrlOpenerKey, TuiWindowKey,
 };
@@ -46,6 +47,8 @@ pub fn run<V: IntoView>(options: TuiOptions, build: impl FnOnce(&mut BuildCx<'_>
         events: Vec::new(),
         clipboard: None,
         escape: None,
+        wheel: WheelFrames::default(),
+        scroll_speed: options.scroll_speed,
         cursor_supported: cursor_row.is_some() && !options.alternate(),
     };
     driver.session.app_mut().runtime_mut().set_wake(Some(driver.terminal.wake()));
@@ -71,6 +74,8 @@ struct Driver {
     events: Vec<TerminalEvent>,
     clipboard: Option<(WindowId, ServiceId, Instant)>,
     escape: Option<Instant>,
+    wheel: WheelFrames,
+    scroll_speed: f32,
     cursor_supported: bool,
 }
 
@@ -92,6 +97,7 @@ impl Driver {
                 deadline,
                 self.escape,
                 burst.deadline(),
+                self.wheel.deadline(),
                 self.clipboard.map(|(_, _, until)| until),
                 self.session.pending_output().then_some(now),
             ]
@@ -113,6 +119,9 @@ impl Driver {
                 self.decoder.feed(&bytes[..ready.count], &mut self.events);
             }
             self.stop_requested |= ready.suspend;
+            if ready.resize || ready.resumed || ready.suspend {
+                self.flush_wheel()?;
+            }
             if ready.resumed && !ready.closed {
                 self.resume(&mut bytes)?;
             } else if ready.resize && !ready.closed {
@@ -138,6 +147,9 @@ impl Driver {
                 self.reply(window, HostReply::ServiceReply { id, outcome: ServiceOutcome::Error(ServiceError::Unavailable) })?;
             }
             let focus = self.events.iter().take_while(|event| matches!(event, TerminalEvent::Focus(_))).count();
+            if focus != 0 {
+                self.flush_wheel()?;
+            }
             for event in self.events.drain(..focus) {
                 self.session.event(event).map_err(io::Error::other)?;
             }
@@ -228,9 +240,29 @@ impl Driver {
         }
     }
 
+    fn flush_wheel(&mut self) -> io::Result<()> {
+        if let Some(pending) = self.wheel.take() {
+            self.session.wheel(pending).map_err(io::Error::other)?;
+        }
+        Ok(())
+    }
+
     fn deliver(&mut self) -> io::Result<()> {
+        let now = Instant::now();
+        if self.wheel.deadline().is_some_and(|deadline| now >= deadline) {
+            self.flush_wheel()?;
+        }
         let mut events = std::mem::take(&mut self.events);
         for event in events.drain(..) {
+            if let TerminalEvent::Mouse { col, row, kind: MouseEvent::Wheel { x, y }, modifiers } = event {
+                let route = WheelRoute { col, row, modifiers, direction: (x.signum(), y.signum()) };
+                let report = self.session.sample_wheel(route, x, y);
+                for report in self.wheel.push(now, self.session.frame_interval(), report, self.scroll_speed).into_iter().flatten() {
+                    self.session.wheel(report).map_err(io::Error::other)?;
+                }
+                continue;
+            }
+            self.flush_wheel()?;
             #[cfg(unix)]
             if let TerminalEvent::Key { event, phase: crate::KeyPhase::Press, .. } = &event
                 && event.key == octara::Key::Char('z')

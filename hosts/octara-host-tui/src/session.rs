@@ -1,5 +1,5 @@
 use crate::clipboard::TerminalClipboard;
-use crate::wheel::WheelBurst;
+use crate::wheel::{TuiScrollPhysics, WheelBurst, WheelReport, WheelRoute};
 use crate::{Capabilities, FrameWriter, KeyPhase, MouseEvent, ScrollbackSink, TerminalEvent, TuiHostEngine, TuiOptions};
 use octara::tui::{
     ClipboardContent, ClipboardOutcome, ClipboardSink, ConsoleLogSink, ScrollbackCommit, TuiCapabilities, TuiCapabilitiesKey,
@@ -99,6 +99,7 @@ impl TuiSession {
             cx.provide_env::<TuiClipboardKey>(clipboard_env);
             build(cx)
         })?;
+        app.runtime_mut().set_scroll_physics(window, TuiScrollPhysics)?;
         let capabilities = capability_slot.get().expect("terminal window built");
         Ok(Self {
             app,
@@ -235,7 +236,15 @@ impl TuiSession {
             TerminalEvent::Key { event, phase, text } if phase != KeyPhase::Release => {
                 self.key(event, text)?;
             }
-            TerminalEvent::Mouse { col, row, kind, modifiers } if self.options.mouse() => self.mouse(col, row, kind, modifiers)?,
+            TerminalEvent::Mouse { col, row, kind, modifiers } if self.options.mouse() => {
+                if let MouseEvent::Wheel { x, y } = kind {
+                    let route = WheelRoute { col, row, modifiers, direction: (x.signum(), y.signum()) };
+                    let report = self.sample_wheel(route, x, y);
+                    self.wheel(report)?;
+                } else {
+                    self.mouse(col, row, kind, modifiers)?;
+                }
+            }
             TerminalEvent::Interrupt => {
                 if self.copy_document_selection(None) {
                     return self.flush_history();
@@ -346,9 +355,40 @@ impl TuiSession {
         Ok(self.app.dispatch(self.window, Input::Editor(edit))?.handled)
     }
 
+    pub(crate) fn sample_wheel(&mut self, route: WheelRoute, x: i8, y: i8) -> WheelReport {
+        let delta = self.wheel.sample(self.app.runtime().now(), x, y, self.options.scroll_speed);
+        WheelReport { route, delta }
+    }
+
+    pub(crate) fn wheel(&mut self, report: WheelReport) -> Result<(), AppError> {
+        if !self.is_open() || !self.options.mouse() || report.delta == (0.0, 0.0) {
+            return Ok(());
+        }
+        let WheelRoute { col, row, modifiers, .. } = report.route;
+        let Some(pos) = self
+            .app
+            .runtime()
+            .window(self.window)
+            .and_then(|window| window.host_engine::<TuiHostEngine>())
+            .and_then(|engine| engine.pointer(col, row))
+        else {
+            return Ok(());
+        };
+        self.app.dispatch(
+            self.window,
+            Input::Interaction(InteractionEvent::Wheel {
+                pos,
+                delta: Vec2::new(report.delta.0 * self.options.units.x(), report.delta.1 * self.options.units.y()),
+                phase: WheelPhase::Discrete,
+                mods: modifiers,
+            }),
+        )?;
+        Ok(())
+    }
+
     fn mouse(&mut self, col: usize, row: usize, kind: MouseEvent, mods: Modifiers) -> Result<(), AppError> {
         let id = PointerId(1);
-        if mods.contains(Modifiers::SHIFT) && !matches!(kind, MouseEvent::Wheel { .. }) {
+        if mods.contains(Modifiers::SHIFT) {
             self.selection_region = None;
             self.pointer = None;
             self.app.dispatch(self.window, Input::Interaction(InteractionEvent::PointerCancel { id }))?;
@@ -379,18 +419,7 @@ impl TuiSession {
                 }
                 InteractionEvent::PointerMove { id, pos, mods }
             }
-            MouseEvent::Wheel { x, y } => {
-                let (x, y) = self.wheel.sample(self.app.runtime().now(), x, y, self.options.scroll_speed);
-                if x == 0.0 && y == 0.0 {
-                    return Ok(());
-                }
-                InteractionEvent::Wheel {
-                    pos,
-                    delta: Vec2::new(x * self.options.units.x(), y * self.options.units.y()),
-                    phase: WheelPhase::Discrete,
-                    mods,
-                }
-            }
+            MouseEvent::Wheel { .. } => return Ok(()),
         };
         self.app.dispatch(self.window, Input::Interaction(event))?;
         if matches!(kind, MouseEvent::Up)

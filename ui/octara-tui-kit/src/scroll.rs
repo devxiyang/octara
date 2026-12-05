@@ -48,6 +48,22 @@ struct ScrollMeasure {
 }
 
 impl ScrollMeasure {
+    fn key_offset(self, key: Key, modifiers: Modifiers) -> Option<f32> {
+        let page = self.rows.max(1) as f32;
+        let half_page = (self.rows / 2).max(1) as f32;
+        let delta = match (key, modifiers) {
+            (Key::Up, m) if m.is_empty() => -1.0,
+            (Key::Down, m) if m.is_empty() => 1.0,
+            (Key::PageUp, m) if m.is_empty() => -page,
+            (Key::PageDown, m) if m.is_empty() => page,
+            (Key::Home, m) if m.is_empty() => return Some(0.0),
+            (Key::Char('u'), Modifiers::CTRL) => -half_page,
+            (Key::Char('d'), Modifiers::CTRL) => half_page,
+            _ => return None,
+        };
+        Some((self.offset + delta).clamp(0.0, self.maximum))
+    }
+
     fn thumb(self) -> (usize, usize) {
         if self.rows == 0 || self.maximum == 0.0 {
             return (0, 0);
@@ -97,16 +113,12 @@ impl ScrollBox {
             .observe_geometry(self.viewport)
             .observe_scroll(self.offset)
             .on_key(move |write, event| {
-                if !event.modifiers.is_empty() {
-                    return false;
-                }
-                let state = write.read(|read| navigation.measure(read));
-                match event.key {
-                    Key::PageUp => navigation.scroll_to(write, state.offset - state.rows.max(1) as f32),
-                    Key::PageDown => navigation.scroll_to(write, state.offset + state.rows.max(1) as f32),
-                    Key::Home => navigation.scroll_to(write, 0.0),
-                    Key::End => navigation.jump_to_bottom(write),
-                    _ => return false,
+                if event.key == Key::End && event.modifiers.is_empty() {
+                    navigation.jump_to_bottom(write);
+                } else {
+                    let state = write.read(|read| navigation.measure(read));
+                    let Some(offset) = state.key_offset(event.key, event.modifiers) else { return false };
+                    navigation.scroll_to(write, offset);
                 }
                 true
             })
@@ -173,4 +185,26 @@ pub fn scroll_bar(build: &mut BuildCx<'_>, state: ScrollBox) -> View {
                 }
             })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_keys_use_whole_cell_steps_and_clamp_to_content() {
+        let state = ScrollMeasure { rows: 7, offset: 10.0, maximum: 16.0 };
+        let none = Modifiers::empty();
+        assert_eq!(state.key_offset(Key::Up, none), Some(9.0));
+        assert_eq!(state.key_offset(Key::Down, none), Some(11.0));
+        assert_eq!(state.key_offset(Key::Char('u'), Modifiers::CTRL), Some(7.0));
+        assert_eq!(state.key_offset(Key::Char('d'), Modifiers::CTRL), Some(13.0));
+        assert_eq!(state.key_offset(Key::PageUp, none), Some(3.0));
+        assert_eq!(state.key_offset(Key::PageDown, none), Some(16.0));
+        assert_eq!(state.key_offset(Key::Home, none), Some(0.0));
+        assert_eq!(state.key_offset(Key::Char('u'), none), None);
+        assert_eq!(state.key_offset(Key::Up, Modifiers::SHIFT), None);
+        let narrow = ScrollMeasure { rows: 1, ..state };
+        assert_eq!(narrow.key_offset(Key::Char('d'), Modifiers::CTRL), Some(11.0));
+    }
 }

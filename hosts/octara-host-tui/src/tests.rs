@@ -320,3 +320,22 @@ fn grid_resolves_grapheme_after_clean_row_copy() {
     next.retain_rows(&original, &[2], 2);
     assert_eq!(next.graphemes.get(next.cell(0, 0).grapheme), Some("e\u{301}"));
 }
+
+#[test]
+fn a_terminal_wheel_tick_scrolls_one_cell_at_the_input_time() {
+    let mock = Mock::new(20, 6);
+    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), |_| {
+        vstack()
+            .height(6)
+            .fill_width()
+            .overflow_y(Overflow::Scroll)
+            .children((0..20).map(|row| text(format!("Row {row}")).height(1).shrink(0.0)))
+    });
+    assert_eq!(mock.0.borrow().screen()[0], "Row 0");
+    let before = mock.0.borrow().writes;
+    let mut decoder = InputDecoder::default();
+    deliver(&mut session, &mut decoder, b"\x1b[<65;2;2M");
+    assert_eq!(mock.0.borrow().screen()[0], "Row 1");
+    assert_eq!(mock.0.borrow().writes, before + 1);
+    assert_eq!(session.app().runtime().now(), std::time::Duration::ZERO);
+}
