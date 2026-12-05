@@ -20,9 +20,16 @@ pub(super) struct Probe {
 impl Probe {
     pub(super) fn new() -> Self {
         let term = std::env::var("TERM").unwrap_or_default();
-        let true_color = std::env::var("COLORTERM").is_ok_and(|value| value == "truecolor" || value == "24bit")
+        let color_term = std::env::var("COLORTERM").unwrap_or_default();
+        let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
+        let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
+        Self::from_environment(&term, &color_term, no_color, &program)
+    }
+
+    fn from_environment(term: &str, color_term: &str, no_color: bool, program: &str) -> Self {
+        let true_color = matches!(color_term, "truecolor" | "24bit")
             || ["kitty", "ghostty", "wezterm", "foot", "direct"].iter().any(|name| term.contains(name));
-        let color = if std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()) {
+        let color = if no_color {
             ColorTier::NoColor
         } else if true_color {
             ColorTier::TrueColor
@@ -31,12 +38,12 @@ impl Probe {
         } else {
             ColorTier::Ansi16
         };
-        let program = std::env::var("TERM_PROGRAM").unwrap_or_default().to_ascii_lowercase();
+        let program = program.to_ascii_lowercase();
         let matches = |names: &[&str]| names.iter().any(|name| term.contains(name) || program.contains(name));
         Self {
             capabilities: Capabilities {
                 color,
-                repeat: true_color,
+                repeat: supports_repeat(term, &program),
                 styled_underlines: matches(&["kitty", "ghostty", "wezterm", "foot", "iterm", "alacritty"]),
                 pointer_shapes: matches(&["kitty", "ghostty", "foot", "iterm"]),
                 ..Capabilities::default()
@@ -141,5 +148,51 @@ impl Probe {
     pub(super) fn into_input(mut self) -> Vec<u8> {
         self.input.append(&mut self.buffered);
         self.input
+    }
+}
+
+fn supports_repeat(term: &str, program: &str) -> bool {
+    // Apple Terminal can report TrueColor while ignoring CSI b.
+    if program == "apple_terminal" {
+        return false;
+    }
+    let terminal = term.strip_prefix("xterm-").unwrap_or(term);
+    let terminal = terminal.strip_suffix("-direct").unwrap_or(terminal);
+    let known = |name| {
+        matches!(name, "kitty" | "ghostty" | "wezterm" | "foot" | "iterm" | "iterm.app" | "iterm2" | "alacritty" | "contour" | "mintty")
+    };
+    known(terminal) || known(program)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apple_terminal_uses_true_color_without_repeat() {
+        for term in ["xterm-256color", "xterm-kitty"] {
+            let probe = Probe::from_environment(term, "truecolor", false, "Apple_Terminal");
+            assert_eq!(probe.capabilities.color, ColorTier::TrueColor);
+            assert!(!probe.capabilities.repeat);
+        }
+    }
+
+    #[test]
+    fn repeat_requires_a_known_terminal_independently_of_color() {
+        for (term, program) in [
+            ("xterm-ghostty", ""),
+            ("xterm-kitty", ""),
+            ("xterm-256color", "WezTerm"),
+            ("xterm-256color", "iTerm.app"),
+            ("foot", ""),
+            ("alacritty-direct", ""),
+            ("contour", ""),
+            ("xterm-256color", "mintty"),
+        ] {
+            assert!(Probe::from_environment(term, "", false, program).capabilities.repeat, "{term}, {program}");
+        }
+        for term in ["xterm-256color", "xterm-direct", "not-kitty"] {
+            assert!(!Probe::from_environment(term, "truecolor", false, "").capabilities.repeat, "{term}");
+        }
     }
 }
