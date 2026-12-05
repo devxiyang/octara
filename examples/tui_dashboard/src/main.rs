@@ -72,7 +72,7 @@ fn dashboard(build: &mut BuildCx<'_>) -> El {
                     .child(button("Job details", move |write| modal.set_open(write, true)).autofocus()),
             },
         ));
-    let secondary = panel(BorderStyle::LeftBar, None)
+    let secondary = panel(BorderStyle::None, None)
         .fill_height()
         .min_height(0)
         .padding_end(1)

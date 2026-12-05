@@ -155,12 +155,27 @@ fn composer_shows_muted_hints_and_keeps_the_width_of_its_focus_chrome() {
     let screen = run.snapshot().unwrap();
     assert!(screen.plain_text().contains("Enter ↵"));
     assert!(screen.plain_text().contains("Draft"));
-    let row = (0..screen.rows).find(|&row| screen.cell(0, row).unwrap().grapheme == "▎").unwrap();
-    assert_ne!(screen.cell(0, row).unwrap().foreground, None);
-    assert_eq!(screen.cell(3, row + 1).unwrap().grapheme, "C");
-    run.session_mut().app_mut().update(|write| write.set(saved.get().unwrap(), true)).unwrap();
-    assert!(run.snapshot().unwrap().plain_text().contains("Esc Stop"));
+    assert_eq!(screen.cell(1, 1).unwrap().grapheme, "╭");
+    assert_eq!(screen.cell(0, 1).unwrap().grapheme, " ");
+    assert_eq!(screen.cell(4, 2).unwrap().grapheme, "C");
+    let focused_border = screen.cell(1, 1).unwrap().foreground;
+
+    run.input(b"x").unwrap();
+    assert!(run.snapshot().unwrap().plain_text().contains("Send ↵"));
+    run.input(b"\x7f").unwrap();
+    assert!(run.snapshot().unwrap().plain_text().contains("Enter ↵"));
     let pasted = format!("\u{1b}[200~{}\u{1b}[201~", "long draft ".repeat(12));
     run.input(pasted.as_bytes()).unwrap();
-    assert!(run.snapshot().unwrap().plain_text().contains("Pasted text #1"));
+    let attached = run.snapshot().unwrap();
+    assert!(attached.plain_text().contains("Pasted text #1"));
+    assert!(attached.plain_text().contains("Send ↵"));
+    assert!(!attached.plain_text().contains(['▎', '▏', '▕']));
+    assert_eq!(attached.cell(4, 3).unwrap().grapheme, " ");
+    assert_eq!(attached.cell(4, 4).unwrap().grapheme, "C");
+
+    run.session_mut().app_mut().update(|write| write.set(saved.get().unwrap(), true)).unwrap();
+    assert!(run.snapshot().unwrap().plain_text().contains("Stop ⎋"));
+    let window = run.session().window();
+    run.session_mut().app_mut().update_window(window, |write| write.blur()).unwrap();
+    assert_ne!(run.snapshot().unwrap().cell(1, 1).unwrap().foreground, focused_border);
 }

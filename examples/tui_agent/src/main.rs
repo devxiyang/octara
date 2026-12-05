@@ -399,7 +399,7 @@ fn changed_files(build: &mut BuildCx<'_>) -> El {
     });
     let selection = SelectionModel::single(build, Some("layout"));
     let tree = TreeViewState::new(build, files, vec!["workspace", "hosts"], selection);
-    panel(BorderStyle::LeftBar, None)
+    panel(BorderStyle::None, None)
         .fill_height()
         .padding(Edges::horizontal(Length::Px(1.0)))
         .child(text("Changed files").height(1).font_weight(Weight::Semibold).selectable(false))

@@ -1,7 +1,8 @@
 //! Structured terminal paste, prompt history, and keyboard profiles.
 
-use crate::{BorderStyle, DialogState, TuiTheme, button, chrome::optical_padding, dialog};
+use crate::{BorderStyle, DialogState, TuiTheme, button, dialog};
 use octara::prelude::*;
+use octara::tui::mix_oklab;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -246,14 +247,18 @@ impl Composer {
         let preview = build.signal(None::<Arc<ComposerAttachment>>);
         let state = DialogState::new(build, false);
         let rows = build.derive_list(move |read| read.get(self.attachments).into_iter().enumerate().collect::<Vec<_>>());
-        let strip =
-            hstack().fill_width().wrap(octara::FlexWrap::Wrap).spacing(1).selectable(false).child(each(rows, move |_, &index, row| {
+        let strip = hstack()
+            .fill_width()
+            .wrap(octara::FlexWrap::Wrap)
+            .spacing(1)
+            .selectable(false)
+            .style_with(move |read, patch| {
+                let has_attachments = read.with(self.attachments, |items| !items.is_empty());
+                patch.padding(Edges::bottom(Length::Px(if has_attachments { 1.0 } else { 0.0 })))
+            })
+            .child(each(rows, move |_, &index, row| {
                 hstack()
-                    .style_in_env(|read, env, patch| {
-                        let theme = TuiTheme::read(read, env);
-                        patch.background(theme.accent_surface).foreground(theme.accent_foreground)
-                    })
-                    .child(pill_edge("▏"))
+                    .style_in_env(pill_surface)
                     .child(
                         button(
                             move |read: &mut ReadCx<'_>| read.get(row).label(),
@@ -266,24 +271,28 @@ impl Composer {
                         .style_in_env(pill_surface),
                     )
                     .child(button("×", move |write| self.remove(write, index)).label("Remove attachment").style_in_env(pill_surface))
-                    .child(pill_edge("▕"))
             }));
-        let metadata = options.show_metadata.then(|| self.metadata(options.streaming, options.status));
+        let metadata = options.show_metadata.then(|| self.metadata(build, options.streaming, options.status));
         let shell = vstack()
             .fill_width()
             .min_width(0)
-            .cell_border(BorderStyle::LeftBar)
-            .border_left(1)
-            .padding(optical_padding())
+            .cell_border(BorderStyle::Rounded)
+            .border(1)
+            .padding(Edges::horizontal(Length::Px(2.0)))
             .style_in_env(move |read, env, patch| {
                 let theme = TuiTheme::read(read, env);
-                let bar = if read.get(focused) && read.get(env.appears_active) { theme.accent } else { theme.separator };
-                patch.background(theme.surface).foreground(theme.primary).border_color(bar)
+                let border = if read.get(focused) && read.get(env.appears_active) {
+                    mix_oklab(theme.separator, theme.focus_ring, 0.30)
+                } else {
+                    theme.separator
+                };
+                patch.background(theme.surface).foreground(theme.primary).border_color(border)
             })
             .child(strip)
             .child(field)
             .child(metadata);
-        let root = vstack().fill_width().min_width(0).shrink(0.0).padding(Edges::top(Length::Px(1.0))).child(shell);
+        let margins = [Some(Length::Px(1.0)), Some(Length::Px(1.0)), None, Some(Length::Px(1.0))];
+        let root = vstack().fill_width().min_width(0).shrink(0.0).padding(Edges::from(margins)).child(shell);
         dialog(state, root, "Attachment preview", move |_| {
             vstack().max_height(14).overflow_y(Overflow::Scroll).child(
                 text(move |read: &mut ReadCx<'_>| read.get(preview).map_or_else(String::new, |item| item.preview())).selectable(true),
@@ -291,7 +300,17 @@ impl Composer {
         })
     }
 
-    fn metadata(self, streaming: Option<ReadSignal<bool>>, status: Option<View>) -> El {
+    fn metadata(self, build: &mut BuildCx<'_>, streaming: Option<ReadSignal<bool>>, status: Option<View>) -> El {
+        let hint = build.memo(move |read| {
+            if streaming.is_some_and(|streaming| read.get(streaming)) {
+                SubmissionHint::Stop
+            } else if read.with(self.value, |text| !text.trim().is_empty()) || read.with(self.attachments, |items| !items.is_empty()) {
+                SubmissionHint::Send
+            } else {
+                SubmissionHint::Empty
+            }
+        });
+        let has_custom_status = status.is_some();
         hstack()
             .height(1)
             .min_width(0)
@@ -309,19 +328,29 @@ impl Composer {
                             EditorKeymap::Emacs => "Emacs",
                             EditorKeymap::Vim if read.get(self.keys).insert() => "Vim Insert",
                             EditorKeymap::Vim => "Vim Normal",
+                            EditorKeymap::Standard if !has_custom_status => "Shift+Enter newline",
                             EditorKeymap::Standard => "",
                         })
-                        .shrink(0.0),
+                        .min_width(0)
+                        .text_overflow(TextOverflow::Ellipsis),
                     )
                     .child(status),
             )
             .child(
-                text(
-                    move |read: &mut ReadCx<'_>| {
-                        if streaming.is_some_and(|streaming| read.get(streaming)) { "Esc Stop" } else { "Enter ↵" }
-                    },
-                )
-                .shrink(0.0),
+                text(move |read: &mut ReadCx<'_>| match read.get(hint) {
+                    SubmissionHint::Empty => " Enter ↵ ",
+                    SubmissionHint::Send => " Send ↵ ",
+                    SubmissionHint::Stop => " Stop ⎋ ",
+                })
+                .shrink(0.0)
+                .style_in_env(move |read, env, patch| {
+                    let theme = TuiTheme::read(read, env);
+                    match read.get(hint) {
+                        SubmissionHint::Empty => patch.foreground(theme.muted),
+                        SubmissionHint::Send => patch.background(theme.accent_surface).foreground(theme.accent_foreground),
+                        SubmissionHint::Stop => patch.background(mix_oklab(theme.surface, theme.warning, 0.17)).foreground(theme.warning),
+                    }
+                }),
             )
     }
 
@@ -443,13 +472,11 @@ impl Composer {
     }
 }
 
-fn pill_edge(glyph: &'static str) -> El {
-    text(glyph)
-        .width(1)
-        .shrink(0.0)
-        .selectable(false)
-        .a11y_hidden()
-        .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).accent_foreground))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SubmissionHint {
+    Empty,
+    Send,
+    Stop,
 }
 
 fn pill_surface(read: &mut ReadCx<'_>, env: Env, patch: StylePatch) -> StylePatch {
