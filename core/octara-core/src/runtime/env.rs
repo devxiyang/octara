@@ -17,12 +17,8 @@ pub enum InputMode {
     Touch,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SizeClass {
-    Compact,
-    #[default]
-    Regular,
-}
+pub use crate::model::geometry::SizeClass;
+use crate::model::geometry::{DisplayFold, WindowViewport};
 
 impl SizeClass {
     pub(crate) fn for_width(width: f32, theme: &Theme) -> Self {
@@ -182,6 +178,8 @@ environment! {
     density: Density = Density::Default,
     tint: Color = Theme::system(crate::model::theme::ColorScheme::Light).get(ColorToken::Accent),
     size_class: SizeClass = SizeClass::Regular,
+    vertical_size_class: SizeClass = SizeClass::Regular,
+    display_fold: Option<DisplayFold> = None,
     is_enabled: bool = true,
     appears_active: bool = true,
     input_mode: InputMode = InputMode::Pointer,
@@ -202,13 +200,15 @@ impl EnvSignals {
         signals
     }
 
-    pub(crate) fn install_window(self, build: &mut BuildCx<'_>, theme: &Theme, width: f32, touch: bool) -> Self {
+    pub(crate) fn install_window(self, build: &mut BuildCx<'_>, theme: &Theme, viewport: &WindowViewport, touch: bool) -> Self {
         let signals = Self {
             color_scheme: build.signal(theme.scheme),
             theme: build.signal(theme.clone()),
             density: build.signal(theme.density()),
             tint: build.signal(theme.get(ColorToken::Accent)),
-            size_class: build.signal(SizeClass::for_width(width, theme)),
+            size_class: build.signal(horizontal_class(viewport, theme)),
+            vertical_size_class: build.signal(vertical_class(viewport)),
+            display_fold: build.signal(viewport.fold),
             appears_active: build.signal(true),
             input_mode: build.signal(if touch { InputMode::Touch } else { InputMode::Pointer }),
             ..self
@@ -217,6 +217,12 @@ impl EnvSignals {
         env = build.derive_glass_opacity(env, None);
         build.install_environment(env);
         signals
+    }
+
+    pub(crate) fn update_viewport(self, write: &mut WriteCx<'_>, viewport: &WindowViewport, theme: &Theme) {
+        write.set_if_changed(self.size_class, horizontal_class(viewport, theme));
+        write.set_if_changed(self.vertical_size_class, vertical_class(viewport));
+        write.set_if_changed(self.display_fold, viewport.fold);
     }
 
     pub(crate) fn update_theme(self, write: &mut WriteCx<'_>, theme: &Theme) {
@@ -243,6 +249,14 @@ impl EnvSignals {
         write.set_if_changed(self.text_scale, preferences.text_scale);
         write.set_if_changed(self.locale, preferences.locale.clone());
     }
+}
+
+fn horizontal_class(viewport: &WindowViewport, theme: &Theme) -> SizeClass {
+    viewport.horizontal_size_class.unwrap_or_else(|| SizeClass::for_width(viewport.size.width, theme))
+}
+
+fn vertical_class(viewport: &WindowViewport) -> SizeClass {
+    viewport.vertical_size_class.unwrap_or(if viewport.size.height < 500.0 { SizeClass::Compact } else { SizeClass::Regular })
 }
 
 impl BuildCx<'_> {

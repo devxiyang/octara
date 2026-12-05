@@ -250,7 +250,7 @@ impl NativeViewMounts {
     }
 
     pub fn measure(&mut self, request: &NativeMeasureRequest) -> Option<Size> {
-        self.views.get_mut(&request.ticket.id())?.instance.measure(request.viewport)
+        self.views.get_mut(&request.ticket.id())?.instance.measure(request.viewport.clone())
     }
 
     pub fn command(&mut self, command: TypedNativeCommand, dispatcher: &ModuleDispatcher) -> bool {

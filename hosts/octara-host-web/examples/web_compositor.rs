@@ -242,7 +242,8 @@ mod browser {
     #[wasm_bindgen]
     pub fn run_paint_rollback(surface: HtmlElement) -> Result<(), JsValue> {
         let mut engine = DomEngine::new(surface.clone())?;
-        let viewport = WindowViewport { size: Size::new(420.0, 290.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+        let viewport =
+            WindowViewport { size: Size::new(420.0, 290.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
         let mut tree = Tree::new(TreeId::new([1, 2], 4), Theme::default());
         let mut tx = tree.transaction();
         let item = tx.create(NodeSpec::new(NodeContent::Box));
@@ -313,7 +314,8 @@ mod browser {
         let sources = [canvas()?, canvas()?];
         let registrations = [WebCanvas::register(sources[0].clone())?, WebCanvas::register(sources[1].clone())?];
         let handles = registrations.each_ref().map(WebCanvas::handle);
-        let viewport = WindowViewport { size: Size::new(420.0, 290.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+        let viewport =
+            WindowViewport { size: Size::new(420.0, 290.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
         let mut engine = DomEngine::new(surface)?;
         let mut tree = Tree::new(TreeId::new([1, 2], 3), Theme::default());
         let mut tx = tree.transaction();

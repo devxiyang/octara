@@ -54,7 +54,7 @@ mod macos {
                     titlebar: TitlebarStyle::HiddenInset { traffic_light_offset: Some(OFFSET) },
                     min_size: Some(LIMITS[0]),
                     max_size: Some(LIMITS[1]),
-                    viewport: WindowViewport { size: SIZE, scale: 1.0, safe_area: None, keyboard_inset: 0.0 },
+                    viewport: WindowViewport { size: SIZE, scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() },
                     position: Some(POSITION),
                     ..Default::default()
                 },
@@ -71,7 +71,13 @@ mod macos {
                     presentation: WindowPresentation { title: STANDARD.into(), ..Default::default() },
                     maximized: true,
                     position: Some(STANDARD_POSITION),
-                    viewport: WindowViewport { size: STANDARD_SIZE, scale: 1.0, safe_area: None, keyboard_inset: 0.0 },
+                    viewport: WindowViewport {
+                        size: STANDARD_SIZE,
+                        scale: 1.0,
+                        safe_area: None,
+                        keyboard_inset: 0.0,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 |_| text("Observer"),
@@ -254,8 +260,8 @@ mod macos {
             .runtime_mut()
             .with_host_engine_mut::<octara_pipeline::NativeEngine, _>(window, |tree, engine| {
                 let latest = engine.latest().expect("published frame");
-                let viewport = latest.viewport;
-                let sample = engine.sample_capture(tree, viewport, latest.sampled_at).expect("sampled frame");
+                let viewport = latest.viewport.clone();
+                let sample = engine.sample_capture(tree, viewport.clone(), latest.sampled_at).expect("sampled frame");
                 let mut writer = RamFrameWriter::new(sample.viewport_px(), viewport.scale);
                 let mut assets = CpuAssetResolver::default();
                 sample.emit(&mut writer, &mut assets).expect("frame streams");

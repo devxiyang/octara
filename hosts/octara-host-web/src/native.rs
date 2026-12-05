@@ -62,7 +62,7 @@ impl NativeViews {
         }
         self.revision = Some(revision);
         let tree = runtime.tree();
-        let viewport = runtime.options().viewport;
+        let viewport = &runtime.options().viewport;
         let mut origin = None;
         let mut views = BTreeMap::new();
         let mut changes = Vec::new();

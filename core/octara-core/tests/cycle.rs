@@ -79,11 +79,11 @@ impl HostEngine for TestHost {
 fn live_resize_phase_is_projected_even_when_the_final_size_is_unchanged() {
     let (mut app, host) = app();
     let options = WindowOptions::default();
-    let viewport = options.viewport;
+    let viewport = options.viewport.clone();
     let window = app.open_window(options, |_| {}).unwrap();
     for active in [true, false] {
         let projects = host.projects.get();
-        app.dispatch_frame_inputs(window, [Input::Host(HostReply::LiveResize { viewport, active })], None).unwrap();
+        app.dispatch_frame_inputs(window, [Input::Host(HostReply::LiveResize { viewport: viewport.clone(), active })], None).unwrap();
         assert_eq!(app.window(window).unwrap().in_live_resize(), active);
         assert_eq!(host.projects.get(), projects + 1);
         assert_eq!(host.projected_resize.get(), active);

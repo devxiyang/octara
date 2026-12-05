@@ -31,6 +31,7 @@ impl AppRuntime {
                 window.apply(RuntimeOp::SetViewportContext { breakpoint, width, touch: window.options.touch });
                 let mut write = self.world.write(window.scope, Some(window.id));
                 window.env.update_theme(&mut write, window.tree.theme());
+                window.env.update_viewport(&mut write, &window.options.viewport, window.tree.theme());
                 Self::note_focus(window, previous, routed);
                 window.force_project = true;
             }

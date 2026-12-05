@@ -48,7 +48,7 @@ fn centers_leaf_text_and_link_geometry_inside_the_content_box() {
     });
     let (receipt, created) = tree.apply(tx.finish()).unwrap();
     delta.merge(created);
-    let viewport = WindowViewport { size: Size::new(600.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(600.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
     layout.project_with_shaping(&tree, &delta, viewport, &mut text);
@@ -100,7 +100,7 @@ fn paints_wrapped_pills_in_the_glyph_band_and_keeps_full_height_selection() {
     });
     let (receipt, created) = tree.apply(tx.finish()).unwrap();
     delta.merge(created);
-    let viewport = WindowViewport { size: Size::new(350.0, 400.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(350.0, 400.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
     layout.project_with_shaping(&tree, &delta, viewport, &mut text);
@@ -186,7 +186,7 @@ fn projects_partially_visible_links_and_masks_editor_graphemes() {
     let label = receipt.node(label).unwrap();
     let editor = receipt.node(editor).unwrap();
     let link = tree.children(label)[0];
-    let viewport = WindowViewport { size: Size::new(300.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(300.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
     layout.project_with_shaping(&tree, &delta, viewport, &mut text);
@@ -246,7 +246,7 @@ fn worker_pre_shape_reuses_exact_width_through_native_projection() {
     let (receipt, created) = tree.apply(tx.finish()).unwrap();
     delta.merge(created);
     let label = receipt.node(label).unwrap();
-    let viewport = WindowViewport { size: Size::new(300.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(300.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let request = TextShapeRequest {
         text: content,
         style: tree.text_style(label),
@@ -257,15 +257,15 @@ fn worker_pre_shape_reuses_exact_width_through_native_projection() {
     };
 
     let mut cold = NativeEngine::new(NativeEngineConfig::default());
-    cold.project(&tree, &delta, viewport, 0.0).unwrap();
-    cold.commit(&mut tree, viewport, std::time::Duration::ZERO);
+    cold.project(&tree, &delta, viewport.clone(), 0.0).unwrap();
+    cold.commit(&mut tree, viewport.clone(), std::time::Duration::ZERO);
     assert!(cold.text_work().shapes_built > 0);
     assert!(cold.text_work().line_breaks > 0);
 
     let mut warm = NativeEngine::new(NativeEngineConfig::default());
     let worker = warm.text_pre_shaper().unwrap();
     std::thread::spawn(move || worker.pre_shape(&request)).join().unwrap();
-    warm.project(&tree, &delta, viewport, 0.0).unwrap();
+    warm.project(&tree, &delta, viewport.clone(), 0.0).unwrap();
     warm.commit(&mut tree, viewport, std::time::Duration::ZERO);
 
     let work = warm.text_work();

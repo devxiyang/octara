@@ -74,7 +74,7 @@ fn pixel_digest(picture: &Picture) -> [u8; 32] {
 
 fn layout_digest(window: &WindowRuntime) -> [u8; 32] {
     let mut digest = Sha256::new();
-    let WindowViewport { size, scale, safe_area, keyboard_inset } = window.options().viewport;
+    let WindowViewport { size, scale, safe_area, keyboard_inset, .. } = window.options().viewport;
     floats(&mut digest, [size.width, size.height, scale, keyboard_inset]);
     if let Some(rect) = mark_optional(&mut digest, safe_area) {
         floats(&mut digest, rect_coordinates(rect));

@@ -119,9 +119,17 @@ impl HostWindow {
     pub fn viewport(&mut self) -> WindowViewport {
         let [width, height] = self.os.physical_size();
         let scale = self.os.scale_factor().max(f32::EPSILON);
-        let viewport =
-            WindowViewport { size: Size::new(width as f32 / scale, height as f32 / scale), scale, safe_area: None, keyboard_inset: 0.0 };
-        self.os.scene().map_or(viewport, |scene| scene.viewport(viewport))
+        let viewport = WindowViewport {
+            size: Size::new(width as f32 / scale, height as f32 / scale),
+            scale,
+            safe_area: None,
+            keyboard_inset: 0.0,
+            ..Default::default()
+        };
+        match self.os.scene() {
+            Some(scene) => scene.viewport(viewport),
+            None => viewport,
+        }
     }
 
     pub fn surface(&self) -> NativeSurfaceSession {
@@ -291,6 +299,20 @@ impl HostWindow {
         if trigger.is_none() && externally_paced {
             return false;
         }
+        self.apply_resize(active, ending, trigger);
+        true
+    }
+
+    #[cfg(target_os = "ios")]
+    pub fn resize_from_layout(&mut self) -> bool {
+        if self.suspended || self.os.physical_size().contains(&0) {
+            return false;
+        }
+        self.apply_resize(false, false, Some(DrawTrigger::ResizeEnd(Instant::now())));
+        true
+    }
+
+    fn apply_resize(&mut self, active: bool, ending: bool, trigger: Option<DrawTrigger>) {
         self.pending_resize = false;
         let size = self.os.physical_size();
         if size != self.requested_size || active != self.live_resize {
@@ -300,7 +322,6 @@ impl HostWindow {
         }
         self.live_resize = active;
         self.resize_draw = trigger;
-        true
     }
 
     pub fn take_resize_draw(&mut self) -> Option<DrawTrigger> {

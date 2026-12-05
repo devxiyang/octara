@@ -7,7 +7,7 @@ pub(crate) use values::{color, font_family, object_fit, text_decoration};
 use values::{containment, length, length_or_auto, transitions};
 
 use octara::tree::{NodeFlags, NodeId, NodeKind, Tree, resolve_cursor, tables::HandlerKind};
-use octara_core::model::geometry::{Align, Placed, Side, SlotOrigin, WindowViewport};
+use octara_core::model::geometry::{Align, Placed, Point, Side, SlotOrigin, WindowViewport};
 use octara_core::model::input::CursorStyle;
 use octara_core::model::scroll::ScrollAxes;
 use octara_core::model::style::{
@@ -37,7 +37,7 @@ pub(crate) fn style(
     tree: &Tree,
     node: NodeId,
     mut v: Visual,
-    viewport: WindowViewport,
+    viewport: &WindowViewport,
     activatable: bool,
     reduced_motion: bool,
     backdrop_property: Option<&str>,
@@ -542,13 +542,20 @@ pub(crate) fn style(
         if slot.placed.is_none() {
             css.push_str("visibility:hidden;");
         }
-        if placement.fit {
-            let available = viewport.safe_bounds();
+        let safe = viewport.safe_bounds();
+        let available = viewport.overlay_bounds_for(slot.placed.map(|placed| Point::new(placed.x, placed.y)));
+        let restricted = available != safe;
+        if placement.fit || restricted {
+            let inset =
+                if restricted { placement.viewport_inset.min(available.w.min(available.h) * 0.25) } else { placement.viewport_inset };
             let (property, extent) = match placement.side {
                 Side::Top | Side::Bottom => ("max-width", available.w),
                 Side::Left | Side::Right => ("max-height", available.h),
             };
-            let _ = write!(css, "{property}:{}px;", (extent - 2.0 * placement.viewport_inset).max(0.0));
+            let _ = write!(css, "{property}:{}px;", (extent - 2.0 * inset).max(0.0));
+        }
+        if restricted {
+            css.push_str("min-width:0;min-height:0;");
         }
         if let Some(Placed { x, y, side, limit, .. }) = slot.placed {
             let _ = write!(css, "left:{x}px;top:{y}px;");

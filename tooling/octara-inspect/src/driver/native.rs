@@ -160,7 +160,7 @@ impl WindowViews {
             return Ok(None);
         }
         let paint = telemetry.filter(|_| committed).map(|history| (history, CpuTimer::start(), engine.drawings_compiled()));
-        let sample = engine.sample(tree, frame.viewport, now).map_err(|error| project_error(id, error))?;
+        let sample = engine.sample(tree, frame.viewport.clone(), now).map_err(|error| project_error(id, error))?;
         let ram_frame = emit(&sample, keep_ram).map_err(|error| project_error(id, error))?;
         let paint = paint.map(|(history, timer, before)| (history, timer.elapsed(), before));
         let sample_stamp = sample.stamp;
@@ -218,7 +218,7 @@ pub(super) fn with_sampled_frame_at<R>(
 ) -> Result<R, AppError> {
     app.runtime_mut()
         .with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| {
-            let viewport = engine.latest().ok_or(SampleError::Uncommitted)?.viewport;
+            let viewport = engine.latest().ok_or(SampleError::Uncommitted)?.viewport.clone();
             engine.sample_capture(tree, viewport, sampled_at).map(|sample| read(&sample))
         })
         .ok_or(AppError::UnknownWindow(id))?

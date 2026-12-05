@@ -85,8 +85,8 @@ fn fixture(responsive: bool) -> (Tree, NativeEngine, WindowViewport, [NodeId; 3]
     let untouched = receipt.node(paragraphs[2]).unwrap();
     let viewport = WindowViewport { size: Size::new(360.0, 260.0), scale: 1.0, ..Default::default() };
     let mut engine = NativeEngine::new(NativeEngineConfig::default()).with_parallel_layout();
-    engine.project(&tree, &delta, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, Duration::ZERO);
+    engine.project(&tree, &delta, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), Duration::ZERO);
 
     (tree, engine, viewport, [port, active, untouched])
 }
@@ -102,8 +102,8 @@ fn streamed_text_stays_within_the_active_block_and_warm_scroll_stays_allocation_
         tx.change(tree.node_ref(active), NodeChange::Text(content.clone().into()));
         let (_, delta) = tree.apply(tx.finish()).unwrap();
         let before = engine.layout_work();
-        engine.project(&tree, &delta, viewport, 0.01).unwrap();
-        engine.commit(&mut tree, viewport, Duration::from_millis(10));
+        engine.project(&tree, &delta, viewport.clone(), 0.01).unwrap();
+        engine.commit(&mut tree, viewport.clone(), Duration::from_millis(10));
         let after = engine.layout_work();
         assert_eq!(after.computes - before.computes, 1);
         assert!(after.frames - before.frames <= 2);
@@ -127,8 +127,8 @@ fn streamed_text_stays_within_the_active_block_and_warm_scroll_stays_allocation_
             ALLOCS.set(Some(0));
             FREES.set(Some(0));
         }
-        engine.project(&tree, &delta, viewport, now.as_secs_f64()).unwrap();
-        engine.commit(&mut tree, viewport, now);
+        engine.project(&tree, &delta, viewport.clone(), now.as_secs_f64()).unwrap();
+        engine.commit(&mut tree, viewport.clone(), now);
         if frame >= WARM {
             peak = peak.max(ALLOCS.replace(None).unwrap());
             peak_frees = peak_frees.max(FREES.replace(None).unwrap());
@@ -166,9 +166,9 @@ fn measure_streaming_live_resize_and_warm_scroll() {
             let start = Instant::now();
             ALLOCS.set(Some(0));
             let viewport = if mode == "live resize" {
-                WindowViewport { size: Size::new(300.0 + (i % 32) as f32 * 3.0, 260.0), ..viewport }
+                WindowViewport { size: Size::new(300.0 + (i % 32) as f32 * 3.0, 260.0), ..viewport.clone() }
             } else {
-                viewport
+                viewport.clone()
             };
             let delta = match mode {
                 "streaming" => {
@@ -184,7 +184,7 @@ fn measure_streaming_live_resize_and_warm_scroll() {
                 _ => Default::default(),
             };
             let update_count = ALLOCS.replace(Some(0)).unwrap();
-            engine.project(&tree, &delta, viewport, now.as_secs_f64()).unwrap();
+            engine.project(&tree, &delta, viewport.clone(), now.as_secs_f64()).unwrap();
             engine.commit(&mut tree, viewport, now);
             let projection_count = ALLOCS.replace(None).unwrap();
             let elapsed = start.elapsed().as_nanos();

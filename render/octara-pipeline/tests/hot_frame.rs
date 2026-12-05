@@ -82,13 +82,14 @@ fn warm_frame_paint_and_hit_testing_do_not_allocate() {
     let mut initial = tree.initial_delta();
     initial.merge(mounted);
     let mut engine = NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
-    let viewport = WindowViewport { size: Size::new(1536.0, 1536.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
-    engine.project(&tree, &initial, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    let viewport =
+        WindowViewport { size: Size::new(1536.0, 1536.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
+    engine.project(&tree, &initial, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.0));
     let delta = TreeDelta::default();
     for frame in 1..=4 {
-        engine.project(&tree, &delta, viewport, frame as f64).unwrap();
-        engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(frame as f64));
+        engine.project(&tree, &delta, viewport.clone(), frame as f64).unwrap();
+        engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(frame as f64));
     }
 
     let point = Point::new(12.0, 12.0);
@@ -96,8 +97,8 @@ fn warm_frame_paint_and_hit_testing_do_not_allocate() {
     let mut frame_allocations = 0;
     for frame in 5..=20 {
         ALLOCATIONS.store(0, Relaxed);
-        engine.project(&tree, &delta, viewport, frame as f64).unwrap();
-        engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(frame as f64));
+        engine.project(&tree, &delta, viewport.clone(), frame as f64).unwrap();
+        engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(frame as f64));
         frame_allocations += ALLOCATIONS.swap(INACTIVE, Relaxed);
     }
     assert!(engine.hit_test(&tree, point).is_some());
@@ -172,10 +173,10 @@ fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
     let (scroll, target) = (receipt.node(scroll).unwrap(), receipt.node(target).unwrap());
     let mut initial = tree.initial_delta();
     initial.merge(mounted);
-    let viewport = WindowViewport { size: Size::new(480.0, 480.0), scale: 2.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(480.0, 480.0), scale: 2.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut engine = NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless);
-    engine.project(&tree, &initial, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    engine.project(&tree, &initial, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.0));
     assert!(engine.scroll_range(scroll).unwrap().max.y > 400.0);
     let shapes = engine.text_work().shapes_built;
     let text_node = tree.children(scroll)[10];
@@ -202,9 +203,9 @@ fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
             }
             let now = 0.01 + (phase * (WARMUP as usize + SAMPLES) + frame as usize) as f64 / 120.0;
             let start = Instant::now();
-            let projected = engine.project(&tree, &delta, viewport, now);
+            let projected = engine.project(&tree, &delta, viewport.clone(), now);
             let at = Duration::from_secs_f64(now);
-            engine.commit(&mut tree, viewport, at);
+            engine.commit(&mut tree, viewport.clone(), at);
             black_box(engine.latest().unwrap().number);
             let elapsed = start.elapsed();
             if measured {
@@ -218,7 +219,7 @@ fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
                 assert_eq!(tree.scroll(scroll).unwrap().offset.y, offset);
             }
             if frame == WARMUP || frame == WARMUP + SAMPLES as u32 - 1 {
-                let sample = engine.sample(&tree, viewport, at).unwrap();
+                let sample = engine.sample(&tree, viewport.clone(), at).unwrap();
                 if phase == 0 {
                     assert_eq!(sample.hit_world().bounds(text_node).unwrap().y, 200.0 - offset);
                 } else {
@@ -249,10 +250,10 @@ fn warm_scroll_and_edit(row_count: usize, p99_ceiling: Option<u64>) {
             track: Some(ActiveScrollTrack { track, horizon_time: 22.0 }),
         },
     });
-    engine.project(&tree, &delta, viewport, 20.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(20.0));
+    engine.project(&tree, &delta, viewport.clone(), 20.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(20.0));
     let now = Duration::from_millis(20_300);
-    let sample = engine.sample(&tree, viewport, now).unwrap();
+    let sample = engine.sample(&tree, viewport.clone(), now).unwrap();
     let expected = (track.sample(now.as_secs_f64()).0.y * viewport.scale).round() / viewport.scale;
     assert_eq!(sample.hit_world().bounds(text_node).unwrap().y, 200.0 - expected);
     assert!(sample.next_deadline().is_some());

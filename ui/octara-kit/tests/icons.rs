@@ -67,7 +67,7 @@ fn icons_draw_in_the_text_color() {
     let observed = app
         .runtime_mut()
         .with_host_engine_mut::<NativeEngine, _>(window, |tree, engine| {
-            let viewport = engine.latest().unwrap().viewport;
+            let viewport = engine.latest().unwrap().viewport.clone();
             engine.sample_capture(tree, viewport, std::time::Duration::ZERO).unwrap().observe().unwrap()
         })
         .unwrap();

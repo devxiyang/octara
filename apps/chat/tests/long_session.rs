@@ -33,6 +33,7 @@ fn thousand_and_ten_thousand_message_histories_use_the_same_virtual_transcript()
                     scale: 1.0,
                     safe_area: None,
                     keyboard_inset: 0.0,
+                    ..Default::default()
                 })),
             )
             .unwrap();

@@ -34,11 +34,12 @@ fn failed_projection_preserves_published_geometry_and_warm_caches() {
     delta.merge(mounted);
     let editor = receipt.node(editor).unwrap();
     let untouched = receipt.node(untouched.unwrap()).unwrap();
-    let viewport = WindowViewport { size: Size::new(480.0, 16_000.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport =
+        WindowViewport { size: Size::new(480.0, 16_000.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut engine = NativeEngine::new(Default::default());
     engine.register_font(Arc::from(&include_bytes!("../assets/fonts/Inter-Regular.ttf")[..]), &[*b"Latn"]);
-    engine.project(&tree, &delta, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    engine.project(&tree, &delta, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.0));
 
     let published = engine.latest().unwrap().number;
     let published_editor = engine.text_geometry(&tree, editor).unwrap();
@@ -53,10 +54,10 @@ fn failed_projection_preserves_published_geometry_and_warm_caches() {
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(editor), NodeChange::EditorValue("Candidate value with different geometry".into()));
     let (_, edit) = tree.apply(tx.finish()).unwrap();
-    engine.project(&tree, &edit, viewport, 0.1).unwrap();
+    engine.project(&tree, &edit, viewport.clone(), 0.1).unwrap();
     let candidate = engine.text_geometry(&tree, editor).unwrap();
     assert_ne!(candidate, published_editor);
-    let invalid = WindowViewport { scale: 0.0, ..viewport };
+    let invalid = WindowViewport { scale: 0.0, ..viewport.clone() };
     assert!(engine.project(&tree, &TreeDelta::default(), invalid, 0.1).is_err());
     let candidate_text = engine.text_work();
     let candidate_layout = engine.layout_work();
@@ -71,7 +72,7 @@ fn failed_projection_preserves_published_geometry_and_warm_caches() {
     assert_eq!(engine.text_work(), candidate_text);
     assert_eq!(engine.layout_work(), candidate_layout);
 
-    engine.project(&tree, &edit, viewport, 0.2).unwrap();
+    engine.project(&tree, &edit, viewport.clone(), 0.2).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.2));
     assert_eq!(engine.latest().unwrap().number, published + 1);
     assert_eq!(engine.text_geometry(&tree, editor).unwrap(), candidate);

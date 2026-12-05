@@ -31,8 +31,8 @@ pub use octara_core::model::custom::{
     BackdropEffect, CustomComputePass, CustomPass, CustomPassMode, ShaderArtifact, ShaderMaterial, TransitionEffect,
 };
 pub use octara_core::model::geometry::{
-    Align, Axis, Distribute, Edge, Edges, LayoutBox, Placement, Point, Rect, Side, Size, SlotOrigin, Vec2, VirtualExtent, WindowViewport,
-    point,
+    Align, Axis, DisplayFold, Distribute, Edge, Edges, FoldState, InsetRect, LayoutBox, Placement, Point, Rect, Side, Size, SlotOrigin,
+    Vec2, VirtualExtent, WindowViewport, point,
 };
 pub use octara_core::model::identity::LogicalGroupKey;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

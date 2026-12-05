@@ -25,7 +25,7 @@ fn viewport() -> WindowViewport {
 
 fn observe(engine: &mut NativeEngine, tree: &Tree) -> ObservedFrame {
     let frame = engine.latest().unwrap();
-    engine.sample(tree, frame.viewport, frame.sampled_at).unwrap().observe().unwrap()
+    engine.sample(tree, frame.viewport.clone(), frame.sampled_at).unwrap().observe().unwrap()
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn scroll_samples_tracks_and_keeps_local_text_warm() {
     }
 
     let scale = WindowViewport { scale: 2.0, ..viewport() };
-    native.project(&tree, &TreeDelta::default(), scale, 0.9).unwrap();
+    native.project(&tree, &TreeDelta::default(), scale.clone(), 0.9).unwrap();
     native.commit(&mut tree, scale, Duration::from_secs_f64(0.9));
     assert_eq!(observe(&mut native, &tree).view().header.scale, 2.0);
     assert_eq!(native.text_work().shapes_built, shapes_built);

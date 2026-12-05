@@ -224,8 +224,8 @@ fn large_editor_projects_scrolled_lines_and_keeps_offscreen_navigation_exact() {
 
     let mut text = TextEngine::new(false);
     let mut layout = LayoutKernel::default();
-    let viewport = WindowViewport { size: Size::new(400.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
-    for update in layout.project_with_shaping(&tree, &delta, viewport, &mut text) {
+    let viewport = WindowViewport { size: Size::new(400.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
+    for update in layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text) {
         tree.apply_runtime(update);
     }
     let first = text.geometry(editor, &layout).unwrap();
@@ -243,7 +243,7 @@ fn large_editor_projects_scrolled_lines_and_keeps_offscreen_navigation_exact() {
         node: editor,
         update: ScrollUpdate::Request { target: Vec2::new(0.0, row as f32 * line_height) },
     });
-    for update in layout.project_with_shaping(&tree, &delta, viewport, &mut text) {
+    for update in layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text) {
         tree.apply_runtime(update);
     }
     let visible = text.geometry(editor, &layout).unwrap();
@@ -260,7 +260,7 @@ fn large_editor_projects_scrolled_lines_and_keeps_offscreen_navigation_exact() {
     };
     let EditorAction::Propose(proposal) = session.route(event).unwrap() else { panic!("expected editor splice") };
     let delta = tree.apply_runtime(RuntimeOp::EditorApply { node: editor, update: proposal.into_update(true) });
-    for update in layout.project_with_shaping(&tree, &delta, viewport, &mut text) {
+    for update in layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text) {
         tree.apply_runtime(update);
     }
     let geometry = text.geometry(editor, &layout).unwrap();
@@ -320,8 +320,8 @@ fn read_only_block_text_projects_on_ancestor_scroll() {
 
     let mut text = TextEngine::new(false);
     let mut layout = LayoutKernel::default();
-    let window = WindowViewport { size: Size::new(400.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
-    for update in layout.project_with_shaping(&tree, &delta, window, &mut text) {
+    let window = WindowViewport { size: Size::new(400.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
+    for update in layout.project_with_shaping(&tree, &delta, window.clone(), &mut text) {
         tree.apply_runtime(update);
     }
     let before = text.geometry(source, &layout).unwrap();

@@ -5,7 +5,7 @@ use crate::{css, measure::Geometry, undo};
 use js_sys::Array;
 use octara::runtime::engine::{ProjectFeedback, ScrollRange};
 use octara::tree::{DirtyBitmap, GeometryDemand, NodeId, RuntimeOp, ScrollUpdate, Tree, TreeDelta};
-use octara_core::model::geometry::{Rect, Side, Size, Vec2, WindowViewport};
+use octara_core::model::geometry::{Point, Rect, Side, Size, Vec2, WindowViewport};
 use octara_core::model::overlay::AnchorTarget;
 use octara_core::model::semantics::TextClip;
 use octara_core::model::text::Wrap;
@@ -227,7 +227,7 @@ impl DomEngine {
     pub(super) fn report_feedback(
         &self,
         tree: &Tree,
-        viewport: WindowViewport,
+        viewport: &WindowViewport,
         anchors: &[NodeId],
         measured: &[NodeId],
         feedback: &mut ProjectFeedback,
@@ -248,7 +248,7 @@ impl DomEngine {
                 });
             }
         }
-        let safe = viewport.safe_bounds();
+        let safe_bounds = viewport.safe_bounds();
         let mut unsettled = FxHashSet::default();
         for &node in anchors {
             let Some(slot) = tree.overlay(node) else { continue };
@@ -280,6 +280,18 @@ impl DomEngine {
                     }
                 }
             }
+            let safe = viewport.overlay_bounds_for(Some(Point::new(anchor.x + anchor.w * 0.5, anchor.y + anchor.h * 0.5)));
+            if safe.is_empty() && safe != safe_bounds {
+                if slot.placed.is_some() {
+                    feedback.updates.push(RuntimeOp::SetPlacement { node, placed: None });
+                }
+                continue;
+            }
+            let placement = if safe == safe_bounds {
+                placement
+            } else {
+                placement.fit(true).viewport_inset(placement.viewport_inset.min(safe.w.min(safe.h) * 0.25))
+            };
             let placed = placement.place(anchor, natural, safe);
             if slot.placed != Some(placed) {
                 feedback.updates.push(RuntimeOp::SetPlacement { node, placed: Some(placed) });

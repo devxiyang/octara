@@ -359,17 +359,18 @@ impl DomEngine {
         self.pending().observed.extend(resized.iter().copied());
 
         let modal = tree.front_modal();
-        let old_modal = self.pending.as_ref().and_then(|pending| pending.viewport.map(|_| pending.modal)).unwrap_or(self.modal);
-        let last_viewport = self.pending.as_ref().and_then(|pending| pending.viewport).or(self.viewport);
+        let old_modal = self.pending.as_ref().and_then(|pending| pending.viewport.as_ref().map(|_| pending.modal)).unwrap_or(self.modal);
+        let last_viewport = self.pending.as_ref().and_then(|pending| pending.viewport.as_ref()).or(self.viewport.as_ref());
+        let scale_changed = last_viewport.is_some_and(|previous| previous.scale != viewport.scale);
         let previous_keyboard_focus = self
             .pending
             .as_ref()
             .filter(|pending| pending.viewport.is_some())
             .map_or(self.keyboard_focus, |pending| pending.keyboard_focus);
         let keyboard_focus = tree.focus().filter(|&node| tree.node(node).is_some_and(|core| core.state.contains(State::FOCUS_VISIBLE)));
-        let viewport_changed = last_viewport != Some(viewport);
+        let viewport_changed = last_viewport != Some(&viewport);
         let modal_changed = old_modal != modal;
-        self.pending().viewport = Some(viewport);
+        self.pending().viewport = Some(viewport.clone());
         self.pending().modal = modal;
         self.pending().focus = tree.focus();
         self.pending().keyboard_focus = keyboard_focus;
@@ -411,7 +412,7 @@ impl DomEngine {
         self.pending().preserve_dom_focus = preserve_dom_focus;
         let mut styles = self.patch_semantics(tree, delta, &created, &moved, modal_changed, &virtual_slots)?;
         let last_reduced_motion = self.pending().reduced_motion.unwrap_or(self.published_reduced_motion);
-        if last_viewport.is_some_and(|view| view.scale != viewport.scale) {
+        if scale_changed {
             styles.extend(self.dom.paint_nodes());
         }
         if last_reduced_motion != self.reduced_motion {
@@ -420,7 +421,7 @@ impl DomEngine {
             );
             self.pending().reduced_motion = Some(self.reduced_motion);
         }
-        self.patch_styles(tree, delta, viewport, viewport_changed, now, &mut styles)?;
+        self.patch_styles(tree, delta, &viewport, viewport_changed, now, &mut styles)?;
         if measure_all || !styles.is_empty() || !resized.is_empty() || !delta.layout_dirty.is_empty() {
             self.patch_concentric_radii(tree)?;
         }
@@ -433,8 +434,8 @@ impl DomEngine {
         geometry.include_images(self, tree, changed_images);
         let reveal_focus = keyboard_focus.filter(|&node| Some(node) != previous_keyboard_focus);
         let measured = self.read_geometry(tree, delta, &created, &anchors, reveal_focus, geometry)?;
-        self.update_canvases(tree, viewport, &measured, &delta.paint_dirty)?;
-        self.report_feedback(tree, viewport, &anchors, &measured, &mut feedback);
+        self.update_canvases(tree, &viewport, &measured, &delta.paint_dirty)?;
+        self.report_feedback(tree, &viewport, &anchors, &measured, &mut feedback);
         self.stage_scroll_edges(tree, measured.iter().copied().chain(styles.iter()));
         self.stage_paints(tree, &styles, &measured, viewport.scale, now);
         self.report_exits(tree, now, &mut feedback);

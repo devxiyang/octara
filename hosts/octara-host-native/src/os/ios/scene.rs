@@ -309,7 +309,7 @@ define_class!(
 impl AreaObserver {
     fn notify(&self) {
         let next = self.superview().and_then(|content| view_metrics(&content));
-        if self.ivars().geometry.replace(next) != next
+        if self.ivars().geometry.replace(next.clone()) != next
             && let Some(refresh) = &self.ivars().refresh
         {
             refresh();
@@ -361,6 +361,7 @@ pub(super) fn view_metrics(content: &UIView) -> Option<WindowViewport> {
             scale: content.contentScaleFactor() as f32,
             safe_area: Some(safe_area),
             keyboard_inset: keyboard_inset(content),
+            ..Default::default()
         }
     })
 }

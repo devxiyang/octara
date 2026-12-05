@@ -240,10 +240,10 @@ fn ancestor_translation_keeps_local_text_and_links_warm() {
     delta.merge(created);
     let (spacer, label) = (receipt.node(spacer).unwrap(), receipt.node(label).unwrap());
     let link = tree.children(label)[0];
-    let viewport = WindowViewport { size: Size::new(300.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(300.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     let before = text.geometry(label, &layout).unwrap();
     let link_before = text.link_window_rects(link, &layout).next().unwrap();
     let work = text.work();
@@ -271,10 +271,10 @@ fn retains_shaping_and_projects_utf8_to_visual_lines() {
     let (receipt, created) = tree.apply(tx.finish()).unwrap();
     delta.merge(created);
     let label = receipt.node(label).unwrap();
-    let viewport = WindowViewport { size: Size::new(300.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(300.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     let geometry = text.geometry(label, &layout).unwrap();
     assert_eq!(geometry.lines.len(), 2);
     assert_eq!(geometry.lines[0].range.end, content.find('s').unwrap());
@@ -434,13 +434,13 @@ fn inline_image_drawings_refresh_the_sample() {
     let (receipt, mounted) = tree.apply(tx.finish()).unwrap();
     delta.merge(mounted);
     let label = receipt.node(label).unwrap();
-    let viewport = WindowViewport { size: Size::new(300.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(300.0, 160.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut engine = NativeEngine::new(NativeEngineConfig::default());
-    engine.project(&tree, &delta, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    engine.project(&tree, &delta, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.0));
     let version = |engine: &mut NativeEngine, tree: &Tree, time| {
         use octara_render::frame::{DrawPayload, assets::ImageBindingSource};
-        let observed = engine.sample_capture(tree, viewport, time).unwrap().observe().unwrap();
+        let observed = engine.sample_capture(tree, viewport.clone(), time).unwrap().observe().unwrap();
         observed
             .draws_for(label)
             .find_map(|draw| {
@@ -453,8 +453,8 @@ fn inline_image_drawings_refresh_the_sample() {
     let first = version(&mut engine, &tree, std::time::Duration::ZERO);
     assert_eq!(first.frame().version, 0);
     image.set(1, 1, [0, 180, 0, 255]);
-    engine.project(&tree, &TreeDelta::default(), viewport, 1.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(1.0));
+    engine.project(&tree, &TreeDelta::default(), viewport.clone(), 1.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(1.0));
     let latest = version(&mut engine, &tree, std::time::Duration::from_secs(1));
     assert_eq!(latest.frame().version, 1);
     assert_eq!(first.frame().version, 0);

@@ -1,6 +1,11 @@
 //! Geometry in logical pixels, including overlay placement.
 
+use crate::model::semantics::Orientation;
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
+
+mod fold;
+pub use fold::{DisplayFold, FoldState, InsetRect, SizeClass};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Point {
@@ -170,7 +175,7 @@ impl Rect {
 }
 
 /// A host window's layout extent and usable area in logical coordinates.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowViewport {
     pub size: Size,
     /// Device pixels per logical pixel.
@@ -179,15 +184,37 @@ pub struct WindowViewport {
     /// Logical pixels occluded by a keyboard at the bottom of the window.
     #[serde(default)]
     pub keyboard_inset: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizontal_size_class: Option<SizeClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_size_class: Option<SizeClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold: Option<DisplayFold>,
+    /// Active system reservations in window coordinates.
+    #[serde(default, skip_serializing_if = "SmallVec::is_empty")]
+    pub occlusions: SmallVec<[Rect; 2]>,
 }
 
 impl Default for WindowViewport {
     fn default() -> Self {
-        Self { size: Size::default(), scale: 1.0, safe_area: None, keyboard_inset: 0.0 }
+        Self::new(Size::default(), 1.0)
     }
 }
 
 impl WindowViewport {
+    pub const fn new(size: Size, scale: f32) -> Self {
+        Self {
+            size,
+            scale,
+            safe_area: None,
+            keyboard_inset: 0.0,
+            horizontal_size_class: None,
+            vertical_size_class: None,
+            fold: None,
+            occlusions: SmallVec::new_const(),
+        }
+    }
+
     /// The usable area clipped to the viewport's logical extent.
     pub fn safe_bounds(&self) -> Rect {
         let bounds = Rect::new(0.0, 0.0, self.size.width, self.size.height);

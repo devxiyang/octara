@@ -13,10 +13,10 @@ fn growing_editor_recomputes_layout_after_the_value_changes() {
     let (receipt, created) = tree.apply(tx.finish()).unwrap();
     delta.merge(created);
     let editor = receipt.node(editor).unwrap();
-    let viewport = WindowViewport { size: Size::new(320.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(320.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     let before = layout.work();
     let original_height = layout.bounds(editor).unwrap().h;
     let mut tx = tree.transaction();
@@ -54,10 +54,11 @@ fn settles_safe_fit_scroll_feedback_and_destroyed_layout_nodes() {
         scale: 1.0,
         safe_area: Some(Rect::new(12.0, 16.0, 144.0, 112.0)),
         keyboard_inset: 0.0,
+        ..Default::default()
     };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    let updates = layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    let updates = layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     assert_eq!(layout.bounds(overlay), Some(Rect::new(20.0, 40.0, 100.0, 80.0)));
     assert_eq!(layout.scroll_range(overlay).expect("fitted overlay scrollport").max.y, 70.0);
     let mut delta = TreeDelta::default();
@@ -67,7 +68,7 @@ fn settles_safe_fit_scroll_feedback_and_destroyed_layout_nodes() {
     delta.merge(
         tree.apply_runtime(RuntimeOp::UpdateScroll { node: overlay, update: ScrollUpdate::Request { target: Vec2::new(0.0, 500.0) } }),
     );
-    let updates = layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    let updates = layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     assert!(updates.iter().any(|update| matches!(
         update,
         RuntimeOp::UpdateScroll { node, update: ScrollUpdate::Resolve { offset, clamped: true } } if *node == overlay && offset.y == 70.0
@@ -96,16 +97,16 @@ fn unanchored_portal_geometry_follows_the_display_of_its_owner() {
     delta.merge(created);
     let page = receipt.node(page).unwrap();
     let portal = receipt.node(portal).unwrap();
-    let viewport = WindowViewport { size: Size::new(320.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(320.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     let bounds = layout.bounds(portal).expect("visible portal bounds");
     for (display, expected) in [(Display::None, None), (Display::Flex, Some(bounds))] {
         let mut tx = tree.transaction();
         tx.change(tree.node_ref(page), style([StyleProp::Display(display)]));
         let (_, delta) = tree.apply(tx.finish()).unwrap();
-        layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+        layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
         assert_eq!(layout.bounds(portal), expected);
     }
 }
@@ -133,10 +134,10 @@ fn a_newly_escaping_absolute_child_escalates_local_layout() {
     tx.place(boundary, 0, child);
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let child = receipt.node(child).unwrap();
-    let viewport = WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     layout.commit_stage();
     assert_eq!(layout.bounds(child), Some(Rect::new(0.0, 30.0, 10.0, 10.0)));
 
@@ -175,10 +176,10 @@ fn strict_containment_sizes_as_empty_and_lays_out_fixed_descendants_locally() {
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let boundary = receipt.node(boundary).unwrap();
     let child = receipt.node(child).unwrap();
-    let viewport = WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     layout.commit_stage();
     assert_eq!(layout.bounds(boundary), Some(Rect::new(0.0, 30.0, 320.0, 0.0)));
 
@@ -219,10 +220,10 @@ fn reparented_cached_leaf_changes_world_bounds_without_local_deformation() {
     tx.place(first, 0, child);
     let (receipt, _) = tree.apply(tx.finish()).unwrap();
     let [second, child] = [second, child].map(|node| receipt.node(node).unwrap());
-    let viewport = WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &TreeDelta::default(), viewport, &mut text);
+    layout.project_with_shaping(&tree, &TreeDelta::default(), viewport.clone(), &mut text);
     layout.commit_stage();
     assert_eq!(layout.bounds(child), Some(Rect::new(0.0, 0.0, 10.0, 10.0)));
 
@@ -255,10 +256,10 @@ fn a_flex_items_parent_probes_can_escalate_local_layout() {
     tx.place(row, 0, child);
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let [row, child] = [row, child].map(|node| receipt.node(node).unwrap());
-    let viewport = WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     layout.commit_stage();
     assert_eq!(layout.bounds(row).unwrap().h, 20.0);
 
@@ -285,7 +286,7 @@ fn empty_and_size_contained_grids_keep_explicit_track_gaps() {
     tx.place(contained, 0, child);
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let [empty, contained, child] = [empty, contained, child].map(|node| receipt.node(node).unwrap());
-    let viewport = WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
     layout.project_with_shaping(&tree, &delta, viewport, &mut text);
@@ -329,10 +330,10 @@ fn parent_probes_detect_an_intrinsic_width_change_with_stable_oof_overflow() {
     tx.place(boundary, 1, absolute);
     let (receipt, delta) = tree.apply(tx.finish()).unwrap();
     let [boundary, child, absolute] = [boundary, child, absolute].map(|node| receipt.node(node).unwrap());
-    let viewport = WindowViewport { size: Size::new(640.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(640.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     layout.commit_stage();
     assert_eq!(layout.bounds(boundary).unwrap().w, 100.0);
     let prior_rect = layout.layout_overflow(boundary);

@@ -292,7 +292,9 @@ impl LayoutKernel {
         self.scroll_changed.clear();
         self.split_boundaries = !self.eager_boundaries;
 
-        let previous_viewport = self.viewport.replace(viewport);
+        let previous_viewport = self.viewport.replace(viewport.clone());
+        let viewport_changed = previous_viewport.as_ref() != Some(&viewport);
+        let size_changed = previous_viewport.as_ref().is_none_or(|previous| previous.size != viewport.size);
         let window = Rect::new(0.0, 0.0, viewport.size.width, viewport.size.height);
         if self.window != window {
             self.window = window;
@@ -312,7 +314,7 @@ impl LayoutKernel {
             reveal: tree.focus().is_some_and(|node| delta.editor_dirty.contains(&node)),
         };
         self.invalidate_inputs(tree, delta, previous_viewport.is_none(), text, &mut projection);
-        if previous_viewport.is_none_or(|previous| previous.size != viewport.size) {
+        if size_changed {
             self.invalidate(tree, tree.root(), false);
             for node in self.anchors.targets.keys().filter(|&node| isolated_anchor(tree, node)) {
                 self.natural_sizes.remove(node);
@@ -345,7 +347,7 @@ impl LayoutKernel {
         roots.union_with(&delta.scroll_dirty);
         roots.union_with(&delta.editor_dirty);
         roots.union_with(&delta.overlay_dirty);
-        if previous_viewport != Some(viewport)
+        if viewport_changed
             || !delta.scroll_dirty.is_empty()
             || !delta.virtual_origins.is_empty()
             || !delta.overlay_dirty.is_empty()
@@ -356,7 +358,6 @@ impl LayoutKernel {
             roots.extend(self.deferred_resize.iter().copied().filter(|&node| tree.is_live(node)));
         }
         roots.extend(delta.semantics_dirty.iter().filter(|&node| self.frames.contains_key(node) && !tree.is_live(node)));
-        let viewport_changed = previous_viewport != Some(viewport);
         for node in tree.overlay_nodes() {
             if tree.overlay(node).is_some_and(|slot| slot.mount.is_some()) && self.frames.contains_key(node) != tree.is_shown(node) {
                 roots.insert(node);

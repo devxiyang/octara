@@ -38,7 +38,7 @@ impl History {
         let pending = Rc::new(RefCell::new(Vec::new()));
         let views = pending.clone();
         let viewport = Self::viewport(viewport, options);
-        let mut window_options = octara::WindowOptions { viewport, ..Default::default() };
+        let mut window_options = octara::WindowOptions { viewport: viewport.clone(), ..Default::default() };
         window_options.presentation.theme = theme.clone();
         let window = app
             .runtime_mut()
@@ -80,7 +80,7 @@ impl History {
 
     fn refresh(&mut self, viewport: WindowViewport, theme: &Theme) -> io::Result<()> {
         if self.viewport != viewport {
-            self.app.dispatch(self.window, octara::Input::Host(HostReply::ViewportChanged(viewport))).map_err(io::Error::other)?;
+            self.app.dispatch(self.window, octara::Input::Host(HostReply::ViewportChanged(viewport.clone()))).map_err(io::Error::other)?;
             self.viewport = viewport;
         }
         self.app
@@ -119,7 +119,7 @@ impl History {
             if self.pending.borrow().is_empty() {
                 return Ok(HistoryRows::default());
             }
-            self.refresh(viewport, theme)?;
+            self.refresh(viewport.clone(), theme)?;
             self.mounted = true;
             self.row = 0;
         }
@@ -177,7 +177,7 @@ impl History {
 
         if done {
             self.mounted = false;
-            self.refresh(self.viewport, theme)?;
+            self.refresh(self.viewport.clone(), theme)?;
         }
         Ok(HistoryRows { bytes: &self.output.bytes, rows: physical_rows })
     }

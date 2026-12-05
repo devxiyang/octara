@@ -58,7 +58,7 @@ fn driver() -> HeadlessDriver {
 
 fn options() -> WindowOptions {
     WindowOptions {
-        viewport: WindowViewport { size: Size::new(260.0, 180.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 },
+        viewport: WindowViewport { size: Size::new(260.0, 180.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() },
         ..Default::default()
     }
 }

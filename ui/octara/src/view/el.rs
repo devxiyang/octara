@@ -33,7 +33,7 @@ use super::style::{StylePatch, Styled};
 use super::text::TextContent;
 use super::{Component, IntoView, View};
 use octara_core::model::{
-    geometry::{LayoutBox, Vec2},
+    geometry::{LayoutBox, Rect, Vec2},
     image::{ImageSource, ImageState, VideoSource},
     input::CopyFormat,
     motion::Animation,
@@ -128,6 +128,7 @@ struct RareProps {
     group: Option<&'static str>,
     disabled: Option<Prop<bool>>,
     geometry: SmallVec<[Signal<Option<LayoutBox>>; 1]>,
+    layout_bounds: Option<Signal<Option<Rect>>>,
     scroll: Option<Signal<Vec2>>,
     scroll_window: Option<(ReadSignal<ScrollWindow>, Signal<ScrollState>)>,
     scroll_state: Option<Signal<ScrollState>>,
@@ -306,6 +307,12 @@ impl<C> El<C> {
     /// Call this again to publish the same geometry to additional signals.
     pub fn observe_geometry(mut self, signal: Signal<Option<LayoutBox>>) -> Self {
         self.props.rare_mut().geometry.push(signal);
+        self
+    }
+
+    /// Publishes the element's border box in window coordinates after layout.
+    pub fn observe_layout_bounds(mut self, signal: Signal<Option<Rect>>) -> Self {
+        self.props.rare_mut().layout_bounds = Some(signal);
         self
     }
 

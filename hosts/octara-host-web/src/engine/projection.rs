@@ -274,7 +274,7 @@ impl DomEngine {
         &mut self,
         tree: &Tree,
         delta: &TreeDelta,
-        viewport: WindowViewport,
+        viewport: &WindowViewport,
         viewport_changed: bool,
         now: f64,
         styles: &mut DirtyBitmap,

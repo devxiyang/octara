@@ -93,7 +93,7 @@ impl Archive {
         prepared.mount(driver.app_mut(), |options| {
             if let Some(index) = windows.iter().position(|window| window.persistence_key == options.persistence_key) {
                 let window = windows.remove(index);
-                options.viewport = window.viewport;
+                options.viewport = window.viewport.clone();
                 options.touch = window.touch;
             }
         })?;

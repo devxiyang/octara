@@ -120,6 +120,11 @@ pub trait HostEngine: std::any::Any {
         None
     }
 
+    /// Untransformed border box in viewport coordinates from the current layout.
+    fn layout_bounds(&self, tree: &Tree, node: NodeId) -> Option<Rect> {
+        self.interaction_bounds(tree, node)
+    }
+
     /// Node bounds in viewport coordinates for pointer delivery.
     fn interaction_bounds(&self, _tree: &Tree, _node: NodeId) -> Option<Rect> {
         None

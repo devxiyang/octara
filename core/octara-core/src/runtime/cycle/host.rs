@@ -54,18 +54,16 @@ impl AppRuntime {
                     _ => unreachable!(),
                 };
                 if window.options.viewport != viewport {
-                    window.options.viewport = viewport;
+                    window.options.viewport = viewport.clone();
                     window.viewport_rev.0 = window.viewport_rev.0.checked_add(1).expect("viewport revision exhausted");
                     window.force_project = true;
                     let breakpoint = window.tree.theme().breakpoint_of(viewport.size.width);
                     let mut write = self.world.write(window.scope, Some(id));
+                    let width = viewport.size.width;
+                    window.env.update_viewport(&mut write, &viewport, window.tree.theme());
                     write.set_if_changed(window.viewport_source, viewport);
-                    write.set_if_changed(
-                        window.env.size_class,
-                        crate::runtime::SizeClass::for_width(viewport.size.width, window.tree.theme()),
-                    );
                     let touch = window.options.touch;
-                    self.apply_operation(id, RuntimeOp::SetViewportContext { breakpoint, width: viewport.size.width, touch }, routed);
+                    self.apply_operation(id, RuntimeOp::SetViewportContext { breakpoint, width, touch }, routed);
                 }
                 true
             }

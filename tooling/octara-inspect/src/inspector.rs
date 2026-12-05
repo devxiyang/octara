@@ -174,7 +174,7 @@ impl InspectionState {
                         id: id.into(),
                         target: TargetRef::for_window(window.tree().id()),
                         title: window.presentation().title.to_string(),
-                        viewport: window.options().viewport,
+                        viewport: window.options().viewport.clone(),
                         progress: progress(window, host),
                     })
                     .collect(),

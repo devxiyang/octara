@@ -34,10 +34,10 @@ fn metal_readback_contains_the_span_background_and_foreground_glyphs() {
         })
         .unwrap();
     let mut capture = capture::provider();
-    let mut viewport = driver.app().runtime().window(window).unwrap().options().viewport;
+    let mut viewport = driver.app().runtime().window(window).unwrap().options().viewport.clone();
     for scale in [1.0, 2.0] {
         viewport.scale = scale;
-        driver.dispatch(window, Input::Host(HostReply::ViewportChanged(viewport))).unwrap();
+        driver.dispatch(window, Input::Host(HostReply::ViewportChanged(viewport.clone()))).unwrap();
         let pixels = capture.capture_window(driver.app_mut(), window, CaptureSource::Painted).unwrap().picture;
         let rgba = pixels.rgba().as_chunks::<4>().0;
         assert!(rgba.iter().any(|&[r, g, b, a]| g > 240 && r < 16 && b < 16 && a == 255));

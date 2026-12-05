@@ -58,6 +58,7 @@ impl Session {
             scale: 1.0,
             safe_area: None,
             keyboard_inset: 0.0,
+            ..Default::default()
         }));
     }
 

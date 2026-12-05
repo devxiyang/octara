@@ -274,11 +274,11 @@ struct NativeViews {
 
 impl NativeViews {
     fn project(&mut self, tree: &Tree, layout: &LayoutKernel, viewport: WindowViewport) {
-        if self.viewport != Some(viewport) {
+        if self.viewport.as_ref() != Some(&viewport) {
             if self.viewport.is_some() {
                 self.viewport_rev.0 = self.viewport_rev.0.checked_add(1).expect("native viewport identity exhausted");
             }
-            self.viewport = Some(viewport);
+            self.viewport = Some(viewport.clone());
         }
         self.staged.clear();
         self.staged_measurements.clear();
@@ -294,7 +294,7 @@ impl NativeViews {
                     revision: native.props_rev,
                     kind: native.kind,
                     props: props.clone(),
-                    viewport,
+                    viewport: viewport.clone(),
                     placement: NativePlacement {
                         id: NativeId::from(node),
                         slot: native.slot,
@@ -324,7 +324,7 @@ impl NativeViews {
                     kind: native.kind.to_owned(),
                     slot: native.slot,
                     props: Some(props.clone()),
-                    viewport,
+                    viewport: viewport.clone(),
                 });
             }
         }

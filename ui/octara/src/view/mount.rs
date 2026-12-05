@@ -349,6 +349,9 @@ fn mount_element(
     for geometry in rare.geometry {
         cx.observe_geometry(node, geometry);
     }
+    if let Some(bounds) = rare.layout_bounds {
+        cx.observe_layout_bounds(node, bounds);
+    }
     if let Some(scroll) = rare.scroll {
         cx.observe_scroll(node, scroll);
     }

@@ -231,7 +231,7 @@ impl AppRuntime {
         });
         let mut desired = Vec::new();
         for (&window, runtime) in &self.windows {
-            let viewport = runtime.options.viewport;
+            let viewport = &runtime.options.viewport;
             let view = Rect::new(0.0, 0.0, viewport.size.width, viewport.size.height);
             let media = runtime
                 .tree

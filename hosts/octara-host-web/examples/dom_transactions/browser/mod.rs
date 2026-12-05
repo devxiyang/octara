@@ -21,7 +21,7 @@ mod scroll;
 mod text;
 mod transactions;
 
-const VIEWPORT: WindowViewport = WindowViewport { size: Size::new(400.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+const VIEWPORT: WindowViewport = WindowViewport::new(Size::new(400.0, 300.0), 1.0);
 
 fn style(props: impl IntoIterator<Item = StyleProp>) -> NodeChange {
     NodeChange::Style(Box::new(AuthoredStyle { base: props.into_iter().collect(), ..Default::default() }))

@@ -5,7 +5,7 @@ use octara_inspect::HeadlessDriver;
 use octara_kit::headless::core::overlay::{AnchorPosition, DismissableLayer, FocusScope};
 
 fn viewport(height: f32) -> WindowViewport {
-    WindowViewport { size: Size::new(320.0, height), scale: 1.0, safe_area: None, keyboard_inset: 0.0 }
+    WindowViewport { size: Size::new(320.0, height), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() }
 }
 
 struct WindowTest {

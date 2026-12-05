@@ -18,6 +18,7 @@ impl Driver {
             scale: self.browser.device_pixel_ratio() as f32,
             safe_area: None,
             keyboard_inset,
+            ..Default::default()
         }
     }
 
@@ -90,7 +91,7 @@ impl Driver {
             let viewport = self.viewport();
             let window = app.runtime().window(id).ok_or(AppError::UnknownWindow(id))?;
             let current = window.window_geometry();
-            let current_viewport = window.options().viewport;
+            let current_viewport = window.options().viewport.clone();
             let geometry = WindowGeometry {
                 size: viewport.size,
                 scale: viewport.scale,

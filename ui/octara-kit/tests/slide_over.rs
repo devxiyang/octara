@@ -9,7 +9,8 @@ use std::time::Duration;
 fn themed_slide_overs_follow_window_edges_and_the_sheet_scrim_dismisses() {
     let mut driver = HeadlessDriver::default();
     let (sheet_open, drawer_open) = driver.app_mut().build(|build| (build.signal(true), build.signal(false))).unwrap();
-    let viewport = WindowViewport { size: Size::new(400.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 60.0 };
+    let viewport =
+        WindowViewport { size: Size::new(400.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 60.0, ..Default::default() };
     let id = driver
         .app_mut()
         .open_window(WindowOptions { viewport, ..Default::default() }, move |build| {
@@ -61,7 +62,7 @@ fn adaptive_dialog_keeps_its_panel_on_resize_and_dismisses_with_a_swipe() {
     let wide = WindowViewport { size: Size::new(900.0, 600.0), ..Default::default() };
     let id = driver
         .app_mut()
-        .open_window(WindowOptions { viewport: wide, ..Default::default() }, move |_| {
+        .open_window(WindowOptions { viewport: wide.clone(), ..Default::default() }, move |_| {
             vstack().size(fraction(1.0)).child(
                 dialog(DialogState::controlled(open.into()))
                     .test_id("adaptive")
@@ -80,7 +81,7 @@ fn adaptive_dialog_keeps_its_panel_on_resize_and_dismisses_with_a_swipe() {
     };
 
     let compact = WindowViewport { size: Size::new(420.0, 600.0), keyboard_inset: 72.0, ..wide };
-    driver.dispatch(id, Input::Host(HostReply::ViewportChanged(compact))).unwrap();
+    driver.dispatch(id, Input::Host(HostReply::ViewportChanged(compact.clone()))).unwrap();
     let (start, end, target) = {
         let window = driver.app().runtime().window(id).unwrap();
         assert_eq!(window.tree().test_ids("adaptive"), &[panel]);

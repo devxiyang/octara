@@ -44,8 +44,8 @@ fn glyphs<T>(app: &mut App, id: &str, mut inspect: impl FnMut((u32, Point, f32),
     runtime
         .with_host_engine_mut::<NativeEngine, _>(window, |tree, engine| {
             let node = tree.test_ids(id)[0];
-            let viewport = engine.latest().unwrap().viewport;
-            let sample = engine.sample_capture(tree, viewport, now).unwrap();
+            let viewport = engine.latest().unwrap().viewport.clone();
+            let sample = engine.sample_capture(tree, viewport.clone(), now).unwrap();
             let mut writer = NullFrameWriter::new(sample.viewport_px(), viewport.scale);
             let mut fonts = Fonts::default();
             let mut observations = Vec::new();
@@ -138,7 +138,7 @@ fn pixel_aligned_atlas_preserves_logical_glyph_placement_at_both_dpis() {
         let now = runtime.now();
         runtime
             .with_host_engine_mut::<NativeEngine, _>(window, |tree, engine| {
-                let viewport = engine.latest().unwrap().viewport;
+                let viewport = engine.latest().unwrap().viewport.clone();
                 let sample = engine.sample_capture(tree, viewport, now).unwrap();
                 let mut writer = RamFrameWriter::new(sample.viewport_px(), scale);
                 let mut resolver = CpuAssetResolver::default();
@@ -197,8 +197,8 @@ fn a_font_preference_event_refreshes_shaping_and_frame_contrast() {
     let now = runtime.now();
     runtime
         .with_host_engine_mut::<NativeEngine, _>(window, |tree, engine| {
-            let viewport = engine.latest().unwrap().viewport;
-            let sample = engine.sample_capture(tree, viewport, now).unwrap();
+            let viewport = engine.latest().unwrap().viewport.clone();
+            let sample = engine.sample_capture(tree, viewport.clone(), now).unwrap();
             let mut writer = RamFrameWriter::new(sample.viewport_px(), viewport.scale);
             sample.emit(&mut writer, &mut CpuAssetResolver::default()).unwrap();
             assert_eq!(writer.finish().unwrap().view().header.text_contrast, 1.4);

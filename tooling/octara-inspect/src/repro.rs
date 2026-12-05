@@ -91,7 +91,7 @@ impl Archive {
             return Err(ReproError::Invalid("a recorded operation has an invalid virtual clock target"));
         }
         if self.initial.windows.iter().any(|window| {
-            let viewport = window.viewport;
+            let viewport = window.viewport.clone();
             !viewport.size.width.is_finite()
                 || viewport.size.width < 0.0
                 || !viewport.size.height.is_finite()
@@ -171,7 +171,7 @@ impl InitialWindow {
             .map(|(&id, window)| Self {
                 id,
                 persistence_key: window.options().persistence_key.clone(),
-                viewport: window.options().viewport,
+                viewport: window.options().viewport.clone(),
                 touch: window.options().touch,
                 frame_interval: window.host_frame_interval(),
             })

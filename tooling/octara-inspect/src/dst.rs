@@ -125,7 +125,7 @@ fn open(driver: &mut HeadlessDriver) -> Result<SimWindow, AppError> {
     let result = capture.clone();
     let options = WindowOptions {
         touch: true,
-        viewport: WindowViewport { size: Size::new(240.0, 180.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 },
+        viewport: WindowViewport { size: Size::new(240.0, 180.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() },
         ..Default::default()
     };
     let id = driver.app_mut().open_window(options, move |cx| {
@@ -323,7 +323,7 @@ fn apply(driver: &mut HeadlessDriver, window: &mut SimWindow, action: Action) ->
     match action {
         Action::Resize(width, height) => {
             let size = Size::new(f32::from(width), f32::from(height));
-            let viewport = WindowViewport { size, ..state.options().viewport };
+            let viewport = WindowViewport { size, ..state.options().viewport.clone() };
             driver.dispatch(id, Input::Host(HostReply::ViewportChanged(viewport)))?;
         }
         Action::Focus(key) => {

@@ -25,7 +25,7 @@ impl AppRuntime {
             window.engine.set_frame_interval(window.frame_interval);
             let feedback = window
                 .engine
-                .project(&window.tree, &window.pending, window.options.viewport, time.now.as_secs_f64())
+                .project(&window.tree, &window.pending, window.options.viewport.clone(), time.now.as_secs_f64())
                 .map_err(|error| AppError::Project { window: window.id, error })?;
             window.staged.merge_from(&mut window.pending);
             window.force_project = false;
@@ -59,6 +59,9 @@ impl AppRuntime {
                             FeedbackSignal::Geometry(signal) => {
                                 write.set_if_changed(signal, None);
                             }
+                            FeedbackSignal::LayoutBounds(signal) => {
+                                write.set_if_changed(signal, None);
+                            }
                             FeedbackSignal::VirtualRowSize(signal) => {
                                 write.set_if_changed(signal, None);
                             }
@@ -90,6 +93,10 @@ impl AppRuntime {
                     }
                     FeedbackSignal::Geometry(signal) => {
                         write.set_if_changed(signal, window.engine.geometry(id));
+                    }
+                    FeedbackSignal::LayoutBounds(signal) => {
+                        let bounds = window.tree.is_shown(id).then(|| window.engine.layout_bounds(&window.tree, id)).flatten();
+                        write.set_if_changed(signal, bounds);
                     }
                     FeedbackSignal::VirtualViewport(signal) => {
                         let sample = window

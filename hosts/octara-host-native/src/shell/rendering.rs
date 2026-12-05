@@ -126,14 +126,15 @@ impl Shell {
         let assets = device.frame_assets(generation.number());
 
         let mapped_target = self.mapped_frames.then(|| MappedTarget { surface: host.surface(), device, generation });
-        if !host.has_prepared(request) {
+        if !host.has_prepared(&request) {
             host.retain_prepared(None);
             if let Some(outcome) = host.poll_outlines(&assets, now, interval)? {
                 debug_assert!(matches!(outcome, FrameOutcome::Waiting(registration) if registration.window == id));
                 return Ok(());
             }
             loop {
-                let Some(candidate) = prepare_window_frame(self.app.runtime_mut(), id, request, &assets, mapped_target.as_ref())? else {
+                let Some(candidate) = prepare_window_frame(self.app.runtime_mut(), id, request.clone(), &assets, mapped_target.as_ref())?
+                else {
                     return Ok(());
                 };
                 match candidate {
@@ -227,10 +228,11 @@ impl Shell {
                         .app
                         .runtime_mut()
                         .with_host_engine_mut::<NativeEngine, _>(host.id, |tree, engine| {
-                            let viewport = engine.latest()?.viewport;
+                            let viewport = engine.latest()?.viewport.clone();
                             Some((|| {
+                                let scale = viewport.scale;
                                 let sample = engine.sample_capture(tree, viewport, at).map_err(|error| error.to_string())?;
-                                let mut writer = RamFrameWriter::new(sample.viewport_px(), viewport.scale);
+                                let mut writer = RamFrameWriter::new(sample.viewport_px(), scale);
                                 let mut resolver = CpuAssetResolver::default();
                                 sample.emit(&mut writer, &mut resolver).map_err(|error| error.to_string())?;
                                 let frame = writer.finish().map_err(|error| error.to_string())?;
@@ -302,7 +304,7 @@ fn prepare_window_frame(
 ) -> Result<Option<Candidate>, String> {
     let start = Instant::now();
     app.with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| {
-        let sample = engine.sample(tree, request.viewport, request.stamp.sample.sampled_at).map_err(|error| error.to_string())?;
+        let sample = engine.sample(tree, request.viewport.clone(), request.stamp.sample.sampled_at).map_err(|error| error.to_string())?;
         let emit = |writer: &mut dyn FrameWriter| {
             let mut resolver = assets.begin().map_err(|error| error.to_string())?;
             sample.emit(writer, &mut resolver).map_err(|error| error.to_string())?;

@@ -4,7 +4,7 @@ use super::compute::Compute;
 use super::kernel::{LayoutKernel, Projection};
 use super::text::LayoutText;
 use super::viewport::rect_size;
-use crate::model::geometry::{Placed, Rect, Side, Size, WindowViewport};
+use crate::model::geometry::{Placed, Point, Rect, Side, Size, WindowViewport};
 use crate::model::identity::EntityMap;
 use crate::model::overlay::AnchorTarget;
 use crate::tree::{NodeId, RuntimeOp, Tree};
@@ -106,8 +106,8 @@ impl LayoutKernel {
         projection: &mut Projection,
         updates: &mut Vec<RuntimeOp>,
     ) {
-        let viewport = projection.viewport;
-        let safe = viewport.safe_bounds();
+        let viewport = projection.viewport.clone();
+        let safe_bounds = viewport.safe_bounds();
         while let Some((_, node)) = projection.anchors.pop_first() {
             projection.placed.insert(node);
             let slot = tree.overlay(node);
@@ -130,13 +130,19 @@ impl LayoutKernel {
             if !tree.is_live(node) || !tree.physical_parent(node).is_some_and(|parent| self.frames.contains_key(parent)) {
                 continue;
             }
+            let safe = viewport.overlay_bounds_for(Some(Point::new(target.x + target.w * 0.5, target.y + target.h * 0.5)));
+            let placement = if safe != safe_bounds {
+                placement.fit(true).viewport_inset(placement.viewport_inset.min(safe.w.min(safe.h) * 0.25))
+            } else {
+                placement
+            };
             let computes = self.work.computes;
             let mut natural = if let Some(&natural) = self.natural_sizes.get(node) {
                 natural
             } else {
                 if isolated_anchor(tree, node) {
                     self.fits.remove(node);
-                    self.compute_overlay(tree, node, viewport, text);
+                    self.compute_overlay(tree, node, &viewport, text);
                 }
                 NaturalSize { authored: self.layout_size(node), cross: None }
             };
@@ -153,7 +159,7 @@ impl LayoutKernel {
                     size = if let Some((_, constrained)) = natural.cross.filter(|(cross, _)| *cross == fit) {
                         constrained
                     } else {
-                        self.apply_fit(tree, node, fit, viewport, text);
+                        self.apply_fit(tree, node, fit, &viewport, text);
                         let constrained = self.layout_size(node);
                         natural.cross = Some((fit, constrained));
                         constrained
@@ -171,7 +177,7 @@ impl LayoutKernel {
                 placed.limit = (extent > limit).then_some(limit);
                 *axis = placed.limit;
             }
-            self.apply_fit(tree, node, fit, viewport, text);
+            self.apply_fit(tree, node, fit, &viewport, text);
             let actual = self.layout_size(node);
             let position = placement.position(placed.side, target, actual, safe);
             let placed = Placed { x: position.x, y: position.y, ..placed };
@@ -189,7 +195,7 @@ impl LayoutKernel {
         }
     }
 
-    fn apply_fit(&mut self, tree: &Tree, node: NodeId, fit: Fit, viewport: WindowViewport, text: &mut impl LayoutText) {
+    fn apply_fit(&mut self, tree: &Tree, node: NodeId, fit: Fit, viewport: &WindowViewport, text: &mut impl LayoutText) {
         if self.fits.get(node).copied().unwrap_or_default() != fit {
             if fit == Fit::default() {
                 self.fits.remove(node);
@@ -200,7 +206,7 @@ impl LayoutKernel {
         }
     }
 
-    fn compute_overlay(&mut self, tree: &Tree, node: NodeId, viewport: WindowViewport, text: &mut impl LayoutText) {
+    fn compute_overlay(&mut self, tree: &Tree, node: NodeId, viewport: &WindowViewport, text: &mut impl LayoutText) {
         if let Some(cache) = self.caches.get_mut(node) {
             cache.clear();
         }

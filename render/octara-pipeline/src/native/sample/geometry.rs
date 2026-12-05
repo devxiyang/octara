@@ -209,7 +209,7 @@ impl Geometry {
             layout,
             text,
             interaction,
-            viewport,
+            ref viewport,
             now,
             committed_at,
             interval,

@@ -20,7 +20,7 @@ fn engine() -> NativeEngine {
 }
 
 fn commit(engine: &mut NativeEngine, tree: &mut Tree, viewport: WindowViewport, time: Duration) {
-    engine.commit(tree, viewport, time);
+    engine.commit(tree, viewport.clone(), time);
     let publication = engine.sample(tree, viewport, time).unwrap().into_publication();
     let stamp = publication.stamp;
     assert!(engine.install_submitted(
@@ -39,7 +39,7 @@ fn commit(engine: &mut NativeEngine, tree: &mut Tree, viewport: WindowViewport, 
 
 fn quad_rect(engine: &mut NativeEngine, tree: &Tree, node: NodeId, clipped: bool) -> Option<Rect> {
     let latest = engine.latest()?;
-    let frame = engine.sample_capture(tree, latest.viewport, latest.sampled_at).unwrap().observe().unwrap();
+    let frame = engine.sample_capture(tree, latest.viewport.clone(), latest.sampled_at).unwrap().observe().unwrap();
     frame
         .draws_for(node)
         .find(|draw| matches!(draw.role, DrawRole::Quad | DrawRole::Scrollbar(_)))
@@ -67,7 +67,7 @@ fn tree() -> Tree {
 }
 
 fn viewport() -> WindowViewport {
-    WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 }
+    WindowViewport { size: Size::new(320.0, 240.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() }
 }
 
 fn style(base: impl IntoIterator<Item = StyleProp>) -> NodeChange {
@@ -196,8 +196,8 @@ fn moving_a_slot_preserves_scrolled_transforms_and_native_clips() {
     }));
     let mut engine = engine();
     let viewport = WindowViewport { scale: 2.0, ..viewport() };
-    engine.project(&tree, &delta, viewport, 0.0).unwrap();
-    commit(&mut engine, &mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    engine.project(&tree, &delta, viewport.clone(), 0.0).unwrap();
+    commit(&mut engine, &mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.0));
     let previous_thumb = quad_rect(&mut engine, &tree, inner, false).unwrap();
     let initial_inner = tree.node_bounds(inner).unwrap();
     assert_rect(quad_rect(&mut engine, &tree, fixed, false).unwrap(), rotated(Rect::new(45.75, 22.5, 8.0, 8.0), initial_inner, transform));
@@ -206,7 +206,7 @@ fn moving_a_slot_preserves_scrolled_transforms_and_native_clips() {
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(slot), origin(12.75, 35.75));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
-    engine.project(&tree, &delta, viewport, 0.1).unwrap();
+    engine.project(&tree, &delta, viewport.clone(), 0.1).unwrap();
     commit(&mut engine, &mut tree, viewport, std::time::Duration::from_secs_f64(0.1));
     let after = engine.paint_metrics();
     assert_eq!(after.drawings_compiled, before.drawings_compiled);

@@ -211,7 +211,7 @@ impl DomEngine {
     pub(super) fn update_canvases(
         &mut self,
         tree: &Tree,
-        viewport: WindowViewport,
+        viewport: &WindowViewport,
         measured: &[NodeId],
         dirty: &DirtyBitmap,
     ) -> Result<(), JsValue> {

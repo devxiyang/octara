@@ -49,11 +49,11 @@ fn scroll_anchoring_keeps_window_bounds_stable_in_the_layout_that_moves_the_chil
     let leading = receipt.node(leading).unwrap();
     let hidden = receipt.node(hidden).unwrap();
     let anchor = receipt.node(anchor).unwrap();
-    let viewport = WindowViewport { size: Size::new(200.0, 200.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(200.0, 200.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
     delta.merge(tree.apply_runtime(RuntimeOp::UpdateScroll { node: port, update: ScrollUpdate::Request { target: Vec2::new(0.0, 90.0) } }));
-    for update in layout.project_with_shaping(&tree, &delta, viewport, &mut text) {
+    for update in layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text) {
         tree.apply_runtime(update);
     }
     layout.commit_stage();
@@ -67,7 +67,7 @@ fn scroll_anchoring_keeps_window_bounds_stable_in_the_layout_that_moves_the_chil
     tx.change(tree.node_ref(hidden), height(35.0));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     text.begin_stage();
-    let updates = layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    let updates = layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     assert_eq!(layout.bounds(anchor), Some(before));
     assert_eq!(tree.scroll(port).unwrap().offset.y, 90.0);
     assert!(
@@ -126,7 +126,7 @@ fn follow_tail_defers_to_an_active_drag() {
     let viewport = WindowViewport { size: Size::new(200.0, 200.0), ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    for update in layout.project_with_shaping(&tree, &delta, viewport, &mut text) {
+    for update in layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text) {
         tree.apply_runtime(update);
     }
     layout.commit_stage();
@@ -142,7 +142,7 @@ fn follow_tail_defers_to_an_active_drag() {
             },
         });
         text.begin_stage();
-        assert!(layout.project_with_shaping(&tree, &delta, viewport, &mut text).is_empty());
+        assert!(layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text).is_empty());
         assert_eq!(layout.scroll_offset(port).y, 70.0);
         layout.commit_stage();
         text.commit_stage();
@@ -182,7 +182,7 @@ fn initial_keyboard_focus_reveals_an_inline_link_before_link_projection() {
     let port = receipt.node(port).unwrap();
     let link = tree.children(receipt.node(label).unwrap())[0];
     delta.merge(tree.apply_runtime(RuntimeOp::SetFocus { node: Some(link), visible: true }));
-    let viewport = WindowViewport { size: Size::new(200.0, 200.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(200.0, 200.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
     assert!(layout.bounds(link).is_none());
@@ -260,10 +260,10 @@ fn scroll_moves_links_lazily_and_projects_dependent_anchors() {
     let first = receipt.node(first).unwrap();
     let second = receipt.node(second).unwrap();
     let idle = receipt.node(idle).unwrap();
-    let viewport = WindowViewport { size: Size::new(320.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(320.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    for update in layout.project_with_shaping(&tree, &delta, viewport, &mut text) {
+    for update in layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text) {
         tree.apply_runtime(update);
     }
     layout.commit_stage();
@@ -278,7 +278,7 @@ fn scroll_moves_links_lazily_and_projects_dependent_anchors() {
 
     let delta = tree.apply_runtime(RuntimeOp::UpdateScroll { node: port, update: ScrollUpdate::Request { target: Vec2::new(0.0, 20.0) } });
     text.begin_stage();
-    let updates = layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    let updates = layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     let after = layout.work();
     assert_eq!(after.computes, before.computes);
     assert_eq!(after.frames - before.frames, 3);
@@ -323,10 +323,10 @@ fn aborted_topology_restores_projected_geometry_and_reuses_taffy() {
     delta.merge(created);
     let existing = receipt.node(existing).unwrap();
     let retired = receipt.node(retired).unwrap();
-    let viewport = WindowViewport { size: Size::new(320.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(320.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     layout.commit_stage();
     text.commit_stage();
     let committed = layout.bounds(existing).unwrap();
@@ -341,7 +341,7 @@ fn aborted_topology_restores_projected_geometry_and_reuses_taffy() {
     delta.merge(replacement);
     let created = receipt.node(created).unwrap();
     text.begin_stage();
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     let staged = layout.bounds(existing).unwrap();
     let computes = layout.work().computes;
     assert_eq!(layout.retained_node_count(), tree.nodes().count());
@@ -376,10 +376,10 @@ fn fixed_height_editor_reveals_the_caret_and_replaces_text_without_recomputing_t
     delta.merge(created);
     let editor = receipt.node(editor).unwrap();
     delta.merge(tree.apply_runtime(RuntimeOp::SetFocus { node: Some(editor), visible: true }));
-    let viewport = WindowViewport { size: Size::new(320.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(320.0, 300.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut text = TextEngine::new(false);
-    layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     layout.commit_stage();
     text.commit_stage();
     let before = layout.work();
@@ -398,7 +398,7 @@ fn fixed_height_editor_reveals_the_caret_and_replaces_text_without_recomputing_t
     };
     let delta = tree.apply_runtime(RuntimeOp::EditorApply { node: editor, update });
     text.begin_stage();
-    let updates = layout.project_with_shaping(&tree, &delta, viewport, &mut text);
+    let updates = layout.project_with_shaping(&tree, &delta, viewport.clone(), &mut text);
     assert_eq!(layout.work().computes, before.computes);
     assert_eq!(layout.work().frames - before.frames, 1);
     assert_eq!(layout.bounds(editor), Some(bounds));

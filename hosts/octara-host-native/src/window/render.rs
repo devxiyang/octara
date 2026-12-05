@@ -36,7 +36,7 @@ pub(crate) enum FrameOutcome {
     Idle,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct SampleRequest {
     pub stamp: FrameStamp,
     pub viewport: WindowViewport,
@@ -97,7 +97,9 @@ impl HostWindow {
             || self.requested_size.contains(&0)
             || self.redraw_at.is_some_and(|deadline| deadline > time.now)
             || self.resize_supersedes_frame()
-            || self.externally_paced() && !matches!(time.trigger, DrawTrigger::Display(_))
+            || self.externally_paced()
+                && !matches!(time.trigger, DrawTrigger::Display(_))
+                && !(cfg!(target_os = "ios") && matches!(time.trigger, DrawTrigger::ResizeEnd(_)))
         {
             return None;
         }
@@ -120,10 +122,10 @@ impl HostWindow {
         }
         self.presentation.fence(frame.epoch);
         let stamp = self.presentation.stamp(runtime.tree().id(), generation, frame.number, sample);
-        Some(SampleRequest { stamp, viewport: frame.viewport, pointer_px })
+        Some(SampleRequest { stamp, viewport: frame.viewport.clone(), pointer_px })
     }
 
-    pub fn has_prepared(&self, request: SampleRequest) -> bool {
+    pub fn has_prepared(&self, request: &SampleRequest) -> bool {
         self.prepared
             .as_ref()
             .is_some_and(|prepared| prepared.request.stamp == request.stamp && prepared.request.pointer_px == request.pointer_px)

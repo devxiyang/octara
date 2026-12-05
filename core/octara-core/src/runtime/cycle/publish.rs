@@ -15,7 +15,7 @@ impl AppRuntime {
             {
                 window.back = None;
             }
-            window.last_commit = Some(window.engine.commit(&mut window.tree, window.options.viewport, now));
+            window.last_commit = Some(window.engine.commit(&mut window.tree, window.options.viewport.clone(), now));
             window.committed_at = Some(now);
             window.settled = Some(crate::model::identity::WindowRev { tree: window.tree.revision(), viewport: window.viewport_rev });
             window.observation_rev = window.observation_rev.checked_add(1).expect("observation revision exhausted");

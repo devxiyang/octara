@@ -197,7 +197,7 @@ impl Shell {
             host.os.prepare_window_metrics();
             let viewport = host.viewport();
             let active = host.os.in_live_resize();
-            let geometry = host.os.window_geometry(viewport);
+            let geometry = host.os.window_geometry(viewport.clone());
             let chrome = host.os.window_chrome();
             let chrome_changed = std::mem::replace(&mut host.chrome, chrome) != chrome;
             let Some(runtime) = self.app.runtime().window(window) else { return Ok(()) };

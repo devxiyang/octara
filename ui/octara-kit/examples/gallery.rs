@@ -122,11 +122,17 @@ mod gallery {
             let q = query.clone();
             let mut app = App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig::default())));
             let options = WindowOptions {
-                viewport: WindowViewport { size: Size::new(720.0, 520.0), scale: 2.0, safe_area: None, keyboard_inset: 0.0 },
+                viewport: WindowViewport {
+                    size: Size::new(720.0, 520.0),
+                    scale: 2.0,
+                    safe_area: None,
+                    keyboard_inset: 0.0,
+                    ..Default::default()
+                },
                 presentation: WindowPresentation { theme, ..Default::default() },
                 ..Default::default()
             };
-            let viewport = options.viewport;
+            let viewport = options.viewport.clone();
             let window = app
                 .open_window(options, move |_| match &q {
                     Some(q) => hstack()

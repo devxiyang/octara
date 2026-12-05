@@ -9,7 +9,7 @@ mod transaction;
 pub use mount_state::NodeHandle;
 use mount_state::PendingHandle;
 
-use crate::model::geometry::{LayoutBox, Point, Size, Vec2, WindowViewport};
+use crate::model::geometry::{LayoutBox, Point, Rect, Size, Vec2, WindowViewport};
 pub use crate::model::identity::WindowId;
 use crate::model::identity::{LogicalGroupKey, TreeId, ViewportRev, WindowRev};
 use crate::model::input::{ContactTarget, DroppedFile, GestureEvent, KeyEvent, Modifiers};
@@ -72,7 +72,13 @@ impl Default for WindowOptions {
         Self {
             presentation: WindowPresentation::default(),
             color_space: WindowColorSpace::default(),
-            viewport: WindowViewport { size: Size::new(800.0, 600.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 },
+            viewport: WindowViewport {
+                size: Size::new(800.0, 600.0),
+                scale: 1.0,
+                safe_area: None,
+                keyboard_inset: 0.0,
+                ..Default::default()
+            },
             touch: false,
             position: None,
             min_size: None,
@@ -207,6 +213,7 @@ pub struct VirtualViewportSample {
 pub(crate) enum FeedbackSignal {
     Media(Signal<crate::model::image::ImageState>),
     Geometry(Signal<Option<LayoutBox>>),
+    LayoutBounds(Signal<Option<Rect>>),
     VirtualViewport(Signal<Option<VirtualViewportSample>>),
     VirtualRowSize(Signal<Option<Size>>),
     Composition(Signal<bool>),

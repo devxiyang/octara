@@ -15,7 +15,7 @@ pub mod showcase;
 pub fn window_options(title: impl Into<Arc<str>>, width: f32, height: f32) -> WindowOptions {
     WindowOptions {
         presentation: WindowPresentation { title: title.into(), ..Default::default() },
-        viewport: WindowViewport { size: Size::new(width, height), scale: 1.0, safe_area: None, keyboard_inset: 0.0 },
+        viewport: WindowViewport { size: Size::new(width, height), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() },
         touch: cfg!(target_os = "ios"),
         ..Default::default()
     }

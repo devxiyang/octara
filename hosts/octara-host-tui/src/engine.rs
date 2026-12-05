@@ -270,7 +270,7 @@ impl TuiHostEngine {
             return Ok(false);
         }
         if has_history && self.history.is_none() {
-            self.history = Some(Box::new(History::new(self.options, self.capabilities, viewport, tree.theme())?));
+            self.history = Some(Box::new(History::new(self.options, self.capabilities, viewport.clone(), tree.theme())?));
         }
         if self.active {
             self.paint(tree);
@@ -356,7 +356,7 @@ impl HostEngine for TuiHostEngine {
         }
 
         let updates = if self.writer.is_some() {
-            if self.layout.reuse_text_frames(tree, delta, layout_viewport, &mut self.measure) {
+            if self.layout.reuse_text_frames(tree, delta, layout_viewport.clone(), &mut self.measure) {
                 Vec::new()
             } else {
                 self.layout.project(tree, delta, layout_viewport, &mut self.measure)

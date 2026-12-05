@@ -235,7 +235,7 @@ impl LayoutKernel {
     #[doc(hidden)]
     pub fn scroll_aligned_y(&self, translation: f32) -> f32 {
         // Align the cumulative vertical translation to the viewport pixel grid.
-        let scale = self.viewport.map_or(1.0, |viewport| viewport.scale);
+        let scale = self.viewport.as_ref().map_or(1.0, |viewport| viewport.scale);
         (translation * scale).round() / scale
     }
 

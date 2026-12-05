@@ -94,7 +94,7 @@ impl WebApp {
     /// Launches a shared single-window application definition, optionally restoring its persisted state.
     pub fn launch(mount: HtmlElement, definition: AppDefinition, restart: Option<RestartState>) -> Result<Self, JsValue> {
         Self::start(mount, DomEngine::new, |app, viewport| {
-            definition.launch_with_window_options(app, restart, |options| options.viewport = viewport).map(|_| ())
+            definition.launch_with_window_options(app, restart, |options| options.viewport = viewport.clone()).map(|_| ())
         })
     }
 
@@ -109,7 +109,7 @@ impl WebApp {
         Self::start(
             mount,
             |mount| DomEngine::with_gpu_renderer(mount, factory),
-            |app, viewport| definition.launch_with_window_options(app, restart, |options| options.viewport = viewport).map(|_| ()),
+            |app, viewport| definition.launch_with_window_options(app, restart, |options| options.viewport = viewport.clone()).map(|_| ()),
         )
     }
 

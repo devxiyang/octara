@@ -40,12 +40,12 @@ impl WindowRuntime {
         let scope = world.new_scope(app_scope);
         let mut build = world.build(scope, Some(id));
         let breakpoint_value = options.presentation.theme.breakpoint_of(options.viewport.size.width);
-        let viewport_source = build.signal(options.viewport);
+        let viewport_source = build.signal(options.viewport.clone());
         let geometry = restored.unwrap_or_else(|| options.initial_geometry());
         let geometry_source = build.signal(geometry);
         let chrome_source = build.signal(WindowChrome::default());
         let interaction = InteractionSignals::new(&mut build);
-        let env = root_env.install_window(&mut build, &options.presentation.theme, options.viewport.size.width, options.touch);
+        let env = root_env.install_window(&mut build, &options.presentation.theme, &options.viewport, options.touch);
         let mut tree = Tree::new(tree_id, options.presentation.theme.clone());
         let mut pending = tree.initial_delta();
         pending.merge(tree.apply_runtime(RuntimeOp::SetViewportContext {
@@ -230,8 +230,13 @@ impl WindowRuntime {
         // Feedback within the port, including virtual row measurements, settles at the net offset.
         // External geometry can reposition the port or change which port owns the hit.
         !self.feedback.iter().any(|binding| {
-            matches!(binding.signal, FeedbackSignal::Geometry(_) | FeedbackSignal::VirtualViewport(_) | FeedbackSignal::VirtualRowSize(_))
-                && matches!(binding.node, NodeRef::Existing { id, .. } if tree.is_live(id) && !tree.is_within(id, port))
+            matches!(
+                binding.signal,
+                FeedbackSignal::Geometry(_)
+                    | FeedbackSignal::LayoutBounds(_)
+                    | FeedbackSignal::VirtualViewport(_)
+                    | FeedbackSignal::VirtualRowSize(_)
+            ) && matches!(binding.node, NodeRef::Existing { id, .. } if tree.is_live(id) && !tree.is_within(id, port))
         })
     }
 

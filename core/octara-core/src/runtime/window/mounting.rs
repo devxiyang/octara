@@ -308,6 +308,12 @@ impl MountCx<'_> {
         self.window.feedback.push(ScopedFeedback { node, scope: self.scope, signal: FeedbackSignal::Geometry(signal) });
     }
 
+    pub fn observe_layout_bounds(&mut self, node: impl Into<NodeRef>, signal: Signal<Option<Rect>>) {
+        let node = node.into();
+        self.change(node, NodeChange::DemandBounds);
+        self.window.feedback.push(ScopedFeedback { node, scope: self.scope, signal: FeedbackSignal::LayoutBounds(signal) });
+    }
+
     pub fn observe_image_state(&mut self, node: impl Into<NodeRef>, signal: Signal<crate::model::image::ImageState>) {
         self.window.feedback.push(ScopedFeedback { node: node.into(), scope: self.scope, signal: FeedbackSignal::Media(signal) });
     }

@@ -33,8 +33,8 @@ fn input_and_agent_recording_replays_to_identical_receipts_and_geometry() {
         edit: TextEdit::Insert { text: "日本".into(), replacement: Some(0..7) },
     };
     record_input(&mut recording, &mut original, id, Input::Editor(event));
-    let viewport = WindowViewport { size: Size::new(170.0, 90.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
-    record_input(&mut recording, &mut original, id, Input::Host(HostReply::ViewportChanged(viewport)));
+    let viewport = WindowViewport { size: Size::new(170.0, 90.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
+    record_input(&mut recording, &mut original, id, Input::Host(HostReply::ViewportChanged(viewport.clone())));
     record_input(
         &mut recording,
         &mut original,

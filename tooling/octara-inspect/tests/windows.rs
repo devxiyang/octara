@@ -59,7 +59,7 @@ fn reactive_and_imperative_presentation_share_the_published_frame() {
         let now = runtime.now();
         runtime
             .with_host_engine_mut::<NativeEngine, _>(window, |tree, engine| {
-                let viewport = engine.latest().unwrap().viewport;
+                let viewport = engine.latest().unwrap().viewport.clone();
                 let sample = engine.sample_capture(tree, viewport, now).unwrap();
                 let observed = sample.observe().unwrap();
                 observed.draws.iter().find(|draw| draw.role == DrawRole::Background).map_or([0; 2], |draw| draw.item.color)
@@ -283,14 +283,14 @@ fn window_feedback_and_restart_state_are_independent_by_key() {
     app.dispatch(main, Input::Host(HostReply::ChromeChanged(chrome))).unwrap();
     app.dispatch(panel, Input::Host(HostReply::GeometryChanged(inspector))).unwrap();
     app.dispatch(main, Input::Host(HostReply::GeometryChanged(full))).unwrap();
-    let viewport = WindowViewport { size: full.size, scale: full.scale, safe_area: None, keyboard_inset: 270.0 };
-    app.dispatch(main, Input::Host(HostReply::ViewportChanged(viewport))).unwrap();
+    let viewport = WindowViewport { size: full.size, scale: full.scale, safe_area: None, keyboard_inset: 270.0, ..Default::default() };
+    app.dispatch(main, Input::Host(HostReply::ViewportChanged(viewport.clone()))).unwrap();
     let zoomed = WindowGeometry { maximized: true, fullscreen: false, ..full };
     app.dispatch(startup_max, Input::Host(HostReply::GeometryChanged(zoomed))).unwrap();
     let (geometry_signal, chrome_signal, viewport_signal) = metrics.get().unwrap();
     assert_eq!(
         app.update_window(main, |write| (write.get(geometry_signal), write.get(chrome_signal), write.get(viewport_signal))).unwrap(),
-        (full, chrome, viewport)
+        (full, chrome, viewport.clone())
     );
     assert_eq!(viewport.visible_bounds(), Rect::new(0.0, 0.0, full.size.width, full.size.height - 270.0));
     let main_tree = app.runtime().window(main).unwrap().tree();

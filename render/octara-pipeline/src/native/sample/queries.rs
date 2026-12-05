@@ -53,11 +53,11 @@ impl NativeEngine {
 
     pub(in crate::native) fn logical_input<R>(&self, tree: &Tree, now: Duration, query: impl FnOnce(&Geometry) -> R) -> Option<R> {
         let (viewport, projected_at) = match &self.query_cache.staged {
-            Some(projection) if projection.tree == tree.id() => (projection.viewport, projection.at),
+            Some(projection) if projection.tree == tree.id() => (projection.viewport.clone(), projection.at),
             Some(_) => return None,
             None => {
                 let frame = self.latest.as_ref().filter(|frame| frame.tree == tree.id())?;
-                (frame.viewport, frame.sampled_at)
+                (frame.viewport.clone(), frame.sampled_at)
             }
         };
         let stamp = SampleStamp { tree: tree.id(), native_revision: self.frame, epoch: self.epoch(), sampled_at: now };

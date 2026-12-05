@@ -39,10 +39,10 @@ fn host_text_measurements_drive_layout_and_invalidate_the_cache() {
     let mut delta = tree.initial_delta();
     delta.merge(created);
 
-    let viewport = WindowViewport { size: Size::new(40.0, 20.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 };
+    let viewport = WindowViewport { size: Size::new(40.0, 20.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() };
     let mut layout = LayoutKernel::default();
     let mut cells = CellMeasure { columns: 5.0, revision: 0 };
-    layout.project(&tree, &delta, viewport, &mut cells);
+    layout.project(&tree, &delta, viewport.clone(), &mut cells);
     layout.commit_stage();
     assert_eq!(layout.bounds(label).unwrap().w, 5.0);
 
@@ -85,7 +85,7 @@ fn a_host_can_reuse_verified_leaf_frames_and_fall_back_after_size_changes() {
     let viewport = WindowViewport { size: Size::new(40.0, 20.0), ..Default::default() };
     let mut kernel = LayoutKernel::default();
     let mut measure = StableText(true);
-    kernel.project(&tree, &delta, viewport, &mut measure);
+    kernel.project(&tree, &delta, viewport.clone(), &mut measure);
     kernel.commit_stage();
     let before = kernel.bounds(label);
     let computes = kernel.work().computes;
@@ -94,12 +94,12 @@ fn a_host_can_reuse_verified_leaf_frames_and_fall_back_after_size_changes() {
         txn.change(tree.node_ref(label), NodeChange::Text(text.into()));
         let (_, delta) = tree.apply(txn.finish()).unwrap();
         measure.0 = stable;
-        assert_eq!(kernel.reuse_text_frames(&tree, &delta, viewport, &mut measure), stable);
+        assert_eq!(kernel.reuse_text_frames(&tree, &delta, viewport.clone(), &mut measure), stable);
         if stable {
             assert_eq!(kernel.work().computes, computes);
             assert_eq!(kernel.bounds(label), before);
         } else {
-            kernel.project(&tree, &delta, viewport, &mut measure);
+            kernel.project(&tree, &delta, viewport.clone(), &mut measure);
             assert_eq!(kernel.bounds(label).unwrap().w, 8.0);
         }
         kernel.commit_stage();

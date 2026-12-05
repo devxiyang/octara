@@ -38,9 +38,9 @@ fn native_media_frames_keep_geometry_and_hold_pixels_until_the_last_reader() {
 
     let viewport = WindowViewport { size: Size::new(256.0, 256.0), ..Default::default() };
     let mut engine = NativeEngine::new(Default::default());
-    engine.project(&tree, &delta, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
-    assert!(observe(&mut engine, &tree, viewport, 0.0).draws_for(node).next().is_none());
+    engine.project(&tree, &delta, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.0));
+    assert!(observe(&mut engine, &tree, viewport.clone(), 0.0).draws_for(node).next().is_none());
     assert!(!engine.latest().unwrap().has_native_cutout);
     let inspect = |observed: &ObservedFrame, frame: &ExternalTextureHandle| {
         let draw = observed.draws_for(node).next().unwrap();
@@ -54,17 +54,17 @@ fn native_media_frames_keep_geometry_and_hold_pixels_until_the_last_reader() {
     let first = ExternalTextureHandle::new(ExternalTextureKind::CoreVideo, (100, 50), ());
     let previous = first.downgrade();
     let delta = tree.apply_runtime(RuntimeOp::SetNativeFrame { node, frame: Some(first.clone()) });
-    engine.project(&tree, &delta, viewport, 0.01).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.01));
-    let initial = observe(&mut engine, &tree, viewport, 0.01);
+    engine.project(&tree, &delta, viewport.clone(), 0.01).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.01));
+    let initial = observe(&mut engine, &tree, viewport.clone(), 0.01);
     let first_draw = inspect(&initial, &first);
     drop(first);
 
     let next = ExternalTextureHandle::new(ExternalTextureKind::CoreVideo, (100, 50), ());
     let delta = tree.apply_runtime(RuntimeOp::SetNativeFrame { node, frame: Some(next.clone()) });
-    engine.project(&tree, &delta, viewport, 0.02).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.02));
-    let current = observe(&mut engine, &tree, viewport, 0.02);
+    engine.project(&tree, &delta, viewport.clone(), 0.02).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.02));
+    let current = observe(&mut engine, &tree, viewport.clone(), 0.02);
     assert_eq!(inspect(&current, &next), first_draw);
     assert!(previous.upgrade().is_some(), "the earlier frame still reads its own pixels");
     drop(initial);
@@ -76,8 +76,8 @@ fn native_media_frames_keep_geometry_and_hold_pixels_until_the_last_reader() {
     let mut tx = tree.transaction();
     tx.retire(tree.node_ref(node), Retirement::Destroy);
     let (_, delta) = tree.apply(tx.finish()).unwrap();
-    engine.project(&tree, &delta, viewport, 0.03).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.03));
+    engine.project(&tree, &delta, viewport.clone(), 0.03).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.03));
     let retired = observe(&mut engine, &tree, viewport, 0.03);
     assert!(retired.draws_for(node).next().is_none());
     assert_eq!(retired.assets.images().len(), 0);

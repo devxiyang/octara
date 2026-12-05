@@ -176,7 +176,7 @@ fn inspect_captures_multiple_commits_and_a_resized_surface() {
 
     for_each_provider(|provider| {
         let viewport = WindowViewport { size: Size::new(30.0, 20.0), scale: 1.0, ..Default::default() };
-        let options = WindowOptions { viewport, ..Default::default() };
+        let options = WindowOptions { viewport: viewport.clone(), ..Default::default() };
         let config = NativeEngineConfig { transparent_window: true, ..Default::default() };
         let mut driver = HeadlessDriver::new(config).with_capture(provider);
         let blue = driver.app_mut().build(|build| build.signal(false)).unwrap();

@@ -26,7 +26,7 @@ fn tree() -> Tree {
 }
 
 fn viewport(height: f32) -> WindowViewport {
-    WindowViewport { size: Size::new(320.0, height), scale: 1.0, safe_area: None, keyboard_inset: 0.0 }
+    WindowViewport { size: Size::new(320.0, height), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() }
 }
 
 fn engine() -> NativeEngine {
@@ -164,8 +164,8 @@ fn clipped_sidebar_hover_projects_only_the_changed_row() {
     let row = &rows[1];
     let viewport = viewport(440.0);
     let mut engine = engine();
-    engine.project(&tree, &initial, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    engine.project(&tree, &initial, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.0));
 
     let row_bounds = Rect::new(0.0, ROW_HEIGHT, ROW_WIDTH, ROW_HEIGHT);
     let pointer = Point::new(267.0, 60.0);
@@ -176,7 +176,7 @@ fn clipped_sidebar_hover_projects_only_the_changed_row() {
     let layout_before = engine.layout_work();
     let text_before = engine.text_work();
     let delta = tree.apply_runtime(RuntimeOp::SetState { node: row.node, state: State::HOVER, on: true });
-    engine.project(&tree, &delta, viewport, 0.1).unwrap();
+    engine.project(&tree, &delta, viewport.clone(), 0.1).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.1));
 
     let layout = engine.layout_work();
@@ -242,8 +242,8 @@ fn row_growth_moves_later_rows_without_reprojecting_their_descendants() {
     initial.merge(mounted);
     let viewport = viewport((ROW_COUNT + 2) as f32 * LINE_HEIGHT);
     let mut engine = engine();
-    engine.project(&tree, &initial, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    engine.project(&tree, &initial, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.0));
 
     let growing_bounds = Rect::new(0.0, GROWING_ROW as f32 * LINE_HEIGHT, 240.0, LINE_HEIGHT);
     assert_eq!(engine.interaction_bounds(&tree, rows[GROWING_ROW]), Some(growing_bounds));
@@ -262,7 +262,7 @@ fn row_growth_moves_later_rows_without_reprojecting_their_descendants() {
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(growing_text), NodeChange::Text("Streaming response".into()));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
-    engine.project(&tree, &delta, viewport, 0.1).unwrap();
+    engine.project(&tree, &delta, viewport.clone(), 0.1).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.1));
 
     let projected = engine.text_work().nodes_projected - text_before.nodes_projected;
@@ -307,13 +307,13 @@ fn anchor_fit_projects_only_the_overlay_subtree() {
     initial.merge(mounted);
     let viewport = viewport(440.0);
     let mut engine = engine();
-    let feedback = engine.project(&tree, &initial, viewport, 0.0).unwrap();
+    let feedback = engine.project(&tree, &initial, viewport.clone(), 0.0).unwrap();
     let mut settled = TreeDelta::default();
     for update in feedback.updates {
         settled.merge(tree.apply_runtime(update));
     }
-    engine.project(&tree, &settled, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    engine.project(&tree, &settled, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.0));
     assert_eq!(engine.interaction_bounds(&tree, overlay), Some(Rect::new(8.0, 8.0, 100.0, 600.0)));
     let row_bounds: Vec<_> = rows.iter().map(|row| engine.interaction_bounds(&tree, row.node).unwrap()).collect();
     let before = engine.layout_work();
@@ -322,7 +322,7 @@ fn anchor_fit_projects_only_the_overlay_subtree() {
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(overlay), placement(true));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
-    let feedback = engine.project(&tree, &delta, viewport, 0.1).unwrap();
+    let feedback = engine.project(&tree, &delta, viewport.clone(), 0.1).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.1));
 
     let after = engine.layout_work();
@@ -389,8 +389,8 @@ fn strict_containment_isolates_intrinsic_size_fixed_positioning_and_paint() {
     initial.merge(mounted);
     let viewport = viewport(160.0);
     let mut engine = engine();
-    engine.project(&tree, &initial, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
+    engine.project(&tree, &initial, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.0));
 
     let boundary_rect = Rect::new(0.0, 30.0, 80.0, 40.0);
     let fixed_rect = Rect::new(60.0, 50.0, 40.0, 40.0);
@@ -401,8 +401,8 @@ fn strict_containment_isolates_intrinsic_size_fixed_positioning_and_paint() {
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(overflow), style([Height(152.into()), Shrink(0.0)]));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
-    engine.project(&tree, &delta, viewport, 0.1).unwrap();
-    engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.1));
+    engine.project(&tree, &delta, viewport.clone(), 0.1).unwrap();
+    engine.commit(&mut tree, viewport.clone(), std::time::Duration::from_secs_f64(0.1));
 
     let after = engine.layout_work();
     let frames = after.frames - before.frames;

@@ -50,7 +50,7 @@ impl PaintObservation {
         if self.revision == Some(revision) {
             return;
         }
-        let viewport = latest.viewport;
+        let viewport = latest.viewport.clone();
         let observed = runtime
             .with_host_engine_mut::<NativeEngine, _>(id, |tree, engine| {
                 engine.sample_capture(tree, viewport, revision.2).ok().and_then(|sample| sample.observe().ok())

@@ -82,7 +82,7 @@ fn diagnostics(window: &WindowRuntime, picking: bool, semantic: &SemanticSnapsho
         }
     });
     TreeSnapshot {
-        viewport: window.options().viewport,
+        viewport: window.options().viewport.clone(),
         target: TargetRef::for_window(tree.id()),
         focus: tree.focus().map(|node| tree.guard(node)),
         modal: tree.front_modal().map(|node| tree.guard(node)),

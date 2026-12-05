@@ -18,7 +18,7 @@ use std::{cell::RefCell, rc::Rc};
 
 fn options() -> WindowOptions {
     WindowOptions {
-        viewport: WindowViewport { size: Size::new(260.0, 180.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0 },
+        viewport: WindowViewport { size: Size::new(260.0, 180.0), scale: 1.0, safe_area: None, keyboard_inset: 0.0, ..Default::default() },
         ..Default::default()
     }
 }
@@ -372,7 +372,7 @@ fn selectable_document_keeps_tree_order_and_pauses_selection_rendering_when_inac
         let now = runtime.now();
         runtime
             .with_host_engine_mut::<NativeEngine, _>(window, |tree, engine| {
-                let viewport = engine.latest().unwrap().viewport;
+                let viewport = engine.latest().unwrap().viewport.clone();
                 let sample = engine.sample_capture(tree, viewport, now).unwrap();
                 let observed = sample.observe().unwrap();
                 for node in [one, two, editor] {

@@ -87,8 +87,8 @@ pub(super) fn linear_p3(context: Arc<GpuContext>) {
     delta.merge(tree.initial_delta());
     let viewport = WindowViewport { size: Size::new(24.0, 24.0), ..Default::default() };
     let mut engine = NativeEngine::new(Default::default());
-    engine.project(&tree, &delta, viewport, 0.0).unwrap();
-    engine.commit(&mut tree, viewport, Duration::ZERO);
+    engine.project(&tree, &delta, viewport.clone(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport.clone(), Duration::ZERO);
     let sample = engine.sample_capture(&tree, viewport, Duration::ZERO).unwrap();
     let mut writer = RamFrameWriter::new([24.0; 2], 1.0);
     let mut resolver = CpuAssetResolver::default();

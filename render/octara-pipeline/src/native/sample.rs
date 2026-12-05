@@ -262,7 +262,7 @@ impl NativeEngine {
             layout: &self.layout,
             text: &self.text,
             interaction: &self.interaction,
-            viewport,
+            viewport: viewport.clone(),
             now: stamp.sampled_at,
             committed_at: latest.sampled_at,
             interval,

@@ -9,6 +9,7 @@ use crate::{
         parts::{concentric, elevated_surface},
     },
 };
+use octara::Rect;
 use octara::prelude::*;
 
 use super::sheet::SheetEdge;
@@ -115,7 +116,7 @@ impl Dialog {
                     .memo(move |read| cfg!(any(target_os = "ios", target_os = "android")) || read.get(size_class) == SizeClass::Compact);
                 let geometry = build.signal(None::<LayoutBox>);
                 let travel = build.memo(move |read| {
-                    let available = read.get(viewport).unobscured_size().height * MAX_SHEET_HEIGHT;
+                    let available = panel_height(&read.get(viewport)) * MAX_SHEET_HEIGHT;
                     read.get(geometry).map_or(available, |bounds| bounds.rect.h).max(1.0)
                 });
                 let sheet = SheetState::adaptive(build, state, enabled, travel);
@@ -203,7 +204,7 @@ impl ModalParts {
             header
                 .test_id(format!("{id}-handle"))
                 .style_with(move |read, style| {
-                    if matches!(layout, PanelLayout::Side(..)) || layout.is_bottom(read.get(viewport)) {
+                    if matches!(layout, PanelLayout::Side(..)) || layout.is_bottom(&read.get(viewport)) {
                         style.style(StyleProp::Cursor(CursorStyle::OpenHand)).style(StyleProp::UserSelect(UserSelect::None))
                     } else {
                         style
@@ -217,7 +218,7 @@ impl ModalParts {
                         .background(ColorToken::LabelTertiary)
                         .pointer_events_none()
                         .decorative()
-                        .visible_when(move |read: &mut ReadCx<'_>| layout.is_bottom(read.get(viewport))),
+                        .visible_when(move |read: &mut ReadCx<'_>| layout.is_bottom(&read.get(viewport))),
                 )
         };
         let header = bind_header(
@@ -299,7 +300,7 @@ const MAX_SHEET_HEIGHT: f32 = 0.85;
 const COMPACT_WINDOW_WIDTH: f32 = 600.0;
 
 impl PanelLayout {
-    fn is_bottom(self, viewport: WindowViewport) -> bool {
+    fn is_bottom(self, viewport: &WindowViewport) -> bool {
         match self {
             Self::Bottom(_) => true,
             Self::Adaptive => {
@@ -311,51 +312,73 @@ impl PanelLayout {
     }
 
     fn frame(self, frame: El, viewport: ReadSignal<WindowViewport>) -> El {
-        match self {
-            Self::Centered => frame.padding(spacing_steps(4.0)),
-            Self::Adaptive => frame
-                .style_with(move |read, style| if self.is_bottom(read.get(viewport)) { style } else { style.padding(spacing_steps(4.0)) }),
-            Self::Bottom(_) | Self::Side(..) => frame,
+        if matches!(self, Self::Bottom(_) | Self::Side(..)) {
+            return frame;
         }
+        frame.style_with(move |read, style| {
+            let window = read.get(viewport);
+            if self.is_bottom(&window) {
+                return style;
+            }
+            let Some(bounds) = panel_bounds(&window) else { return style.padding(spacing_steps(4.0)) };
+            let height = window.unobscured_size().height;
+            let pad = 16.0_f32.min(bounds.w.min(bounds.h) * 0.25);
+            style.padding(octara::Edges::from([
+                Some(Length::Px(bounds.y + pad)),
+                Some(Length::Px((window.size.width - bounds.right()).max(0.0) + pad)),
+                Some(Length::Px((height - bounds.bottom()).max(0.0) + pad)),
+                Some(Length::Px(bounds.x + pad)),
+            ]))
+        })
     }
 
     fn panel(self, panel: El, viewport: ReadSignal<WindowViewport>) -> El {
         let centered = |style: StylePatch, available: f32| {
             style.fill_width().max_width(384).max_height((available - 32.0).max(0.0)).transition(Transition::dialog())
         };
-        let bottom = |style: StylePatch, window: WindowViewport| {
-            style
-                .position(Position::Absolute)
-                .left(0)
-                .right(0)
-                .bottom(0)
-                .max_height(window.unobscured_size().height * MAX_SHEET_HEIGHT)
-                .corner_radius_bottom(0)
+        let bottom = |style: StylePatch, window: &WindowViewport, height_limit: f32| {
+            let mut style = style.position(Position::Absolute).left(0).right(0).bottom(0).corner_radius_bottom(0);
+            if let Some(bounds) = panel_bounds(window) {
+                style = style
+                    .left(bounds.x)
+                    .right((window.size.width - bounds.right()).max(0.0))
+                    .bottom((window.unobscured_size().height - bounds.bottom()).max(0.0));
+            }
+            style.max_height(panel_height(window) * height_limit)
         };
         match self {
-            Self::Centered => panel.style_with(move |read, style| centered(style, read.get(viewport).unobscured_size().height)),
+            Self::Centered => panel.style_with(move |read, style| centered(style, panel_height(&read.get(viewport)))),
             Self::Adaptive => panel.style_with(move |read, style| {
                 let window = read.get(viewport);
-                if self.is_bottom(window) { bottom(style, window) } else { centered(style, window.unobscured_size().height) }
+                if self.is_bottom(&window) { bottom(style, &window, MAX_SHEET_HEIGHT) } else { centered(style, panel_height(&window)) }
             }),
-            Self::Bottom(height) => panel.height(height).style_with(move |read, style| {
-                let window = read.get(viewport);
-                bottom(style, window).max_height(window.unobscured_size().height)
-            }),
+            Self::Bottom(height) => panel.height(height).style_with(move |read, style| bottom(style, &read.get(viewport), 1.0)),
             Self::Side(side, width) => {
-                let panel = panel
-                    .position(Position::Absolute)
-                    .top(0)
-                    .width(width)
-                    .max_width(fraction(1.0))
-                    .height(fraction(1.0))
-                    .style_with(move |read, style| style.max_height(read.get(viewport).unobscured_size().height));
-                match side {
+                let panel = panel.position(Position::Absolute).top(0).width(width).max_width(fraction(1.0)).height(fraction(1.0));
+                let panel = match side {
                     SheetEdge::Leading => panel.left(0).corner_radius_left(0),
                     SheetEdge::Trailing => panel.right(0).corner_radius_right(0),
                     SheetEdge::Bottom => panel,
-                }
+                };
+                panel.style_with(move |read, style| {
+                    let window = read.get(viewport);
+                    let Some(bounds) = panel_bounds(&window) else { return style.max_height(window.unobscured_size().height) };
+                    let style = style.top(bounds.y).max_width(bounds.w).height(bounds.h).max_height(bounds.h);
+                    match side {
+                        SheetEdge::Leading => style.left(bounds.x),
+                        SheetEdge::Trailing => style.right((window.size.width - bounds.right()).max(0.0)),
+                        SheetEdge::Bottom => style,
+                    }
+                })
             }
         }
     }
+}
+
+fn panel_bounds(viewport: &WindowViewport) -> Option<Rect> {
+    (viewport.fold.is_some() || !viewport.occlusions.is_empty()).then(|| viewport.overlay_bounds_for(None))
+}
+
+fn panel_height(viewport: &WindowViewport) -> f32 {
+    panel_bounds(viewport).map_or_else(|| viewport.unobscured_size().height, |bounds| bounds.h)
 }
