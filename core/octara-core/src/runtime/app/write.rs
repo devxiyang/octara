@@ -166,6 +166,12 @@ impl WriteCx<'_> {
         Some((port, Vec2::new(offset.x, offset.y + center - area.y - area.h * 0.5)))
     }
 
+    /// Identifies the focused element when it has an authored test ID.
+    pub fn focused_test_id(&self) -> Option<Arc<str>> {
+        let tree = self.tree?;
+        tree.provenance(tree.focus()?)?.test_id.clone()
+    }
+
     /// Captures the focused editor revision for an authored keyboard controller.
     pub fn focused_editor(&self) -> Option<EditorState> {
         EditorSession::active(self.tree?)?.state()

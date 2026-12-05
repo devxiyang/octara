@@ -305,7 +305,7 @@ impl Raster<'_> {
         let first = lines.clusters.partition_point(|cluster| cluster.row < min_row);
         let base_attrs = attrs(style.weight, style.italic, style.underline, style.strike) | if source.placeholder { cell::DIM } else { 0 };
         let bg_color = theme.palette.selection;
-        let mut marks = self.tree.search_marks(node).peekable();
+        let mut marks = self.tree.has_search_marks().then(|| self.tree.search_marks(node).peekable());
 
         let mut foreground = None;
         let mut previous_row = usize::MAX;
@@ -350,12 +350,14 @@ impl Raster<'_> {
                 }
                 attrs |= self::attrs(span.weight.unwrap_or_default(), span.italic, span.underline, span.strike);
             }
-            while marks.peek().is_some_and(|mark| mark.target.bytes.end <= cluster.byte) {
-                marks.next();
-            }
-            if let Some(mark) = marks.peek().filter(|mark| mark.target.bytes.start < cluster.end) {
-                bg = cell::composite(mark.color, bg, self.canvas);
-                attrs |= if mark.active { cell::BOLD | cell::REVERSE } else { cell::UNDERLINE };
+            if let Some(marks) = &mut marks {
+                while marks.peek().is_some_and(|mark| mark.target.bytes.end <= cluster.byte) {
+                    marks.next();
+                }
+                if let Some(mark) = marks.peek().filter(|mark| mark.target.bytes.start < cluster.end) {
+                    bg = cell::composite(mark.color, bg, self.canvas);
+                    attrs |= if mark.active { cell::BOLD | cell::REVERSE } else { cell::UNDERLINE };
+                }
             }
             if selection.as_ref().is_some_and(|range| range.contains(&cluster.byte)) {
                 bg = cell::composite(bg_color, bg, self.canvas);

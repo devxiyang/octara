@@ -13,6 +13,7 @@ pub struct SearchState {
     region: Arc<str>,
     field: Arc<str>,
     open: Signal<bool>,
+    return_focus: Signal<Option<Arc<str>>>,
     query: Signal<String>,
     case_sensitive: Signal<bool>,
     matches: Signal<Vec<SearchMatch>>,
@@ -33,6 +34,7 @@ impl SearchState {
             field: format!("{region}-find-query").into(),
             region,
             open: build.signal(false),
+            return_focus: build.signal(None),
             query: build.signal(String::new()),
             case_sensitive: build.signal(false),
             matches: build.signal(Vec::new()),
@@ -73,13 +75,16 @@ impl SearchState {
         if write.get(self.open) {
             write.focus(&self.field);
         } else {
+            let previous = write.focused_test_id();
+            write.set(self.return_focus, previous);
             write.set(self.open, true);
         }
     }
 
     pub fn close(&self, write: &mut WriteCx<'_>) {
         write.set_if_changed(self.open, false);
-        write.focus(&self.region);
+        let previous = write.get(self.return_focus);
+        write.focus(previous.as_deref().unwrap_or(&self.region));
     }
 
     pub fn next(&self, write: &mut WriteCx<'_>) {
@@ -136,7 +141,17 @@ impl SearchState {
         let visible = state.open;
         show(
             move |read| read.get(visible),
-            move |_| {
+            move |build| {
+                let geometry = build.signal(None::<LayoutBox>);
+                let name = state.field.clone();
+                build.watch(
+                    move |read| read.get(geometry).is_some(),
+                    move |write, &ready, _| {
+                        if ready {
+                            write.focus(&name);
+                        }
+                    },
+                );
                 let keyboard = state.clone();
                 let dismiss = state.clone();
                 let (matches, index, case) = (state.matches, state.active_index, state.case_sensitive);
@@ -155,7 +170,7 @@ impl SearchState {
                         text_input(state.query)
                             .placeholder("Find")
                             .test_id(state.field.clone())
-                            .autofocus()
+                            .observe_geometry(geometry)
                             .height(1)
                             .grow(1.0)
                             .min_width(4)

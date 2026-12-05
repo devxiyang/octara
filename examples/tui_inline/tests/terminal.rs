@@ -319,12 +319,18 @@ fn split_footer_completion_menu_uses_cell_geometry() {
 fn search_uses_retained_text_and_marks_the_active_match() {
     use octara_tui_kit::scroll_box;
     let mock = Mock::new(60, 10);
-    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), |build| {
+    let captured = Rc::new(Slot::new(None));
+    let save = captured.clone();
+    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), move |build| {
+        let draft = build.signal(String::new());
+        save.set(Some(draft));
         let port = scroll_box(build, "search-test", false);
         let search = port.search().clone();
         build.on_chord(Chord { key: Key::Char('f'), modifiers: Modifiers::CTRL, platform_mod: false }, move |write| search.open(write));
         let content = vstack().child(text("First Alpha")).child(text("Second alpha"));
-        vstack().fill().child(port.view(build, content))
+        vstack().fill().child(port.view(build, content).height(8).shrink(0.0)).child(
+            input().bind_value(draft).height(1).shrink(0.0).placeholder("Search restores focus here").test_id("search-draft").autofocus(),
+        )
     });
     let mut decoder = InputDecoder::default();
     deliver(&mut session, &mut decoder, b"\x06alpha");
@@ -337,6 +343,9 @@ fn search_uses_retained_text_and_marks_the_active_match() {
     let matches = tree.find_text(*region, "alpha", false);
     assert_eq!(matches.len(), 2);
     assert!(tree.search_marks(matches[1].node).any(|mark| mark.active));
+    deliver(&mut session, &mut decoder, b"\x1b[27uStored");
+    let draft = captured.get().unwrap();
+    assert_eq!(session.app_mut().update(|write| write.get(draft)).unwrap(), "Stored");
 }
 
 #[test]
@@ -418,4 +427,56 @@ fn terminal_theme_override_reacts_within_the_next_commit() {
         })
         .unwrap();
     assert!(mock.0.borrow().styled(0, 0).contains("38;2;101;67;33"), "{}", mock.0.borrow().styled(0, 0));
+}
+
+#[test]
+fn drag_on_the_hairline_divider_changes_pane_width() {
+    use octara_tui_kit::split_pane;
+    let mock = Mock::new(48, 10);
+    let mut session =
+        init(&mock, TuiOptions::default(), Capabilities::default(), |_| split_pane(text("primary"), text("secondary"), 20.0_f32));
+    let initial = mock.0.borrow().line(0);
+    let divider = initial.find('│').unwrap();
+    let (start, end) = (divider + 1, divider + 7);
+    let mut decoder = InputDecoder::default();
+    deliver(
+        &mut session,
+        &mut decoder,
+        format!("\x1b[<0;{start};2M\x1b[<32;{end};2M\x1b[<32;{};2M\x1b[<0;{};2m", end + 1, end + 1).as_bytes(),
+    );
+    assert!(mock.0.borrow().line(0).find('│').unwrap() > divider, "{:?}", mock.0.borrow().screen());
+}
+
+#[test]
+fn composer_accepts_an_image_as_a_lossless_attachment() {
+    use octara::Input;
+    use octara::model::input::HostReply;
+    use octara_tui_kit::{Composer, ComposerAttachment, PasteAttachmentPolicy, text_area};
+    let mock = Mock::new(64, 10);
+    let saved = Rc::new(Slot::new(None));
+    let sink = saved.clone();
+    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), move |build| {
+        let value = build.signal(String::new());
+        let composer = Composer::new(build, value, PasteAttachmentPolicy::default());
+        sink.set(Some(composer));
+        let area = composer.editor(text_area(value).autofocus());
+        composer.view(build, area)
+    });
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend_from_slice(&2_u32.to_be_bytes());
+    png.extend_from_slice(&3_u32.to_be_bytes());
+    let window = session.window();
+    session
+        .app_mut()
+        .dispatch(
+            window,
+            Input::Host(HostReply::Paste(PasteEvent {
+                items: vec![ClipboardItem::Image { media_type: "image/png".into(), bytes: png.clone() }],
+            })),
+        )
+        .unwrap();
+    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("Image #1 · 2×3 PNG")));
+    let (text, attachments) = session.app_mut().update_window(window, |write| saved.get().unwrap().take_submission(write)).unwrap();
+    assert!(text.is_empty());
+    assert_eq!(attachments, [ComposerAttachment::Image { id: 1, png_bytes: png, width: 2, height: 3 }]);
 }

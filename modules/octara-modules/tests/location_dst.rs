@@ -11,7 +11,7 @@ use octara::{AppDefinition, WindowDefinition, WindowOptions};
 use octara_inspect::replay::{Event, Replay, TraceRecorder};
 use octara_inspect::{HeadlessDriver, Inspector};
 use octara_modules::location::{
-    Coordinates, GetCurrentLocation, GetLocationPermission, ID, LocationChanged, LocationHandle, LocationState, PermissionStatus, Position,
+    Coordinates, GetCurrentLocation, GetLocationPermission, ID, LocationChanged, LocationState, PermissionStatus, Position,
     RequestLocationPermission, StopLocationUpdates, WatchLocation, mock, module,
 };
 

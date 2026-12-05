@@ -163,9 +163,10 @@ impl Ansi {
             if unchanged && old.is_some_and(|p| p.row_versions[y] == current.row_versions[y]) {
                 continue;
             }
+            let old = old.map(|grid| (grid, grid.row(y)));
+            let equal = |x: usize| old.map_or(row[x] == Cell::default(), |(grid, prior)| equal_cell(grid, current, prior[x], row[x]));
             let mut x = 0;
             while x < row.len() {
-                let equal = |x: usize| old.map_or(row[x] == Cell::default(), |old| equal_cell(old, current, old.row(y)[x], row[x]));
                 if equal(x) {
                     x += 1;
                     continue;
@@ -250,7 +251,9 @@ impl Ansi {
                 let _ = write!(self.bytes, "\x1b[{}X", run.len());
                 break;
             }
-            if let Some(grapheme) = grid.graphemes.get(candidate.grapheme) {
+            if candidate.grapheme < 128 {
+                self.bytes.push(candidate.grapheme as u8);
+            } else if let Some(grapheme) = grid.graphemes.get(candidate.grapheme) {
                 self.bytes.extend_from_slice(grapheme.as_bytes());
             } else if let Some(ch) = char::from_u32(candidate.grapheme) {
                 self.bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());

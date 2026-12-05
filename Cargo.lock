@@ -4662,6 +4662,7 @@ dependencies = [
  "octara-host-tui",
  "octara-markdown",
  "octara-tui-kit",
+ "shell-words",
 ]
 
 [[package]]

@@ -6,7 +6,7 @@ use std::time::Duration;
 use octara::module::ModuleError;
 use octara::{AppDefinition, WindowDefinition, WindowOptions};
 use octara_inspect::HeadlessDriver;
-use octara_modules::network::{GetNetworkStatus, NetworkHandle, NetworkKind, NetworkStatus, NetworkStatusChanged, mock, module};
+use octara_modules::network::{GetNetworkStatus, NetworkKind, NetworkStatus, NetworkStatusChanged, mock, module};
 
 const WIFI: NetworkStatus = NetworkStatus { online: true, kind: NetworkKind::Wifi, expensive: false, constrained: false };
 const CELLULAR: NetworkStatus = NetworkStatus { online: true, kind: NetworkKind::Cellular, expensive: true, constrained: true };

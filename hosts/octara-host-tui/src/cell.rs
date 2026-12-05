@@ -48,6 +48,12 @@ pub use octara::tui::ColorTier;
 
 pub(crate) fn composite(color: Color, bg: u32, canvas: Color) -> u32 {
     let [r, g, b, a] = color.components;
+    if a >= 1.0 {
+        return pack_rgb([r, g, b]);
+    }
+    if a <= 0.0 && bg != 0 {
+        return bg;
+    }
     let under = if bg == 0 {
         let [r, g, b, _] = canvas.components;
         [r, g, b]
@@ -55,10 +61,11 @@ pub(crate) fn composite(color: Color, bg: u32, canvas: Color) -> u32 {
         channels(bg).map(|c| f32::from(c) / 255.0)
     };
     let a = a.clamp(0.0, 1.0);
-    let [r, g, b] = std::array::from_fn(|i| {
-        let c = [r, g, b][i];
-        ((c * a + under[i] * (1.0 - a)).clamp(0.0, 1.0) * 255.0).round() as u32
-    });
+    pack_rgb(std::array::from_fn(|i| [r, g, b][i] * a + under[i] * (1.0 - a)))
+}
+
+fn pack_rgb(components: [f32; 3]) -> u32 {
+    let [r, g, b] = components.map(|component| (component.clamp(0.0, 1.0) * 255.0).round() as u32);
     RGB | (r << 16) | (g << 8) | b
 }
 

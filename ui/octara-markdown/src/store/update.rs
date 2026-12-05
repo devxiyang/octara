@@ -36,32 +36,12 @@ impl DocumentStore {
             return false;
         }
 
-        // Closed leading emphasis followed by a literal tail cannot acquire
-        // new inline or block syntax when another literal word is appended.
-        // Validate both the source and the existing logical text before reuse.
         let old = self.source.as_str();
-        let (strong, body) = if let Some((strong, body)) = old.strip_prefix("**").and_then(|rest| rest.split_once("**")) {
-            if strong.is_empty() || !plain(strong) || !body.starts_with(' ') {
-                return false;
-            }
-            (strong, body)
-        } else {
-            if !old.starts_with(char::is_alphabetic) {
-                return false;
-            }
-            ("", old)
-        };
-        if !plain(body) {
-            return false;
-        }
         let Some(block) = self.blocks.first_mut().and_then(Arc::get_mut) else { return false };
         let Kind::Paragraph(inline) = &mut block.kind else { return false };
-        let expected_style = if strong.is_empty() {
-            inline.styles.is_empty()
-        } else {
-            matches!(inline.styles.as_slice(), [(range, Style::Strong)] if range.start == 0 && range.end == strong.len())
-        };
-        if !expected_style || !inline.text.starts_with(strong) || inline.text.get(strong.len()..) != Some(body.trim_end_matches(' ')) {
+        // A validated literal prefix stays valid across further literal appends.
+        // Any reparsing path clears the flag before replacing the AST.
+        if !self.literal_verified && !verified_prefix(old, inline) {
             return false;
         }
 
@@ -89,6 +69,26 @@ impl DocumentStore {
         }
         blocks.truncate(end);
     }
+}
+
+fn verified_prefix(source: &str, inline: &Inline) -> bool {
+    let (strong, body) = if let Some((strong, body)) = source.strip_prefix("**").and_then(|rest| rest.split_once("**")) {
+        if strong.is_empty() || !plain(strong) || !body.starts_with(' ') {
+            return false;
+        }
+        (strong, body)
+    } else {
+        if !source.starts_with(char::is_alphabetic) {
+            return false;
+        }
+        ("", source)
+    };
+    let expected_style = if strong.is_empty() {
+        inline.styles.is_empty()
+    } else {
+        matches!(inline.styles.as_slice(), [(range, Style::Strong)] if range.start == 0 && range.end == strong.len())
+    };
+    expected_style && plain(body) && inline.text.starts_with(strong) && inline.text.get(strong.len()..) == Some(body.trim_end_matches(' '))
 }
 
 fn plain(text: &str) -> bool {

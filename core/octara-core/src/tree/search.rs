@@ -36,6 +36,10 @@ impl Tree {
         matches
     }
 
+    pub fn has_search_marks(&self) -> bool {
+        !self.search_marks.is_empty()
+    }
+
     pub fn search_marks(&self, node: NodeId) -> impl Iterator<Item = &SearchMark> {
         self.search_marks.values().flat_map(move |marks| {
             let first = marks.partition_point(|mark| mark.target.node < node);
@@ -94,6 +98,7 @@ mod tests {
     fn case_folding_preserves_source_byte_ranges() {
         let mut result = Vec::new();
         folded_matches("Ab İä 中 À", "i", |range| result.push(range));
-        assert_eq!(result, [3..5]);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0], 3..5);
     }
 }

@@ -459,10 +459,17 @@ impl TextMeasure for CellTextMeasure {
 pub(crate) struct ParagraphMeasure {
     measured: Vec<MeasuredCluster>,
     pub lines: Lines,
+    text: String,
+    columns: usize,
+    policy: WidthPolicy,
 }
 
 impl ParagraphMeasure {
     pub fn layout(&mut self, text: &str, cols: usize, policy: WidthPolicy) {
+        let same_text = self.columns != 0 && self.policy == policy && self.text == text;
+        if same_text && self.columns == cols {
+            return;
+        }
         let source = Source {
             text,
             secure: false,
@@ -476,8 +483,14 @@ impl ParagraphMeasure {
             caret_room: false,
         };
         let key = SourceKey { revision: 0, wrap: true, multiline: true, secure: false, placeholder: false, caret_room: false };
-        measure_clusters(&source, key, policy, &mut self.measured, 0);
+        if !same_text {
+            measure_clusters(&source, key, policy, &mut self.measured, 0);
+            self.text.clear();
+            self.text.push_str(text);
+            self.policy = policy;
+        }
         wrap_text(&self.measured, key, cols, &mut self.lines, 0);
+        self.columns = cols;
     }
 }
 

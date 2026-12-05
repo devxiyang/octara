@@ -8,10 +8,13 @@ publish = false
 
 [features]
 default = []
+pty = ["octara-tui-kit/pty"]
+inspect = ["octara-host-tui/inspect"]
 syntax-highlight = ["octara-tui-kit/syntax-highlight"]
 
 [dependencies]
 octara.workspace = true
+shell-words = "1.1"
 octara-host-tui.workspace = true
 octara-tui-kit = { workspace = true, features = ["markdown"] }
 octara-markdown = { workspace = true, features = ["composer"] }

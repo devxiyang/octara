@@ -29,6 +29,12 @@ fn cooked_work_returns_a_value_and_forces_the_frame_to_be_painted_again() {
     assert_eq!(value, 42);
     assert_eq!(mock.0.borrow().line(0), "ready");
     assert_eq!(mock.0.borrow().writes, 2);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = session.suspend_for(|| panic!("foreground operation failed"));
+    }));
+    assert!(result.is_err());
+    assert_eq!(mock.0.borrow().line(0), "ready");
+    assert_eq!(mock.0.borrow().writes, 3);
 }
 
 #[test]

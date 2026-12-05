@@ -1,13 +1,18 @@
+mod external_editor;
+
 use octara::prelude::*;
-use octara::tui::{CellEffectHint, ConsoleLogSink, TuiCapabilitiesKey, TuiConsoleLogKey};
+use octara::tui::{
+    CellEffectHint, ConsoleLogSink, ProgressState, TuiCapabilitiesKey, TuiConsoleLogKey, TuiNotification, TuiNotificationKey, TuiWindow,
+    TuiWindowKey,
+};
 use octara_host_tui::TuiOptions;
 use octara_markdown::{Completion, MarkdownComposer, TriggerQuery};
 use octara_tui_kit::{
-    BorderStyle, Command, DiffLayout, DiffOptions, DiffSource, SelectionModel, ToolStatus, TreeItem, TreeViewState, TuiTheme,
-    command_palette, console_overlay, diff_view, keybind_bar, markdown_view, panel, scroll_box, split_pane, status_bar, text_area,
-    tool_card, tree_view,
+    BorderStyle, Command, Composer, ComposerAttachment, DiffLayout, DiffOptions, DiffSource, EditorKeymap, PasteAttachmentPolicy,
+    SelectionModel, ThemeSurfaceMode, ToolStatus, TreeItem, TreeViewState, TuiTheme, TuiThemeKey, command_palette, console_overlay,
+    diff_view, keybind_bar, markdown_view, panel, scroll_box, split_pane, status_bar, text_area, tool_card, tree_view,
 };
-use std::{io, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 
 const RESPONSE: &[&str] = &[
     "### Workspace summary\n\n",
@@ -23,7 +28,7 @@ const PATCH: &str = "@@ -12,3 +12,3 @@\n fn layout(width: u16) {\n-    let mode 
 
 #[derive(Clone, PartialEq)]
 enum Turn {
-    User(String),
+    User { text: String, attachments: Arc<[ComposerAttachment]> },
     Reply(String),
 }
 
@@ -45,15 +50,19 @@ impl Conversation {
         }
     }
 
-    fn start(self, write: &mut WriteCx<'_>, prompt: String, log: ConsoleLogSink) {
-        push_turn(write, self.history, Turn::User(prompt));
+    fn start(self, write: &mut WriteCx<'_>, prompt: String, attachments: Vec<ComposerAttachment>, services: Services) {
+        let Services { log, window, notification, active } = services;
+        push_turn(write, self.history, Turn::User { text: prompt, attachments: attachments.into() });
         let token = write.get(self.generation) + 1;
         write.set(self.generation, token);
         write.set(self.streaming, true);
         log.log("Started local response");
+        if let Some(window) = &window {
+            window.set_progress(ProgressState::Indeterminate);
+        }
         write.spawn("scripted terminal response", move |task| async move {
             let mut response = String::new();
-            for chunk in RESPONSE {
+            for (index, chunk) in RESPONSE.iter().enumerate() {
                 task.sleep(Duration::from_millis(90)).await;
                 response.push_str(chunk);
                 if !task
@@ -66,19 +75,34 @@ impl Conversation {
                     })
                     .unwrap_or(false)
                 {
+                    if let Some(window) = &window {
+                        window.set_progress(ProgressState::Hidden);
+                    }
                     return;
                 }
+                if let Some(window) = &window {
+                    window.set_progress(ProgressState::Normal(((index + 1) * 100 / RESPONSE.len()) as u8));
+                }
             }
-            task.write(|write| {
-                push_turn(write, self.history, Turn::Reply(response));
-                write.set(self.live, String::new());
-                write.set(self.streaming, false);
-            });
+            let focused = task
+                .write(|write| {
+                    push_turn(write, self.history, Turn::Reply(response));
+                    write.set(self.live, String::new());
+                    write.set(self.streaming, false);
+                    write.get(active)
+                })
+                .unwrap_or(true);
+            if let Some(window) = &window {
+                window.set_progress(ProgressState::Hidden);
+            }
+            if !focused && let Some(notification) = notification {
+                notification.notify(Some("Octara"), "The local response is ready.");
+            }
             log.log("Completed local response");
         });
     }
 
-    fn cancel(self, write: &mut WriteCx<'_>, log: &ConsoleLogSink) {
+    fn cancel(self, write: &mut WriteCx<'_>, services: &Services) {
         let next = write.get(self.generation) + 1;
         write.set(self.generation, next);
         let partial = write.get(self.live);
@@ -87,7 +111,35 @@ impl Conversation {
         }
         write.set(self.live, String::new());
         write.set(self.streaming, false);
-        log.log("Response cancelled");
+        if let Some(window) = &services.window {
+            window.set_progress(ProgressState::Hidden);
+        }
+        services.log.log("Response cancelled");
+    }
+}
+
+#[derive(Clone)]
+struct Services {
+    log: ConsoleLogSink,
+    window: Option<Arc<dyn TuiWindow>>,
+    notification: Option<Arc<dyn TuiNotification>>,
+    active: ReadSignal<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Appearance {
+    Dark,
+    Light,
+    Adaptive,
+}
+
+impl Appearance {
+    fn scheme(self, terminal: ColorScheme) -> ColorScheme {
+        match self {
+            Self::Dark => ColorScheme::Dark,
+            Self::Light => ColorScheme::Light,
+            Self::Adaptive => terminal,
+        }
     }
 }
 
@@ -105,21 +157,56 @@ fn main() -> io::Result<()> {
 fn agent(build: &mut BuildCx<'_>) -> El {
     let env = build.env();
     let initial_scheme = build.read(|read| read.get(env.color_scheme));
-    let scheme = build.signal(initial_scheme);
+    let appearance = build.signal(if initial_scheme == ColorScheme::Dark { Appearance::Dark } else { Appearance::Light });
+    let theme = build.memo(move |read| {
+        let appearance = read.get(appearance);
+        let theme = TuiTheme::for_scheme(appearance.scheme(initial_scheme));
+        if appearance == Appearance::Adaptive { theme.with_surface_mode(ThemeSurfaceMode::TerminalAdaptive) } else { theme }
+    });
+    build.provide_env::<TuiThemeKey>(theme);
+    let services = Services {
+        log: build.env_key::<TuiConsoleLogKey>().unwrap_or_default(),
+        window: build.env_key::<TuiWindowKey>(),
+        notification: build.env_key::<TuiNotificationKey>(),
+        active: env.appears_active,
+    };
+    if let Some(window) = &services.window {
+        window.set_title("Octara Agent");
+    }
     let sidebar = build.signal(true);
+    #[cfg(all(feature = "pty", any(unix, windows)))]
+    let show_terminal = build.signal(false);
     let split_diff = build.signal(true);
     let caps = build.env_key::<TuiCapabilitiesKey>();
     let conversation = Conversation::new(build);
     let scroll = scroll_box(build, "transcript", true);
+    let search = scroll.search().clone();
+    build.on_chord(Chord { key: Key::Char('f'), modifiers: Modifiers::CTRL, platform_mod: false }, move |write| search.open(write));
     let pinned = scroll.is_pinned_bottom();
     let jump = scroll.clone();
     let transcript = transcript(build, conversation, split_diff);
     let transcript = scroll.view(build, transcript);
+    #[cfg(all(feature = "pty", any(unix, windows)))]
+    let files = vstack().fill().child(keyed(
+        move |read| read.get(show_terminal),
+        |build, &terminal| {
+            if terminal { octara_tui_kit::terminal_pane(build, Default::default()) } else { changed_files(build) }
+        },
+    ));
+    #[cfg(not(all(feature = "pty", any(unix, windows))))]
     let files = changed_files(build);
     let workspace = split_pane(transcript, files, move |read: &mut ReadCx<'_>| {
+        #[cfg(all(feature = "pty", any(unix, windows)))]
+        if read.get(show_terminal) {
+            return 36.0_f32;
+        }
         if read.get(sidebar) && caps.is_some_and(|caps| read.get(caps).columns >= 100) { 29.0_f32 } else { 0.0 }
     });
-    let editor = composer(build, conversation);
+    let draft = build.signal(String::new());
+    let state = Composer::new(build, draft, PasteAttachmentPolicy::default());
+    external_editor::cursor_shortcut(build, draft);
+    let field = composer(build, conversation, services, state, draft);
+    let editor = state.view(build, field);
     let header = status_bar((
         text("Octara").font_weight(Weight::Semibold),
         text("Workspace").grow(1.0),
@@ -129,7 +216,7 @@ fn agent(build: &mut BuildCx<'_>) -> El {
     let root = vstack()
         .fill()
         .min_height(0)
-        .theme_with(move |read, theme| theme.set_color_scheme(read.get(scheme)))
+        .theme_with(move |read, theme| theme.set_color_scheme(read.get(appearance).scheme(initial_scheme)))
         .style_in_env(|read, env, patch| {
             let theme = TuiTheme::read(read, env);
             patch.background(theme.canvas).foreground(theme.primary)
@@ -138,13 +225,15 @@ fn agent(build: &mut BuildCx<'_>) -> El {
         .child(workspace.grow(1.0).min_height(0))
         .child(editor)
         .child(status_bar((
-            keybind_bar(&[("Ctrl+P", "Commands"), ("F12", "Console"), ("Shift+Enter", "New line")]).grow(1.0),
+            keybind_bar(&[("Ctrl+P", "Commands"), ("Ctrl+F", "Find"), ("Ctrl+G", "Editor"), ("F12", "Console")]).grow(1.0),
             text(move |read: &mut ReadCx<'_>| if read.get(pinned) { "" } else { "End to follow" }),
         )))
-        .on_command("theme", move |write| {
-            let next = if write.get(scheme) == ColorScheme::Dark { ColorScheme::Light } else { ColorScheme::Dark };
-            write.set(scheme, next);
-        })
+        .on_command("theme.dark", move |write| write.set(appearance, Appearance::Dark))
+        .on_command("theme.light", move |write| write.set(appearance, Appearance::Light))
+        .on_command("theme.adaptive", move |write| write.set(appearance, Appearance::Adaptive))
+        .on_command("keys.standard", move |write| state.set_keymap(write, EditorKeymap::Standard))
+        .on_command("keys.emacs", move |write| state.set_keymap(write, EditorKeymap::Emacs))
+        .on_command("keys.vim", move |write| state.set_keymap(write, EditorKeymap::Vim))
         .on_command("diff", move |write| {
             let next = !write.get(split_diff);
             write.set(split_diff, next);
@@ -160,18 +249,30 @@ fn agent(build: &mut BuildCx<'_>) -> El {
                 write.close_window(window);
             }
         });
-    let root = command_palette(
-        build,
-        root,
-        [
-            Command::new("Toggle light or dark theme", "theme").group("Appearance"),
-            Command::new("Toggle split or unified diff", "diff").group("Appearance"),
-            Command::new("Toggle files sidebar", "sidebar").group("Appearance"),
-            Command::new("Jump to bottom", "bottom").group("Session").shortcut("End"),
-            Command::new("Clear transcript", "clear").group("Session"),
-            Command::new("Quit agent", "quit").group("Session").shortcut("Ctrl+C"),
-        ],
-    );
+    let commands = vec![
+        Command::new("Octara Dark", "theme.dark").group("Appearance"),
+        Command::new("Octara Light", "theme.light").group("Appearance"),
+        Command::new("Terminal Adaptive", "theme.adaptive").group("Appearance"),
+        Command::new("Toggle split or unified diff", "diff").group("Appearance"),
+        Command::new("Toggle files sidebar", "sidebar").group("Appearance"),
+        Command::new("Standard editing keys", "keys.standard").group("Composer"),
+        Command::new("Emacs editing keys", "keys.emacs").group("Composer"),
+        Command::new("Vim editing keys", "keys.vim").group("Composer"),
+        Command::new("Jump to bottom", "bottom").group("Session").shortcut("End"),
+        Command::new("Clear transcript", "clear").group("Session"),
+        Command::new("Quit agent", "quit").group("Session").shortcut("Ctrl+C"),
+    ];
+    #[cfg(all(feature = "pty", any(unix, windows)))]
+    let (root, commands) = {
+        let mut commands = commands;
+        commands.push(Command::new("Toggle embedded terminal", "terminal").group("Workspace"));
+        let root = root.on_command("terminal", move |write| {
+            let open = write.get(show_terminal);
+            write.set(show_terminal, !open);
+        });
+        (root, commands)
+    };
+    let root = command_palette(build, root, commands);
     console_overlay(build, root)
 }
 
@@ -190,8 +291,18 @@ fn transcript(build: &mut BuildCx<'_>, conversation: Conversation, split_diff: S
             },
         ))
         .child(each(rows, |build, _, turn| {
-            if build.read(|read| read.with(turn, |turn| matches!(turn, Turn::User(_)))) {
-                panel(BorderStyle::LeftBar, None).child(text(move |read: &mut ReadCx<'_>| read.with(turn, turn_text)))
+            if build.read(|read| read.with(turn, |turn| matches!(turn, Turn::User { .. }))) {
+                panel(BorderStyle::LeftBar, None).child(text(move |read: &mut ReadCx<'_>| read.with(turn, turn_text))).child(
+                    text(move |read: &mut ReadCx<'_>| {
+                        read.with(turn, |turn| match turn {
+                            Turn::User { attachments, .. } => {
+                                attachments.iter().map(ComposerAttachment::label).collect::<Vec<_>>().join(" · ")
+                            }
+                            Turn::Reply(_) => String::new(),
+                        })
+                    })
+                    .selectable(false),
+                )
             } else {
                 markdown_view(build, move |read: &mut ReadCx<'_>| read.with(turn, turn_text))
             }
@@ -204,32 +315,33 @@ fn transcript(build: &mut BuildCx<'_>, conversation: Conversation, split_diff: S
 
 fn turn_text(turn: &Turn) -> String {
     match turn {
-        Turn::User(text) | Turn::Reply(text) => text.clone(),
+        Turn::User { text, .. } | Turn::Reply(text) => text.clone(),
     }
 }
 
-fn composer(build: &mut BuildCx<'_>, conversation: Conversation) -> TextInput {
-    let log = build.env_key::<TuiConsoleLogKey>().unwrap_or_default();
-    let draft = build.signal(String::new());
+fn composer(build: &mut BuildCx<'_>, conversation: Conversation, services: Services, state: Composer, draft: Signal<String>) -> TextInput {
     let composer = MarkdownComposer::bind(build, draft);
-    let editor = text_area(draft).rows(2, 5).autofocus().placeholder("Message the local agent").on_key(move |write, event| {
-        if event.key == Key::Char('c') && event.modifiers == Modifiers::CTRL && write.get(conversation.streaming) {
-            conversation.cancel(write, &log);
-            return true;
-        }
-        if event.key != Key::Enter || !event.modifiers.is_empty() {
-            return false;
-        }
-        let prompt = write.get(draft);
-        if !prompt.trim().is_empty() && !write.get(conversation.streaming) {
-            composer.set_markdown(write, "");
-            conversation.start(write, prompt, log.clone());
-        }
-        true
-    });
+    let editor = text_area(draft).rows(2, 5).test_id("agent-composer").autofocus().placeholder("Message the local agent").on_key(
+        move |write, event| {
+            if event.key == Key::Char('c') && event.modifiers == Modifiers::CTRL && write.get(conversation.streaming) {
+                conversation.cancel(write, &services);
+                return true;
+            }
+            if event.key != Key::Enter || !event.modifiers.is_empty() {
+                return false;
+            }
+            if !write.get(conversation.streaming) {
+                let (prompt, attachments) = state.take_submission(write);
+                if !prompt.trim().is_empty() || !attachments.is_empty() {
+                    conversation.start(write, prompt, attachments, services.clone());
+                }
+            }
+            true
+        },
+    );
     composer.editor_with_completion_menu(
         build,
-        editor,
+        state.editor(editor),
         |_, query| suggestions(query),
         move |write, completion| {
             if let Some(command) = completion.action_key() {

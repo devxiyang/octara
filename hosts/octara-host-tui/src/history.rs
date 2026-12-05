@@ -189,6 +189,7 @@ impl History {
     ) -> io::Result<HistoryRows<'_>> {
         let cols = (viewport.size.width / options.units.x()).max(1.0) as usize;
         let canvas = capabilities.background.unwrap_or(theme.palette.canvas);
+        let label = cell::composite(theme.palette.label, 0, canvas);
         let mut rows = 0;
         let mut physical_rows = 0;
         for _ in 0..MAX_VIEWS_PER_BATCH {
@@ -220,7 +221,7 @@ impl History {
                         }
                         attrs |= crate::raster::attrs(span.weight.unwrap_or_default(), span.italic, span.underline, span.strike);
                     }
-                    let fg = cell::composite(foreground, bg, canvas);
+                    let fg = if bg == 0 && foreground == theme.palette.label { label } else { cell::composite(foreground, bg, canvas) };
                     let flags = paragraph
                         .navigation_links()
                         .find(|(range, _)| range.contains(&cluster.byte))

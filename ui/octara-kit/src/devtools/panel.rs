@@ -157,7 +157,6 @@ fn layout(state: State) -> El {
             format!("Containment {containment} · {} tracks · Safe area {safe}", node.tracks.len())
         }),
         hstack().spacing(9).child((
-            swatch("Margin", geometry::MARGIN),
             swatch("Border", geometry::BORDER),
             swatch("Padding", geometry::PADDING),
             swatch("Content", geometry::CONTENT),

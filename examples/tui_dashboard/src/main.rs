@@ -1,8 +1,8 @@
 use octara::prelude::*;
 use octara_host_tui::TuiOptions;
 use octara_tui_kit::{
-    BorderStyle, DialogState, FrameBuffer, FrameCell, SelectionModel, TuiIcon, TuiTheme, button, dialog, keybind_bar, list, panel,
-    progress, scroll_box, split_pane, status_bar, tabs,
+    BorderStyle, ColumnSize, DataColumn, DialogState, FrameBuffer, FrameCell, TuiIcon, TuiTheme, button, data_table, dialog, keybind_bar,
+    panel, progress, scroll_box, split_pane, status_bar, tabs,
 };
 use std::io;
 
@@ -12,16 +12,33 @@ fn main() -> io::Result<()> {
 
 fn dashboard(build: &mut BuildCx<'_>) -> El {
     let selected = build.signal(Some(1_u32));
-    let selection = SelectionModel::single(build, selected);
     let tab = build.signal(0_usize);
     let modal = DialogState::new(build, false);
-    let jobs = build.derive_list(|_| (1..=120_u32).map(|id| (id, format!("Job {id:03}"))).collect());
-    let job_list = list(jobs, selection, |build, _, label| {
-        hstack()
-            .spacing(1)
-            .child(TuiIcon::Active.view(build).style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).success)))
-            .child(text(move |read: &mut ReadCx<'_>| read.with(label, Clone::clone)))
+    let jobs = build.derive_list(|_| {
+        (1..=10_000_u32)
+            .map(|id| {
+                let state = if id % 19 == 0 {
+                    "Retry"
+                } else if id % 11 == 0 {
+                    "Running"
+                } else {
+                    "Ready"
+                };
+                (id, vec![format!("Job {id:05}"), state.to_owned(), (id % 100).to_string()])
+            })
+            .collect()
     });
+    let job_list = data_table(
+        build,
+        "jobs",
+        jobs,
+        vec![
+            DataColumn::new("Job", ColumnSize::Fill),
+            DataColumn::new("State", ColumnSize::Auto),
+            DataColumn::new("Done %", ColumnSize::Fixed(9)).align(TextAlign::Right),
+        ],
+        selected,
+    );
     let primary = panel(BorderStyle::None, None)
         .fill_height()
         .min_height(0)
@@ -41,7 +58,9 @@ fn dashboard(build: &mut BuildCx<'_>) -> El {
                     .child(text("Pipeline completion"))
                     .child(progress(0.68, 14))
                     .child(text("History"))
-                    .child(sparkline(build)),
+                    .child(sparkline(build))
+                    .child(text("Worker heat map"))
+                    .child(heatmap()),
                 _ => vstack()
                     .spacing(1)
                     .child(hstack().spacing(1).child(TuiIcon::Check.view(build)).child(text("Ready")))
@@ -89,4 +108,16 @@ fn sparkline(build: &mut BuildCx<'_>) -> El {
         }
     }
     vstack().height(5).width(14).frame_buffer(frame).selectable(false).label("Last 14 job completion samples")
+}
+
+fn heatmap() -> El {
+    let colors = [0x222c42, 0x2d4157, 0x385e68, 0x507b75, 0x92a977, 0xc6b96e];
+    let mut pixels = Vec::new();
+    for y in 0..10 {
+        for x in 0..20 {
+            let rgb = colors[(x / 4 + (y * 3 + x) % 5) % colors.len()];
+            pixels.extend([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]);
+        }
+    }
+    image(&Image::rgba(20, 10, pixels)).width(20).height(5).selectable(false).label("Worker load heat map")
 }

@@ -7,12 +7,12 @@ The host runs cell-native Octara views in an interactive terminal. It uses retai
 ## Run the examples
 
 ```sh
-cargo run --release --locked -p tui_agent --features syntax-highlight
+cargo run --release --locked -p tui_agent --features pty,syntax-highlight
 cargo run --release --locked -p tui_inline --features syntax-highlight
 cargo run --release --locked -p tui_dashboard
 ```
 
-The agent opens the full-screen workspace with Ctrl+P commands and an F12 console. The inline example uses the native scrollback buffer. Enter submits, Shift+Enter inserts a line, and Ctrl+C cancels an active response or exits. Type `@` for files or `/` for commands. The dashboard demonstrates virtual rows, tabs, progress, and a half-cell sparkline.
+The agent opens a full-screen workspace with Ctrl+P commands, Ctrl+F transcript search, Ctrl+G external editing, and an F12 console. Its command palette switches among Octara Dark, Octara Light, and Terminal Adaptive. The pty feature adds a toggleable side terminal. The inline example uses the native scrollback buffer. Enter submits, Shift+Enter inserts a line, and Ctrl+C cancels an active response or exits. Type `@` for files or `/` for commands. The dashboard demonstrates a sortable 10,000-row data table, a draggable divider, and half-cell charts and image previews.
 
 ## Host services
 

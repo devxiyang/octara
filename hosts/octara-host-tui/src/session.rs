@@ -143,16 +143,26 @@ impl TuiSession {
         let mut result = None;
         let mut run = || {
             if let Some(work) = work.take() {
-                result = Some(work());
+                result = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)));
             }
         };
         let size = self
             .app
             .runtime_mut()
             .with_host_engine_mut::<TuiHostEngine, _>(self.window, |_, engine| engine.suspend(&mut run))
-            .ok_or(io::ErrorKind::NotConnected)??;
-        self.after_handoff(size, None).map_err(io::Error::other)?;
-        result.ok_or_else(|| io::Error::other("foreground work was not called by the terminal transport"))
+            .ok_or(io::ErrorKind::NotConnected)?;
+        match result {
+            Some(Err(payload)) => {
+                if let Ok(size) = size {
+                    let _ = self.after_handoff(size, None);
+                }
+                std::panic::resume_unwind(payload);
+            }
+            result => {
+                self.after_handoff(size?, None).map_err(io::Error::other)?;
+                result.and_then(Result::ok).ok_or_else(|| io::Error::other("foreground work was not called by the terminal transport"))
+            }
+        }
     }
 
     pub(crate) fn prepare_handoff(&mut self) -> io::Result<()> {

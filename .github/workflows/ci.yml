@@ -46,7 +46,7 @@ jobs:
           cargo clippy --locked -p octara-host-tui --all-targets --features inline-images -- -D warnings
           cargo test --locked -p octara-host-tui --features inline-images
           cargo clippy --locked -p octara-tui-kit -p tui_inline --all-targets --all-features -- -D warnings
-          cargo test --locked -p octara-tui-kit -p tui_inline --all-features
+          cargo test --locked -p octara-tui-kit -p tui_inline --all-features\n          cargo test --locked -p octara-host-tui --all-features
       - name: Check the browser host and its Wasm startup example
         shell: bash
         run: |

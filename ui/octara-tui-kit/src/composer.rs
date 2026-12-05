@@ -198,15 +198,18 @@ impl Composer {
                         let theme = TuiTheme::read(read, env);
                         patch.background(theme.accent_surface).foreground(theme.accent_foreground)
                     })
-                    .child(button(
-                        move |read: &mut ReadCx<'_>| read.get(row).label(),
-                        move |write| {
-                            let item = write.get(row);
-                            write.set(preview, Some(item));
-                            state.set_open(write, true);
-                        },
-                    ))
-                    .child(button("×", move |write| self.remove(write, index)).label("Remove attachment"))
+                    .child(
+                        button(
+                            move |read: &mut ReadCx<'_>| read.get(row).label(),
+                            move |write| {
+                                let item = write.get(row);
+                                write.set(preview, Some(item));
+                                state.set_open(write, true);
+                            },
+                        )
+                        .style_in_env(pill_surface),
+                    )
+                    .child(button("×", move |write| self.remove(write, index)).label("Remove attachment").style_in_env(pill_surface))
             }));
         let root = vstack().fill_width().child(strip).child(field).child(show(
             move |read| read.get(self.keymap) != EditorKeymap::Standard,
@@ -344,6 +347,11 @@ impl Composer {
             false
         }
     }
+}
+
+fn pill_surface(read: &mut ReadCx<'_>, env: Env, patch: StylePatch) -> StylePatch {
+    let theme = TuiTheme::read(read, env);
+    patch.background(theme.accent_surface).foreground(theme.accent_foreground)
 }
 
 fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
