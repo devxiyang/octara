@@ -1,7 +1,5 @@
 //! Semantic color tokens, color expressions, and fills.
 
-use serde::{Deserialize, Serialize};
-
 use super::Theme;
 
 pub type Color = color::AlphaColor<color::Srgb>;
@@ -33,18 +31,18 @@ impl ColorExt for Color {
 pub const MISSING: Color = rgb(0xff00ff);
 
 macro_rules! palette {
-    ($($token:ident => $field:ident = $index:literal),+ $(,)?) => {
+    ($($(#[$doc:meta])* $token:ident => $field:ident = $index:literal),+ $(,)?) => {
         /// A named color resolved against the effective theme.
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         pub enum ColorToken {
-            $($token,)+
+            $($(#[$doc])* $token,)+
             Custom(&'static str),
         }
 
         /// Semantic colors used by the default theme and available for typed overrides.
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub struct Palette {
-            $(pub $field: Color,)+
+            $($(#[$doc])* pub $field: Color,)+
         }
 
         impl ColorToken {
@@ -76,34 +74,7 @@ macro_rules! palette {
     };
 }
 
-palette! {
-    Canvas => canvas = 0,
-    Surface => surface = 1,
-    Elevated => elevated = 2,
-    Fill => fill = 3,
-    FillHover => fill_hover = 4,
-    FillPressed => fill_pressed = 5,
-    FillSelected => fill_selected = 6,
-    Label => label = 7,
-    LabelSecondary => label_secondary = 8,
-    LabelTertiary => label_tertiary = 9,
-    LabelQuaternary => label_quaternary = 10,
-    Border => border = 11,
-    Separator => separator = 12,
-    Outline => outline = 13,
-    Accent => accent = 14,
-    AccentHover => accent_hover = 15,
-    OnAccent => on_accent = 16,
-    Focus => focus = 17,
-    Selection => selection = 18,
-    Info => info = 19,
-    Success => success = 20,
-    Warning => warning = 21,
-    Danger => danger = 22,
-    AccentPressed => accent_pressed = 23,
-    AccentSubtle => accent_subtle = 24,
-    AccentBorder => accent_border = 25,
-}
+super::palette_fields::palette_fields!(palette);
 
 impl ColorToken {
     pub const fn custom(name: &'static str) -> ColorToken {
@@ -119,14 +90,6 @@ impl ColorToken {
     pub const fn mix(self, other: ColorToken, weight: f32) -> ColorValue {
         ColorValue::Mix { a: self, b: other, weight }
     }
-}
-
-/// The appearance of a theme, used by light and dark style conditions.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
-pub enum ColorScheme {
-    #[default]
-    Light,
-    Dark,
 }
 
 /// A color as written in a style, optionally resolved from theme tokens.
@@ -256,11 +219,13 @@ pub(super) fn luminance(c: Color) -> f32 {
     0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
-/// `fg` (with its alpha) over the opaque `bg`.
+/// Composites `fg` over opaque `bg` in linear sRGB.
 pub fn over(fg: Color, bg: Color) -> Color {
-    let a = fg.components[3];
-    let mix = |i: usize| fg.components[i] * a + bg.components[i] * (1.0 - a);
-    Color::new([mix(0), mix(1), mix(2), 1.0])
+    let [r, g, b, a] = fg.convert::<color::LinearSrgb>().components;
+    let [br, bg, bb, _] = bg.convert::<color::LinearSrgb>().components;
+    let inverse_alpha = 1.0 - a;
+    color::AlphaColor::<color::LinearSrgb>::new([r * a + br * inverse_alpha, g * a + bg * inverse_alpha, b * a + bb * inverse_alpha, 1.0])
+        .convert()
 }
 
 /// The WCAG contrast ratio of two opaque colors (1 to 21).

@@ -76,8 +76,8 @@ pub use octara_core::model::text::{
 pub use octara_core::model::theme::{
     BoxShadow, Breakpoint, Color, ColorExt, ColorScheme, ColorToken, ColorValue, Density, Elevation, Elevations, Family, Fill, Font,
     Gradient, GradientSpace, HapticToken, LinearGradient, Material, MaterialStyle, Materials, Metrics, MotionDefaults, OklchColor, Palette,
-    RadiusToken, ResponsiveBreakpoint, Shape, TextScale, Theme, ThemePack, Weight, contrast, linear_color_stop, linear_gradient, oklch,
-    over, p3, rgb,
+    RadiusToken, ResponsiveBreakpoint, Shape, TextScale, Theme, ThemePack, ThemeSeed, Weight, contrast, linear_color_stop, linear_gradient,
+    oklch, over, p3, rgb,
 };
 pub use octara_core::model::window::{
     StatusBarStyle, SystemPreferences, TitlebarStyle, UserAttention, VibrancyMaterial, WindowChrome, WindowColorSpace, WindowGeometry,

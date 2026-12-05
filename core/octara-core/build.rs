@@ -1,25 +1,47 @@
-//! Convert the authored OKLCH system palette before compiling the runtime.
+//! Compile the standard and increased-contrast palettes from the runtime generator.
 
+#[path = "src/model/theme/palette_fields.rs"]
+mod palette_fields;
+#[path = "src/model/theme/perceptual.rs"]
+mod perceptual;
 #[path = "src/model/theme/system_palette.rs"]
 mod system_palette;
 
-use color::Srgb;
+use color::{AlphaColor, Srgb};
 use std::{env, fmt::Write, fs, path::PathBuf};
-use system_palette::SYSTEM_SWATCHES;
+use system_palette::{ColorScheme, Contrast, ThemeSeed};
+
+type Color = AlphaColor<Srgb>;
+
+macro_rules! palette {
+    ($($(#[$doc:meta])* $token:ident => $field:ident = $index:literal),+ $(,)?) => {
+        struct Palette {
+            $($field: Color,)+
+        }
+
+        impl Palette {
+            fn write_fields(&self, source: &mut String) {
+                $(writeln!(source, "    {}: Color::new({:?}),", stringify!($field), self.$field.components).unwrap();)+
+            }
+        }
+    };
+}
+
+palette_fields::palette_fields!(palette);
 
 fn main() {
-    println!("cargo:rerun-if-changed=src/model/theme/system_palette.rs");
+    for file in ["build.rs", "src/model/theme/palette_fields.rs", "src/model/theme/perceptual.rs", "src/model/theme/system_palette.rs"] {
+        println!("cargo:rerun-if-changed={file}");
+    }
     let mut source = String::new();
-    for (index, scheme) in ["LIGHT", "DARK"].into_iter().enumerate() {
-        writeln!(source, "const SYSTEM_{scheme}: Palette = Palette {{").unwrap();
-        for &(token, colors) in SYSTEM_SWATCHES {
-            let color = colors[index].convert::<Srgb>();
-            let [r, g, b, _] = color.to_rgba8().to_u8_array();
-            let alpha = color.components[3];
-            writeln!(source, "    {token}: rgb(0x{r:02x}{g:02x}{b:02x}).with_alpha({alpha:?}),").unwrap();
+    for (name, scheme) in [("LIGHT", ColorScheme::Light), ("DARK", ColorScheme::Dark)] {
+        for (prefix, contrast) in [("SYSTEM", Contrast::Standard), ("INCREASED", Contrast::Increased)] {
+            let seed = ThemeSeed { contrast, ..ThemeSeed::system(scheme) };
+            writeln!(source, "const {prefix}_{name}: Palette = Palette {{").unwrap();
+            seed.palette(false).write_fields(&mut source);
+            writeln!(source, "}};").unwrap();
         }
-        writeln!(source, "}};").unwrap();
     }
     let dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"));
-    fs::write(dir.join("system_palette.rs"), source).expect("write the compiled system palette");
+    fs::write(dir.join("system_palette.rs"), source).expect("write the compiled system palettes");
 }

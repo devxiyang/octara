@@ -1,59 +1,70 @@
-//! Semantic system palettes for light and dark appearance.
+//! Theme constructors for semantic palettes and terminal metrics.
 
-use super::{Color, ColorScheme, Palette, RadiusToken, Theme, rgb};
+use crate::model::window::WindowColorSpace;
+
+use super::{Color, ColorScheme, ColorToken, Contrast, Palette, RadiusToken, Theme, ThemeSeed};
 
 include!(concat!(env!("OUT_DIR"), "/system_palette.rs"));
 
+const COLOR_OVERRIDES: u32 = (1 << ColorToken::BUILTIN.len()) - 1;
+const INCREASED_CONTRAST: u32 = 1 << 31;
+const _: () = assert!(COLOR_OVERRIDES & INCREASED_CONTRAST == 0);
+
+pub(super) fn system_palette(scheme: ColorScheme, contrast: Contrast) -> (&'static str, Palette) {
+    match (scheme, contrast) {
+        (ColorScheme::Light, Contrast::Standard) => ("light", SYSTEM_LIGHT),
+        (ColorScheme::Dark, Contrast::Standard) => ("dark", SYSTEM_DARK),
+        (ColorScheme::Light, Contrast::Increased) => ("high-contrast", INCREASED_LIGHT),
+        (ColorScheme::Dark, Contrast::Increased) => ("high-contrast", INCREASED_DARK),
+    }
+}
+
 impl Theme {
+    /// A fixed system theme for the given appearance.
     pub fn system(scheme: ColorScheme) -> Self {
-        let (name, palette) = match scheme {
-            ColorScheme::Light => ("light", SYSTEM_LIGHT),
-            ColorScheme::Dark => ("dark", SYSTEM_DARK),
-        };
+        Self::system_with_contrast(scheme, Contrast::Standard)
+    }
+
+    fn system_with_contrast(scheme: ColorScheme, contrast: Contrast) -> Self {
+        let (name, palette) = system_palette(scheme, contrast);
         let mut theme = Self::base(name, scheme, palette);
-        theme.metrics.radii[RadiusToken::Small as usize] = 6.0;
-        theme.metrics.radii[RadiusToken::Medium as usize] = 8.0;
+        match contrast {
+            Contrast::Standard => {
+                theme.metrics.radii[RadiusToken::Small as usize] = 6.0;
+                theme.metrics.radii[RadiusToken::Medium as usize] = 8.0;
+            }
+            Contrast::Increased => theme.palette_overrides |= INCREASED_CONTRAST,
+        }
         theme
     }
 
-    fn base_system(scheme: ColorScheme) -> Self {
-        let dark = scheme == ColorScheme::Dark;
-        let neutral = if dark { Color::WHITE } else { Color::BLACK };
-        let accent = rgb(if dark { 0x0a84ff } else { 0x007aff });
-        let palette = Palette {
-            canvas: rgb(if dark { 0x1c1c1e } else { 0xffffff }),
-            surface: rgb(if dark { 0x242426 } else { 0xf5f5f7 }),
-            elevated: rgb(if dark { 0x2c2c2e } else { 0xffffff }),
-            fill: neutral.with_alpha(if dark { 0.07 } else { 0.05 }),
-            fill_hover: neutral.with_alpha(if dark { 0.11 } else { 0.08 }),
-            fill_pressed: neutral.with_alpha(if dark { 0.16 } else { 0.12 }),
-            fill_selected: neutral.with_alpha(if dark { 0.16 } else { 0.12 }),
-            label: neutral.with_alpha(if dark { 0.90 } else { 0.85 }),
-            label_secondary: neutral.with_alpha(0.55),
-            label_tertiary: neutral.with_alpha(if dark { 0.30 } else { 0.28 }),
-            label_quaternary: neutral.with_alpha(if dark { 0.16 } else { 0.14 }),
-            border: neutral.with_alpha(0.18),
-            separator: neutral.with_alpha(if dark { 0.10 } else { 0.08 }),
-            outline: neutral.with_alpha(0.36),
-            accent,
-            accent_hover: rgb(if dark { 0x409cff } else { 0x006ee6 }),
-            on_accent: Color::WHITE,
-            focus: accent,
-            selection: accent.with_alpha(if dark { 0.32 } else { 0.24 }),
-            info: accent,
-            success: rgb(if dark { 0x30d158 } else { 0x34c759 }),
-            warning: rgb(if dark { 0xff9f0a } else { 0xff9500 }),
-            danger: rgb(if dark { 0xff453a } else { 0xff3b30 }),
-            accent_pressed: rgb(if dark { 0x006dd9 } else { 0x005fc4 }),
-            accent_subtle: accent.with_alpha(0.12),
-            accent_border: accent.with_alpha(0.46),
-        };
-        Self::base(if dark { "dark" } else { "light" }, scheme, palette)
+    pub(super) fn palette_contrast(&self) -> Contrast {
+        if self.palette_overrides & INCREASED_CONTRAST == 0 { Contrast::Standard } else { Contrast::Increased }
+    }
+
+    /// Creates a fixed theme from a semantic palette in sRGB.
+    pub fn from_seed(seed: ThemeSeed) -> Self {
+        Self::from_seed_in(seed, WindowColorSpace::Srgb)
+    }
+
+    /// Creates a fixed theme in the window's output gamut.
+    ///
+    /// Display P3 colors use extended sRGB coordinates in the renderer's working space.
+    /// The custom palette is retained when changing the theme's color scheme explicitly.
+    pub fn from_seed_in(seed: ThemeSeed, color_space: WindowColorSpace) -> Self {
+        let display_p3 = color_space == WindowColorSpace::DisplayP3Extended;
+        let preset = ThemeSeed { contrast: seed.contrast, ..ThemeSeed::system(seed.scheme) };
+        let mut theme = Self::system_with_contrast(seed.scheme, seed.contrast);
+        if display_p3 || seed != preset {
+            theme.palette = seed.palette(display_p3);
+            theme.palette_overrides |= COLOR_OVERRIDES;
+        }
+        theme
     }
 
     /// Theme for one-column by one-row viewport units.
     pub fn terminal(scheme: ColorScheme) -> Self {
-        Self::base_system(scheme).override_with(|theme| {
+        Self::system(scheme).override_with(|theme| {
             use super::{Font, TextScale};
             theme.name = "terminal";
             theme.metrics.spacing = 1.0;
@@ -72,8 +83,8 @@ impl Theme {
 
     /// Terminal theme for shared views authored in logical pixels.
     pub fn terminal_logical_pixels(scheme: ColorScheme) -> Self {
-        let mut theme = Self::base_system(scheme);
-        theme.name = "terminal";
+        let (_, palette) = system_palette(scheme, Contrast::Standard);
+        let mut theme = Self::base("terminal", scheme, palette);
         theme.metrics.spacing = 8.0;
         theme.metrics.breakpoints = [640.0, 840.0, 1200.0, 1600.0];
         theme.metrics.size_class_width = Some(640.0);
@@ -90,13 +101,6 @@ impl Theme {
 
     /// A high-contrast preview of the dark system theme.
     pub fn high_contrast() -> Self {
-        Self::base_system(ColorScheme::Dark).override_with(|theme| {
-            theme.name = "high-contrast";
-            theme.palette.canvas = Color::BLACK;
-            theme.palette.label = Color::WHITE;
-            theme.palette.label_secondary = Color::WHITE.with_alpha(0.88);
-            theme.palette.separator = Color::WHITE.with_alpha(0.44);
-            theme.palette.outline = Color::WHITE;
-        })
+        Self::system_with_contrast(ColorScheme::Dark, Contrast::Increased)
     }
 }

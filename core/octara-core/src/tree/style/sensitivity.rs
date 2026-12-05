@@ -4,7 +4,7 @@ use crate::model::theme::{Breakpoint, ColorToken, ColorValue, ResponsiveBreakpoi
 use crate::tree::tables::AuthoredStyle;
 
 // Dedicated ranges keep unrelated events (especially hover and the default text and
-// border colors) from colliding. Custom colors and group names use hashed bits.
+// border colors) from colliding. Custom colors and hover groups each share a conservative bit.
 pub(crate) const SCHEME: u64 = 1 << 58;
 pub(crate) const TOUCH: u64 = 1 << 13;
 pub(crate) const METRICS: u64 = 1 << 24;
@@ -15,9 +15,14 @@ pub(crate) const PREFERENCES: u64 = 1 << 57;
 pub(crate) const TERMINAL: u64 = 1 << 59;
 pub(crate) const WINDOW_ACTIVE: u64 = 1 << 60;
 pub(crate) const GROUP_MASK: u64 = 1 << 62;
+const CUSTOM_COLOR: u64 = 1 << 61;
+const TOKEN_START: u32 = 27;
 const BORDER_INDEX: usize = ColorToken::Border.builtin_index().unwrap() as usize;
-const _: () = assert!(matches!(ColorToken::BUILTIN[BORDER_INDEX], ColorToken::Border) && ColorToken::BUILTIN.len() <= 29);
-pub(crate) const DEFAULT: u64 = METRICS | (1 << (27 + BORDER_INDEX));
+const _: () = assert!(
+    matches!(ColorToken::BUILTIN[BORDER_INDEX], ColorToken::Border)
+        && TOKEN_START as usize + ColorToken::BUILTIN.len() <= MONO_FONT.trailing_zeros() as usize
+);
+pub(crate) const DEFAULT: u64 = METRICS | (1 << (TOKEN_START as usize + BORDER_INDEX));
 
 pub(crate) fn state(state: State) -> u64 {
     u64::from(state.bits() & State::all().bits())
@@ -36,10 +41,10 @@ pub(crate) fn group(_name: &str) -> u64 {
 }
 
 pub(crate) fn token(token: ColorToken) -> u64 {
-    if let ColorToken::Custom(_) = token {
-        return 1 << 61;
+    match token.builtin_index() {
+        Some(index) => 1 << (TOKEN_START + u32::from(index)),
+        None => CUSTOM_COLOR,
     }
-    1 << (27 + token.builtin_index().expect("built-in color"))
 }
 
 pub(crate) fn color(value: ColorValue) -> u64 {

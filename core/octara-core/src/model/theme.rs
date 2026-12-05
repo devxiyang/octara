@@ -5,26 +5,32 @@ mod builtins;
 mod colors;
 mod inline;
 mod pack;
+mod palette_fields;
+mod perceptual;
 mod shape;
+mod system_palette;
 mod tokens;
 mod typography;
 mod viewport;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use accent::{OklchColor, oklch};
 pub use colors::{
-    Color, ColorExt, ColorScheme, ColorStop, ColorToken, ColorValue, Fill, Gradient, GradientSpace, LinearGradient, MISSING, Palette,
-    contrast, linear_color_stop, linear_gradient, over, p3, rgb,
+    Color, ColorExt, ColorStop, ColorToken, ColorValue, Fill, Gradient, GradientSpace, LinearGradient, MISSING, Palette, contrast,
+    linear_color_stop, linear_gradient, over, p3, rgb,
 };
 pub use pack::{Materials, MotionDefaults, ThemePack};
+pub use perceptual::{OklchColor, oklch};
 pub use shape::{BoxShadow, Elevation, Elevations, RadiusToken, Shape};
+pub use system_palette::{ColorScheme, Contrast, ThemeSeed};
 pub use tokens::{Density, HapticToken, Material, MaterialStyle, TerminalBorder};
 pub use typography::{Family, Font, TextScale, Typography, Weight};
 pub use viewport::{Breakpoint, ResponsiveBreakpoint};
 
 use inline::Inline;
 
+#[cfg(test)]
+mod seed_tests;
 #[cfg(test)]
 mod tests;
 
@@ -163,21 +169,21 @@ impl Theme {
         if self.scheme == scheme {
             return;
         }
-        let base = if self.metrics.size_class_width.is_some() { Self::terminal } else { Self::system };
-        let previous = base(self.scheme);
-        let mut next = base(scheme);
+        let contrast = self.palette_contrast();
+        let (previous_name, previous) = builtins::system_palette(self.scheme, contrast);
+        let (next_name, mut next) = builtins::system_palette(scheme, contrast);
         for (index, token) in ColorToken::BUILTIN.into_iter().enumerate() {
             let color = self.get(token);
             let mask = 1 << index;
-            if self.palette_overrides & mask != 0 || color != previous.get(token) {
+            if self.palette_overrides & mask != 0 || Some(color) != previous.token(token) {
                 self.palette_overrides |= mask;
-                next.palette.set(token, color);
+                next.set(token, color);
             }
         }
         self.scheme = scheme;
-        self.palette = next.palette;
-        if self.name == previous.name {
-            self.name = next.name;
+        self.palette = next;
+        if self.name == previous_name {
+            self.name = next_name;
         }
     }
 

@@ -1,5 +1,6 @@
 //! Low-frequency, scope-owned environment dependencies.
 
+pub use crate::model::theme::Contrast;
 use crate::model::theme::{Color, ColorScheme, ColorToken, Density, Theme};
 use crate::model::window::SystemPreferences;
 use crate::runtime::{BuildCx, ReactiveWorld, ReadCx, ReadSignal, Signal, WriteCx};
@@ -24,13 +25,6 @@ impl SizeClass {
     pub(crate) fn for_width(width: f32, theme: &Theme) -> Self {
         if width < theme.metrics.size_class_width.unwrap_or(600.0) { Self::Compact } else { Self::Regular }
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Contrast {
-    #[default]
-    Standard,
-    Increased,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
