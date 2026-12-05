@@ -11,7 +11,7 @@ use octara_tui_kit::{
     ApprovalDecision, BorderStyle, Command, Composer, ComposerAttachment, ComposerOptions, ComposerSteering, DiffLayout, DiffOptions,
     DiffSource, EditorKeymap, KeybindAction, PasteAttachmentPolicy, SelectionModel, ThemeSurfaceMode, ThinkingSummary, ToolStatus,
     TreeItem, TreeViewState, TuiTheme, TuiThemeKey, approval_bar, command_palette, composer_with_steering, console_overlay, diff_view,
-    keybind_bar, markdown_view, panel, scroll_box, split_pane, status_bar, thinking_block, tool_card, tree_view,
+    keybind_bar_actions, markdown_view, panel, scroll_box, split_pane, status_bar, thinking_block, tool_card, tree_view,
 };
 use std::{io, sync::Arc, time::Duration};
 
