@@ -104,7 +104,7 @@ pub enum RuntimeOp {
 
 impl Tree {
     pub fn apply_runtime(&mut self, op: RuntimeOp) -> TreeDelta {
-        if matches!(op, RuntimeOp::SetInputMode { touch } if self.touch == touch)
+        if matches!(op, RuntimeOp::SetInputMode { touch } if self.input_touch == touch)
             || matches!(op, RuntimeOp::SetWindowActive(active) if self.appears_active == active)
         {
             return TreeDelta::default();
@@ -287,17 +287,16 @@ impl Tree {
             }
             RuntimeOp::SetViewportContext { breakpoint, width, touch } => {
                 let responsive = ResponsiveBreakpoint::at_width(width);
-                let old = (self.breakpoint, self.responsive_breakpoint, self.touch);
-                let new = (breakpoint, responsive, touch);
-                if old != new {
-                    (self.breakpoint, self.responsive_breakpoint, self.touch) = new;
-                    let conditions = sensitivity::viewport(old, new);
+                let old = (self.breakpoint, self.responsive_breakpoint, self.touch_input());
+                (self.breakpoint, self.responsive_breakpoint, self.touch) = (breakpoint, responsive, touch);
+                let conditions = sensitivity::viewport(old, (breakpoint, responsive, self.touch_input()));
+                if conditions != 0 {
                     self.resolve_subtree(self.root, StyleInvalidation { conditions, ..StyleInvalidation::default() }, &mut delta);
                     self.reconcile_focus(&mut delta);
                 }
             }
             RuntimeOp::SetInputMode { touch } => {
-                self.touch = touch;
+                self.input_touch = touch;
                 self.resolve_subtree(
                     self.root,
                     StyleInvalidation { conditions: sensitivity::TOUCH, ..StyleInvalidation::default() },

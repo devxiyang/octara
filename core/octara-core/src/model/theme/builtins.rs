@@ -28,12 +28,11 @@ impl Theme {
     fn system_with_contrast(scheme: ColorScheme, contrast: Contrast) -> Self {
         let (name, palette) = system_palette(scheme, contrast);
         let mut theme = Self::base(name, scheme, palette);
-        match contrast {
-            Contrast::Standard => {
-                theme.metrics.radii[RadiusToken::Small as usize] = 6.0;
-                theme.metrics.radii[RadiusToken::Medium as usize] = 8.0;
-            }
-            Contrast::Increased => theme.palette_overrides |= INCREASED_CONTRAST,
+        theme.metrics.radii[RadiusToken::ExtraSmall as usize] = 4.0;
+        theme.metrics.radii[RadiusToken::Small as usize] = 6.0;
+        theme.metrics.radii[RadiusToken::Medium as usize] = 8.0;
+        if contrast == Contrast::Increased {
+            theme.palette_overrides |= INCREASED_CONTRAST;
         }
         theme
     }

@@ -149,7 +149,7 @@ impl AppRuntime {
                     self.world.write(window.scope, Some(id)).set_if_changed(window.env.input_mode, mode);
                     let touch = mode == crate::runtime::InputMode::Touch;
                     if window.tree.touch_input() != touch {
-                        decision.operations.push(RuntimeOp::SetInputMode { touch });
+                        decision.operations.push(RuntimeOp::SetInputMode { touch: window.arbiter.touch_mode() });
                     }
                     if mode == crate::runtime::InputMode::Touch {
                         window.tooltip.dismiss();

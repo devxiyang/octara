@@ -357,6 +357,8 @@ impl WindowRuntime {
 
     pub(crate) fn discard_retiring_allocations(&mut self, world: &ReactiveWorld) {
         self.retire_virtual_viewports(world);
+        let preview_root =
+            self.authoring.has_input_mode_previews && world.context::<crate::runtime::env::InputModePreview>(self.scope).is_some();
         let mut created = std::mem::take(&mut self.work.created);
         created.retain(|&(scope, node)| {
             let retiring_node = self.is_retiring(node.into());
@@ -367,7 +369,7 @@ impl WindowRuntime {
                 }
                 return false;
             }
-            scope != self.scope
+            preview_root || scope != self.scope
         });
         self.work.created = created;
     }

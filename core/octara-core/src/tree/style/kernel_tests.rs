@@ -354,6 +354,10 @@ fn retained_conditions_follow_platform_state_and_scoped_preview() {
     tree.apply_runtime(RuntimeOp::SetInputMode { touch: true });
     assert_eq!(width(&tree, normal), Some(LayoutLength::Px(44.0)));
     assert_eq!(width(&tree, preview), Some(LayoutLength::Px(24.0)));
+    tree.apply_runtime(RuntimeOp::SetViewportContext { breakpoint: Breakpoint::Medium, width: 700.0, touch: false });
+    assert_eq!(width(&tree, normal), Some(LayoutLength::Px(44.0)));
+    tree.apply_runtime(RuntimeOp::SetInputMode { touch: false });
+    assert_eq!(width(&tree, normal), Some(LayoutLength::Px(24.0)));
 
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(scope), NodeChange::InputModePreview(true));

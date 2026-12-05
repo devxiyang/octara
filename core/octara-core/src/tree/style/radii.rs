@@ -17,7 +17,7 @@ pub(super) fn radius(radius: Radius, theme: &Theme, parent: Option<f32>) -> f32 
         Radius::Full => f32::INFINITY,
         Radius::Concentric => match theme.metrics.control_shape {
             ControlShape::Pill => f32::INFINITY,
-            ControlShape::Sharp => theme.radius_of(RadiusToken::Small).max(0.0),
+            ControlShape::Sharp => theme.radius_of(RadiusToken::ExtraSmall).max(0.0),
             ControlShape::Rounded => match parent {
                 Some(LAYOUT_RADIUS) => LAYOUT_RADIUS,
                 Some(radius) => radius.max(theme.min_control_radius()),
@@ -99,7 +99,7 @@ mod tests {
         assert_eq!(radius(Radius::Px(12.0), &pill, Some(7.0)), 12.0);
 
         let sharp = theme.with_control_shape(ControlShape::Sharp);
-        assert_eq!(radius(Radius::Concentric, &sharp, Some(LAYOUT_RADIUS)), sharp.radius_of(RadiusToken::Small));
+        assert_eq!(radius(Radius::Concentric, &sharp, Some(LAYOUT_RADIUS)), 4.0);
         assert_eq!(radius(Radius::Full, &sharp, Some(7.0)), f32::INFINITY);
     }
 

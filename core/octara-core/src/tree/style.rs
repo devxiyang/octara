@@ -20,8 +20,8 @@ use crate::model::{
     motion::{Animation, GeometryMatch, PeriodicMotion, Transition, TranslationTrack},
     scroll::{ScrollAxes, ScrollPolicy},
     style::{
-        CompiledStyle, Direction, FontSize, Inherited, LayoutStyle, LineHeight, Ring, Shadows, State, StyleCondition, StyleProp,
-        Tracking, Transform3D, UserSelect, Visual,
+        CompiledStyle, Direction, FontSize, Inherited, LayoutStyle, LineHeight, Ring, Shadows, State, StyleCondition, StyleProp, Tracking,
+        Transform3D, UserSelect, Visual,
     },
     text::{TextAlign, TextStyle, Wrap},
     theme::{
@@ -267,7 +267,16 @@ struct Declarations<'a> {
 
 impl<'a> StyleResolver<'a> {
     pub fn new(theme: &'a Theme, breakpoint: Breakpoint, responsive_breakpoint: Option<ResponsiveBreakpoint>, touch: bool) -> Self {
-        Self { theme, breakpoint, responsive_breakpoint, touch, scale: 1.0, inactive_window: false, reduced_motion: false, reduced_transparency: false }
+        Self {
+            theme,
+            breakpoint,
+            responsive_breakpoint,
+            touch,
+            scale: 1.0,
+            inactive_window: false,
+            reduced_motion: false,
+            reduced_transparency: false,
+        }
     }
 
     pub(crate) fn window_active(mut self, active: bool) -> Self {

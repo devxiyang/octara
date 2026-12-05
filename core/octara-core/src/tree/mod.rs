@@ -200,6 +200,7 @@ pub struct Tree {
     responsive_breakpoint: Option<ResponsiveBreakpoint>,
     viewport_scale: f32,
     touch: bool,
+    input_touch: bool,
     appears_active: bool,
     input_mode_previews: EntityMap<bool>,
     initial_inherited: Inherited,
@@ -222,15 +223,15 @@ pub struct Tree {
 impl Tree {
     pub(crate) fn style_touch(&self, node: NodeId) -> bool {
         if self.input_mode_previews.is_empty() {
-            return self.touch;
+            return self.touch_input();
         }
         std::iter::successors(Some(node), |&node| self.logical_parent(node))
             .find_map(|node| self.input_mode_previews.get(node).copied())
-            .unwrap_or(self.touch)
+            .unwrap_or_else(|| self.touch_input())
     }
 
     pub(crate) fn touch_input(&self) -> bool {
-        self.touch
+        self.touch || self.input_touch
     }
 }
 
@@ -289,6 +290,7 @@ impl Tree {
             responsive_breakpoint: None,
             viewport_scale: 1.0,
             touch: false,
+            input_touch: false,
             appears_active: true,
             input_mode_previews: EntityMap::default(),
             initial_inherited,

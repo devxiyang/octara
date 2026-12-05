@@ -12,7 +12,11 @@ impl WindowRuntime {
         use crate::runtime::env::{InputMode, InputModePreview};
 
         let scope = |node| match node {
-            NodeRef::Pending(pending) => self.work.created.get(pending.index()).filter(|(_, key)| *key == pending).map(|(scope, _)| *scope),
+            NodeRef::Pending(pending) => {
+                let index = self.work.created.binary_search_by_key(&pending.index(), |(_, key)| key.index()).ok()?;
+                let (scope, key) = self.work.created[index];
+                (key == pending).then_some(scope)
+            }
             NodeRef::Existing { id, .. } => self.node_scopes.get(&id).copied(),
         };
         let NodeRef::Pending(_) = child else { return };
@@ -140,7 +144,7 @@ impl WindowRuntime {
                 self.tree.handler(node, handler.kind) == Some(id)
             })
         });
-        for binding in self.bindings.values_mut() {
+        for binding in self.bindings.values_mut().chain(self.work.bindings.iter_mut().map(|(_, binding)| binding)) {
             resolve(&mut binding.node);
         }
         for (_, node) in &mut self.virtual_viewports {
