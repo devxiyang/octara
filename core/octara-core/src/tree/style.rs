@@ -20,14 +20,15 @@ use crate::model::{
     motion::{Animation, GeometryMatch, PeriodicMotion, Transition, TranslationTrack},
     scroll::{ScrollAxes, ScrollPolicy},
     style::{
-        ColorTarget, CompiledStyle, Direction, FontSize, Inherited, LayoutStyle, Length, LineHeight, Radius, Ring, Shadows, State,
-        StyleCondition, StyleProp, Tracking, Transform3D, UserSelect, Visual,
+        ColorTarget, CompiledStyle, Direction, FontSize, Inherited, LayoutStyle, Length, LineHeight, Ring, Shadows, State, StyleCondition,
+        StyleProp, Tracking, Transform3D, UserSelect, Visual,
     },
     text::{TextAlign, TextStyle, Wrap},
     theme::{
         Breakpoint, ColorScheme, ColorToken, ColorValue, Family, Fill, Font, Gradient, Material, ResponsiveBreakpoint, TextScale, Theme,
     },
 };
+use radii::radius;
 use smallvec::SmallVec;
 
 fn apply<'a>(
@@ -194,19 +195,6 @@ fn apply_inline(prop: &StyleProp, rtl: bool, layout: &mut LayoutStyle, theme: &T
 
 fn nonnegative_px(length: Length, theme: &Theme) -> f32 {
     length.resolve_pixels(theme).filter(|value| value.is_finite()).unwrap_or_default().max(0.0)
-}
-
-fn radius(radius: Radius, theme: &Theme, parent: Option<f32>) -> f32 {
-    match radius {
-        Radius::Px(pixels) => pixels.max(0.0),
-        Radius::Token(token) => theme.radius_of(token).max(0.0),
-        Radius::Full => f32::INFINITY,
-        Radius::Concentric => match parent {
-            Some(radius) if radius.is_finite() => radius.max(theme.radius_of(crate::model::theme::RadiusToken::Small)),
-            Some(capsule) => capsule,
-            None => theme.concentric_radius(),
-        },
-    }
 }
 
 /// Visual properties with colors still as tokens (lengths are already in pixels).
@@ -411,7 +399,8 @@ impl Unresolved {
             periodic_motion: self.periodic_motion,
             matched_geometry: self.matched_geometry,
         };
-        (visual, typography, self.inherited(letter_spacing, radii::child_radius(self.radius, self.parent_corner_radius, layout.padding)))
+        let child_radius = radii::child_radius(self.radius, self.parent_corner_radius, layout.padding, theme.min_control_radius());
+        (visual, typography, self.inherited(letter_spacing, child_radius))
     }
 }
 

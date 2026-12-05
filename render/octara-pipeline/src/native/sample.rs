@@ -293,7 +293,7 @@ impl NativeEngine {
             if let Some(sampled) = geometry.nodes.get(node) {
                 placement.rect = sampled.bounds;
                 placement.clip = sampled.child_clip_bounds;
-                placement.radius = sampled.local.corner_radii(tree.visual(node).radius);
+                placement.radius = sampled.local.corner_radii(sampled.corners);
                 placement.opacity = sampled.total_opacity;
                 placement.visible = sampled.total_opacity > 0.0 && !sampled.bounds.intersect(&sampled.child_clip_bounds).is_empty();
             } else {

@@ -355,3 +355,105 @@ fn concentric_radius_follows_the_capsules_laid_out_height() {
     engine.commit(&mut tree, viewport(), Duration::from_millis(100));
     assert_eq!(tree.layout_corner_radii(inset, |node| engine.geometry(node)), [14.0; 4]);
 }
+
+#[test]
+fn concentric_radius_accounts_for_resolved_padding_in_transparent_wrappers() {
+    use octara_core::model::style::Length;
+    use octara_core::model::theme::{ColorScheme, ControlShape, RadiusToken, Theme};
+    use octara_core::tree::RuntimeOp;
+
+    let mut tree = Tree::new(TreeId::new([3, 26], 1), Theme::system(ColorScheme::Light));
+    let mut tx = tree.transaction();
+    let surface = tx.create(NodeSpec::new(NodeContent::Box));
+    let wrapper = tx.create(NodeSpec::new(NodeContent::Box));
+    let control = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.change(surface, style([StyleProp::Width(100.into()), StyleProp::RadiusTopLeft(Radius::Px(27.0)), StyleProp::PaddingTop(5.into())]));
+    tx.change(wrapper, style([StyleProp::PaddingTop(Length::Pct(0.1))]));
+    tx.change(control, style([StyleProp::Width(50.into()), StyleProp::Height(30.into()), StyleProp::RadiusTopLeft(Radius::Concentric)]));
+    tx.place(tree.node_ref(tree.root()), 0, surface);
+    tx.place(surface, 0, wrapper);
+    tx.place(wrapper, 0, control);
+    let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
+    let [surface, wrapper, control] = [surface, wrapper, control].map(|node| receipt.node(node).unwrap());
+    delta.merge(tree.initial_delta());
+    assert!(!tree.has_authored_theme(surface));
+    assert!(!tree.has_authored_theme(wrapper));
+
+    let mut engine = NativeEngine::new(Default::default());
+    engine.project(&tree, &delta, viewport(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport(), Duration::ZERO);
+    assert_eq!(engine.geometry(wrapper).unwrap().padding.top, 10.0);
+    assert_eq!(tree.layout_corner_radii(control, |node| engine.geometry(node))[0], 12.0);
+
+    let theme = |shape| RuntimeOp::ThemeChanged(Box::new(Theme::system(ColorScheme::Light).with_control_shape(shape)));
+    let delta = tree.apply_runtime(theme(ControlShape::Pill));
+    assert!(delta.paint_dirty.contains(&control));
+    assert_eq!(tree.visual(control).radius[0], f32::INFINITY);
+    let delta = tree.apply_runtime(theme(ControlShape::Sharp));
+    assert!(delta.paint_dirty.contains(&control));
+    assert_eq!(tree.visual(control).radius[0], tree.theme().radius_of(RadiusToken::Small));
+    assert_eq!(tree.visual(surface).radius[0], 27.0);
+}
+
+#[test]
+fn changing_scheme_replaces_the_retained_shadow_with_an_inner_rim() {
+    use octara_core::model::theme::{ColorScheme, ColorToken, Elevation, Theme};
+    use octara_core::tree::RuntimeOp;
+    use octara_render::frame::abi::{DrawItem, DrawPayload, QuadDraw, pack_color};
+
+    let mut tree = Tree::new(TreeId::new([3, 27], 1), Theme::system(ColorScheme::Light));
+    let mut tx = tree.transaction();
+    let surface = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.change(
+        surface,
+        style([
+            StyleProp::Width(50.into()),
+            StyleProp::Height(30.into()),
+            StyleProp::background(Some(ColorToken::Elevated.into())),
+            StyleProp::RadiusTopLeft(Radius::Px(9.0)),
+            StyleProp::Elevation(Some(Elevation::Floating)),
+        ]),
+    );
+    tx.place(tree.node_ref(tree.root()), 0, surface);
+    let (receipt, mut delta) = tree.apply(tx.finish()).unwrap();
+    let surface = receipt.node(surface).unwrap();
+    delta.merge(tree.initial_delta());
+    let mut engine = NativeEngine::new(Default::default());
+    engine.project(&tree, &delta, viewport(), 0.0).unwrap();
+    engine.commit(&mut tree, viewport(), Duration::ZERO);
+    assert!(observe(&mut engine, &tree, 0.0).draws_for(surface).any(|draw| draw.role == DrawRole::Shadow));
+
+    let rim = Color::WHITE.with_alpha(0.18);
+    let rim_token = ColorToken::custom("elevation-rim");
+    let theme = Theme::system(ColorScheme::Dark).color(rim_token, rim).with_rim_highlight(Elevation::Floating, Some(rim_token.into()));
+    let delta = tree.apply_runtime(RuntimeOp::ThemeChanged(Box::new(theme.clone())));
+    assert!(!delta.layout_dirty.contains(&surface));
+    assert!(delta.paint_dirty.contains(&surface));
+    engine.project(&tree, &delta, viewport(), 0.1).unwrap();
+    engine.commit(&mut tree, viewport(), Duration::from_millis(100));
+    let frame = observe(&mut engine, &tree, 0.1);
+    let draws = frame.draws_for(surface).collect::<Vec<_>>();
+    assert_eq!(draws.len(), 2);
+    let item = draws[1].item;
+    assert_eq!(
+        item,
+        DrawItem::new(
+            [0.0, 0.0, 50.0, 30.0],
+            item.clip_chain_id,
+            item.transform_id,
+            [0; 2],
+            DrawPayload::Quad(QuadDraw {
+                radii: [9.0, 0.0, 0.0, 0.0],
+                border_width: 1.0,
+                border_color: pack_color(rim),
+                ..QuadDraw::default()
+            })
+        )
+    );
+
+    let delta = tree.apply_runtime(RuntimeOp::ThemeChanged(Box::new(theme.color(rim_token, Color::TRANSPARENT))));
+    assert!(delta.paint_dirty.contains(&surface));
+    engine.project(&tree, &delta, viewport(), 0.2).unwrap();
+    engine.commit(&mut tree, viewport(), Duration::from_millis(200));
+    assert_eq!(observe(&mut engine, &tree, 0.2).draws_for(surface).count(), 1);
+}

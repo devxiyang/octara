@@ -299,7 +299,7 @@ impl NativeViews {
                         id: NativeId::from(node),
                         slot: native.slot,
                         rect,
-                        radius: rect.corner_radii(visual.radius),
+                        radius: rect.corner_radii(tree.layout_corner_radii(node, |ancestor| layout.geometry(ancestor))),
                         clip,
                         clip_radius: 0.0,
                         opacity: visual.opacity,

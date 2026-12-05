@@ -110,6 +110,30 @@ fn scopes_inherit_density_motion_scale_and_inner_radii() {
 }
 
 #[test]
+fn elevation_resolves_outer_shadows_and_inner_highlights_by_scheme_and_material() {
+    use crate::model::style::Shadows;
+
+    let elevation = Elevation::Floating;
+    let shadow = Shadows::Token(elevation);
+    let rim = ColorToken::custom("rim");
+    let light = Theme::system(ColorScheme::Light).color(rim, Color::WHITE).with_rim_highlight(elevation, Some(rim.alpha(0.2)));
+    let dark = light.clone().override_with(|theme| theme.set_color_scheme(ColorScheme::Dark));
+    let highlight = Some(Color::WHITE.with_alpha(0.2));
+    assert_eq!(shadow.resolve(&light), light.shadow_of(elevation));
+    assert!(shadow.resolve(&dark).is_empty());
+    assert_eq!(shadow.rim_highlight(&light, None), None);
+    assert_eq!(shadow.rim_highlight(&light, Some(Material::GlassRegular)), highlight);
+    assert_eq!(shadow.rim_highlight(&dark, None), highlight);
+    assert_eq!(Shadows::Token(Elevation::Flat).rim_highlight(&dark, None), None);
+    let without_rim = dark.clone().with_rim_highlight(elevation, None);
+    assert_eq!(shadow.rim_highlight(&without_rim, None), None);
+
+    let custom = Shadows::custom([BoxShadow::new(0.0, 1.0, Color::BLACK)]);
+    assert_eq!(custom.resolve(&light), custom.resolve(&dark));
+    assert_eq!(custom.rim_highlight(&dark, Some(Material::GlassRegular)), None);
+}
+
+#[test]
 fn text_scale_resolves_tracking_in_em() {
     let theme = Theme::default();
     assert_eq!(theme.text_scale_of(Font::Caption).tracking, 0.0);

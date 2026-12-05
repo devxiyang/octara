@@ -68,6 +68,8 @@ fn props(props: &[StyleProp]) -> u64 {
                 StyleProp::ScrollPolicy(_) | StyleProp::StaticScrollPolicy(_) => token(ColorToken::LabelTertiary),
                 StyleProp::Animation(_) | StyleProp::LayoutAnimation(_) | StyleProp::Transition(_) => METRICS,
                 StyleProp::PressScale(_) => METRICS | PREFERENCES,
+                // Both the scheme and theme-configured rim colors are resolved during painting.
+                StyleProp::Elevation(Some(_)) => PROJECTION,
                 StyleProp::Material(_) => {
                     PREFERENCES | SCHEME | token(ColorToken::Canvas) | token(ColorToken::Surface) | token(ColorToken::Elevated)
                 }

@@ -134,6 +134,13 @@ pub(super) fn compile(
         if border_width > 0.0 {
             builder.styled_quad(rect, radii, visual.border, border_width, Some(ColorRole::Border));
         }
+        if let Some(color) = visual.shadow.rim_highlight(theme, visual.material) {
+            let [top, right, bottom, left] = border;
+            let inner = Rect::new(left, top, rect.w - left - right, rect.h - top - bottom);
+            let insets = [top.max(left), top.max(right), bottom.max(right), bottom.max(left)];
+            let inner_radii = std::array::from_fn(|i| (radii[i] - insets[i]).max(0.0));
+            builder.quad(inner, inner.corner_radii(inner_radii), color, 1.0);
+        }
 
         content_start = builder.ops.len();
         if let Some(slot) = tree.image(node) {

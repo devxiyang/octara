@@ -21,7 +21,7 @@ pub use colors::{
 };
 pub use pack::{Materials, MotionDefaults, ThemePack};
 pub use perceptual::{OklchColor, oklch};
-pub use shape::{BoxShadow, Elevation, Elevations, RadiusToken, Shape};
+pub use shape::{BoxShadow, ControlShape, Elevation, Elevations, RadiusToken, Shape};
 pub use system_palette::{ColorScheme, Contrast, ThemeSeed};
 pub use tokens::{Density, HapticToken, Material, MaterialStyle, TerminalBorder};
 pub use typography::{Family, Font, TextScale, Typography, Weight};
@@ -40,6 +40,8 @@ pub struct Metrics {
     pub spacing: f32,
     pub density: Density,
     pub line_height: f32,
+    pub control_shape: ControlShape,
+    pub min_control_radius: f32,
     pub(crate) size_class_width: Option<f32>,
     concentric_radius: Option<f32>,
     radii: [f32; 9],
@@ -52,6 +54,8 @@ impl Default for Metrics {
             spacing: 4.0,
             density: Density::Default,
             line_height: 1.25,
+            control_shape: ControlShape::default(),
+            min_control_radius: DEFAULT_MIN_CONTROL_RADIUS,
             size_class_width: None,
             concentric_radius: None,
             radii: [0.0, 2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0],
@@ -59,6 +63,8 @@ impl Default for Metrics {
         }
     }
 }
+
+const DEFAULT_MIN_CONTROL_RADIUS: f32 = 6.0;
 
 /// Inline values for everything a style can name.
 #[derive(Clone, Debug, PartialEq)]
@@ -193,7 +199,12 @@ impl Theme {
 
     /// The nearest container's inner radius, or the ordinary medium radius outside a radius scope.
     pub fn concentric_radius(&self) -> f32 {
-        self.metrics.concentric_radius.unwrap_or_else(|| self.radius_of(RadiusToken::Medium)).max(self.radius_of(RadiusToken::Small))
+        self.metrics.concentric_radius.unwrap_or_else(|| self.radius_of(RadiusToken::Medium)).max(self.min_control_radius())
+    }
+
+    /// The minimum rounded control radius in this theme's layout units.
+    pub fn min_control_radius(&self) -> f32 {
+        self.metrics.min_control_radius.max(0.0)
     }
 
     pub fn density(&self) -> Density {
@@ -210,9 +221,18 @@ impl Theme {
         self.motion.duration_scale
     }
 
-    /// The shadows of a step.
+    /// The outer shadows configured for a step.
     pub fn shadow_of(&self, s: Elevation) -> &[BoxShadow] {
         self.elevations.get(s)
+    }
+
+    /// An inner highlight for dark or glass surfaces.
+    pub fn rim_highlight_of(&self, elevation: Elevation, material: Option<Material>) -> Option<Color> {
+        let glass = material.is_some_and(|material| material.is_glass() || material.has_backdrop(self));
+        if self.scheme == ColorScheme::Dark || glass {
+            return self.elevations.rim_highlight(elevation).map(|color| color.resolve(self).0);
+        }
+        None
     }
     /// Font size, line height, and letter spacing of a text step.
     pub fn text_scale_of(&self, t: Font) -> TextScale {
@@ -272,8 +292,13 @@ impl Theme {
     }
 
     pub fn set_concentric_radius(&mut self, radius: RadiusToken, padding_steps: f32) {
-        self.metrics.concentric_radius =
-            Some((self.radius_of(radius) - padding_steps.max(0.0) * self.spacing_step()).max(self.radius_of(RadiusToken::Small)));
+        self.metrics.concentric_radius = Some(self.radius_of(radius) - padding_steps.max(0.0) * self.spacing_step());
+    }
+
+    /// Chooses how concentric control chrome is shaped in this theme scope.
+    pub fn with_control_shape(mut self, shape: ControlShape) -> Self {
+        self.metrics.control_shape = shape;
+        self
     }
 
     /// Chooses a density for spacing and controls.
@@ -292,6 +317,12 @@ impl Theme {
     #[track_caller]
     pub fn shadow(mut self, s: Elevation, shadows: impl IntoIterator<Item = BoxShadow>) -> Theme {
         self.elevations.set(s, shadows);
+        self
+    }
+
+    /// Sets the inner highlight color for an elevation.
+    pub fn with_rim_highlight(mut self, elevation: Elevation, color: Option<ColorValue>) -> Self {
+        self.elevations.set_rim_highlight(elevation, color);
         self
     }
     pub fn text_scale(mut self, t: Font, scale: TextScale) -> Theme {

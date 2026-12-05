@@ -221,23 +221,20 @@ impl DomEngine {
 
     pub(super) fn patch_concentric_radii(&mut self, tree: &Tree) -> Result<(), JsValue> {
         use octara_core::model::geometry::{Edges, LayoutBox, Rect};
+        let Some(window) = self.document.default_view() else { return Ok(()) };
         for node in self.entries.keys().copied().collect::<Vec<_>>() {
             if !tree.is_live(node) || !tree.visual(node).radius.contains(&f32::NEG_INFINITY) {
                 continue;
             }
             let Some(element) = self.projected_element(node) else { continue };
             let radii = tree.layout_corner_radii(node, |ancestor| {
-                let padding = tree.layout_style_ref(ancestor).padding;
                 let ancestor = self.projected_element(ancestor)?;
+                let style = window.get_computed_style(&ancestor).ok().flatten()?;
                 let width = ancestor.offset_width() as f32;
                 let height = ancestor.offset_height() as f32;
-                let padding = Edges {
-                    top: padding.top.resolve(width),
-                    right: padding.right.resolve(width),
-                    bottom: padding.bottom.resolve(width),
-                    left: padding.left.resolve(width),
-                };
-                Some(LayoutBox { rect: Rect::new(0.0, 0.0, width, height), padding, border: Edges::default() })
+                let padding = ["padding-top", "padding-right", "padding-bottom", "padding-left"]
+                    .map(|edge| style.get_property_value(edge).ok().and_then(|px| px.strip_suffix("px")?.parse().ok()).unwrap_or_default());
+                Some(LayoutBox { rect: Rect::new(0.0, 0.0, width, height), padding: padding.into(), border: Edges::default() })
             });
             let corner = tree.visual(node).radius.iter().position(|radius| *radius == f32::NEG_INFINITY).unwrap();
             let value = format!("{}px", radii[corner]);

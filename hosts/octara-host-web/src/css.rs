@@ -1,6 +1,7 @@
 //! CSS declarations for the resolved layout and visual properties.
 
 mod backdrop;
+mod elevation;
 mod values;
 
 pub(crate) use values::{color, font_family, object_fit, text_decoration};
@@ -290,7 +291,7 @@ pub(crate) fn style(
         if radius == f32::INFINITY {
             css.push_str("calc(infinity * 1px)");
         } else if radius == f32::NEG_INFINITY {
-            css.push_str("var(--octara-concentric-radius,0px)");
+            let _ = write!(css, "var(--octara-concentric-radius,{}px)", theme.concentric_radius());
         } else {
             let _ = write!(css, "{radius}px");
         }
@@ -342,25 +343,7 @@ pub(crate) fn style(
         )
     });
     backdrop::resolve(&mut css, tree, node, viewport.scale, v, backdrop_property, gradient);
-    let shadows = v.shadow.resolve(theme);
-    if !shadows.is_empty() {
-        css.push_str("box-shadow:");
-        for (index, shadow) in shadows.iter().enumerate() {
-            if index != 0 {
-                css.push(',');
-            }
-            let _ = write!(
-                css,
-                "{}px {}px {}px {}px {}",
-                shadow.offset.0,
-                shadow.offset.1,
-                shadow.blur_radius,
-                shadow.spread_radius,
-                color(shadow.color)
-            );
-        }
-        css.push(';');
-    }
+    elevation::write(&mut css, v.shadow, theme, v.material);
     if let Some(ring) = v.ring {
         let _ = write!(css, "outline:{}px solid {};outline-offset:{}px;", ring.width, color(ring.color), ring.offset);
     }

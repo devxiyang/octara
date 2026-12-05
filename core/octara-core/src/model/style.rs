@@ -5,8 +5,8 @@ use crate::model::input::CursorStyle;
 use crate::model::motion::{Animation, GeometryMatch, PeriodicMotion, Transition, TranslationTrack};
 use crate::model::text::{TextAlign, Wrap};
 use crate::model::theme::{
-    BoxShadow, Breakpoint, Color, ColorToken, ColorValue, Elevation, Family, Font, Gradient, Material, RadiusToken, ResponsiveBreakpoint,
-    Theme,
+    BoxShadow, Breakpoint, Color, ColorScheme, ColorToken, ColorValue, Elevation, Family, Font, Gradient, Material, RadiusToken,
+    ResponsiveBreakpoint, Theme,
 };
 use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
@@ -419,9 +419,17 @@ impl Shadows {
     /// The shadows, first on top (as CSS lists them).
     pub fn resolve(&self, theme: &Theme) -> Vec<BoxShadow> {
         match self {
-            Shadows::None => Vec::new(),
-            Shadows::Token(s) => theme.shadow_of(*s).to_vec(),
+            Shadows::Token(s) if theme.scheme == ColorScheme::Light => theme.shadow_of(*s).to_vec(),
             Shadows::Custom(list) => list.iter().flatten().copied().collect(),
+            Shadows::None | Shadows::Token(_) => Vec::new(),
+        }
+    }
+
+    /// The inset highlight attached to a themed elevation.
+    pub fn rim_highlight(self, theme: &Theme, material: Option<Material>) -> Option<Color> {
+        match self {
+            Self::Token(depth) => theme.rim_highlight_of(depth, material),
+            Self::None | Self::Custom(_) => None,
         }
     }
 }
@@ -497,7 +505,7 @@ pub enum Tracking {
     Em(f32),
 }
 
-/// Text and motion properties a node passes down to its descendants.
+/// Corner geometry, text, and motion that a node passes down to its descendants.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Inherited {
     pub corner_radius: Option<f32>,

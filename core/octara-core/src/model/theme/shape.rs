@@ -1,6 +1,6 @@
 //! Corner radii and drop shadow tokens.
 
-use super::{Color, Theme, inline::Inline};
+use super::{Color, ColorValue, Theme, inline::Inline};
 
 /// A drop shadow. As in CSS, `blur_radius` is twice the
 /// Gaussian's standard deviation. Positive spread grows the shape, while negative spread shrinks it.
@@ -49,6 +49,18 @@ pub enum Shape {
     Concentric,
 }
 
+/// The theme's silhouette for controls authored with a concentric shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ControlShape {
+    /// Uses the nearest rounded container's corner or the medium radius token.
+    #[default]
+    Rounded,
+    /// Rounds the ends to match the control's shorter dimension.
+    Pill,
+    /// Uses the small radius token.
+    Sharp,
+}
+
 /// Semantic depth of a surface above its content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Elevation {
@@ -59,10 +71,11 @@ pub enum Elevation {
     Modal,
 }
 
-/// Shadow layers associated with the theme's elevations.
+/// Outer shadows and inner highlights associated with the theme's elevations.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Elevations {
     layers: [ShadowLayers; 4],
+    rim_highlights: [Option<ColorValue>; 4],
 }
 
 impl Elevations {
@@ -72,6 +85,14 @@ impl Elevations {
 
     pub fn get(&self, depth: Elevation) -> &[BoxShadow] {
         self.layers[depth as usize].as_slice()
+    }
+
+    pub fn set_rim_highlight(&mut self, depth: Elevation, color: Option<ColorValue>) {
+        self.rim_highlights[depth as usize] = color;
+    }
+
+    pub fn rim_highlight(&self, depth: Elevation) -> Option<ColorValue> {
+        self.rim_highlights[depth as usize]
     }
 }
 
@@ -89,6 +110,7 @@ pub(super) fn shadow_layers(shadows: impl IntoIterator<Item = BoxShadow>) -> Sha
 impl Default for Elevations {
     fn default() -> Self {
         let shade = |y, blur, alpha| BoxShadow::new(0.0, y, Color::BLACK.with_alpha(alpha)).blur_radius(blur);
+        let rim = |alpha| Some(Color::WHITE.with_alpha(alpha).into());
         Self {
             layers: [
                 shadow_layers([]),
@@ -96,6 +118,7 @@ impl Default for Elevations {
                 shadow_layers([shade(2.0, 6.0, 0.08), shade(5.0, 18.0, 0.14)]),
                 shadow_layers([shade(5.0, 16.0, 0.12), shade(14.0, 38.0, 0.20)]),
             ],
+            rim_highlights: [None, rim(0.08), rim(0.10), rim(0.12)],
         }
     }
 }

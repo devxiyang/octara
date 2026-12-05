@@ -69,6 +69,7 @@ impl Theme {
             theme.name = "terminal";
             theme.metrics.spacing = 1.0;
             theme.metrics.line_height = 1.0;
+            theme.metrics.min_control_radius = 1.0;
             theme.metrics.radii = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
             theme.metrics.breakpoints = [80.0, 105.0, 150.0, 200.0];
             theme.metrics.size_class_width = Some(80.0);
