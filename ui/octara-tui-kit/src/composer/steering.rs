@@ -1,17 +1,15 @@
 use super::{Composer, ComposerAttachment, ComposerOptions, mount_composer};
 use octara::prelude::*;
-use std::rc::Rc;
 
 type Steer = dyn Fn(&mut WriteCx<'_>, String, Vec<ComposerAttachment>);
 type Stop = dyn Fn(&mut WriteCx<'_>);
 
 /// Lets a composer send follow-up instructions and stop running work.
 /// The caller owns the running state and updates it as work starts or stops.
-#[derive(Clone)]
 pub struct ComposerSteering {
     running: ReadSignal<bool>,
-    steer: Rc<Steer>,
-    stop: Rc<Stop>,
+    steer: Box<Steer>,
+    stop: Box<Stop>,
 }
 
 impl ComposerSteering {
@@ -20,45 +18,54 @@ impl ComposerSteering {
         on_steer: impl Fn(&mut WriteCx<'_>, String, Vec<ComposerAttachment>) + 'static,
         on_stop: impl Fn(&mut WriteCx<'_>) + 'static,
     ) -> Self {
-        Self { running, steer: Rc::new(on_steer), stop: Rc::new(on_stop) }
+        Self { running, steer: Box::new(on_steer), stop: Box::new(on_stop) }
     }
 
     pub(super) fn running(&self) -> ReadSignal<bool> {
         self.running
     }
 
-    pub(super) fn editor(self, state: Composer, field: TextInput) -> TextInput {
-        let keyboard = self.clone();
-        let stop = self.clone();
+    pub(super) fn editor(self, build: &mut BuildCx<'_>, state: Composer, field: TextInput) -> TextInput {
+        let running = self.running;
+        let callbacks = build.alloc_scoped_state(self);
         field
             .semantic_label("Composer input")
             .semantic_action("steer", "steer(text)", move |write, args| {
-                if !write.get(self.running) {
+                if !write.get(running) {
                     return false;
                 }
-                if let Some(args) = args {
-                    let Some(text) = args.as_str() else { return false };
-                    write.set(state.value, text.to_owned());
+                let text = match args {
+                    None => None,
+                    Some(SemanticValue::String(text)) => Some(text),
+                    Some(_) => return false,
+                };
+                if text.is_some_and(|value| value.trim().is_empty()) && write.with(state.attachments, Vec::is_empty) {
+                    return false;
                 }
-                self.submit(write, state)
+                write
+                    .with_scoped_state(callbacks, |write, callbacks| {
+                        if let Some(text) = text {
+                            write.set(state.value, text.clone());
+                        }
+                        callbacks.submit(write, state)
+                    })
+                    .unwrap_or(false)
             })
             .semantic_action("stop", "stop()", move |write, _| {
-                if !write.get(stop.running) {
-                    return false;
-                }
-                (stop.stop)(write);
-                true
+                write.get(running) && write.with_scoped_state(callbacks, |write, callbacks| (callbacks.stop)(write)).is_some()
             })
             .on_key(move |write, event| {
-                if !event.modifiers.is_empty() || !matches!(event.key, Key::Enter | Key::Escape) || !write.get(keyboard.running) {
+                if !event.modifiers.is_empty() || !matches!(event.key, Key::Enter | Key::Escape) || !write.get(running) {
                     return false;
                 }
                 if !event.repeat {
-                    if event.key == Key::Escape {
-                        (keyboard.stop)(write);
-                    } else {
-                        keyboard.submit(write, state);
-                    }
+                    write.with_scoped_state(callbacks, |write, callbacks| {
+                        if event.key == Key::Escape {
+                            (callbacks.stop)(write);
+                        } else {
+                            callbacks.submit(write, state);
+                        }
+                    });
                 }
                 true
             })
@@ -72,7 +79,6 @@ impl ComposerSteering {
         (self.steer)(write, draft, attachments);
         true
     }
-
 }
 
 /// Mounts a composer with live steering. The steering signal drives the running hint.

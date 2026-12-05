@@ -80,6 +80,28 @@ fn log_viewer_virtualizes_and_follows_a_hundred_thousand_rows() {
     assert!(!filtered.contains("second live append"), "{filtered}");
 }
 
+#[test]
+fn log_semantics_filters_the_same_virtual_rows_as_the_keyboard() {
+    let mut harness = TestHarness::new(TuiOptions::default(), Capabilities::default(), (44, 7), |build| {
+        let rows = build.list_from([(0, LogEntry::new(LogLevel::Warn, "Timed out")), (1, LogEntry::new(LogLevel::Info, "Ready"))]);
+        log_viewer(build, "worker-log", rows)
+    })
+    .unwrap();
+    let session = harness.session_mut();
+    let snapshot = session.semantic_snapshot().unwrap();
+    let port = snapshot.nodes.iter().find(|node| node.key.as_deref() == Some("worker-log")).unwrap();
+    let field = snapshot.nodes.iter().find(|node| node.key.as_deref() == Some("worker-log-filter")).unwrap();
+    assert_eq!(field.role, SemanticRole::Input);
+    assert_eq!(port.data.as_ref().unwrap()["matching"], 2);
+    let action = SemanticAction::Invoke { command: "filter".into(), args: Some("Timed out".into()) };
+    assert!(session.dispatch_semantic(port.target, action).unwrap().handled);
+    let filtered = session.semantic_snapshot().unwrap();
+    let port = filtered.nodes.iter().find(|node| node.target == port.target).unwrap();
+    assert_eq!(port.data.as_ref().unwrap()["matching"], 1);
+    assert!(screen(&harness).contains("Timed out"));
+    assert!(!screen(&harness).contains("Ready"));
+}
+
 struct Clipboard(Rc<RefCell<Vec<String>>>);
 
 impl ClipboardSink for Clipboard {

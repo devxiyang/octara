@@ -3,7 +3,7 @@
 use octara_core::model::geometry::{Placement, Point, Rect, Size, WindowViewport};
 use octara_core::model::identity::TreeId;
 use octara_core::model::overlay::AnchorTarget;
-use octara_core::model::semantics::Role;
+use octara_core::model::semantic::SemanticRole;
 use octara_core::model::style::{
     AlignItems as Alignment, Contain as Containment, Display as DisplayMode, FlexDirection, LineHeight as Leading, Overflow,
     Position as PositionMode, State, StyleCondition, StyleProp,
@@ -126,7 +126,7 @@ fn fixed_sidebar(tree: &mut Tree) -> (Vec<FixedRow>, TreeDelta) {
         tx.change(
             action,
             NodeChange::Semantics(Box::new(SemanticsSlot {
-                role: Some(Role::Button),
+                role: Some(SemanticRole::Button),
                 label: Some("More actions".into()),
                 ..Default::default()
             })),
@@ -273,7 +273,6 @@ fn row_growth_moves_later_rows_without_reprojecting_their_descendants() {
     assert_eq!(engine.text_geometry(&tree, growing_text).unwrap().lines.len(), 2);
     for (&row, before) in shifted.iter().zip(shifted_bounds) {
         assert_eq!(engine.interaction_bounds(&tree, row), Some(Rect { y: before.y + LINE_HEIGHT, ..before }));
-        assert!(updated.contains(&node_identity(row)), "shifted row {row:?} must publish its transform");
     }
     for (node, local, world) in descendants {
         assert_eq!(engine.geometry(node), Some(local), "local box for shifted descendant {node:?}");

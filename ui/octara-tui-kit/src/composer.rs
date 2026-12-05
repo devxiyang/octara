@@ -174,7 +174,7 @@ fn mount_composer(
     let field = configure(build, input);
     let running = steering.as_ref().map(ComposerSteering::running);
     let field = match steering {
-        Some(steering) => steering.editor(state, field),
+        Some(steering) => steering.editor(build, state, field),
         None => field,
     };
     state.view_with_options(build, state.editor(field), options, running)

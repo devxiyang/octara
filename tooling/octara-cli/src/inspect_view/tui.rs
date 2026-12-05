@@ -21,6 +21,13 @@ fn view(build: &mut BuildCx<'_>, feed: Feed) -> El {
             {
                 initialized = true;
                 write.set(expanded, frame.semantic.nodes.iter().map(|node| OutlineTarget(node.target)).collect());
+                let first = frame
+                    .semantic
+                    .nodes
+                    .iter()
+                    .find(|node| node.key.is_some() && node.data.is_some())
+                    .or_else(|| frame.semantic.nodes.first());
+                write.set(selected, first.map(|node| OutlineTarget(node.target)));
             }
         },
     );

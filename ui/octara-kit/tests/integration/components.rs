@@ -161,7 +161,7 @@ fn removing_a_radio_keeps_the_callers_selection() {
 }
 
 #[test]
-fn offset_slider_uses_pointer_local_coordinates_and_the_same_steps_as_a11y() {
+fn offset_slider_uses_pointer_local_coordinates_and_the_same_steps_as_semantic_actions() {
     let mut driver = HeadlessDriver::default();
     let value = driver.app_mut().build(|b| b.signal(0.0)).unwrap();
     let mut mounted = Mounted::new(driver, move |b| {

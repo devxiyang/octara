@@ -176,7 +176,7 @@ fn decorative(tree: &Tree, node: NodeId) -> bool {
 }
 
 fn role(kind: NodeKind, semantics: Option<&SemanticsSlot>, activation: bool) -> Option<SemanticRole> {
-    semantics.and_then(|semantics| semantics.role).or_else(|| match kind {
+    semantics.and_then(|semantics| semantics.role).or(match kind {
         NodeKind::Root => Some(SemanticRole::Window),
         NodeKind::Text => Some(SemanticRole::Text),
         NodeKind::Link => Some(SemanticRole::Link),

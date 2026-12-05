@@ -31,10 +31,7 @@ pub fn sparkline(build: &mut BuildCx<'_>, label: impl Into<Arc<str>>, samples: R
         .semantic_label(label.into())
         .semantic_data(move |read| {
             let (last, count) = read.with(samples, |samples| (samples.last().copied(), samples.len()));
-            crate::semantic::object([
-                ("latest", last.map_or(SemanticValue::Null, SemanticValue::from)),
-                ("samples", count.into()),
-            ])
+            crate::semantic::object([("latest", last.map_or(SemanticValue::Null, SemanticValue::from)), ("samples", count.into())])
         })
         .selectable(false)
         .pointer_events_none()

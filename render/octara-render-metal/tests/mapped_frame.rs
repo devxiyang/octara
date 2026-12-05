@@ -177,3 +177,28 @@ fn mapped_overflow_replays_and_matches_ram_pixels_with_no_staging_copy() {
         }
     });
 }
+
+#[test]
+fn contiguous_solid_ui_draws_submit_in_one_metal_pass() {
+    objc2::rc::autoreleasepool(|_| {
+        let context = match GpuContext::system_default_frame() {
+            Ok(context) => context,
+            Err(error) if error.diagnostic().is_some() && std::env::var_os("OCTARA_REQUIRE_GPU").is_none() => return,
+            Err(error) => panic!("{error}"),
+        };
+        let mut session = MetalFrameSession::new(context).unwrap();
+        let mut writer = RamFrameWriter::new([32.0, 24.0], 1.0);
+        writer.push_transform(Transform2D::IDENTITY).unwrap();
+        let payload = DrawPayload::Quad(QuadDraw::default());
+        for x in [0.0, 8.0, 16.0, 24.0] {
+            writer.push_draw(DrawItem::new([x, 0.0, x + 8.0, 24.0], CLIP_ROOT, 0, pack_color(rgb(0x0088ff)), payload)).unwrap();
+        }
+        writer.push_pass_op(PassOp::DrawSpan(0..4)).unwrap();
+        let frame = writer.finish().unwrap();
+        let capture = session.capture(frame.view(), &CpuAssetResolver::default().finish()).unwrap();
+        let stats = session.last_recorded_stats().unwrap();
+        assert_eq!(stats.render_passes, 1);
+        assert_eq!(stats.draw_calls, 1);
+        assert_eq!(capture.pixel(12, 10).unwrap()[3], 255);
+    });
+}

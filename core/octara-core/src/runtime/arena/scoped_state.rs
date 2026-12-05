@@ -141,6 +141,7 @@ macro_rules! with_scoped_state {
 }
 
 with_scoped_state!(ReadCx);
+with_scoped_state!(WriteCx);
 with_scoped_state!(MountCx);
 
 #[cfg(test)]

@@ -166,7 +166,11 @@ fn project_node(
     let label = agent
         .and_then(|slot| slot.label.as_ref())
         .map(|label| label.read(read).to_string())
-        .or_else(|| slot.and_then(|slot| slot.label.as_deref()).map(str::to_owned));
+        .or_else(|| slot.and_then(|slot| slot.label.as_deref()).map(str::to_owned))
+        .or_else(|| {
+            let reference = slot?.relations.labelled_by.as_deref()?;
+            referenced_label(tree, modal, reference).map(str::to_owned)
+        });
     let text = editor
         .and_then(|editor| editor.reportable_value())
         .or_else(|| tree.text(node).map(|slot| slot.text.as_ref()))
@@ -217,6 +221,20 @@ fn project_node(
         return None;
     }
     Some(SemanticNode { target, parent, role, key, label, text, data, actions, sensitive: false })
+}
+
+fn referenced_label<'a>(tree: &'a Tree, modal: Option<NodeId>, name: &str) -> Option<&'a str> {
+    let [reference] = tree.named_nodes(name) else { return None };
+    tree.subtree(*reference)
+        .filter(|&node| {
+            tree.is_accessible_without_modal(node)
+                && modal.is_none_or(|modal| tree.is_in_modal_scope(node, modal))
+                && !tree.is_semantically_decorative(node)
+                && !tree.is_semantically_sensitive(node)
+        })
+        .find_map(|node| {
+            tree.semantics(node).and_then(|slot| slot.label.as_deref()).or_else(|| tree.text(node).map(|slot| slot.text.as_ref()))
+        })
 }
 
 pub(crate) fn activation_handler(tree: &Tree, node: NodeId) -> Option<(HandlerKind, crate::tree::tables::HandlerId)> {

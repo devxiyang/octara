@@ -102,10 +102,8 @@ fn caption(node: &SemanticNode) -> String {
 fn status(frame: &Frame) -> String {
     let semantic = &frame.semantic;
     if let Some(terminal) = &frame.terminal {
-        format!(
-            "Frame {} · CPU {} µs · Paint {} µs · Revision {}",
-            terminal["frame"], terminal["cpu_us"], terminal["paint_us"], semantic.revision
-        )
+        let timing = |field: &str| terminal[field].as_u64().map_or_else(|| "—".into(), |time| format!("{time} µs"));
+        format!("Frame {} · CPU {} · Paint {} · Revision {}", terminal["frame"], timing("cpu_us"), timing("paint_us"), semantic.revision)
     } else {
         format!("Revision {} · {} nodes", semantic.revision, semantic.nodes.len())
     }

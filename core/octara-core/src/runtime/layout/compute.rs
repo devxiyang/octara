@@ -379,7 +379,9 @@ fn empty_leaf(input: taffy::LayoutInput, style: &OctaraStyleRef<'_>) -> taffy::L
         input,
         style,
         |value, basis| style.resolve_calc(value, basis),
-        |known, _| known.map(|dimension| dimension.unwrap_or(0.0)),
+        // A flex item can be measured with negative remaining space.
+        // Empty content has no extent in that direction.
+        |known, _| known.map(|dimension| dimension.unwrap_or(0.0).max(0.0)),
     )
 }
 

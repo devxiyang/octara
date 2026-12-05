@@ -2,15 +2,16 @@ mod showcase;
 
 use octara::prelude::*;
 use octara::tui::{
-    CellEffectHint, ConsoleLogSink, ProgressState, TuiCapabilitiesKey, TuiConsoleLogKey, TuiNotification, TuiNotificationKey, TuiWindow,
-    TuiWindowKey,
+    BlockedReason, CellEffectHint, ConsoleLogSink, ProgramStatus, ProgressState, TuiCapabilitiesKey, TuiConsoleLogKey, TuiNotification,
+    TuiNotificationKey, TuiProgramStatus, TuiProgramStatusKey, TuiWindow, TuiWindowKey,
 };
 use octara_host_tui::TuiOptions;
 use octara_markdown::{Completion, MarkdownComposer, TriggerQuery};
 use octara_tui_kit::{
-    BorderStyle, Command, Composer, ComposerAttachment, ComposerOptions, DiffLayout, DiffOptions, DiffSource, EditorKeymap,
-    PasteAttachmentPolicy, SelectionModel, ThemeSurfaceMode, ToolStatus, TreeItem, TreeViewState, TuiTheme, TuiThemeKey, command_palette,
-    composer, console_overlay, diff_view, keybind_bar, markdown_view, panel, scroll_box, split_pane, status_bar, tool_card, tree_view,
+    ApprovalDecision, BorderStyle, Command, Composer, ComposerAttachment, ComposerOptions, ComposerSteering, DiffLayout, DiffOptions,
+    DiffSource, EditorKeymap, PasteAttachmentPolicy, SelectionModel, ThemeSurfaceMode, ThinkingSummary, ToolStatus, TreeItem,
+    TreeViewState, TuiTheme, TuiThemeKey, approval_bar, command_palette, composer_with_steering, console_overlay, diff_view, keybind_bar,
+    markdown_view, panel, scroll_box, split_pane, status_bar, thinking_block, tool_card, tree_view,
 };
 use std::{io, sync::Arc, time::Duration};
 
@@ -38,24 +39,35 @@ struct Conversation {
     live: Signal<String>,
     streaming: Signal<bool>,
     generation: Signal<u64>,
+    approval: Signal<bool>,
+    always_approve: Signal<bool>,
+    correction: Signal<Option<String>>,
 }
 
 impl Conversation {
-    fn new(build: &mut BuildCx<'_>) -> Self {
+    fn new(build: &mut BuildCx<'_>, review: bool) -> Self {
         Self {
             history: build.signal(Vec::new()),
             live: build.signal(String::new()),
-            streaming: build.signal(false),
+            streaming: build.signal(review),
             generation: build.signal(0),
+            approval: build.signal(review),
+            always_approve: build.signal(false),
+            correction: build.signal(None),
         }
     }
 
     fn start(self, write: &mut WriteCx<'_>, prompt: String, attachments: Vec<ComposerAttachment>, services: Services) {
-        let Services { log, window, notification, active } = services;
+        let Services { log, window, notification, active, status } = services;
         push_turn(write, self.history, Turn::User { text: prompt, attachments: attachments.into() });
         let token = write.get(self.generation) + 1;
         write.set(self.generation, token);
         write.set(self.streaming, true);
+        write.set(self.approval, false);
+        write.set(self.correction, None);
+        if let Some(status) = &status {
+            status.set_status(ProgramStatus::Working, Some("Preparing a local response"));
+        }
         log.log("Started local response");
         if let Some(window) = &window {
             window.set_progress(ProgressState::Indeterminate);
@@ -84,14 +96,27 @@ impl Conversation {
                     window.set_progress(ProgressState::Normal(((index + 1) * 100 / RESPONSE.len()) as u8));
                 }
             }
-            let focused = task
+            let (focused, approval) = task
                 .write(|write| {
+                    if let Some(correction) = write.get(self.correction) {
+                        response.push_str("\n\nFollow-up received: ");
+                        response.push_str(&correction);
+                    }
                     push_turn(write, self.history, Turn::Reply(response));
                     write.set(self.live, String::new());
                     write.set(self.streaming, false);
-                    write.get(active)
+                    let approval = !write.get(self.always_approve);
+                    write.set(self.approval, approval);
+                    (write.get(active), approval)
                 })
-                .unwrap_or(true);
+                .unwrap_or((true, false));
+            if let Some(status) = status {
+                if approval {
+                    status.set_status(ProgramStatus::Blocked(BlockedReason::Permission), Some("Review the proposed change"));
+                } else {
+                    status.set_status(ProgramStatus::Done, Some("Local response ready"));
+                }
+            }
             if let Some(window) = &window {
                 window.set_progress(ProgressState::Hidden);
             }
@@ -114,6 +139,10 @@ impl Conversation {
         if let Some(window) = &services.window {
             window.set_progress(ProgressState::Hidden);
         }
+        write.set(self.approval, false);
+        if let Some(status) = &services.status {
+            status.set_status(ProgramStatus::Idle, None);
+        }
         services.log.log("Response cancelled");
     }
 }
@@ -124,6 +153,7 @@ struct Services {
     window: Option<Arc<dyn TuiWindow>>,
     notification: Option<Arc<dyn TuiNotification>>,
     active: ReadSignal<bool>,
+    status: Option<Arc<dyn TuiProgramStatus>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -156,10 +186,13 @@ fn main() -> io::Result<()> {
     let custom = std::env::var_os("OCTARA_TUI_THEME").map(TuiTheme::load).transpose().map_err(io::Error::other)?;
     #[cfg(not(feature = "theme-files"))]
     let custom = None;
-    octara_host_tui::run(TuiOptions { target_fps: 120, tint_cursor: true, ..TuiOptions::default() }, move |build| agent(build, custom))
+    let review = std::env::args_os().any(|arg| arg == "--review");
+    octara_host_tui::run(TuiOptions { target_fps: 120, tint_cursor: true, ..TuiOptions::default() }, move |build| {
+        agent(build, custom, review)
+    })
 }
 
-fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>) -> El {
+fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>, review: bool) -> El {
     let env = build.env();
     build.provide_env::<MediaResolverKey>(Arc::new(showcase::WorkspaceMedia));
     let appearance = build.signal(if custom.is_some() { Appearance::File } else { Appearance::Adaptive });
@@ -178,6 +211,7 @@ fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>) -> El {
         window: build.env_key::<TuiWindowKey>(),
         notification: build.env_key::<TuiNotificationKey>(),
         active: env.appears_active,
+        status: build.env_key::<TuiProgramStatusKey>(),
     };
     if let Some(window) = &services.window {
         window.set_title("Octara Agent");
@@ -187,7 +221,10 @@ fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>) -> El {
     let show_terminal = build.signal(false);
     let split_diff = build.signal(true);
     let caps = build.env_key::<TuiCapabilitiesKey>();
-    let conversation = Conversation::new(build);
+    let conversation = Conversation::new(build, review);
+    if review && let Some(status) = &services.status {
+        status.set_status(ProgramStatus::Blocked(BlockedReason::Permission), Some("Review the proposed change"));
+    }
     let scroll = scroll_box(build, "transcript", true);
     let search = scroll.search().clone();
     build.on_chord(Chord { key: Key::Char('f'), modifiers: Modifiers::CTRL, platform_mod: false }, move |write| search.open(write));
@@ -199,7 +236,7 @@ fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>) -> El {
     let files = vstack().fill().child(keyed(
         move |read| read.get(show_terminal),
         |build, &terminal| {
-            if terminal { octara_tui_kit::terminal_pane(build, Default::default()) } else { changed_files(build) }
+            if terminal { embedded_terminal(build) } else { changed_files(build) }
         },
     ));
     #[cfg(not(all(feature = "pty", any(unix, windows))))]
@@ -211,12 +248,43 @@ fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>) -> El {
         }
         if read.get(sidebar) && caps.is_some_and(|caps| read.get(caps).columns >= 100) { 29.0_f32 } else { 0.0 }
     });
-    let draft = build.signal(String::new());
+    let draft = build.signal(if review { "Keep the unified diff for narrow terminals.".to_owned() } else { String::new() });
     let state = Composer::new(build, draft, PasteAttachmentPolicy::default());
-    let streaming = conversation.streaming.read_only();
-    let editor = composer(build, state, ComposerOptions { streaming: Some(streaming), ..Default::default() }, move |build, field| {
+    let steering_services = services.clone();
+    let stop_services = services.clone();
+    let approval_services = services.clone();
+    let steering = ComposerSteering::new(
+        conversation.streaming.read_only(),
+        move |write, prompt, attachments| {
+            write.set(conversation.correction, Some(prompt.clone()));
+            push_turn(write, conversation.history, Turn::User { text: prompt, attachments: attachments.into() });
+            steering_services.log.log("Updated the running response");
+        },
+        move |write| conversation.cancel(write, &stop_services),
+    );
+    let editor = composer_with_steering(build, state, ComposerOptions::default(), steering, move |build, field| {
         configure_composer(build, field, conversation, services, state, draft)
     });
+    let approval = show(
+        move |read| read.get(conversation.approval),
+        move |_| {
+            let services = approval_services.clone();
+            approval_bar("Apply the proposed change to layout.rs?", move |write, decision| {
+                write.set(conversation.approval, false);
+                if decision == ApprovalDecision::ApproveAlways {
+                    write.set(conversation.always_approve, true);
+                }
+                if review {
+                    write.set(conversation.streaming, false);
+                }
+                let message = if decision == ApprovalDecision::Deny { "Change denied" } else { "Change approved" };
+                services.log.log(message);
+                if let Some(status) = &services.status {
+                    status.set_status(ProgramStatus::Done, Some(message));
+                }
+            })
+        },
+    );
     let header = status_bar((
         text("Octara").font_weight(Weight::Semibold),
         text("Workspace").grow(1.0),
@@ -233,6 +301,7 @@ fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>) -> El {
         })
         .child(header)
         .child(workspace.grow(1.0).min_height(0))
+        .child(approval)
         .child(editor)
         .child(status_bar((
             keybind_bar(&[("Ctrl+P", "Commands"), ("Ctrl+F", "Find"), ("Ctrl+G", "Editor"), ("F12", "Console")]).grow(1.0),
@@ -296,10 +365,15 @@ fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>) -> El {
 
 fn transcript(build: &mut BuildCx<'_>, conversation: Conversation, split_diff: Signal<bool>) -> El {
     let rows = build.derive_list(move |read| read.with(conversation.history, |history| history.iter().cloned().enumerate().collect()));
+    let reasoning = build.signal(ThinkingSummary {
+        elapsed: Duration::from_millis(4200),
+        steps: vec!["Checked viewport sizing".into(), "Compared split and unified diffs".into(), "Prepared a width-aware change".into()],
+    });
     vstack()
         .fill_width()
         .spacing(1)
         .child(markdown_view(build, showcase::WORKSPACE))
+        .child(thinking_block(build, reasoning.read_only()))
         .child(tool_card(build, "Inspect workspace", ToolStatus::Succeeded, |_| text("Loaded the local demo fixture.")))
         .child(keyed(
             move |read| read.get(split_diff),
@@ -347,20 +421,17 @@ fn configure_composer(
 ) -> TextInput {
     let composer = MarkdownComposer::bind(build, draft);
     let editor = editor.test_id("agent-composer").autofocus().placeholder("Message the local agent").on_key(move |write, event| {
-        let cancel =
-            (event.key == Key::Char('c') && event.modifiers == Modifiers::CTRL) || (event.key == Key::Escape && event.modifiers.is_empty());
+        let cancel = event.key == Key::Char('c') && event.modifiers == Modifiers::CTRL;
         if cancel && write.get(conversation.streaming) {
             conversation.cancel(write, &services);
             return true;
         }
-        if event.key != Key::Enter || !event.modifiers.is_empty() {
+        if event.key != Key::Enter || !event.modifiers.is_empty() || write.get(conversation.streaming) {
             return false;
         }
-        if !write.get(conversation.streaming) {
-            let (prompt, attachments) = state.take_submission(write);
-            if !prompt.trim().is_empty() || !attachments.is_empty() {
-                conversation.start(write, prompt, attachments, services.clone());
-            }
+        let (prompt, attachments) = state.take_submission(write);
+        if !prompt.trim().is_empty() || !attachments.is_empty() {
+            conversation.start(write, prompt, attachments, services.clone());
         }
         true
     });
@@ -413,4 +484,30 @@ fn suggestions(query: &TriggerQuery) -> Vec<Completion> {
         _ => return Vec::new(),
     };
     choices.into_iter().filter(|item| item.label.trim_start_matches('/').starts_with(&query.query)).collect()
+}
+
+#[cfg(all(feature = "pty", any(unix, windows)))]
+fn embedded_terminal(build: &mut BuildCx<'_>) -> El {
+    let (terminal, status) = octara_tui_kit::terminal_pane_with_status(build, Default::default());
+    vstack().fill().child(terminal.grow(1.0)).child(status_bar(text(move |read: &mut ReadCx<'_>| match read.get(status) {
+        ProgramStatus::Idle => "Terminal idle",
+        ProgramStatus::Working => "Terminal working",
+        ProgramStatus::Done => "Terminal done",
+        ProgramStatus::Blocked(_) => "Terminal blocked",
+        ProgramStatus::Error => "Terminal error",
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use octara_host_tui::{Capabilities, testing::TestHarness};
+
+    #[test]
+    fn review_starts_with_inline_approval_and_a_steerable_draft() {
+        let harness = TestHarness::new(TuiOptions::default(), Capabilities::default(), (80, 24), |build| agent(build, None, true)).unwrap();
+        let screen = harness.snapshot().unwrap().plain_text();
+        assert!(screen.contains("Apply the proposed change"));
+        assert!(screen.contains("Steer"));
+    }
 }

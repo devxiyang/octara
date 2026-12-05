@@ -1,12 +1,13 @@
 # Octara
 
-Native and Web UI framework in Rust with CPU layout and GPU rasterization.
+Native, Web, and terminal UI framework in Rust with retained layout, GPU rasterization, and a shared semantic outline.
 
 - **Core**: `octara-core`, `octara-macros`, `octara-shader-compiler`.
 - **Rendering**: `octara-render`, `octara-render-metal`, `octara-render-vulkan`, `octara-pipeline`.
 - **UI**: `octara`, `octara-kit` (themed controls, `headless`, Phosphor `icons`, `svg`, `devtools`), `octara-markdown`.
 - **Hosts**: `octara-host-native` (macOS 15.4+, iOS 18.4+, Linux Wayland/X11 with Vulkan 1.3), `octara-host-web` (DOM + optional WebGPU).
 - **Capabilities**: `octara-modules` (opt-in features for `audio`, `biometrics`, `camera`, `desktop-shell`, `haptics`, `location`, `network`, `notifications`, `picker`, `release`, `secure-store`, `share`, `storage`, `video`, `webview`).
+- **Terminal** adds `octara-host-tui` and `octara-tui-kit`, including virtual logs, metrics, and an optional PTY pane.
 - **Tooling**: `octara-inspect`, `octara-cli`.
 
 ## Quick Start
@@ -18,6 +19,24 @@ cargo run -p octara-examples-desktop --bin window -- counter
 cargo run -p octara-examples-desktop --bin window -- showcase workspace
 cargo run -q -p octara-cli -- vocab BuildCx
 cargo run -q -p octara-cli -- audit --manifest-path examples/Cargo.toml --json
+```
+
+## Terminal and semantic inspection
+
+```sh
+cargo run -p tui_agent --features pty -- --review
+cargo run -p tui_dashboard -- --review
+```
+
+All three hosts use `octara.semantic/1`. Views can author stable keys, labels, pull-only state, and named actions. Mark private content with `.sensitive()` to redact it from semantic snapshots.
+
+On macOS and Linux, use `octara inspect --tui --connect SOCKET` or `octara inspect --gui --connect SOCKET` with a live inspection session. A terminal app can also serve snapshots over its own opt-in socket.
+
+```sh
+export OCTARA_TUI_INSPECT_SOCKET="$(mktemp -d)/octara.sock"
+cargo run -p tui_dashboard --features inspect
+# Pass the socket path to the inspector from a second terminal.
+cargo run -p octara-cli -- inspect --tui /path/to/octara.sock
 ```
 
 ## Rendering and capture

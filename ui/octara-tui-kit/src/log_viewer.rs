@@ -216,11 +216,17 @@ where
             }
             true
         });
-    vstack().fill().min_height(0).min_width(0).semantic_role(SemanticRole::Region).semantic_label("Log viewer").child(toolbar).child(filter.view()).child(port.child(
-        virtual_each(rows, VirtualOptions { estimated_row_height: 1.0, ..Default::default() }, move |_, key, row| {
+    vstack()
+        .fill()
+        .min_height(0)
+        .min_width(0)
+        .semantic_role(SemanticRole::Region)
+        .semantic_label("Log viewer")
+        .child(toolbar)
+        .child(filter.view())
+        .child(port.child(virtual_each(rows, VirtualOptions { estimated_row_height: 1.0, ..Default::default() }, move |_, key, row| {
             log_row(key.clone(), row, expanded, controls.clone())
-        }),
-    ))
+        })))
 }
 
 fn log_toolbar(level: Signal<Option<LogLevel>>, controls: StreamControls) -> El {

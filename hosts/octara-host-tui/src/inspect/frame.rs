@@ -17,7 +17,6 @@ impl TuiHostEngine {
                 json!({
                     "id": format!("{id:?}"),
                     "target": tree.guard(id),
-                    "id": format!("{id:?}"),
                     "bounds": self.interaction_bounds(tree, id),
                 })
             })

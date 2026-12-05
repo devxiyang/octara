@@ -108,7 +108,7 @@ fn semantic_text_actions_use_the_editor_commit_path() {
     let password = app.build(|build| build.signal(String::from("existing secret"))).unwrap();
     let window = app
         .open_window(WindowOptions::default(), move |_| {
-            vstack().child(text_input(draft).semantic_key("draft")).child(text_input(password).secure(true))
+            vstack().child(input().bind_value(draft).semantic_key("draft")).child(input().bind_value(password).secure(true))
         })
         .unwrap();
     let snapshot = app.semantic_snapshot(window).unwrap();

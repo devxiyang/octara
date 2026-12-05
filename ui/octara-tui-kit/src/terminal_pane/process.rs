@@ -233,8 +233,6 @@ mod tests {
 
     #[test]
     fn pty_status_updates_read_signal_on_the_octara_clock() {
-        use std::{cell::RefCell, rc::Rc};
-
         let viewport = Arc::new(Mutex::new(Viewport {
             parser: vt100::Parser::new(nonzero(1), nonzero(10), 0),
             selection: None,
@@ -244,19 +242,17 @@ mod tests {
         let (notice, updates) = bounded_channel(1);
         let output = OutputReader { viewport: viewport.clone(), input: input.clone(), notice };
         let pane = Arc::new(Pane { viewport, master: Mutex::new(None), input });
-        let recorded = Rc::new(RefCell::new(Vec::new()));
         let mut app = octara::App::new(|_, _| unreachable!("signal test has no window"));
-        app.build({
-            let recorded = recorded.clone();
-            move |build| {
+        let recorded = app
+            .build(move |build| {
+                let recorded = build.signal(Vec::new());
                 let status = build.signal(ProgramStatus::Idle);
                 let revision = build.signal(0_u64);
                 super::super::publish_output(build, pane, updates, status, revision);
-                let status = status.read_only();
-                build.watch(move |read| read.get(status), move |_, status, _| recorded.borrow_mut().push(*status));
-            }
-        })
-        .unwrap();
+                build.watch(move |read| read.get(status), move |write, status, _| write.update(recorded, |events| events.push(*status)));
+                recorded
+            })
+            .unwrap();
         output.update(b"\x1b]7501;state=working\x07");
         app.advance_to(Duration::ZERO).unwrap();
         app.advance_to(Duration::from_millis(8)).unwrap();
@@ -266,7 +262,7 @@ mod tests {
         output.finished();
         app.advance_to(Duration::from_millis(16)).unwrap();
         app.advance_to(Duration::from_millis(24)).unwrap();
-        assert_eq!(*recorded.borrow(), [ProgramStatus::Idle, ProgramStatus::Working, ProgramStatus::Idle]);
+        assert_eq!(app.update(|write| write.get(recorded)).unwrap(), [ProgramStatus::Idle, ProgramStatus::Working, ProgramStatus::Idle]);
     }
 
     #[test]

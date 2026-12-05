@@ -1,35 +1,33 @@
 use octara::prelude::*;
+use octara::tui::{ProgramStatus, TuiProgramStatusKey, TuiWindowKey};
 use octara_host_tui::TuiOptions;
 use octara_tui_kit::{
-    BorderStyle, ColumnSize, DataColumn, DialogState, FrameBuffer, FrameCell, ThemeSurfaceMode, TuiIcon, TuiTheme, TuiThemeKey, button,
-    data_table, dialog, keybind_bar, panel, progress, scroll_box, split_pane, status_bar, tabs,
+    BorderStyle, ColumnSize, DataColumn, KeyValue, LogDetails, LogEntry, LogLevel, SparklineOptions, ThemeSurfaceMode, TuiTheme,
+    TuiThemeKey, data_table, key_value_view, keybind_bar, log_viewer, metric_tile, panel, split_pane, status_bar,
 };
-use std::io;
+use std::{io, time::Duration};
 
 fn main() -> io::Result<()> {
-    octara_host_tui::run(TuiOptions::default(), dashboard)
+    let animate = !std::env::args_os().any(|arg| arg == "--review");
+    octara_host_tui::run(TuiOptions { target_fps: 120, ..Default::default() }, move |build| dashboard(build, animate))
 }
 
-fn dashboard(build: &mut BuildCx<'_>) -> El {
+fn dashboard(build: &mut BuildCx<'_>, animate: bool) -> El {
     let env = build.env();
     let theme =
         build.memo(move |read| TuiTheme::for_scheme(read.get(env.color_scheme)).with_surface_mode(ThemeSurfaceMode::TerminalAdaptive));
     build.provide_env::<TuiThemeKey>(theme);
+    if let Some(window) = build.env_key::<TuiWindowKey>() {
+        window.set_title("Octara Operations");
+    }
+    if let Some(status) = build.env_key::<TuiProgramStatusKey>() {
+        status.set_status(ProgramStatus::Working, Some("Monitoring local workers"));
+    }
+
     let selected = build.signal(Some(1_u32));
-    let tab = build.signal(0_usize);
-    let modal = DialogState::new(build, false);
     let jobs = build.derive_list(|_| {
         (1..=10_000_u32)
-            .map(|id| {
-                let state = if id % 19 == 0 {
-                    "Retry"
-                } else if id % 11 == 0 {
-                    "Running"
-                } else {
-                    "Ready"
-                };
-                (id, vec![format!("Job {id:05}"), state.to_owned(), (id % 100).to_string()])
-            })
+            .map(|id| (id, vec![format!("Job {id:05}"), job_state(id).into(), format!("worker-{:02}", worker(id)), (id % 100).to_string()]))
             .collect()
     });
     let job_list = data_table(
@@ -38,7 +36,8 @@ fn dashboard(build: &mut BuildCx<'_>) -> El {
         jobs,
         vec![
             DataColumn::new("Job", ColumnSize::Fill),
-            DataColumn::new("State", ColumnSize::Auto),
+            DataColumn::new("State", ColumnSize::Fixed(12)),
+            DataColumn::new("Worker", ColumnSize::Fixed(14)),
             DataColumn::new("Done %", ColumnSize::Fixed(9)).align(TextAlign::Right),
         ],
         selected,
@@ -46,82 +45,144 @@ fn dashboard(build: &mut BuildCx<'_>) -> El {
     let primary = panel(BorderStyle::None, None)
         .fill_height()
         .min_height(0)
-        .child(text("Jobs").height(1).padding_start(1).font_weight(Weight::Semibold))
+        .child(text("Jobs").height(1).font_weight(Weight::Semibold))
         .child(job_list.grow(1.0).min_height(0));
 
-    let port = scroll_box(build, "job-detail", false);
-    let detail = vstack()
-        .fill_width()
-        .spacing(1)
-        .child(text(move |read: &mut ReadCx<'_>| format!("Job {:03}", read.get(selected).unwrap_or(1))).font_weight(Weight::Semibold))
-        .child(keyed(
-            move |read| read.get(tab),
-            move |build, &tab| match tab {
-                1 => vstack()
-                    .spacing(1)
-                    .child(text("Pipeline completion"))
-                    .child(progress(0.68, 14))
-                    .child(text("History"))
-                    .child(sparkline(build))
-                    .child(text("Worker heat map"))
-                    .child(heatmap()),
-                _ => vstack()
-                    .spacing(1)
-                    .child(hstack().spacing(1).child(TuiIcon::Check.view(build)).child(text("Ready")))
-                    .child(text("The worker accepted the job. No retry is scheduled."))
-                    .child(button("Job details", move |write| modal.set_open(write, true)).autofocus()),
-            },
+    let metadata = build.derive_list(move |read| {
+        let id = read.get(selected).unwrap_or(1);
+        vec![
+            (0, KeyValue::new("Job", format!("{id:05}"))),
+            (1, KeyValue::new("Worker", format!("worker-{:02}", worker(id)))),
+            (2, KeyValue::new("State", job_state(id))),
+            (3, KeyValue::new("Queue", "build / default")),
+        ]
+    });
+    let metadata = key_value_view(build, metadata);
+    let latency = build.signal(vec![32.0, 39.0, 42.0, 35.0, 46.0, 47.0, 56.0, 54.0, 78.0, 63.0, 56.0, 67.0, 51.0, 48.0]);
+    let throughput = build.signal(vec![821.0, 828.0, 837.0, 834.0, 865.0, 904.0, 889.0, 906.0, 911.0, 952.0, 939.0, 938.0, 957.0]);
+    let metrics = hstack()
+        .spacing(3)
+        .child(metric_tile(
+            build,
+            "P95 latency",
+            text_sample(latency, " ms"),
+            latency.read_only(),
+            SparklineOptions { columns: 22, rows: 2, warning_at_or_above: Some(65.0), danger_at_or_above: Some(75.0) },
+        ))
+        .child(metric_tile(
+            build,
+            "Throughput",
+            text_sample(throughput, "/min"),
+            throughput.read_only(),
+            SparklineOptions { columns: 22, rows: 2, ..Default::default() },
         ));
+    let logs = build.list_from((1..=48).map(|sequence| (sequence, event(sequence))));
+    if animate {
+        build.spawn("demo worker events", move |task| async move {
+            let mut sequence = 49;
+            loop {
+                task.sleep(Duration::from_millis(850)).await;
+                if task
+                    .write(|write| {
+                        write.push_row(logs, sequence, event(sequence));
+                        roll_sample(write, latency, f64::from(34 + sequence.wrapping_mul(17) % 47));
+                        roll_sample(write, throughput, f64::from(825 + sequence.wrapping_mul(29) % 210));
+                    })
+                    .is_none()
+                {
+                    break;
+                }
+                sequence += 1;
+            }
+        });
+    }
+    let logs = log_viewer(build, "worker-events", logs);
     let secondary = panel(BorderStyle::None, None)
         .fill_height()
         .min_height(0)
-        .padding_end(1)
-        .child(tabs(tab, &["Overview", "Progress"]))
-        .child(port.view(build, detail));
+        .padding_start(1)
+        .child(text("Selected job").height(1).font_weight(Weight::Semibold))
+        .child(metadata)
+        .child(metrics.padding(Edges::vertical(Length::Px(1.0))))
+        .child(text("Worker events").height(1).font_weight(Weight::Semibold))
+        .child(logs.grow(1.0).min_height(0));
     let caps = build.env_key::<octara::tui::TuiCapabilitiesKey>();
-    let root = vstack()
+    vstack()
         .fill()
         .min_height(0)
+        .semantic_role(SemanticRole::Region)
+        .semantic_label("Operations dashboard")
         .style_in_env(|read, env, patch| {
             let theme = TuiTheme::read(read, env);
             patch.background(theme.canvas).foreground(theme.primary)
         })
-        .child(status_bar(text("Operations")))
+        .child(status_bar((text("Operations").font_weight(Weight::Semibold), text("10,000 jobs").grow(1.0))))
         .child(
             split_pane(primary, secondary, move |read: &mut ReadCx<'_>| {
-                caps.map_or(30.0, |caps| (f32::from(read.get(caps).columns) * 0.48).floor().max(1.0))
+                caps.map_or(42.0, |caps| (f32::from(read.get(caps).columns) * 0.52).floor().max(1.0))
             })
             .grow(1.0),
         )
-        .child(keybind_bar(&[("Tab", "Navigate"), ("← →", "Tabs"), ("Ctrl+C", "Exit")]));
-    dialog(modal, root, "Job details", move |_| {
-        vstack().child(text("This job is ready to run.")).child(button("Close", move |write| modal.set_open(write, false)).autofocus())
-    })
+        .child(keybind_bar(&[("Tab", "Navigate"), ("/", "Filter logs"), ("Space", "Follow logs"), ("Ctrl+C", "Exit")]))
 }
 
-fn sparkline(build: &mut BuildCx<'_>) -> El {
-    let env = build.env();
-    let palette = build.read(|read| TuiTheme::read(read, env));
-    let samples = [2, 4, 3, 6, 5, 9, 8, 9, 7, 8, 10, 7, 8, 9];
-    let mut frame = FrameBuffer::new(samples.len() as u16, 5);
-    for (column, sample) in samples.into_iter().enumerate() {
-        for level in 0..5 {
-            let lower = if sample > level * 2 { palette.accent } else { palette.surface };
-            let upper = if sample > level * 2 + 1 { palette.accent } else { palette.surface };
-            frame.set(column as u16, (4 - level) as u16, FrameCell::half_blocks(upper, lower));
-        }
-    }
-    vstack().height(5).width(14).frame_buffer(frame).selectable(false).label("Last 14 job completion samples")
+fn roll_sample(write: &mut WriteCx<'_>, series: Signal<Vec<f64>>, value: f64) {
+    write.update(series, |samples| {
+        samples.remove(0);
+        samples.push(value);
+    });
 }
 
-fn heatmap() -> El {
-    let colors = [0x222c42, 0x2d4157, 0x385e68, 0x507b75, 0x92a977, 0xc6b96e];
-    let mut pixels = Vec::new();
-    for y in 0..10 {
-        for x in 0..20 {
-            let rgb = colors[(x / 4 + (y * 3 + x) % 5) % colors.len()];
-            pixels.extend([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]);
+fn text_sample(series: Signal<Vec<f64>>, units: &'static str) -> impl IntoText {
+    move |read: &mut ReadCx<'_>| read.with(series, |samples| format!("{:.0}{units}", samples.last().copied().unwrap_or_default()))
+}
+
+fn worker(id: u32) -> u32 {
+    1 + id % 24
+}
+
+fn job_state(id: u32) -> &'static str {
+    if id.is_multiple_of(19) {
+        "Retry"
+    } else if id.is_multiple_of(11) {
+        "Running"
+    } else {
+        "Ready"
+    }
+}
+
+fn event(sequence: u32) -> LogEntry {
+    let worker = worker(sequence);
+    let (level, message) = match sequence % 13 {
+        3 => (LogLevel::Warn, "Retrying after service timeout"),
+        9 => (LogLevel::Error, "Worker heartbeat missed"),
+        1 | 5 => (LogLevel::Debug, "Lease renewed"),
+        0 | 4 | 8 => (LogLevel::Info, "Artifact verified"),
+        _ => (LogLevel::Info, "Build stage completed"),
+    };
+    let entry = LogEntry::new(level, format!("worker-{worker:02} · {message}"));
+    match level {
+        LogLevel::Warn => {
+            entry.with_details(LogDetails::Json(format!("{{\"worker\": {worker}, \"retry\": 1, \"timeout_ms\": 800}}").into()))
+        }
+        LogLevel::Error => entry.with_details(LogDetails::Fields(
+            [KeyValue::new("Worker", format!("worker-{worker:02}")), KeyValue::new("Cause", "Heartbeat expired")].into(),
+        )),
+        _ => entry,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use octara_host_tui::{Capabilities, testing::TestHarness};
+
+    #[test]
+    fn review_shows_the_table_header_and_worker_metrics() {
+        let harness = TestHarness::new(TuiOptions::default(), Capabilities::default(), (138, 40), |build| dashboard(build, false)).unwrap();
+        let screen = harness.snapshot().unwrap().plain_text();
+        for label in ["▔", "P95 latency", "Throughput", "Worker events", "Live"] {
+            assert!(screen.contains(label), "missing {label}");
         }
     }
-    image(&Image::rgba(20, 10, pixels)).width(20).height(5).selectable(false).label("Worker load heat map")
 }

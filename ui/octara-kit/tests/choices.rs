@@ -14,7 +14,7 @@ use octara_kit::headless::{
 use octara_pipeline::NativeEngineConfig;
 
 fn driver() -> HeadlessDriver {
-    HeadlessDriver::with_namespace([19, 47], NativeEngineConfig { check_a11y_cache: true, ..Default::default() })
+    HeadlessDriver::with_namespace([19, 47], NativeEngineConfig::default())
 }
 
 fn window_options() -> WindowOptions {

@@ -251,7 +251,6 @@ fn index(value: &SemanticValue) -> Option<usize> {
     usize::try_from(value.as_u64()?).ok()
 }
 
-
 fn column_widths<K: Clone + Eq + Hash + 'static>(
     read: &mut ReadCx<'_>,
     rows: ReadList<K, Vec<String>>,

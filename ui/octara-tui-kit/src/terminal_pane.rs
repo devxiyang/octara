@@ -106,13 +106,17 @@ fn mount_pane(build: &mut BuildCx<'_>, options: TerminalPaneOptions, status: Sig
                 ("columns", (bounds.w as u32).into()),
                 ("rows", (bounds.h as u32).into()),
                 ("focused", read.get(focused).into()),
-                ("status", match read.get(status) {
-                    ProgramStatus::Idle => "idle",
-                    ProgramStatus::Working => "working",
-                    ProgramStatus::Done => "done",
-                    ProgramStatus::Blocked(_) => "blocked",
-                    ProgramStatus::Error => "error",
-                }.into()),
+                (
+                    "status",
+                    match read.get(status) {
+                        ProgramStatus::Idle => "idle",
+                        ProgramStatus::Working => "working",
+                        ProgramStatus::Done => "done",
+                        ProgramStatus::Blocked(_) => "blocked",
+                        ProgramStatus::Error => "error",
+                    }
+                    .into(),
+                ),
             ])
         })
         .semantic_action("scrollback", "scrollback(direction)", move |write, args| {
