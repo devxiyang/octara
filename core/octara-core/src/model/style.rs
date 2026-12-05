@@ -268,6 +268,9 @@ bitflags! {
         const SELECTED = 1 << 5;
         const CHECKED = 1 << 6;
         const EXPANDED = 1 << 7;
+        /// Temporarily blocks activation while preserving focus and other interaction.
+        /// Disabled overrides take precedence when both states are present.
+        const BUSY = 1 << 12;
         const DISABLED = 1 << 8;
         /// Files dragged from the system are over it, and it takes them (`on_drop`).
         const DRAG_OVER = 1 << 9;

@@ -25,6 +25,7 @@ use std::{mem, sync::Arc};
 impl RareProps {
     prop_setters! {
         set_disabled(Prop<bool>) => disabled,
+        set_busy(Prop<bool>) => busy,
         set_key_context(Arc<str>) => key_context,
     }
 
@@ -95,6 +96,12 @@ impl<C> El<C> {
 
     pub fn disabled(mut self, value: impl IntoProp<bool>) -> Self {
         self.props.rare_mut().set_disabled(value.into_prop());
+        self
+    }
+
+    /// Blocks activation while busy and keeps the element eligible for focus.
+    pub fn busy(mut self, value: impl IntoProp<bool>) -> Self {
+        self.props.rare_mut().set_busy(value.into_prop());
         self
     }
 

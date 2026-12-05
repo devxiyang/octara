@@ -80,7 +80,10 @@ impl AppRuntime {
     pub(super) fn activate_guarded(&mut self, id: WindowId, target: TargetGuard) -> bool {
         let window = &self.windows[&id];
         let tree = &window.tree;
-        let Some(node) = target.node().filter(|&node| tree.contains_target(target) && tree.is_interactive(node)) else { return false };
+        let Some(node) = target.node().filter(|&node| tree.contains_target(target) && tree.is_interactive(node) && !tree.is_busy(node))
+        else {
+            return false;
+        };
         if tree.link(node).is_some() {
             return self.deliver_link(id, node, LinkEventKind::Press, Modifiers::empty());
         }

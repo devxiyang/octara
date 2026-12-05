@@ -153,10 +153,10 @@ impl Button {
         self
     }
 
-    /// Shows an activity indicator and disables activation while keeping the label in layout.
+    /// Shows an activity indicator and blocks activation while keeping the label in layout.
     pub fn loading(mut self, loading: impl Readable<bool>) -> Self {
         self.loading = Some(Loading {
-            disabled: bind(move |read| read.get(loading)),
+            active: bind(move |read| read.get(loading)),
             opacity: bind(move |read| if read.get(loading) { 0.0 } else { 1.0 }),
             indicator: Box::new(move |primary| loading_indicator(move |read| read.get(loading), primary)),
         });
@@ -248,11 +248,11 @@ impl Button {
         if let Some(loading) = self.loading {
             content = content.opacity(loading.opacity).animation(Animation::fade(0.14));
             let primary = self.variant == ButtonVariant::Primary;
-            if primary {
-                element = element.disabled_style(|style| style.opacity(0.85));
-            }
-            element = element.position(Position::Relative).child((loading.indicator)(primary));
-            return self.root.apply(decorate(element)).disabled_when(loading.disabled).child(content);
+            element = element
+                .for_state(State::BUSY, |style| style.opacity(0.88))
+                .position(Position::Relative)
+                .child((loading.indicator)(primary));
+            return self.root.apply(decorate(element)).busy(loading.active).child(content);
         }
         self.root.apply(decorate(element)).child(content)
     }
@@ -269,7 +269,7 @@ pub(crate) fn tactile(element: El, scale: Option<f32>, asymmetric_hover: bool) -
 }
 
 struct Loading {
-    disabled: Prop<bool>,
+    active: Prop<bool>,
     opacity: Prop<f32>,
     indicator: Box<dyn FnOnce(bool) -> El>,
 }

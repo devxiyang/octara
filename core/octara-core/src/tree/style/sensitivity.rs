@@ -22,6 +22,7 @@ const _: () = assert!(
     matches!(ColorToken::BUILTIN[BORDER_INDEX], ColorToken::Border)
         && TOKEN_START as usize + ColorToken::BUILTIN.len() <= MONO_FONT.trailing_zeros() as usize
 );
+const _: () = assert!((State::all().bits() as u64) < TOUCH);
 pub(crate) const DEFAULT: u64 = METRICS | (1 << (TOKEN_START as usize + BORDER_INDEX));
 
 pub(crate) fn state(state: State) -> u64 {

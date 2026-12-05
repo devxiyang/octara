@@ -27,12 +27,14 @@ fn states_iterate_in_override_order() {
         State::SELECTED,
         State::CHECKED,
         State::EXPANDED,
+        State::BUSY,
         State::DISABLED,
         State::DRAG_OVER,
         State::DRAGGING,
         State::DROP_HOVER,
     ];
     assert_eq!(State::all().iter().collect::<Vec<_>>(), expected);
+    assert_eq!(State::BUSY.bits(), 1 << 12);
 }
 
 #[test]

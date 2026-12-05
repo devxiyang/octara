@@ -123,6 +123,7 @@ pub enum NodeChange {
     Theme(Option<Box<Theme>>),
     Flags(NodeFlags),
     Disabled(bool),
+    Busy(bool),
     Text(Arc<str>),
     RichText(Box<RichText>),
     SpliceText {

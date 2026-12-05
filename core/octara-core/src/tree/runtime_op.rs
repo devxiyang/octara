@@ -133,8 +133,8 @@ impl Tree {
                         } else {
                             0
                         };
-                        if changed.contains(State::DISABLED) {
-                            disabled_changed = true;
+                        disabled_changed = changed.contains(State::DISABLED);
+                        if changed.intersects(State::DISABLED | State::BUSY) {
                             self.logical_semantics_changed(node, &mut delta);
                         } else {
                             self.semantics_changed(node, &mut delta);

@@ -327,6 +327,7 @@ pub(crate) fn update_semantics(
     set!("data-octara-preserve-focus", core.flags.contains(NodeFlags::PRESERVE_FOCUS).then_some(""))?;
     set!("aria-hidden", (inert || core.flags.contains(NodeFlags::DECORATIVE)).then_some("true"))?;
     set!("aria-disabled", (expose && disabled).then_some("true"))?;
+    set!("aria-busy", (expose && core.state.contains(octara::prelude::State::BUSY)).then_some("true"))?;
     set!("aria-modal", (modal == Some(node)).then_some("true"))?;
     if matches!(element.local_name().as_str(), "button" | "input" | "textarea") {
         set!("disabled", disabled.then_some(""))?;

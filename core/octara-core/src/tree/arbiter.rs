@@ -50,6 +50,7 @@ struct Contact {
     kind: PointerKind,
     button: Button,
     target: ContactTarget,
+    activation_blocked: bool,
     pressed_feedback: Option<NodeId>,
     deferred_dismissal: Option<TargetGuard>,
     deferred_editor: Option<TargetGuard>,
@@ -66,7 +67,7 @@ struct Contact {
 
 impl Contact {
     fn clear_press(&self, decision: &mut InteractionDecision) {
-        if self.button == Button::Primary && matches!(self.mode, ContactMode::Pressed) {
+        if self.button == Button::Primary && matches!(self.mode, ContactMode::Pressed) && !self.activation_blocked {
             for node in self.target.action.and_then(TargetGuard::node).into_iter().chain(self.pressed_feedback) {
                 decision.state(node, State::PRESSED, false);
             }
@@ -198,8 +199,12 @@ impl InteractionArbiter {
         let mut decision = InteractionDecision::default();
         let modal = tree.front_modal();
         self.hardware_gestures.reconcile(tree, modal);
-        if self.last_tap.is_some_and(|tap| guarded_node(tree, tap.target, modal).is_none()) {
+        let ended = |press: LastPress| guarded_node(tree, press.target, modal).is_none_or(|node| tree.is_busy(node));
+        if self.last_tap.is_some_and(ended) {
             self.last_tap = None;
+        }
+        if self.last_press.is_some_and(ended) {
+            self.last_press = None;
         }
         self.hover.reconcile(tree, modal, &mut decision);
         self.validate_transfer(tree, &mut decision);
@@ -207,8 +212,15 @@ impl InteractionArbiter {
             capture.cancel(&mut decision);
             self.scrollbar = None;
         }
-        if self.contact.as_ref().is_some_and(|contact| !contact.is_current(tree, tree.front_modal())) {
+        if self.contact.as_ref().is_some_and(|contact| !contact.is_current(tree, modal)) {
             self.cancel(tree, &mut decision, now);
+        } else if let Some(contact) = &mut self.contact
+            && !contact.activation_blocked
+            && contact.target.hit.node().is_some_and(|hit| tree.is_busy(hit))
+        {
+            contact.clear_press(&mut decision);
+            contact.cancel_gesture(&mut decision);
+            contact.activation_blocked = true;
         }
         decision
     }
@@ -270,6 +282,7 @@ impl InteractionArbiter {
                     kind,
                     button,
                     target,
+                    activation_blocked: false,
                     pressed_feedback: None,
                     deferred_dismissal: None,
                     deferred_editor: None,
@@ -413,7 +426,9 @@ impl InteractionArbiter {
     /// allocation is checked again before handlers are obtained.
     pub fn resolve_activation(&mut self, tree: &Tree, activation: ActivationIntent) -> Vec<HandlerIntent> {
         let modal = tree.front_modal();
-        let Some(node) = guarded_node(tree, activation.action, modal).filter(|_| scoped_hit(tree, activation.hit, modal).is_some()) else {
+        let Some(node) = guarded_node(tree, activation.action, modal).filter(|&node| {
+            !tree.is_busy(node) && scoped_hit(tree, activation.hit, modal).is_some_and(|hit| hit.is_none_or(|hit| !tree.is_busy(hit)))
+        }) else {
             self.last_press = None;
             return Vec::new();
         };
@@ -532,7 +547,7 @@ fn contact_action(tree: &Tree, target: ContactTarget, button: Button, modal: Opt
 }
 
 fn handler_intent(tree: &Tree, target: TargetGuard, kind: HandlerKind, payload: InteractionPayload) -> Option<HandlerIntent> {
-    let node = guarded_node(tree, target, tree.front_modal())?;
+    let node = intents::handler_target(tree, target, kind)?;
     let handler = tree.handler(node, kind);
     if handler.is_none() {
         let synthetic = match kind {

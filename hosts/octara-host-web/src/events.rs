@@ -56,8 +56,12 @@ impl Driver {
             }
             // Keyboard, assistive-technology and programmatic clicks can arrive without a contact.
             let Ok(consumed) = driver.cycle(|app, id| {
-                let action = driver.contact(app, id, &event).and_then(|contact| contact.action);
-                let Some(target) = action else { return Ok(false) };
+                let Some(contact) = driver.contact(app, id, &event) else { return Ok(false) };
+                let tree = app.runtime().window(id).ok_or(AppError::UnknownWindow(id))?.tree();
+                if contact.hit.node().is_some_and(|node| tree.is_busy(node)) {
+                    return Ok(true);
+                }
+                let Some(target) = contact.action else { return Ok(false) };
                 app.dispatch(id, Input::Host(HostReply::ActivateRequested { target })).map(|receipt| receipt.handled)
             }) else {
                 return;

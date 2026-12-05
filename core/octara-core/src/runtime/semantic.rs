@@ -177,9 +177,10 @@ fn project_node(
         .filter(|text| !text.is_empty())
         .map(str::to_owned);
     let mut actions = Vec::new();
+    let busy = tree.is_busy(node);
     if tree.interactive_in(node, modal) {
         let mut add = |name: &str| actions.push(SemanticActionHint { name: name.into(), hint: String::new() });
-        if activation_handler(tree, node).is_some() || tree.link(node).is_some() {
+        if !busy && (activation_handler(tree, node).is_some() || tree.link(node).is_some()) {
             add("activate");
         }
         if editor.is_some() {
@@ -211,6 +212,9 @@ fn project_node(
         }
         if state.contains(State::DISABLED) {
             values.insert("disabled".into(), true.into());
+        }
+        if busy {
+            values.insert("busy".into(), true.into());
         }
         if tree.focus() == Some(node) {
             values.insert("focused".into(), true.into());

@@ -254,7 +254,7 @@ impl AppRuntime {
         let mut consumed = false;
         if intent.kind == HandlerKind::SecondaryPress
             && window.tree.contains_target(intent.target)
-            && let Some(node) = intent.target.node().filter(|&node| window.tree.is_interactive(node))
+            && let Some(node) = intent.target.node().filter(|&node| window.tree.is_interactive(node) && !window.tree.is_busy(node))
         {
             consumed = self.context_menu(id, node, position);
             if !consumed {

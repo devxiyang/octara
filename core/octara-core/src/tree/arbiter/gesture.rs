@@ -19,7 +19,12 @@ pub struct GestureIntent {
 
 impl GestureIntent {
     pub fn handlers(self, tree: &Tree) -> impl Iterator<Item = HandlerId> + '_ {
-        gesture_handlers(tree, self.hit)
+        let activating = matches!(
+            self.event,
+            GestureEvent::DoubleTap { .. } | GestureEvent::LongPress { phase: GesturePhase::Started | GesturePhase::Changed, .. }
+        );
+        let blocked = activating && self.hit.node().is_some_and(|hit| tree.is_busy(hit));
+        gesture_handlers(tree, self.hit).filter(move |_| !blocked)
     }
 }
 
@@ -52,7 +57,7 @@ pub(super) enum ContactGesture {
 
 impl Contact {
     pub(super) fn begin_gesture(&mut self, tree: &Tree, now: Duration) {
-        if self.button == Button::Primary && gesture_handlers(tree, self.target.hit).next().is_some() {
+        if self.button == Button::Primary && !self.activation_blocked && gesture_handlers(tree, self.target.hit).next().is_some() {
             self.gesture = Some(ContactGesture::Pending(now.saturating_add(LONG_PRESS_TIME)));
         }
     }

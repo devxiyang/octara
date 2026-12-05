@@ -89,11 +89,12 @@ impl Tree {
                     self.semantics_changed(node, delta);
                 }
             }
-            NodeChange::Disabled(disabled) => {
-                if self.nodes[node].state.contains(State::DISABLED) == disabled {
+            NodeChange::Disabled(on) | NodeChange::Busy(on) => {
+                let state = if matches!(change, NodeChange::Busy(_)) { State::BUSY } else { State::DISABLED };
+                if self.nodes[node].state.contains(state) == on {
                     return;
                 }
-                self.nodes[node].state.set(State::DISABLED, disabled);
+                self.nodes[node].state.set(state, on);
                 style_roots.insert(node);
                 self.logical_semantics_changed(node, delta);
             }

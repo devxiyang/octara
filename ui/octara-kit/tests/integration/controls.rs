@@ -171,45 +171,6 @@ fn fieldset_disables_contained_fields_and_keeps_their_ids_and_relations() {
 }
 
 #[test]
-fn loading_button_retains_content_geometry_and_blocks_activation() {
-    let mut driver = HeadlessDriver::default();
-    let (loading, disabled, presses) = driver.app_mut().build(|build| (build.signal(false), build.signal(false), build.signal(0))).unwrap();
-    let mut mounted = Mounted::new(driver, move |_| {
-        hstack().child(
-            button("Deploy changes")
-                .primary()
-                .control_size(octara_kit::ControlSize::Small)
-                .leading(icon(octara_kit::icons::ROCKET.into()).test_id("deploy-icon"))
-                .trailing(icon(octara_kit::icons::CARET_RIGHT.into()))
-                .loading(loading)
-                .disabled(disabled)
-                .test_id("deploy")
-                .on_tap(move |write| write.update(presses, |count| *count += 1)),
-        )
-    });
-    let target = mounted.node("deploy");
-    let leading = mounted.node("deploy-icon");
-    let bounds = mounted.window().geometry(target).unwrap().rect;
-    mounted.update(|write| write.set(loading, true));
-    assert_eq!(mounted.node("deploy"), target);
-    assert_eq!(mounted.node("deploy-icon"), leading);
-    assert_eq!(mounted.window().geometry(target).unwrap().rect, bounds);
-    assert!(mounted.tree().is_disabled(target));
-    assert!(!mounted.activate("deploy"));
-    assert_eq!(mounted.update(|write| write.get(presses)), 0);
-
-    mounted.update(|write| {
-        write.set(disabled, true);
-        write.set(loading, false);
-    });
-    assert!(mounted.tree().is_disabled(target));
-    assert_eq!(mounted.window().geometry(target).unwrap().rect, bounds);
-    mounted.update(|write| write.set(disabled, false));
-    assert!(mounted.activate("deploy"));
-    assert_eq!(mounted.update(|write| write.get(presses)), 1);
-}
-
-#[test]
 fn tactile_button_press_uses_a_centered_transform_that_respects_reduced_motion() {
     let mut mounted = Mounted::new(HeadlessDriver::default(), |_| hstack().child(button("Toggle").test_id("tactile").on_tap(|_| {})));
     let target = mounted.node("tactile");

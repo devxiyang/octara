@@ -57,6 +57,10 @@ name = "generate"
 required-features = ["icons", "svg"]
 
 [[test]]
+name = "busy_button"
+required-features = ["themed"]
+
+[[test]]
 name = "devtools_hud"
 
 [[test]]

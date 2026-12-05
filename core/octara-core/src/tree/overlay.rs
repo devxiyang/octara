@@ -193,6 +193,11 @@ impl Tree {
         self.logical_ancestors(node).any(|id| self.nodes[id].state.contains(State::DISABLED))
     }
 
+    /// Whether this node or an authored ancestor is busy.
+    pub fn is_busy(&self, node: NodeId) -> bool {
+        self.logical_ancestors(node).any(|id| self.nodes[id].state.contains(State::BUSY))
+    }
+
     pub(crate) fn interactive_in(&self, node: NodeId, modal: Option<NodeId>) -> bool {
         self.is_shown(node)
             && !self.logical_ancestors(node).any(|id| {

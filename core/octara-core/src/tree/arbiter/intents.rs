@@ -99,7 +99,7 @@ pub struct HandlerIntent {
 impl HandlerIntent {
     /// Check the allocation, modal barrier, and handler registration at delivery time.
     pub fn resolve(&self, tree: &Tree) -> Option<HandlerId> {
-        let node = guarded_node(tree, self.target, tree.front_modal())?;
+        let node = handler_target(tree, self.target, self.kind)?;
         let current = match &self.payload {
             InteractionPayload::Drop { event, keyboard } => {
                 transfer::transfer_is_current(tree, node, event.source, &event.kind, &event.data)
@@ -122,9 +122,15 @@ impl HandlerIntent {
         if self.handler.is_some() || !matches!(self.kind, HandlerKind::Press | HandlerKind::SecondaryPress) {
             return None;
         }
-        let link = guarded_node(tree, self.target, tree.front_modal())?;
+        let link = handler_target(tree, self.target, self.kind)?;
         tree.link(link).map(|_| link)
     }
+}
+
+pub(super) fn handler_target(tree: &Tree, target: TargetGuard, kind: HandlerKind) -> Option<NodeId> {
+    let node = guarded_node(tree, target, tree.front_modal())?;
+    let activation = matches!(kind, HandlerKind::Press | HandlerKind::Toggle | HandlerKind::DoublePress | HandlerKind::SecondaryPress);
+    (!activation || !tree.is_busy(node)).then_some(node)
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -367,6 +367,7 @@ fn mount_element(
     mount_prop(cx, node, rare.id, |id| NodeChange::Id(Some(id)));
     mount_prop(cx, node, rare.test_id, |id| NodeChange::TestId(Some(id)));
     mount_prop(cx, node, rare.disabled, NodeChange::Disabled);
+    mount_prop(cx, node, rare.busy, NodeChange::Busy);
     mount_prop(cx, node, rare.native_props, NodeChange::NativeProps);
     if let Some(metadata) = rare.terminal {
         let (mut frame, mut caret) = (rare.terminal_frame, rare.terminal_caret);

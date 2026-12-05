@@ -127,6 +127,7 @@ struct RareProps {
     environment: Option<Box<octara_core::runtime::EnvOverrides>>,
     group: Option<&'static str>,
     disabled: Option<Prop<bool>>,
+    busy: Option<Prop<bool>>,
     geometry: SmallVec<[Signal<Option<LayoutBox>>; 1]>,
     layout_bounds: Option<Signal<Option<Rect>>>,
     scroll: Option<Signal<Vec2>>,

@@ -31,6 +31,11 @@ impl InteractionArbiter {
         }
         contact.outside_modal = blocked;
         contact.target.action = if blocked { None } else { action };
+        contact.activation_blocked = hit.is_some_and(|node| tree.is_busy(node));
+        if contact.activation_blocked {
+            self.last_press = None;
+            self.last_tap = None;
+        }
         let text_target = (context.text_selection && contact.button == Button::Primary && !blocked)
             .then(|| TextPointerTarget::at(tree, hit?, action.and_then(TargetGuard::node)))
             .flatten();
@@ -83,15 +88,17 @@ impl InteractionArbiter {
         let mut focus = None;
         if contact.button == Button::Primary && !blocked {
             let action = contact.target.action.and_then(TargetGuard::node);
-            contact.pressed_feedback = hit.and_then(|hit| {
-                tree.logical_ancestors(hit).find(|&node| {
-                    Some(node) != action
-                        && tree.interactive_in(node, modal)
-                        && tree.node(node).is_some_and(|core| core.flags.contains(NodeFlags::INTERACTION_STATE))
-                })
-            });
-            for node in action.into_iter().chain(contact.pressed_feedback) {
-                decision.state(node, State::PRESSED, true);
+            if !contact.activation_blocked {
+                contact.pressed_feedback = hit.and_then(|hit| {
+                    tree.logical_ancestors(hit).find(|&node| {
+                        Some(node) != action
+                            && tree.interactive_in(node, modal)
+                            && tree.node(node).is_some_and(|core| core.flags.contains(NodeFlags::INTERACTION_STATE))
+                    })
+                });
+                for node in action.into_iter().chain(contact.pressed_feedback) {
+                    decision.state(node, State::PRESSED, true);
+                }
             }
             if contact.kind == PointerKind::Touch && context.keyboard_open && action.is_none_or(|node| tree.editor(node).is_none()) {
                 contact.deferred_editor = tree.focus().filter(|&node| tree.editor(node).is_some()).map(|node| tree.guard(node));
@@ -182,7 +189,10 @@ impl InteractionArbiter {
         {
             decision.intents.push(InteractionIntent::TextPointer(text.down(contact.down)));
         }
-        if let Some(action) = contact.target.action {
+        if let Some(action) = contact.target.action
+            && !contact.activation_blocked
+            && hit.is_none_or(|node| !tree.is_busy(node))
+        {
             decision.intents.push(InteractionIntent::Activate(ActivationIntent {
                 hit: contact.target.hit,
                 action,
