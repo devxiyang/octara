@@ -70,6 +70,11 @@ pub(crate) fn update_input_traits(undo: &mut DomUndoLog, element: &HtmlElement, 
     Ok(())
 }
 
+pub(crate) fn editor_placeholder(tree: &Tree, node: NodeId) -> Option<&str> {
+    let editor = tree.editor(node)?;
+    (!editor.placeholder.is_empty() && !tree.is_semantically_sensitive(node)).then_some(&editor.placeholder)
+}
+
 pub(crate) fn update_editor(
     undo: &mut DomUndoLog,
     element: &HtmlElement,
@@ -86,7 +91,7 @@ pub(crate) fn update_editor(
         undo.save_input(element, before.clone());
         undo.attr(element, "type", field_type)?;
     }
-    undo.attr(element, "placeholder", Some(&editor.placeholder))?;
+    undo.attr(element, "placeholder", editor_placeholder(tree, node))?;
     undo.attr(element, "aria-multiline", editor.multiline.then_some("true"))?;
     let rows = editor.multiline.then(|| editor.rows.0.max(1).to_string());
     undo.attr(element, "rows", rows.as_deref())?;
@@ -126,7 +131,7 @@ pub(crate) fn update_rich_editor(
     rebuild: bool,
 ) -> Result<(), JsValue> {
     let editor = tree.editor(node).expect("mounted editor");
-    undo.attr(element, "aria-placeholder", (!editor.placeholder.is_empty()).then_some(&editor.placeholder))?;
+    undo.attr(element, "aria-placeholder", editor_placeholder(tree, node))?;
     undo.attr(element, "aria-multiline", editor.multiline.then_some("true"))?;
     let (value, selection) = editor
         .composition()
@@ -145,6 +150,7 @@ pub(crate) fn update_rich_editor(
         let decorations = editor.decorations();
         let atoms = editor.atoms();
         let attachments = editor.attachments();
+        let sensitive = !attachments.is_empty() && tree.is_semantically_sensitive(node);
         let ranges = decorations.iter().map(|(range, _)| range).chain(atoms.iter().map(|atom| &atom.range));
         let mut atom_element = None;
         for (range, attachment) in rich::pieces(value, ranges, attachments) {
@@ -167,7 +173,7 @@ pub(crate) fn update_rich_editor(
             }
             let value = &value[range];
             let child: web_sys::Node = if let Some((index, attachment)) = attachment {
-                rich::attachment(&doc, index, attachment, value, text_style, text_color, theme)?.into()
+                rich::attachment(&doc, index, attachment, value, (text_style, text_color), theme, sensitive)?.into()
             } else {
                 doc.create_text_node(value).into()
             };
@@ -221,6 +227,7 @@ pub(crate) fn update_text(
     let ranges = text.runs.iter().map(|(range, _)| range).chain(text.links.iter().filter_map(|&id| tree.link(id).map(|link| &link.range)));
     let theme = tree.theme_at(node);
     let (text_style, text_color) = (tree.text_style(node), tree.visual(node).text);
+    let sensitive = !text.attachments.is_empty() && tree.is_semantically_sensitive(node);
     for (range, attachment) in rich::pieces(&text.text, ranges, &text.attachments) {
         let start = range.start;
         let value = &text.text[range.clone()];
@@ -237,7 +244,7 @@ pub(crate) fn update_text(
             rich_style(&mut declarations, *span, theme);
         }
         let text_node: web_sys::Node = if let Some((index, attachment)) = attachment {
-            rich::attachment(doc, index, attachment, value, text_style, text_color, theme)?.into()
+            rich::attachment(doc, index, attachment, value, (text_style, text_color), theme, sensitive)?.into()
         } else {
             doc.create_text_node(value).into()
         };

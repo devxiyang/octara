@@ -278,4 +278,6 @@ fn frame_recording_cannot_capture_keys_after_focus_moves_to_a_sensitive_field() 
     let entry = replay::frame_entry(driver.app(), window, &inputs, None, None);
     assert!(matches!(entry.event, Event::Frame { .. }));
     assert_eq!(entry.event.redactions(), 1);
+    let entry = replay::frame_entry(driver.app(), window, &inputs[1..], None, None);
+    assert_eq!(entry.event.redactions(), 1);
 }

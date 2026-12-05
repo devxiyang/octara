@@ -55,6 +55,7 @@ struct EntryState {
     text_clip: Option<TextClip>,
     inert: bool,
     sensitive_root: bool,
+    sensitive: bool,
 }
 
 impl EntryState {
@@ -292,19 +293,27 @@ impl DomEngine {
         }
     }
 
-    fn remember_semantic_indexes(&mut self, tree: &Tree, node: NodeId) {
-        let Some(entry) = self.entries.get(&node) else { return };
+    fn remember_semantic_indexes(&mut self, tree: &Tree, node: NodeId, element: &HtmlElement) -> Result<(), JsValue> {
+        let Some(entry) = self.entries.get(&node) else { return Ok(()) };
         let inert = tree.is_inert(node);
         let sensitive_root = tree.is_semantically_sensitive_root(node);
+        let sensitive = tree.is_semantically_sensitive(node);
         let inert_changed = entry.inert != inert;
-        if inert_changed || entry.sensitive_root != sensitive_root {
+        let sensitivity_changed = entry.sensitive != sensitive;
+        let indexes_changed = inert_changed || sensitivity_changed || entry.sensitive_root != sensitive_root;
+        if sensitivity_changed && (tree.editor(node).is_some() || tree.text(node).is_some()) {
+            crate::rich::update_attachment_privacy(&mut self.pending().undo, element, sensitive)?;
+        }
+        if indexes_changed {
             self.remember(node);
             let entry = self.entries.get_mut(&node).expect("retained semantics");
             entry.inert = inert;
             entry.sensitive_root = sensitive_root;
+            entry.sensitive = sensitive;
             self.register_indexes(node);
             self.pending().inert_dirty |= inert_changed;
         }
+        Ok(())
     }
 
     fn register_indexes(&mut self, node: NodeId) {

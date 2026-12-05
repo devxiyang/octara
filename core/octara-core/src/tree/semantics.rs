@@ -114,7 +114,7 @@ impl Tree {
             if matches(node) {
                 return true;
             }
-            let parent = self.physical_parent(node);
+            let parent = self.physical_parent(node).or_else(|| self.parked_owner(node));
             let owner = self.portal_owner(node);
             if let (Some(parent), Some(owner)) = (parent, owner)
                 && parent != owner

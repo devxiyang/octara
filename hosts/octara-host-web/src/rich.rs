@@ -53,24 +53,31 @@ pub(crate) fn pieces<'a>(
     pieces
 }
 
+thread_local! {
+    static ATTACHMENT_SOURCES: js_sys::WeakMap = js_sys::WeakMap::new();
+}
+
 pub(crate) fn attachment(
     doc: &Document,
     index: usize,
     attachment: &InlineAttachment,
     source: &str,
-    text_style: TextStyle,
-    text_color: Color,
+    (text_style, text_color): (TextStyle, Color),
     theme: &Theme,
+    sensitive: bool,
 ) -> Result<HtmlElement, JsValue> {
     let Size { width, height } = attachment.layout_size();
     let element = dom::html(doc, "span")?;
-    element.set_attribute(SOURCE, source)?;
+    if sensitive && !source.is_empty() {
+        ATTACHMENT_SOURCES.with(|sources| sources.set(element.as_ref(), &JsValue::from(source)));
+    }
+    element.set_attribute(SOURCE, if sensitive { "" } else { source })?;
     element.set_attribute("contenteditable", "false")?;
     if source.is_empty() || (width == 0.0 && matches!(attachment.content, InlineContent::Spacer { .. })) {
         element.set_attribute("aria-hidden", "true")?;
     } else {
         element.set_attribute("role", "img")?;
-        element.set_attribute("aria-label", source)?;
+        element.set_attribute("aria-label", if sensitive { octara_core::model::semantic::REDACTED } else { source })?;
     }
     if let InlineContent::Pill(pill) = &attachment.content {
         project_pill(doc, &element, pill, theme)?;
@@ -227,7 +234,13 @@ fn paths(doc: &Document, ops: &[CanvasOp], size: Size, theme: &Theme) -> Result<
 }
 
 fn source(node: &Node) -> Option<String> {
-    node.dyn_ref::<Element>()?.get_attribute(SOURCE)
+    let element = node.dyn_ref::<Element>()?;
+    let content = element.get_attribute(SOURCE)?;
+    Some(if content.is_empty() {
+        ATTACHMENT_SOURCES.with(|sources| sources.get(element.as_ref()).as_string()).unwrap_or(content)
+    } else {
+        content
+    })
 }
 
 fn children(node: &Node) -> impl Iterator<Item = Node> {
@@ -291,6 +304,24 @@ pub(crate) fn selection_points(selection: &Selection) -> Option<[SelectionPoint;
         SelectionPoint { node: anchor, offset: anchor_offset, after_attachment: anchor_after },
         SelectionPoint { node: focus, offset: focus_offset, after_attachment: focus_after },
     ])
+}
+
+pub(crate) fn update_attachment_privacy(undo: &mut crate::undo::DomUndoLog, host: &HtmlElement, sensitive: bool) -> Result<(), JsValue> {
+    let attachments = host.query_selector_all(&format!("[{SOURCE}]"))?;
+    for index in 0..attachments.length() {
+        let Some(node) = attachments.item(index) else { continue };
+        let Some(element) = node.dyn_ref::<Element>() else { continue };
+        let Some(source) = source(&node).filter(|source| !source.is_empty()) else { continue };
+        if sensitive {
+            ATTACHMENT_SOURCES.with(|sources| sources.set(element.as_ref(), &JsValue::from(source.as_str())));
+        }
+        undo.attr(element, SOURCE, Some(if sensitive { "" } else { &source }))?;
+        if element.has_attribute("aria-label") {
+            let label = if sensitive { octara_core::model::semantic::REDACTED } else { &source };
+            undo.attr(element, "aria-label", Some(label))?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn placeholder(doc: &Document, value: &str, theme: &Theme) -> Result<HtmlElement, JsValue> {

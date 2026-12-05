@@ -446,10 +446,26 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
     let mut tx = tree.transaction();
     let private_group = tx.create(NodeSpec::new(NodeContent::Box));
     let check = tx.create(NodeSpec::new(NodeContent::Box));
+    let editor = tx.create(NodeSpec::new(NodeContent::TextInput(Box::new(octara::tree::editor::EditorSlot::new("")))));
+    let inline = tx.create(NodeSpec::new(NodeContent::Text("Source".into())));
+    let pill = octara::InlinePill { icon: None, label: "Attachment".into(), style: Default::default() };
+    tx.change(
+        inline,
+        NodeChange::RichText(Box::new(octara::tree::transaction::RichText {
+            text: "Source".into(),
+            runs: Vec::new(),
+            attachments: vec![pill.attachment(0..6)],
+        })),
+    );
+    tx.change(editor, NodeChange::TestId(Some("inner-editor".into())));
+    tx.change(editor, NodeChange::EditorPlaceholder("Editor placeholder".into()));
+    tx.change(inline, NodeChange::TestId(Some("attachment-text".into())));
     let description = tx.create(NodeSpec::new(NodeContent::Text("Partly checked".into())));
     let root = tree.node_ref(tree.root());
     tx.place(root, 0, private_group);
     tx.place(private_group, 0, check);
+    tx.place(private_group, 1, editor);
+    tx.place(private_group, 2, inline);
     tx.place(root, 1, description);
     tx.change(check, NodeChange::TestId(Some("mixed-check".into())));
     tx.change(check, NodeChange::Flags(octara::tree::NodeFlags::NATIVE_CHECKBOX));
@@ -469,6 +485,9 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
     settle(&mut engine, &mut tree, delta);
     let input = element(&surface, "mixed-check").dyn_into::<HtmlInputElement>()?;
     let label = element(&surface, "description");
+    let editor = element(&surface, "inner-editor");
+    let pill = element(&surface, "attachment-text").query_selector("[data-octara-inline-source]")?.unwrap();
+    assert_eq!(pill.get_attribute("aria-label").as_deref(), Some("Source"));
     assert_eq!(input.get_attribute("aria-describedby"), Some(label.id()));
     assert_eq!(input.get_attribute("aria-checked").as_deref(), Some("mixed"));
     assert!(input.indeterminate());
@@ -503,12 +522,17 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
     assert!(input.get_attribute("aria-valuetext").is_none());
     assert!(input.get_attribute("data-octara-id").is_none());
     assert_eq!(input.get_attribute("aria-label").as_deref(), Some("<redacted>"));
+    assert!(editor.get_attribute("placeholder").is_none());
+    assert_eq!(pill.get_attribute("data-octara-inline-source").as_deref(), Some(""));
+    assert_eq!(pill.get_attribute("aria-label").as_deref(), Some("<redacted>"));
     let mut tx = tree.transaction();
     tx.change(parent, NodeChange::Flags(octara::tree::NodeFlags::empty()));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     settle(&mut engine, &mut tree, delta);
     assert_eq!(input.get_attribute("aria-valuetext").as_deref(), Some("Authored metadata"));
     assert_eq!(input.get_attribute("data-octara-id").as_deref(), Some("mixed-check"));
+    assert_eq!(editor.get_attribute("placeholder").as_deref(), Some("Editor placeholder"));
+    assert_eq!(pill.get_attribute("aria-label").as_deref(), Some("Source"));
     surface.remove();
 
     // A conditional child may start absent. The authored control still owns

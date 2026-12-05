@@ -253,7 +253,7 @@ impl DomEngine {
             if tree.is_live(node)
                 && let Some(element) = self.projected_element(node)
             {
-                self.remember_semantic_indexes(tree, node);
+                self.remember_semantic_indexes(tree, node, &element)?;
                 dom::update_semantics(&mut self.pending().undo, &element, tree, node, modal, &modal_ancestors)?;
             }
         }
@@ -457,8 +457,7 @@ impl DomEngine {
                     (editor.document_rev(), tree.theme_revision_at(node), if inline_images { Image::pixel_generation() } else { 0 });
                 let entry = &self.entries[&node];
                 let rebuild = entry.rich_editor_rev != Some(revision)
-                    || element.get_attribute("aria-placeholder").as_deref()
-                        != (!editor.placeholder.is_empty()).then_some(&*editor.placeholder);
+                    || element.get_attribute("aria-placeholder").as_deref() != dom::editor_placeholder(tree, node);
                 let selection = editor.composition().map_or_else(|| Some(editor.selection()), |draft| draft.selection());
                 if rebuild || entry.rich_selection != selection {
                     dom::update_rich_editor(&mut self.pending().undo, &element, tree, node, rebuild)?;

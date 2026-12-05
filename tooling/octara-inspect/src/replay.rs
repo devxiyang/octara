@@ -358,14 +358,12 @@ pub(crate) fn frame_entry(
     time: Option<Duration>,
     keyboard_open: Option<bool>,
 ) -> Entry {
-    let pending_work = app.runtime().has_host_work_at(time.unwrap_or_else(|| app.runtime().now()));
     let inputs = inputs
         .iter()
-        .enumerate()
-        .map(|(index, packet)| TimedInput {
+        .map(|packet| TimedInput {
             at: packet.timestamps.map(|time| time.last),
             first_at: packet.timestamps.filter(|time| time.first != time.last).map(|time| time.first),
-            input: private_input(app, window, &packet.event, pending_work || index != 0)
+            input: private_input(app, window, &packet.event, true)
                 .map_or_else(|| RecordedInput::Input(Box::new(packet.event.clone())), RecordedInput::Redacted),
         })
         .collect();
@@ -405,8 +403,8 @@ pub(crate) fn host_entry(app: &App, event: HostEvent) -> Entry {
 }
 
 fn private_input(app: &App, window: WindowId, input: &Input, routing_may_change: bool) -> Option<Channel> {
-    // Frame packets are recorded before dispatch. An earlier handler can move
-    // focus, mount a private editor, or change the sensitivity of a live node.
+    // Frame packets are recorded before dispatch. Scroll reconciliation and
+    // earlier packets can change their final target before any route runs.
     let channel = match input {
         Input::Interaction(event)
             if private_interaction(app, window, event)

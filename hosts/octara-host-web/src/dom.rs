@@ -18,7 +18,7 @@ use web_sys::{Document, Element, HtmlElement, ResizeObserver};
 
 mod text;
 
-pub(crate) use text::{editor_tag, update_editor, update_input_traits, update_rich_editor, update_text};
+pub(crate) use text::{editor_placeholder, editor_tag, update_editor, update_input_traits, update_rich_editor, update_text};
 
 #[derive(Clone)]
 pub(crate) struct DomHandle(Rc<DomStore>);
@@ -318,6 +318,10 @@ pub(crate) fn update_semantics(
     set!("aria-label", label)?;
     set!("aria-description", visible_semantics.and_then(|slot| slot.description.as_deref().or(slot.tooltip.as_deref())))?;
     set!("aria-valuetext", visible_semantics.and_then(|slot| slot.value.as_deref()))?;
+    if let Some(editor) = tree.editor(node) {
+        let attribute = if editor.is_rich() { "aria-placeholder" } else { "placeholder" };
+        set!(attribute, editor_placeholder(tree, node))?;
+    }
     set!("data-octara-id", tree.provenance(node).filter(|_| !sensitive).and_then(|source| source.test_id.as_deref()))?;
     set!("data-octara-action", tree.has_activation_handler(node).then_some(""))?;
     set!("data-octara-preserve-focus", core.flags.contains(NodeFlags::PRESERVE_FOCUS).then_some(""))?;

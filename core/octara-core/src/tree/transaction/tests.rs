@@ -148,10 +148,12 @@ fn virtual_slots_rebase_motion_and_keep_detached_subtrees_until_eviction() {
     assert!(tree.is_live(row) && tree.validate_integrity().is_ok());
 
     let mut tx = tree.transaction();
+    tx.change(tree.node_ref(port), NodeChange::Flags(NodeFlags::SENSITIVE));
     tx.park(tree.node_ref(row));
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     assert!(delta.retired.is_empty() && delta.topology_dirty.contains(&port));
     assert!(tree.is_parked(row) && tree.is_parked(text) && !tree.is_live(text));
+    assert!(tree.is_semantically_sensitive(row) && tree.is_semantically_sensitive(text));
     assert_eq!(tree.parked_children(port), &[row]);
     assert_eq!(tree.virtual_slot_residency(), VirtualSlotResidency { active: 0, parked: 2 });
     assert_eq!(tree.slot_origin(row), None);

@@ -9,7 +9,7 @@ impl TuiHostEngine {
     }
 
     pub(crate) fn inspect_frame(&self, tree: &Tree, cpu_micros: Option<u64>) -> Value {
-        let visible = |id| tree.node(id).is_some() && !tree.is_semantically_sensitive(id);
+        let visible = |id| tree.is_live(id) && !tree.is_semantically_sensitive(id);
         let bounds: Vec<_> = tree
             .nodes()
             .filter(|(id, _)| visible(*id))
