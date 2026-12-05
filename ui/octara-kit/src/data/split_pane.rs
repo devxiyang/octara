@@ -12,6 +12,23 @@ use crate::{
 };
 use octara::prelude::*;
 
+/// The initial pane shown when the split enters a compact size class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AdaptiveCollapse {
+    #[default]
+    Primary,
+    Secondary,
+}
+
+impl AdaptiveCollapse {
+    fn initial(self) -> Pane {
+        match self {
+            Self::Primary => Pane::Primary,
+            Self::Secondary => Pane::Secondary,
+        }
+    }
+}
+
 /// A resizable pair of panes controlled by a headless split state.
 #[must_use]
 pub struct SplitPane {
@@ -23,6 +40,8 @@ pub struct SplitPane {
     primary_style: StylePatch,
     secondary_style: StylePatch,
     divider_style: StylePatch,
+    align_to_fold: bool,
+    adaptive_collapse: Option<AdaptiveCollapse>,
 }
 
 /// Creates a split pane with caller-supplied primary and secondary content.
@@ -36,6 +55,8 @@ pub fn split_pane(state: SplitPaneState) -> SplitPane {
         primary_style: StylePatch::default(),
         secondary_style: StylePatch::default(),
         divider_style: StylePatch::default(),
+        align_to_fold: true,
+        adaptive_collapse: None,
     }
 }
 
@@ -58,6 +79,18 @@ impl SplitPane {
         self
     }
 
+    /// Fits side-by-side panes around a vertical fold, or stacked panes around a horizontal one.
+    pub fn align_to_fold(mut self, align: bool) -> Self {
+        self.align_to_fold = align;
+        self
+    }
+
+    /// Shows one retained pane at a time in the compact horizontal size class.
+    pub fn adaptive_collapse(mut self, collapse: AdaptiveCollapse) -> Self {
+        self.adaptive_collapse = Some(collapse);
+        self
+    }
+
     pub fn style_primary(mut self, style: impl FnOnce(StylePatch) -> StylePatch) -> Self {
         self.primary_style = style(self.primary_style);
         self
@@ -76,6 +109,28 @@ impl SplitPane {
     pub fn build(self, build: &mut BuildCx<'_>) -> El {
         let state = self.state;
         let horizontal = state.axis() == Orientation::Horizontal;
+        let env = build.env();
+        let compact_pane = self.adaptive_collapse.map(|collapse| {
+            build.memo(move |read| {
+                (read.get(env.size_class) == SizeClass::Compact).then(|| state.active_pane(read).unwrap_or_else(|| collapse.initial()))
+            })
+        });
+        let bounds = self.align_to_fold.then(|| build.signal(None::<Rect>));
+        let fold_gap = bounds.map(|bounds| {
+            build.memo(move |read| {
+                let fold = read.get(env.display_fold)?;
+                if fold.state == FoldState::Closed || (fold.orientation == Orientation::Vertical) != horizontal {
+                    return None;
+                }
+                if compact_pane.and_then(|active| read.get(active)).is_some()
+                    || state.is_collapsed(read, Pane::Primary)
+                    || state.is_collapsed(read, Pane::Secondary)
+                {
+                    return None;
+                }
+                fold_gap(fold.bounds, read.get(bounds)?, state.frame(read)?, horizontal)
+            })
+        });
         let locale = KitLocale::get(build);
         let directions = if horizontal { (icons::CARET_LEFT, icons::CARET_RIGHT) } else { (icons::CARET_UP, icons::CARET_DOWN) };
         let control = |pane, part, (close, open), (toward_primary, toward_secondary): (icons::PhosphorIcon, icons::PhosphorIcon)| {
@@ -116,21 +171,35 @@ impl SplitPane {
             .child(control(Pane::Primary, "primary-toggle", (locale.collapse_primary, locale.expand_primary), directions))
             .child(handle)
             .child(control(Pane::Secondary, "secondary-toggle", (locale.collapse_secondary, locale.expand_secondary), directions));
+        let controls = controls.visible_when(move |read: &mut ReadCx<'_>| {
+            compact_pane.and_then(|active| read.get(active)).is_none() && fold_gap.and_then(|gap| read.get(gap)).is_none()
+        });
+        let space = hstack().fixed().decorative().style_with(move |read, style| {
+            let Some((_, width)) = fold_gap.and_then(|gap| read.get(gap)) else { return style.display(Display::None) };
+            if horizontal { style.width(width) } else { style.height(width) }
+        });
         let primary = hstack().min_width(0).min_height(0).fixed().style_with(move |read, style| {
-            if state.is_collapsed(read, Pane::Secondary) {
+            if compact_pane.and_then(|active| read.get(active)).is_some() || state.is_collapsed(read, Pane::Secondary) {
                 return style.grow(1.0).basis(0.0);
             }
-            let size = state.primary_size(read);
+            let size = fold_gap.and_then(|gap| read.get(gap)).map_or_else(|| state.primary_size(read), |(leading, _)| leading);
             if horizontal { style.width(size) } else { style.height(size) }
         });
         let secondary = hstack().grow(1.0).basis(0.0).min_width(0).min_height(0);
+        let pane = |element: El, pane| {
+            state.named_pane(element, pane).visible_when(move |read: &mut ReadCx<'_>| {
+                compact_pane.and_then(|active| read.get(active)).map_or_else(|| !state.is_collapsed(read, pane), |active| active == pane)
+            })
+        };
         let root = (if horizontal { hstack() } else { vstack() })
             .min_width(0)
             .min_height(0)
             .align(octara::Align::Stretch)
-            .child(state.pane(primary.style_patch(&self.primary_style).child(self.primary), Pane::Primary))
+            .child(pane(primary.style_patch(&self.primary_style).child(self.primary), Pane::Primary))
             .child(controls)
-            .child(state.pane(secondary.style_patch(&self.secondary_style).child(self.secondary), Pane::Secondary));
+            .child(space)
+            .child(pane(secondary.style_patch(&self.secondary_style).child(self.secondary), Pane::Secondary));
+        let root = if let Some(bounds) = bounds { root.observe_layout_bounds(bounds) } else { root };
         let root = match self.id {
             Some(id) => root.test_id(id),
             None => root,
@@ -143,6 +212,27 @@ impl IntoView for SplitPane {
     fn into_view(self) -> View {
         scoped(move |build| self.build(build))
     }
+}
+
+fn fold_gap(fold: Rect, bounds: Rect, layout: LayoutBox, horizontal: bool) -> Option<(f32, f32)> {
+    let (start, end, seam_start, seam_end, overlaps) = if horizontal {
+        (
+            bounds.x + layout.border.left + layout.padding.left,
+            bounds.right() - layout.border.right - layout.padding.right,
+            fold.x,
+            fold.right(),
+            fold.h > 0.0 && fold.y < bounds.bottom() && fold.bottom() > bounds.y,
+        )
+    } else {
+        (
+            bounds.y + layout.border.top + layout.padding.top,
+            bounds.bottom() - layout.border.bottom - layout.padding.bottom,
+            fold.y,
+            fold.bottom(),
+            fold.w > 0.0 && fold.x < bounds.right() && fold.right() > bounds.x,
+        )
+    };
+    (overlaps && seam_start > start && seam_end < end && seam_end >= seam_start).then_some((seam_start - start, seam_end - seam_start))
 }
 
 fn test_part(el: El, id: Option<&str>, part: &str) -> El {

@@ -23,6 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 mod composer;
+mod foldable;
 mod settings_panel;
 mod transcript;
 mod transcript_rows;
@@ -67,6 +68,18 @@ pub fn view(b: &mut BuildCx<'_>, chat: Chat) -> View {
         },
     );
     chat_commands(b);
+    let viewport = b.viewport();
+    let foldable = cfg!(target_os = "ios") || b.sample(viewport).horizontal_size_class.is_some();
+    let panes = if foldable {
+        foldable::panes(b, chat, nav, compact, nav_model, toasts).into_view()
+    } else {
+        (
+            show(move |r| !r.get(compact), move |b| desktop_sidebar(b, chat, nav, width)),
+            conversation(b, chat, nav_model, compact, toasts),
+            compact_sidebar(chat, nav, nav_model),
+        )
+            .into_view()
+    };
     hstack()
         .test_id("panes")
         .fill()
@@ -89,11 +102,7 @@ pub fn view(b: &mut BuildCx<'_>, chat: Chat) -> View {
                 w.focus("composer");
             }
         })
-        .child((
-            show(move |r| !r.get(compact), move |b| desktop_sidebar(b, chat, nav, width)),
-            conversation(b, chat, nav_model, compact, toasts),
-            compact_sidebar(chat, nav, nav_model),
-        ))
+        .child(panes)
         .into_view()
 }
 
@@ -528,69 +537,4 @@ fn transcript(b: &mut BuildCx<'_>, chat: Chat, thread: ThreadId, compact: ReadSi
             },
         ))
         .child(lightbox)
-}
-
-fn welcome(draft: Signal<String>, compact: ReadSignal<bool>) -> El {
-    vstack()
-        .width(FULL)
-        .max_width(760.0)
-        .align_self(AlignItems::Center)
-        .grow(1.0)
-        .align(octara::Align::Center)
-        .distribute(octara::Distribute::Center)
-        .spacing(spacing_steps(4.0))
-        .padding(spacing_steps(5.0))
-        .child(brand(48.0))
-        .child(text("What would you like to explore?").font(Font::Title1).font_weight(500))
-        .child(show(
-            move |r| !r.get(compact),
-            move |_| {
-                hstack()
-                    .width(FULL)
-                    .spacing(spacing_steps(2.0))
-                    .wrap(FlexWrap::Wrap)
-                    .child(starter(
-                        draft,
-                        "starter-write",
-                        icons::PENCIL,
-                        "Help me write",
-                        "Help me write a thoughtful, concise introduction. Ask me what it is for first.",
-                    ))
-                    .child(starter(
-                        draft,
-                        "starter-learn",
-                        icons::BOOK_OPEN,
-                        "Explain a concept",
-                        "Explain a complex idea in simple terms. Ask me which topic I want to understand.",
-                    ))
-                    .child(starter(
-                        draft,
-                        "starter-build",
-                        icons::CODE,
-                        "Explore an idea",
-                        "Help me turn an idea into a small, practical project. Ask me about my idea first.",
-                    ))
-                    .child(starter(draft, "starter-transit", icons::PLANET, "Explore exoplanets", rich::TRANSIT_PROMPT))
-            },
-        ))
-}
-
-fn starter(draft: Signal<String>, id: &str, symbol: icons::PhosphorIcon, title: &str, prompt: &'static str) -> El {
-    focus_outline(vstack().track_interaction().semantic_role(SemanticRole::Button).focusable())
-        .animation(Animation::interactive())
-        .test_id(id)
-        .label(title)
-        .grow(1.0)
-        .min_width(140.0)
-        .padding(spacing_steps(4.0))
-        .spacing(spacing_steps(2.0))
-        .align(octara::Align::Start)
-        .corner_radius(RadiusToken::Large)
-        .background(ColorToken::Surface)
-        .child(icon(symbol.into()).size(spacing_steps(4.0)).foreground(ColorToken::Accent).decorative())
-        .child(text(title).font(Font::Subheadline))
-        .on_tap(move |w| {
-            w.set(draft, prompt.into());
-            w.focus("composer");
-        })
 }

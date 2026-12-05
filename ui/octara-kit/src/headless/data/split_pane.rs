@@ -43,6 +43,7 @@ pub struct SplitPaneState {
     id: Id,
     options: SplitPaneOptions,
     value: Binding<SplitPaneValue>,
+    active: Signal<Option<Pane>>,
     pane_space: ReadSignal<Option<f32>>,
     frame: Signal<Option<LayoutBox>>,
     divider_frame: Signal<Option<LayoutBox>>,
@@ -90,6 +91,7 @@ impl SplitPaneState {
             id: Id::new(),
             options,
             value,
+            active: build.signal(None),
             pane_space,
             frame,
             divider_frame,
@@ -103,6 +105,20 @@ impl SplitPaneState {
 
     pub fn value(self) -> Binding<SplitPaneValue> {
         self.value
+    }
+
+    /// Explicitly selected pane in compact mode, if a selection was made.
+    pub fn active_pane(self, read: &mut ReadCx<'_>) -> Option<Pane> {
+        read.get(self.active)
+    }
+
+    /// Selects the visible pane in compact mode without changing the regular split.
+    pub fn show_secondary(self, write: &mut WriteCx<'_>, secondary: bool) {
+        write.set_if_changed(self.active, Some(if secondary { Pane::Secondary } else { Pane::Primary }));
+    }
+
+    pub(crate) fn frame(self, read: &mut ReadCx<'_>) -> Option<LayoutBox> {
+        read.get(self.frame)
     }
 
     pub fn primary_size(self, read: &mut ReadCx<'_>) -> f32 {
@@ -125,7 +141,11 @@ impl SplitPaneState {
     }
 
     pub fn pane(self, element: El, pane: Pane) -> El {
-        element.id(self.pane_id(pane)).visible_when(bind(move |r| !self.is_collapsed(r, pane)))
+        self.named_pane(element, pane).visible_when(bind(move |r| !self.is_collapsed(r, pane)))
+    }
+
+    pub(crate) fn named_pane(self, element: El, pane: Pane) -> El {
+        element.id(self.pane_id(pane))
     }
 
     pub fn collapse_button(self, element: El, pane: Pane) -> El {

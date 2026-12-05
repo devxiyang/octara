@@ -10,7 +10,7 @@ pub mod tree_view;
 pub use disclosure::{Disclosure, disclosure};
 pub use list::{List, ListHeader, ListItem, list, list_header, list_item};
 pub use scroll_area::{ScrollArea, scroll_area};
-pub use split_pane::{SplitPane, split_pane};
+pub use split_pane::{AdaptiveCollapse, SplitPane, split_pane};
 pub use splitter::{Splitter, splitter};
 pub use tree_view::{TreeView, tree_view};
 
