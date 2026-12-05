@@ -224,3 +224,24 @@ fn window_defaults_follow_the_host_and_keep_local_overrides() {
     following.resolve_system_color_scheme(ColorScheme::Dark);
     assert_eq!(following.scheme, ColorScheme::Light);
 }
+
+#[test]
+fn system_surfaces_use_the_desktop_palette_without_retuning_terminal_or_contrast() {
+    let light = Theme::system(ColorScheme::Light).palette;
+    let dark = Theme::system(ColorScheme::Dark).palette;
+    assert_eq!(light.accent, rgb(0x007aff));
+    assert_eq!(dark.accent, rgb(0x0a84ff));
+    for (palette, neutral, expected) in
+        [(light, Color::BLACK, [0.045, 0.075, 0.11, 0.88, 0.55]), (dark, Color::WHITE, [0.07, 0.11, 0.15, 0.92, 0.58])]
+    {
+        assert_eq!(
+            [palette.fill, palette.fill_hover, palette.fill_pressed, palette.label, palette.label_secondary],
+            expected.map(|alpha| neutral.with_alpha(alpha)),
+        );
+        assert_eq!(palette.fill_selected, palette.fill_pressed);
+        assert_eq!([palette.border, palette.separator, palette.outline], [0.10, 0.07, 0.28].map(|alpha| neutral.with_alpha(alpha)));
+    }
+    assert_eq!(Theme::terminal(ColorScheme::Light).palette.border, Color::BLACK.with_alpha(0.18));
+    assert_eq!(Theme::terminal_logical_pixels(ColorScheme::Dark).palette.label, Color::WHITE.with_alpha(0.90));
+    assert_eq!(Theme::high_contrast().palette.separator, Color::WHITE.with_alpha(0.44));
+}

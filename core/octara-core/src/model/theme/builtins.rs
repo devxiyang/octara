@@ -4,6 +4,23 @@ use super::{Color, ColorScheme, Palette, Theme, rgb};
 
 impl Theme {
     pub fn system(scheme: ColorScheme) -> Self {
+        let mut theme = Self::base_system(scheme);
+        let dark = scheme == ColorScheme::Dark;
+        let neutral = if dark { Color::WHITE } else { Color::BLACK };
+        let palette = &mut theme.palette;
+        palette.fill = neutral.with_alpha(if dark { 0.07 } else { 0.045 });
+        palette.fill_hover = neutral.with_alpha(if dark { 0.11 } else { 0.075 });
+        palette.fill_pressed = neutral.with_alpha(if dark { 0.15 } else { 0.11 });
+        palette.fill_selected = palette.fill_pressed;
+        palette.border = neutral.with_alpha(0.10);
+        palette.separator = neutral.with_alpha(0.07);
+        palette.outline = neutral.with_alpha(0.28);
+        palette.label = neutral.with_alpha(if dark { 0.92 } else { 0.88 });
+        palette.label_secondary = neutral.with_alpha(if dark { 0.58 } else { 0.55 });
+        theme
+    }
+
+    fn base_system(scheme: ColorScheme) -> Self {
         let dark = scheme == ColorScheme::Dark;
         let neutral = if dark { Color::WHITE } else { Color::BLACK };
         let accent = rgb(if dark { 0x0a84ff } else { 0x007aff });
@@ -40,7 +57,7 @@ impl Theme {
 
     /// Theme for one-column by one-row viewport units.
     pub fn terminal(scheme: ColorScheme) -> Self {
-        Self::system(scheme).override_with(|theme| {
+        Self::base_system(scheme).override_with(|theme| {
             use super::{Font, TextScale};
             theme.name = "terminal";
             theme.metrics.spacing = 1.0;
@@ -59,7 +76,7 @@ impl Theme {
 
     /// Terminal theme for shared views authored in logical pixels.
     pub fn terminal_logical_pixels(scheme: ColorScheme) -> Self {
-        let mut theme = Self::system(scheme);
+        let mut theme = Self::base_system(scheme);
         theme.name = "terminal";
         theme.metrics.spacing = 8.0;
         theme.metrics.breakpoints = [640.0, 840.0, 1200.0, 1600.0];
@@ -77,7 +94,7 @@ impl Theme {
 
     /// A high-contrast preview of the dark system theme.
     pub fn high_contrast() -> Self {
-        Self::system(ColorScheme::Dark).override_with(|theme| {
+        Self::base_system(ColorScheme::Dark).override_with(|theme| {
             theme.name = "high-contrast";
             theme.palette.canvas = Color::BLACK;
             theme.palette.label = Color::WHITE;
