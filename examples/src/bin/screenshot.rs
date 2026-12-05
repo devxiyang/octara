@@ -1,13 +1,13 @@
 //! Offscreen GPU capture of the native example applications.
 
 use octara::{CaptureSource, Picture, prelude::*};
-use octara_examples::{apps, capture, design_gallery, showcase, window_options};
+use octara_examples::{apps, capture, showcase, storybook, window_options};
 use octara_pipeline::{NativeEngine, NativeEngineConfig};
 use std::{path::Path, time::Duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (flags, args): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
-    let gallery = flags.iter().any(|flag| flag == "--gallery");
+    let storybook = flags.iter().any(|flag| flag == "--storybook");
     let bundled = !cfg!(feature = "system-fonts") || flags.iter().any(|flag| flag == "--bundled");
     let size = flags
         .iter()
@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok::<_, Box<dyn std::error::Error>>((width.parse::<f32>()?, height.parse::<f32>()?))
         })
         .transpose()?
-        .unwrap_or(if gallery { design_gallery::SIZE } else { (800.0, 600.0) });
+        .unwrap_or(if storybook { storybook::SIZE } else { (800.0, 600.0) });
     let dir = args.first().map_or(Path::new("screenshots"), |arg| Path::new(arg));
     let scale = args.get(1).map(|arg| arg.parse::<f32>()).transpose()?.unwrap_or(2.0);
     if !scale.is_finite() || scale <= 0.0 {
@@ -37,10 +37,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ];
     type ViewFactory = Box<dyn FnOnce(&mut BuildCx<'_>) -> El>;
     type Capture = (String, ViewFactory);
-    let cases: Vec<Capture> = if gallery {
-        design_gallery::capture_cases()
+    let cases: Vec<Capture> = if storybook {
+        storybook::capture_cases()
             .map(|(name, options)| {
-                let view: ViewFactory = Box::new(move |b| design_gallery::view_with(b, options));
+                let view: ViewFactory = Box::new(move |b| storybook::view_with(b, options));
                 (name, view)
             })
             .collect()
@@ -67,7 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut options = window_options(name.as_str(), size.0, size.1);
         options.viewport.scale = scale;
         let window = app.open_window(options, view)?;
-        if gallery {
+        if storybook {
             app.advance_to(Duration::from_millis(500))?;
         }
         let path = dir.join(format!("{name}.png"));

@@ -265,6 +265,11 @@ impl BuildCx<'_> {
         self.world.context(self.scope).expect("the application did not install its environment")
     }
 
+    /// Previews pointer or touch styling within the current view scope.
+    pub fn preview_input_mode(&mut self, mode: ReadSignal<InputMode>) {
+        self.install_environment(Env { input_mode: mode, ..self.env() });
+    }
+
     pub(crate) fn install_environment(&mut self, env: Env) {
         self.world.provide(self.scope, env);
     }

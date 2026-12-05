@@ -1,6 +1,6 @@
 //! Launch an individual Octara example using the native host.
 
-use octara_examples::{apps, design_gallery, failure, showcase, window_options};
+use octara_examples::{apps, failure, showcase, storybook, window_options};
 use octara_examples_desktop::native;
 use octara_host_native::ShellError;
 
@@ -14,9 +14,8 @@ fn main() -> Result<(), ShellError> {
         let (width, height) = apps::UNDO_DOCUMENT_SIZE;
         return native::run(window_options(apps::UNDO_DOCUMENT_TITLE, width, height), |b| apps::undo_document(b, "A"));
     }
-    if name == "gallery" {
-        let (width, height) = design_gallery::SIZE;
-        return native::run(window_options(design_gallery::TITLE, width, height), design_gallery::view);
+    if name == "storybook" {
+        return native::run(storybook::window_options(), storybook::view);
     }
     let options = window_options(format!("Octara — {name}"), 800.0, 700.0);
     match name.as_str() {
