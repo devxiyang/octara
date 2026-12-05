@@ -73,7 +73,7 @@ fn scope_changes_follow_subtrees_and_keep_replacement_themes_local() {
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     assert!(std::ptr::eq(tree.theme_at(child), tree.theme()));
     assert_eq!(tree.visual(child).text, tree.theme().get(ColorToken::Label));
-    assert_eq!(tree.visual(child).radius, [6.0; 4]);
+    assert_eq!(tree.visual(child).radius, [8.0; 4]);
     assert_eq!(tree.theme_at(nested).scheme, ColorScheme::Light);
     assert_eq!(tree.theme_at(nested).metrics.spacing, 2.0);
     assert!(delta.paint_dirty.contains(&child));
