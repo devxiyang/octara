@@ -7,7 +7,7 @@ mod inline;
 mod list;
 mod quote;
 pub use list::default_list;
-pub use quote::default_quote;
+pub use quote::{default_quote, quote_contents};
 mod table;
 use actions::{block_actions, focus_outline};
 

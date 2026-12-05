@@ -3,14 +3,18 @@
 use crate::{BorderStyle, BorderTitle, TuiTheme};
 use octara::prelude::*;
 
+pub(crate) fn optical_padding() -> Edges<Option<Length>> {
+    [Some(1.0.into()), Some(2.0.into()), Some(1.0.into()), Some(2.0.into())].into()
+}
+
 pub fn panel(border: BorderStyle, title: Option<BorderTitle>) -> El {
-    let mut panel = vstack().cell_border(border).fill_width().style_in_env(|read, env, patch| {
+    let mut panel = vstack().cell_border(border).fill_width().padding(optical_padding()).style_in_env(|read, env, patch| {
         let theme = TuiTheme::read(read, env);
         patch.background(theme.surface).border_color(theme.separator).foreground(theme.primary)
     });
     match border {
         BorderStyle::None => {}
-        BorderStyle::LeftBar => panel = panel.border_left(1).padding_start(1),
+        BorderStyle::LeftBar => panel = panel.border_left(1),
         _ => panel = panel.border(1),
     }
     if let Some(title) = title {

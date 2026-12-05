@@ -12,7 +12,8 @@ categories.workspace = true
 
 [features]
 default = []
-markdown = ["dep:octara-markdown"]
+markdown = ["dep:octara-markdown", "dep:unicode-width"]
+math-symbols = ["markdown"]
 theme-files = ["dep:serde", "dep:serde_json", "dep:toml"]
 pty = ["dep:portable-pty", "dep:vt100"]
 syntax-highlight = [
@@ -24,6 +25,7 @@ syntax-highlight = [
 [dependencies]
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+unicode-width = { version = "0.2.2", optional = true }
 toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"], optional = true }
 octara.workspace = true
 octara-core.workspace = true

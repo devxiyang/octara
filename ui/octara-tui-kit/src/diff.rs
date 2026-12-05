@@ -69,7 +69,8 @@ pub fn diff_view(build: &mut BuildCx<'_>, source: DiffSource, options: DiffOptio
         .ilog10() as usize
         + 1;
     let unified = diff.clone();
-    panel(BorderStyle::Rounded, Some(title)).child(search.view(vstack().child(keyed(split, move |_, split| {
+    let panel = if title.text.is_empty() { vstack().fill_width() } else { panel(BorderStyle::Rounded, Some(title)) };
+    panel.child(search.view(vstack().child(keyed(split, move |_, split| {
         let mut content = vstack().fill_width().min_width(0);
         if *split {
             for (left, right) in diff.iter() {

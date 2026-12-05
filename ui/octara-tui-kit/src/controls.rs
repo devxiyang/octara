@@ -8,6 +8,10 @@ use std::{fmt::Display, hash::Hash, sync::Arc};
 pub use octara_kit::headless::TreeItem;
 
 pub fn button(label: impl IntoText, action: impl Fn(&mut WriteCx<'_>) + 'static) -> El {
+    button_surface(action).child(text(label))
+}
+
+pub(crate) fn button_surface(action: impl Fn(&mut WriteCx<'_>) + 'static) -> El {
     hstack()
         .min_height(1)
         .padding(Edges::horizontal(Length::Px(1.0)))
@@ -21,7 +25,6 @@ pub fn button(label: impl IntoText, action: impl Fn(&mut WriteCx<'_>) + 'static)
         .hover(|patch| patch.underline(true))
         .focus_visible(|patch| patch.ring(1))
         .on_tap(action)
-        .child(text(label))
 }
 
 pub fn text_input(value: impl Into<Binding<String>>) -> TextInput {
@@ -34,6 +37,8 @@ pub fn text_area(value: impl Into<Binding<String>>) -> TextInput {
 
 fn editor(editor: TextInput) -> TextInput {
     editor
+        .cell_caret(octara::tui::TuiCaret::Bar)
+        .cursor(CursorStyle::IBeam)
         .fill_width()
         .padding(Edges::horizontal(Length::Px(1.0)))
         .style_in_env(|read, env, patch| {
@@ -75,16 +80,20 @@ pub fn tabs<T: AsRef<str>>(active: impl Into<Binding<usize>>, choices: &[T]) -> 
     let mut row = hstack().role(Role::TabList).height(1).shrink(0.0).spacing(1).selectable(false);
     for (index, label) in choices.iter().enumerate() {
         row = row.child(
-            button(label.as_ref().to_owned(), move |write| write.set(active, index))
+            button_surface(move |write| write.set(active, index))
+                .child(
+                    text(move |read: &mut ReadCx<'_>| if read.get(active) == index { "▏" } else { " " })
+                        .width(1)
+                        .shrink(0.0)
+                        .selectable(false)
+                        .a11y_hidden(),
+                )
+                .child(text(label.as_ref().to_owned()))
                 .role(Role::Tab)
                 .selected(move |read: &mut ReadCx<'_>| read.get(active) == index)
                 .style_in_env(move |read, env, patch| {
                     let theme = TuiTheme::read(read, env);
-                    patch.underline(read.get(active) == index).foreground(if read.get(active) == index {
-                        theme.accent
-                    } else {
-                        theme.secondary
-                    })
+                    patch.foreground(if read.get(active) == index { theme.accent } else { theme.secondary })
                 }),
         );
     }

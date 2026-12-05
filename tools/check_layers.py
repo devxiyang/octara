@@ -296,7 +296,7 @@ def violations(metadata):
                     errors.append(f"forbidden terminal host dependency: {target}")
             if name == "octara-tui-kit":
                 if dependency["kind"] == "build" or (target not in allowed and not (
-                    target in TUI_SYNTAX | TUI_PTY | {"serde", "serde_json", "toml"} and dependency["optional"]
+                    target in TUI_SYNTAX | TUI_PTY | {"serde", "serde_json", "toml", "unicode-width"} and dependency["optional"]
                 )):
                     errors.append(f"forbidden terminal kit dependency: {target}")
                 if target == "octara-kit" and (

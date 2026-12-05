@@ -130,8 +130,21 @@ impl WriteCx<'_> {
         active: Option<usize>,
         colors: [crate::model::theme::Color; 2],
     ) {
-        let (Some(window), Some(tree)) = (self.window_id(), self.tree) else { return };
-        let [region] = tree.named_nodes(container) else { return };
+        if let Some((port, target)) = self.set_search_marks(container, matches, active, colors) {
+            self.scroll_to(port, target);
+        }
+    }
+
+    /// Publishes marks and returns the scroll target so a host can choose its jump motion.
+    pub fn set_search_marks(
+        &mut self,
+        container: &str,
+        matches: &[crate::tree::search::SearchMatch],
+        active: Option<usize>,
+        colors: [crate::model::theme::Color; 2],
+    ) -> Option<(NodeId, Vec2)> {
+        let (window, tree) = (self.window_id()?, self.tree?);
+        let [region] = tree.named_nodes(container) else { return None };
         let region = *region;
         let scroll = active.and_then(|index| self.search_scroll(matches.get(index)?));
         let marks = matches
@@ -144,9 +157,7 @@ impl WriteCx<'_> {
             })
             .collect();
         self.commands().queued.push_back(AppCommand::SearchMarks(window, region, marks));
-        if let Some((port, target)) = scroll {
-            self.scroll_to(port, target);
-        }
+        scroll
     }
 
     fn search_scroll(&self, target: &crate::tree::search::SearchMatch) -> Option<(NodeId, Vec2)> {
@@ -241,6 +252,26 @@ impl WriteCx<'_> {
         if let Some(window) = self.window_id() {
             self.commands().queued.push_back(AppCommand::Command { window, name: name.into(), after_commit: true });
         }
+    }
+
+    /// The unique scrollport associated with an authored ID.
+    pub fn scroll_port(&self, name: &str) -> Option<NodeId> {
+        let tree = self.tree?;
+        let [id] = tree.named_nodes(name) else { return None };
+        tree.scroll(*id)?;
+        Some(*id)
+    }
+
+    /// The committed scroll offset, also available to scheduled tasks.
+    pub fn scroll_offset_at(&self, node: NodeId) -> Option<Vec2> {
+        Some(self.tree?.scroll(node)?.offset)
+    }
+
+    /// The current position and maximum clamped position of a committed scrollport.
+    pub fn scroll_position(&self, node: NodeId) -> Option<(Vec2, Vec2)> {
+        let position = self.scroll_offset_at(node)?;
+        let maximum = self.engine?.scroll_range(node)?.max;
+        Some((position, maximum))
     }
 
     pub fn scroll_to(&mut self, node: NodeId, offset: Vec2) {

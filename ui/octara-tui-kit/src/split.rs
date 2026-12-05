@@ -48,6 +48,7 @@ pub fn split_pane_with(primary: impl IntoView, secondary: impl IntoView, width: 
         .selectable(false)
         .focusable()
         .role(Role::Separator)
+        .cursor(CursorStyle::ResizeLeftRight)
         .label("Resize panes")
         .style_in_env(move |read, env, patch| {
             patch.display(if read.get(shown) { Display::Flex } else { Display::None }).foreground(TuiTheme::read(read, env).separator)

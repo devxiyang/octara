@@ -13,18 +13,29 @@ pub struct ScrollBox {
     search: SearchState,
     pinned: Signal<bool>,
     sticky_bottom: bool,
+    smooth_jumps: bool,
 }
 
 pub fn scroll_box(build: &mut BuildCx<'_>, id: impl Into<Arc<str>>, sticky_bottom: bool) -> ScrollBox {
+    scroll_box_with_smooth_jumps(build, id, sticky_bottom, true)
+}
+
+pub fn scroll_box_with_smooth_jumps(
+    build: &mut BuildCx<'_>,
+    id: impl Into<Arc<str>>,
+    sticky_bottom: bool,
+    smooth_jumps: bool,
+) -> ScrollBox {
     let id = id.into();
     let state = ScrollBox {
-        search: SearchState::new(build, id.clone()),
+        search: SearchState::with_smooth_jumps(build, id.clone(), smooth_jumps),
         id,
         viewport: build.signal(None),
         content: build.signal(None),
         offset: build.signal(Vec2::default()),
         pinned: build.signal(sticky_bottom),
         sticky_bottom,
+        smooth_jumps,
     };
     let measured = state.clone();
     let pinned = state.pinned;
@@ -85,7 +96,9 @@ impl ScrollBox {
     }
 
     pub fn jump_to_bottom(&self, write: &mut WriteCx<'_>) {
-        write.scroll_to_end(&self.id);
+        let Some(port) = write.scroll_port(&self.id) else { return };
+        let x = write.get(self.offset).x;
+        self.search.jump.run(write, port, Vec2::new(x, f32::MAX), Some(self.id.clone()), self.smooth_jumps);
     }
 
     fn measure(&self, read: &mut ReadCx<'_>) -> ScrollMeasure {
@@ -96,6 +109,7 @@ impl ScrollBox {
     }
 
     fn scroll_to(&self, write: &mut WriteCx<'_>, y: f32) {
+        self.search.jump.cancel(write);
         let x = write.get(self.offset).x;
         write.scroll_to_id(&self.id, Vec2::new(x, y));
     }
@@ -118,7 +132,14 @@ impl ScrollBox {
                 } else {
                     let state = write.read(|read| navigation.measure(read));
                     let Some(offset) = state.key_offset(event.key, event.modifiers) else { return false };
-                    navigation.scroll_to(write, offset);
+                    if matches!(event.key, Key::PageUp | Key::PageDown)
+                        && let Some(port) = write.scroll_port(&navigation.id)
+                    {
+                        let x = write.get(navigation.offset).x;
+                        navigation.search.jump.run(write, port, Vec2::new(x, offset), None, navigation.smooth_jumps);
+                    } else {
+                        navigation.scroll_to(write, offset);
+                    }
                 }
                 true
             })

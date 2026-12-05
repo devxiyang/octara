@@ -19,7 +19,7 @@ pub fn dialog<C>(
                 .max_width(fraction(0.95))
                 .max_height(fraction(0.90))
                 .overflow_y(Overflow::Scroll)
-                .padding(Edges::horizontal(Length::Px(1.0)))
+                .cell_shadow()
                 .cell_effect(CellEffectHint::FadeOverlay)
                 .child(state.title(text(title.clone()).selectable(false).font_weight(Weight::Semibold)))
                 .child(content(build)),

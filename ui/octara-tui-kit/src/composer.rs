@@ -173,7 +173,11 @@ impl Composer {
     }
 
     pub fn editor(self, field: TextInput) -> TextInput {
+        use octara::tui::TuiCaret;
         field
+            .cell_caret_with(move |read| {
+                if read.get(self.keymap) == EditorKeymap::Vim && !read.get(self.keys).insert() { TuiCaret::Block } else { TuiCaret::Bar }
+            })
             .on_key(move |write, key| self.handle_key(write, key))
             .on_paste(move |write, event| self.paste(write, &event.items))
             .on_file_drop(move |write, files| {
@@ -198,6 +202,7 @@ impl Composer {
                         let theme = TuiTheme::read(read, env);
                         patch.background(theme.accent_surface).foreground(theme.accent_foreground)
                     })
+                    .child(pill_edge("▏"))
                     .child(
                         button(
                             move |read: &mut ReadCx<'_>| read.get(row).label(),
@@ -210,6 +215,7 @@ impl Composer {
                         .style_in_env(pill_surface),
                     )
                     .child(button("×", move |write| self.remove(write, index)).label("Remove attachment").style_in_env(pill_surface))
+                    .child(pill_edge("▕"))
             }));
         let root = vstack().fill_width().child(strip).child(field).child(show(
             move |read| read.get(self.keymap) != EditorKeymap::Standard,
@@ -347,6 +353,15 @@ impl Composer {
             false
         }
     }
+}
+
+fn pill_edge(glyph: &'static str) -> El {
+    text(glyph)
+        .width(1)
+        .shrink(0.0)
+        .selectable(false)
+        .a11y_hidden()
+        .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).accent_foreground))
 }
 
 fn pill_surface(read: &mut ReadCx<'_>, env: Env, patch: StylePatch) -> StylePatch {

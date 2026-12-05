@@ -1,6 +1,6 @@
 //! A shared search controller for retained terminal documents.
 
-use crate::{TuiTheme, button, text_input};
+use crate::{TuiTheme, button, scroll_jump::ScrollJump, text_input};
 use octara::prelude::*;
 pub use octara_core::tree::search::SearchMatch;
 use std::sync::{
@@ -19,10 +19,16 @@ pub struct SearchState {
     matches: Signal<Vec<SearchMatch>>,
     active_index: Signal<Option<usize>>,
     colors: ReadSignal<[Color; 2]>,
+    pub(crate) jump: ScrollJump,
+    smooth_jumps: bool,
 }
 
 impl SearchState {
     pub fn new(build: &mut BuildCx<'_>, region: impl Into<Arc<str>>) -> Self {
+        Self::with_smooth_jumps(build, region, true)
+    }
+
+    pub fn with_smooth_jumps(build: &mut BuildCx<'_>, region: impl Into<Arc<str>>, smooth_jumps: bool) -> Self {
         let region = region.into();
         let env = build.env();
         let colors = build.memo(move |read| {
@@ -31,6 +37,8 @@ impl SearchState {
         });
         let state = Self {
             colors,
+            jump: ScrollJump::new(build),
+            smooth_jumps,
             field: format!("{region}-find-query").into(),
             region,
             open: build.signal(false),
@@ -116,7 +124,11 @@ impl SearchState {
             })
         };
         let colors = write.get(self.colors);
-        write.mark_search_matches(&self.region, &matches, active, colors);
+        if let Some((port, target)) = write.set_search_marks(&self.region, &matches, active, colors) {
+            self.jump.run(write, port, target, None, self.smooth_jumps);
+        } else {
+            self.jump.cancel(write);
+        }
         write.set_if_changed(self.matches, matches);
         write.set_if_changed(self.active_index, active);
     }

@@ -2,7 +2,8 @@
 
 use crate::{BorderStyle, BorderTitle, TitleAlignment, TuiTheme, panel};
 use octara::prelude::*;
-use std::{ops::RangeInclusive, sync::Arc};
+use octara::tui::{ClipboardOutcome, TuiClipboardKey};
+use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
 #[cfg(feature = "markdown")]
 use octara_markdown::{CodeHighlighter, CodeHighlighterKey, HighlightClass};
@@ -13,11 +14,13 @@ pub struct CodeOptions {
     pub language: Arc<str>,
     pub wrap: bool,
     pub highlighted: Option<RangeInclusive<usize>>,
+    /// Enables a fold control once a source exceeds this many lines.
+    pub fold_after: Option<usize>,
 }
 
 impl Default for CodeOptions {
     fn default() -> Self {
-        Self { filename: "".into(), language: "".into(), wrap: false, highlighted: None }
+        Self { filename: "".into(), language: "".into(), wrap: false, highlighted: None, fold_after: None }
     }
 }
 
@@ -57,12 +60,10 @@ pub(crate) fn code_content(
     let env = build.env();
     #[cfg(feature = "markdown")]
     let highlighter = build.env_key::<CodeHighlighterKey>().or_else(default_highlighter);
-    let header = build.memo(move |read| {
-        let (language, source) = source(read);
-        (language, source.replace("\r\n", "\n"))
-    });
+    let header = build.memo(move |read| source(read));
     let lines = build.derive_list(move |read| {
         let (language, code) = read.get(header);
+        let code = code.replace("\r\n", "\n");
         #[cfg(feature = "markdown")]
         {
             let palette = TuiTheme::read(read, env).syntax;
@@ -84,8 +85,10 @@ pub(crate) fn code_content(
     let digits = build.memo(move |read| read.len(lines).max(1).ilog10() as usize + 1);
     let mut code =
         vstack().fill_width().selectable(true).min_width(0).overflow_x(if options.wrap { Overflow::Hidden } else { Overflow::Scroll });
+    let marked = options.highlighted.clone();
+    let wrap = options.wrap;
     let rows = each(lines, move |_, &index, value| {
-        let highlight = options.highlighted.as_ref().is_some_and(|range| range.contains(&(index + 1)));
+        let highlight = marked.as_ref().is_some_and(|range| range.contains(&(index + 1)));
         let gutter = text(move |read: &mut ReadCx<'_>| {
             let width = read.get(digits);
             format!("{:>width$} │ ", index + 1)
@@ -99,23 +102,91 @@ pub(crate) fn code_content(
             .align(Align::Start)
             .style_in_env(move |read, env, patch| if highlight { patch.background(TuiTheme::read(read, env).selection) } else { patch })
             .child(gutter)
-            .child(if options.wrap { content.min_width(0).grow(1.0) } else { content.shrink(0.0).text_wrap(TextWrap::None) })
+            .child(if wrap { content.min_width(0).grow(1.0) } else { content.shrink(0.0).text_wrap(TextWrap::None) })
     });
     code = code.child(rows);
-    let title =
-        if options.filename.is_empty() { None } else { Some(BorderTitle { text: options.filename, alignment: TitleAlignment::Left }) };
+    code_shell(build, header, options, search.view(code))
+}
+
+/// Shared header and fold behavior for code and patch previews.
+pub(crate) fn code_shell(build: &mut BuildCx<'_>, source: ReadSignal<(Arc<str>, String)>, options: CodeOptions, body: El) -> El {
+    let clipboard = build.env_key::<TuiClipboardKey>();
+    let copied = build.signal(false);
+    let copy_task = build.signal(None::<TaskId>);
+    let fold_after = options.fold_after;
+    let folded = build.signal(false);
+    let title = (!options.filename.is_empty()).then(|| BorderTitle { text: options.filename, alignment: TitleAlignment::Left });
     let filename = title.as_ref().map(|title| title.text.clone());
-    panel(if title.is_some() { BorderStyle::Rounded } else { BorderStyle::LeftBar }, title)
+    let header = hstack()
+        .height(1)
+        .fill_width()
+        .spacing(1)
+        .selectable(false)
+        .child(
+            text(move |read: &mut ReadCx<'_>| {
+                read.with(source, |(language, code)| {
+                    let language = if language.is_empty() { "text" } else { language.as_ref() };
+                    format!("{language} · {} lines", line_count(code))
+                })
+            })
+            .grow(1.0)
+            .min_width(0)
+            .text_overflow(TextOverflow::Ellipsis)
+            .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).muted)),
+        )
         .child(show(
-            move |read| !read.with(header, |(language, _)| language.is_empty()),
+            move |read| fold_after.is_some_and(|limit| read.with(source, |(_, code)| line_count(code) > limit)),
             move |_| {
-                text(move |read: &mut ReadCx<'_>| read.with(header, |(language, _)| language.clone()))
-                    .selectable(false)
-                    .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).secondary))
+                ghost(
+                    move |read: &mut ReadCx<'_>| if read.get(folded) { "[Expand]" } else { "[Fold]" },
+                    move |write| {
+                        let next = !write.get(folded);
+                        write.set(folded, next);
+                    },
+                )
             },
         ))
-        .child(search.view(code))
+        .child(clipboard.map(|clipboard| {
+            ghost(
+                move |read: &mut ReadCx<'_>| if read.get(copied) { "Copied ✓" } else { "[Copy]" },
+                move |write| {
+                    let (_, code) = write.get(source);
+                    if !matches!(clipboard.copy(&code), ClipboardOutcome::Confirmed | ClipboardOutcome::SentOsc52) {
+                        return;
+                    }
+                    if let Some(task) = write.get(copy_task) {
+                        write.cancel_task(task);
+                    }
+                    write.set(copied, true);
+                    let task = write.spawn("code copy feedback", move |task| async move {
+                        task.sleep(Duration::from_millis(1400)).await;
+                        task.write(|write| {
+                            write.set(copied, false);
+                            write.set(copy_task, None);
+                        });
+                    });
+                    write.set(copy_task, Some(task));
+                },
+            )
+            .width(10)
+        }));
+    panel(if title.is_some() { BorderStyle::Rounded } else { BorderStyle::None }, title)
+        .child(header)
+        .child(body.style_with(move |read, patch| {
+            let hide = read.get(folded) && fold_after.is_some_and(|limit| read.with(source, |(_, code)| line_count(code) > limit));
+            patch.display(if hide { Display::None } else { Display::Flex })
+        }))
         .label(filename.unwrap_or_else(|| "Code".into()))
+}
+
+fn ghost(label: impl IntoText, action: impl Fn(&mut WriteCx<'_>) + 'static) -> El {
+    crate::button(label, action)
+        .style_in_env(|read, env, patch| patch.background(Color::TRANSPARENT).foreground(TuiTheme::read(read, env).muted))
+        .selectable(false)
+}
+
+fn line_count(code: &str) -> usize {
+    if code.is_empty() { 0 } else { code.bytes().filter(|&byte| byte == b'\n').count() + 1 }
 }
 
 #[cfg(all(feature = "syntax-highlight", not(target_arch = "wasm32")))]

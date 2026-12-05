@@ -32,7 +32,7 @@ pub use math::{BuiltinMathRenderer, MathError, MathErrorHandler, MathLayout, Mat
 pub use pills::{LinkPillContent, LinkVariantRule, LinkVariantRules, RecognizedLink, TextRecognizer};
 pub use render::{
     RenderBlock, default_block, default_code_block, default_directive, default_heading, default_image, default_list, default_math,
-    default_paragraph, default_quote, default_rule, default_spoiler, default_style_inline, default_table, default_video,
+    default_paragraph, default_quote, default_rule, default_spoiler, default_style_inline, default_table, default_video, quote_contents,
 };
 pub use renderer::{CodeHandler, ContextMenuHandler, ImageHandler, LinkHandler, MarkdownConfig, MarkdownRenderer, TaskToggle};
 pub use shape::{MarkdownText, MarkdownTextKind};

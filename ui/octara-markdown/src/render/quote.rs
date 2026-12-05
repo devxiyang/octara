@@ -3,7 +3,6 @@
 use super::*;
 
 pub fn default_quote(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
-    let content = block.clone();
     let callout = block.clone();
     let appearance = block.clone();
     let theme = block.context.theme;
@@ -59,16 +58,21 @@ pub fn default_quote(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                         )
                     },
                 ))
-                .child(
-                    blocks_view(build, block.context.clone(), move |r| {
-                        content.project(r, |block| match &block.kind {
-                            Kind::Quote { blocks, .. } => blocks.clone(),
-                            _ => Vec::new(),
-                        })
-                    })
-                    .style_with(move |r, p| p.spacing(r.with(theme, |theme| theme.block_gap))),
-                ),
+                .child(quote_contents(build, block)),
         )
+}
+
+/// Mounts the retained children of a quote without adding presentation chrome.
+pub fn quote_contents(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
+    let theme = block.context.theme;
+    let content = block.clone();
+    blocks_view(build, block.context.clone(), move |read| {
+        content.project(read, |block| match &block.kind {
+            Kind::Quote { blocks, .. } => blocks.clone(),
+            _ => Vec::new(),
+        })
+    })
+    .style_with(move |read, patch| patch.spacing(read.with(theme, |theme| theme.block_gap)))
 }
 
 fn callout_kind(block: &RenderBlock, read: &mut ReadCx<'_>) -> Option<CalloutKind> {
