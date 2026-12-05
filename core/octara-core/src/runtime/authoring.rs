@@ -17,6 +17,7 @@ type PresentationBinding = Box<dyn FnMut(&mut ReactiveWorld) -> Option<Presentat
 
 #[derive(Default)]
 pub(crate) struct WindowAuthoring {
+    pub(crate) has_input_mode_previews: bool,
     menus: Vec<ReadSignal<Vec<Menu>>>,
     presentation: Vec<(ReactiveId, PresentationBinding)>,
     shortcuts: Vec<(ScopeId, Chord, Box<Shortcut>)>,

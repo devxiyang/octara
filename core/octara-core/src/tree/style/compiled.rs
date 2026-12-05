@@ -18,12 +18,13 @@ pub(super) struct CompiledKey {
     pub(super) state: State,
     pub(super) viewport: (Breakpoint, Option<ResponsiveBreakpoint>, bool),
     pub(super) preferences: (bool, bool),
+    pub(super) appears_active: bool,
     pub(super) group: Option<(Option<NodeId>, u64)>,
 }
 
 impl CompiledKey {
     pub(super) fn new(preset: &'static CompiledStyle, context: CompiledContext) -> Self {
-        let CompiledContext { theme_revision, parent, state, viewport, preferences, group } = context;
+        let CompiledContext { theme_revision, parent, state, viewport, preferences, appears_active, group } = context;
         Self {
             preset: std::ptr::from_ref(preset).addr(),
             hashes: [preset.layout_hash, preset.visual_hash, preset.text_hash],
@@ -32,6 +33,7 @@ impl CompiledKey {
             state,
             viewport,
             preferences,
+            appears_active,
             group,
         }
     }
@@ -43,6 +45,7 @@ pub(super) struct CompiledContext {
     pub(super) state: State,
     pub(super) viewport: (Breakpoint, Option<ResponsiveBreakpoint>, bool),
     pub(super) preferences: (bool, bool),
+    pub(super) appears_active: bool,
     pub(super) group: Option<(Option<NodeId>, u64)>,
 }
 

@@ -34,6 +34,12 @@ pub struct PendingNode {
     index: u32,
 }
 
+impl PendingNode {
+    pub(crate) fn index(self) -> usize {
+        self.index as usize
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NodeRef {
     Existing { tree: TreeId, id: NodeId },
@@ -110,6 +116,8 @@ pub struct OverlaySpec {
 }
 
 pub enum NodeChange {
+    #[doc(hidden)]
+    InputModePreview(bool),
     Style(Box<AuthoredStyle>),
     /// Replaces a subtree theme patch, or clears it with `None`.
     Theme(Option<Box<Theme>>),

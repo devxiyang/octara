@@ -1,6 +1,7 @@
 //! Style resolution for authored declarations, inherited values, and viewport state.
 
 mod compiled;
+mod conditions;
 mod intern;
 mod radii;
 pub(crate) mod sensitivity;
@@ -420,6 +421,7 @@ pub struct StyleResolver<'a> {
     breakpoint: Breakpoint,
     responsive_breakpoint: Option<ResponsiveBreakpoint>,
     touch: bool,
+    inactive_window: bool,
     reduced_motion: bool,
     reduced_transparency: bool,
 }
@@ -441,7 +443,12 @@ struct Declarations<'a> {
 
 impl<'a> StyleResolver<'a> {
     pub fn new(theme: &'a Theme, breakpoint: Breakpoint, responsive_breakpoint: Option<ResponsiveBreakpoint>, touch: bool) -> Self {
-        Self { theme, breakpoint, responsive_breakpoint, touch, reduced_motion: false, reduced_transparency: false }
+        Self { theme, breakpoint, responsive_breakpoint, touch, inactive_window: false, reduced_motion: false, reduced_transparency: false }
+    }
+
+    pub(crate) fn window_active(mut self, active: bool) -> Self {
+        self.inactive_window = !active;
+        self
     }
 
     pub(crate) fn preferences(mut self, reduced_motion: bool, reduced_transparency: bool) -> Self {
@@ -523,30 +530,7 @@ impl<'a> StyleResolver<'a> {
                 apply_props(props);
             }
         };
-        for breakpoint in Breakpoint::ALL.into_iter().filter(|breakpoint| *breakpoint <= self.breakpoint) {
-            apply_when(StyleCondition::Screen(breakpoint));
-        }
-        if let Some(max) = self.responsive_breakpoint {
-            for breakpoint in ResponsiveBreakpoint::ALL.into_iter().take_while(|breakpoint| *breakpoint <= max) {
-                apply_when(StyleCondition::Responsive(breakpoint));
-            }
-        }
-        if self.touch {
-            apply_when(StyleCondition::Touch);
-        }
-        apply_when(match self.theme.scheme {
-            ColorScheme::Light => StyleCondition::Light,
-            ColorScheme::Dark => StyleCondition::Dark,
-        });
-        for flag in state.iter() {
-            apply_when(StyleCondition::State(flag));
-        }
-        if self.reduced_motion {
-            apply_when(StyleCondition::ReducedMotion);
-        }
-        if self.reduced_transparency {
-            apply_when(StyleCondition::ReducedTransparency);
-        }
+        self.apply_conditions(state, apply_when);
         for (when, props) in declarations() {
             if let StyleCondition::GroupHover(group) = when
                 && group_hovered(group)

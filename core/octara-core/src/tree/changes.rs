@@ -24,6 +24,11 @@ impl Tree {
                 | NodeChange::Overlay(_)
         );
         match change {
+            NodeChange::InputModePreview(touch) => {
+                if self.input_mode_previews.insert(node, touch) != Some(touch) {
+                    style_roots.insert(node);
+                }
+            }
             NodeChange::VirtualExtent(extent) => {
                 if self.virtual_extent(node) != extent {
                     self.nodes[node].present.set(TableMask::VIRTUAL_EXTENT, extent.is_some());

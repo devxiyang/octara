@@ -87,8 +87,21 @@ impl<C> El<C> {
         self
     }
 
+    /// Applies a conditional style through the retained style cascade.
+    pub fn when(mut self, condition: StyleCondition, style: impl FnOnce(StylePatch) -> StylePatch) -> Self {
+        self.props.push_override(condition, style(StylePatch::default()));
+        self
+    }
+
     pub fn for_input_mode(self, mode: octara_core::runtime::InputMode, style: StyleOverride) -> Self {
-        self.style_in_env(move |read, env, base| if read.get(env.input_mode) == mode { style(base) } else { base })
+        use octara_core::runtime::InputMode;
+        self.when(
+            match mode {
+                InputMode::Pointer => StyleCondition::Pointer,
+                InputMode::Touch => StyleCondition::Touch,
+            },
+            style,
+        )
     }
 
     pub fn hover(mut self, style: StyleOverride) -> Self {

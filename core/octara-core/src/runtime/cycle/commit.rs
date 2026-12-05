@@ -32,7 +32,11 @@ impl AppRuntime {
                 let width = window.options.viewport.size.width;
                 let breakpoint = theme.breakpoint_of(width);
                 window.apply(op);
-                window.apply(RuntimeOp::SetViewportContext { breakpoint, width, touch: window.options.touch });
+                window.apply(RuntimeOp::SetViewportContext {
+                    breakpoint,
+                    width,
+                    touch: window.arbiter.touch_mode() || window.options.touch,
+                });
                 let mut write = self.world.write(window.scope, Some(window.id));
                 window.env.update_theme(&mut write, window.tree.theme());
                 window.env.update_viewport(&mut write, &window.options.viewport, window.tree.theme());

@@ -259,6 +259,9 @@ fn vertical_class(viewport: &WindowViewport) -> SizeClass {
     viewport.vertical_size_class.unwrap_or(if viewport.size.height < 500.0 { SizeClass::Compact } else { SizeClass::Regular })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct InputModePreview(pub(crate) ReadSignal<InputMode>);
+
 impl BuildCx<'_> {
     /// Returns the environment of this authoring scope.
     pub fn env(&self) -> Env {
@@ -268,6 +271,10 @@ impl BuildCx<'_> {
     /// Previews pointer or touch styling within the current view scope.
     pub fn preview_input_mode(&mut self, mode: ReadSignal<InputMode>) {
         self.install_environment(Env { input_mode: mode, ..self.env() });
+        self.world.provide(self.scope, InputModePreview(mode));
+        if let Some(authoring) = self.authoring.as_mut() {
+            authoring.has_input_mode_previews = true;
+        }
     }
 
     pub(crate) fn install_environment(&mut self, env: Env) {

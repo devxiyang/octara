@@ -292,6 +292,16 @@ pub enum StyleCondition {
     Responsive(ResponsiveBreakpoint),
     /// While input is touch (the app runs on iOS or Android): controls take their touch sizes.
     Touch,
+    /// While input uses a pointer.
+    Pointer,
+    /// While using a terminal theme.
+    Terminal,
+    /// While using a terminal theme with logical pixel units.
+    TerminalLogicalPixels,
+    /// While the window is visually inactive.
+    InactiveWindow,
+    /// A control state while the window is inactive.
+    InactiveState(State),
     /// While the host requests reduced motion.
     ReducedMotion,
     /// While the host requests reduced transparency.

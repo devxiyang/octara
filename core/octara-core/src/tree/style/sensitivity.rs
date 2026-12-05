@@ -1,5 +1,3 @@
-use std::hash::BuildHasher;
-
 use crate::model::style::{CompiledStyle, State, StyleCondition, StyleProp};
 use crate::model::theme::{Breakpoint, ColorToken, ColorValue, ResponsiveBreakpoint, Theme};
 
@@ -7,16 +5,18 @@ use crate::tree::tables::AuthoredStyle;
 
 // Dedicated ranges keep unrelated events (especially hover and the default text and
 // border colors) from colliding. Custom colors and group names use hashed bits.
-pub(crate) const SCHEME: u64 = 1 << 12;
+pub(crate) const SCHEME: u64 = 1 << 58;
 pub(crate) const TOUCH: u64 = 1 << 13;
 pub(crate) const METRICS: u64 = 1 << 24;
 pub(crate) const PATCH: u64 = 1 << 25;
 pub(crate) const PROJECTION: u64 = 1 << 26;
 pub(crate) const MONO_FONT: u64 = 1 << 56;
 pub(crate) const PREFERENCES: u64 = 1 << 57;
-pub(crate) const GROUP_MASK: u64 = 0x3f << 58;
+pub(crate) const TERMINAL: u64 = 1 << 59;
+pub(crate) const WINDOW_ACTIVE: u64 = 1 << 60;
+pub(crate) const GROUP_MASK: u64 = 1 << 62;
 const BORDER_INDEX: usize = ColorToken::Border.builtin_index().unwrap() as usize;
-const _: () = assert!(matches!(ColorToken::BUILTIN[BORDER_INDEX], ColorToken::Border) && ColorToken::BUILTIN.len() <= 26);
+const _: () = assert!(matches!(ColorToken::BUILTIN[BORDER_INDEX], ColorToken::Border) && ColorToken::BUILTIN.len() <= 29);
 pub(crate) const DEFAULT: u64 = METRICS | (1 << (27 + BORDER_INDEX));
 
 pub(crate) fn state(state: State) -> u64 {
@@ -31,13 +31,13 @@ fn responsive(breakpoint: ResponsiveBreakpoint) -> u64 {
     1 << (19 + breakpoint as u8)
 }
 
-pub(crate) fn group(name: &str) -> u64 {
-    1 << (58 + rustc_hash::FxBuildHasher.hash_one(name) % 6)
+pub(crate) fn group(_name: &str) -> u64 {
+    GROUP_MASK
 }
 
 pub(crate) fn token(token: ColorToken) -> u64 {
-    if let ColorToken::Custom(name) = token {
-        return 1 << (53 + rustc_hash::FxBuildHasher.hash_one(name) % 3);
+    if let ColorToken::Custom(_) = token {
+        return 1 << 61;
     }
     1 << (27 + token.builtin_index().expect("built-in color"))
 }
@@ -78,7 +78,10 @@ fn condition(when: StyleCondition) -> u64 {
         StyleCondition::State(flags) => state(flags),
         StyleCondition::Screen(breakpoint) => screen(breakpoint),
         StyleCondition::Responsive(breakpoint) => responsive(breakpoint),
-        StyleCondition::Touch => TOUCH,
+        StyleCondition::Touch | StyleCondition::Pointer => TOUCH,
+        StyleCondition::Terminal | StyleCondition::TerminalLogicalPixels => TERMINAL,
+        StyleCondition::InactiveWindow => WINDOW_ACTIVE,
+        StyleCondition::InactiveState(flags) => WINDOW_ACTIVE | state(flags),
         StyleCondition::ReducedMotion | StyleCondition::ReducedTransparency => PREFERENCES,
     }
 }
@@ -118,6 +121,9 @@ pub(crate) fn theme(old: &Theme, new: &Theme) -> u64 {
     let mut changed = PATCH | PROJECTION;
     if old.scheme != new.scheme {
         changed |= SCHEME;
+    }
+    if old.terminal_cell_size() != new.terminal_cell_size() {
+        changed |= TERMINAL;
     }
     if old.typography.mono != new.typography.mono {
         changed |= MONO_FONT;

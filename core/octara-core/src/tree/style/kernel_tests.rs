@@ -320,3 +320,59 @@ fn geometry_typography_and_scroll_policy_have_independent_invalidation() {
     assert!(delta.scroll_dirty.contains(&node));
     assert!(!delta.layout_dirty.contains(&node));
 }
+
+#[test]
+fn retained_conditions_follow_platform_state_and_scoped_preview() {
+    let mut tree = Tree::new(TreeId::new([63, 92], 3), Theme::system(ColorScheme::Light));
+    let mut tx = tree.transaction();
+    let scope = tx.create(NodeSpec::new(NodeContent::Box));
+    tx.place(tree.node_ref(tree.root()), 0, scope);
+    tx.change(scope, NodeChange::InputModePreview(false));
+    let [normal, preview] = [tree.node_ref(tree.root()), scope.into()].map(|parent| {
+        let control = tx.create(NodeSpec::new(NodeContent::Box));
+        tx.place(parent, 0, control);
+        tx.change(
+            control,
+            authored(
+                &[],
+                &[
+                    (StyleCondition::Pointer, vec![StyleProp::Width(24.into())]),
+                    (StyleCondition::Touch, vec![StyleProp::Width(44.into())]),
+                    (StyleCondition::Terminal, vec![StyleProp::Height(1.into())]),
+                    (StyleCondition::TerminalLogicalPixels, vec![StyleProp::Height(16.into())]),
+                    (StyleCondition::InactiveWindow, vec![StyleProp::Opacity(0.74)]),
+                    (StyleCondition::InactiveState(State::CHECKED), vec![StyleProp::Opacity(0.6)]),
+                ],
+                None,
+            ),
+        );
+        control
+    });
+    let (receipt, _) = tree.apply(tx.finish()).unwrap();
+    let [scope, normal, preview] = [scope, normal, preview].map(|node| receipt.node(node).unwrap());
+    let width = |tree: &Tree, node| tree.layout_style(node).size.width;
+    tree.apply_runtime(RuntimeOp::SetInputMode { touch: true });
+    assert_eq!(width(&tree, normal), Some(LayoutLength::Px(44.0)));
+    assert_eq!(width(&tree, preview), Some(LayoutLength::Px(24.0)));
+
+    let mut tx = tree.transaction();
+    tx.change(tree.node_ref(scope), NodeChange::InputModePreview(true));
+    tree.apply(tx.finish()).unwrap();
+    assert_eq!(width(&tree, preview), Some(LayoutLength::Px(44.0)));
+    tree.apply_runtime(RuntimeOp::SetWindowActive(false));
+    assert_eq!(tree.visual(normal).opacity, 0.74);
+    tree.apply_runtime(RuntimeOp::SetState { node: normal, state: State::CHECKED, on: true });
+    assert_eq!(tree.visual(normal).opacity, 0.6);
+    tree.apply_runtime(RuntimeOp::SetWindowActive(true));
+    assert_eq!(tree.visual(normal).opacity, 1.0);
+
+    for (theme, height) in [
+        (Theme::terminal(ColorScheme::Light), Some(LayoutLength::Px(1.0))),
+        (Theme::terminal_logical_pixels(ColorScheme::Light), Some(LayoutLength::Px(16.0))),
+        (Theme::system(ColorScheme::Light), None),
+    ] {
+        tree.apply_runtime(RuntimeOp::ThemeChanged(Box::new(theme)));
+        assert_eq!(tree.layout_style(normal).size.height, height);
+        assert_eq!(tree.layout_style(preview).size.height, height);
+    }
+}

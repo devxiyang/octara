@@ -375,6 +375,7 @@ impl Tree {
         let theme_revision = self.theme_revision_at(node);
         let theme_changed = (invalidation.force || invalidation.theme != 0) && slot.theme_revision != theme_revision;
         let state = self.nodes[node].state;
+        let touch = self.style_touch(node);
         let compiled_key =
             slot.authored.compiled.filter(|_| slot.authored.base.is_empty() && slot.authored.overrides.is_empty()).map(|preset| {
                 CompiledKey::new(
@@ -383,7 +384,8 @@ impl Tree {
                         theme_revision,
                         parent: parent.map_or(self.initial_style, |p| self.style_ids(p)),
                         state,
-                        viewport: (self.breakpoint, self.responsive_breakpoint, self.touch),
+                        viewport: (self.breakpoint, self.responsive_breakpoint, touch),
+                        appears_active: self.appears_active,
                         preferences: (self.reduced_motion, self.reduced_transparency),
                         group: (slot.sensitivity & sensitivity::GROUP_MASK != 0).then_some((parent, self.style_group_revision)),
                     },
@@ -397,7 +399,8 @@ impl Tree {
             cached
         } else {
             let slot = &self.tables.styles[node];
-            let resolved = StyleResolver::new(self.theme_at(node), self.breakpoint, self.responsive_breakpoint, self.touch)
+            let resolved = StyleResolver::new(self.theme_at(node), self.breakpoint, self.responsive_breakpoint, touch)
+                .window_active(self.appears_active)
                 .preferences(self.reduced_motion, self.reduced_transparency)
                 .resolve_authored(&from, &slot.authored, state, |name| self.group_hovered(parent, name));
             let layout = resolved.layout;

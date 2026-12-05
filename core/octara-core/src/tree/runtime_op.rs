@@ -83,6 +83,10 @@ pub enum RuntimeOp {
         width: f32,
         touch: bool,
     },
+    SetInputMode {
+        touch: bool,
+    },
+    SetWindowActive(bool),
     ThemeChanged(Box<Theme>),
     #[cfg(debug_assertions)]
     LayoutProbe {
@@ -99,11 +103,21 @@ pub enum RuntimeOp {
 
 impl Tree {
     pub fn apply_runtime(&mut self, op: RuntimeOp) -> TreeDelta {
+        if matches!(op, RuntimeOp::SetInputMode { touch } if self.touch == touch)
+            || matches!(op, RuntimeOp::SetWindowActive(active) if self.appears_active == active)
+        {
+            return TreeDelta::default();
+        }
         let mut delta = TreeDelta::default();
         let mut disabled_changed = false;
         let selections = matches!(
             op,
-            RuntimeOp::SetState { .. } | RuntimeOp::SetFocus { .. } | RuntimeOp::SetViewportContext { .. } | RuntimeOp::ThemeChanged(_)
+            RuntimeOp::SetState { .. }
+                | RuntimeOp::SetFocus { .. }
+                | RuntimeOp::SetViewportContext { .. }
+                | RuntimeOp::SetInputMode { .. }
+                | RuntimeOp::SetWindowActive(_)
+                | RuntimeOp::ThemeChanged(_)
         )
         .then(|| self.selection_projections().collect());
         match op {
@@ -279,6 +293,24 @@ impl Tree {
                     self.resolve_subtree(self.root, StyleInvalidation { conditions, ..StyleInvalidation::default() }, &mut delta);
                     self.reconcile_focus(&mut delta);
                 }
+            }
+            RuntimeOp::SetInputMode { touch } => {
+                self.touch = touch;
+                self.resolve_subtree(
+                    self.root,
+                    StyleInvalidation { conditions: sensitivity::TOUCH, ..StyleInvalidation::default() },
+                    &mut delta,
+                );
+                self.reconcile_focus(&mut delta);
+            }
+            RuntimeOp::SetWindowActive(active) => {
+                self.appears_active = active;
+                self.resolve_subtree(
+                    self.root,
+                    StyleInvalidation { conditions: sensitivity::WINDOW_ACTIVE, ..StyleInvalidation::default() },
+                    &mut delta,
+                );
+                self.reconcile_focus(&mut delta);
             }
             RuntimeOp::ThemeChanged(theme) => {
                 let changed = sensitivity::theme(&self.theme, &theme);

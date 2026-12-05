@@ -41,6 +41,7 @@ impl AppRuntime {
             }
             event => {
                 if let InteractionEvent::WindowActive(active) = event {
+                    self.apply_operation(id, RuntimeOp::SetWindowActive(active), routed);
                     let window = self.windows.get_mut(&id).expect("known window");
                     crate::runtime::with_animation(crate::model::motion::Animation::fade(0.16), || {
                         self.world.write(window.scope, Some(id)).set_if_changed(window.env.appears_active, active);
@@ -146,6 +147,10 @@ impl AppRuntime {
                         crate::runtime::InputMode::Pointer
                     };
                     self.world.write(window.scope, Some(id)).set_if_changed(window.env.input_mode, mode);
+                    let touch = mode == crate::runtime::InputMode::Touch;
+                    if window.tree.touch_input() != touch {
+                        decision.operations.push(RuntimeOp::SetInputMode { touch });
+                    }
                     if mode == crate::runtime::InputMode::Touch {
                         window.tooltip.dismiss();
                     }

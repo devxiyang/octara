@@ -62,7 +62,7 @@ impl AppRuntime {
                     let width = viewport.size.width;
                     window.env.update_viewport(&mut write, &viewport, window.tree.theme());
                     write.set_if_changed(window.viewport_source, viewport);
-                    let touch = window.options.touch;
+                    let touch = window.arbiter.touch_mode() || window.options.touch;
                     self.apply_operation(id, RuntimeOp::SetViewportContext { breakpoint, width, touch }, routed);
                 }
                 true

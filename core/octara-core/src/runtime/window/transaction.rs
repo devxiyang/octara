@@ -7,6 +7,25 @@ use crate::tree::transaction::RejectedTransaction;
 use crate::tree::{NodeChange, NodeRef, RuntimeOp, TreeReceipt};
 
 impl WindowRuntime {
+    // Bind each preview boundary once. Descendants use the retained condition context.
+    fn bind_input_mode_preview(&mut self, world: &mut ReactiveWorld, parent: NodeRef, child: NodeRef) {
+        use crate::runtime::env::{InputMode, InputModePreview};
+
+        let scope = |node| match node {
+            NodeRef::Pending(pending) => self.work.created.get(pending.index()).filter(|(_, key)| *key == pending).map(|(scope, _)| *scope),
+            NodeRef::Existing { id, .. } => self.node_scopes.get(&id).copied(),
+        };
+        let NodeRef::Pending(_) = child else { return };
+        let Some(child_scope) = scope(child) else { return };
+        let Some(InputModePreview(mode)) = world.context(child_scope) else { return };
+        if scope(parent).and_then(|scope| world.context::<InputModePreview>(scope)).is_some_and(|preview| preview.0.id() == mode.id()) {
+            return;
+        }
+        let change = move |read: &mut crate::runtime::ReadCx<'_>| NodeChange::InputModePreview(read.get(mode) == InputMode::Touch);
+        self.tx.change(child, change(&mut world.read()));
+        self.work.bindings.push((child_scope, super::ScopedBinding { node: child, call: Box::new(move |read| vec![change(read)]) }));
+    }
+
     pub(crate) fn commit_tree(&mut self, world: &mut ReactiveWorld) -> Result<(), RejectedTransaction> {
         let edit = self.edit.take();
         let mut editor_update = None;
@@ -31,6 +50,9 @@ impl WindowRuntime {
         let mut places = std::mem::take(&mut self.work.places);
         for (parent, index, child) in places.drain(..) {
             if !self.work.parked.contains(&child) && !self.is_retiring(child) {
+                if self.authoring.has_input_mode_previews {
+                    self.bind_input_mode_preview(world, parent, child);
+                }
                 self.tx.place(parent, index, child);
             }
         }
