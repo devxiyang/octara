@@ -74,7 +74,7 @@ fn scrollback_markers_bracket_a_finalized_turn_once() {
     term.event(TerminalEvent::Focus(true)).unwrap();
     term.resize(25, 6).unwrap();
     let cast = term.cast();
-    let markers = ["133;A", "133;B", "prompt", "133;C", "answer", "133;D"];
+    let markers = [r"\u001b]133;A", r"\u001b]133;B", "prompt", r"\u001b]133;C", "answer", r"\u001b]133;D"];
     assert!(markers.iter().all(|marker| cast.matches(marker).count() == 1), "{cast}");
     assert!(markers.windows(2).all(|pair| cast.find(pair[0]) < cast.find(pair[1])));
 }

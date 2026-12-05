@@ -243,7 +243,8 @@ impl History {
                 }
                 let checkpoint = self.output.bytes.len();
                 if self.prompt && self.row == 0 {
-                    self.output.bytes.extend_from_slice(b"\x1b]133;A\x1b\\x1b]133;B\x1b\\");
+                    self.output.bytes.extend_from_slice(b"\x1b]133;A\x1b\\");
+                    self.output.bytes.extend_from_slice(b"\x1b]133;B\x1b\\");
                 }
                 let physical = self.output.history_row_in(&self.band, 0, cols);
                 if self.output.bytes.len() > MAX_FRAME_BYTES {
