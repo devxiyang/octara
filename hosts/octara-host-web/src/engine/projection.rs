@@ -7,7 +7,7 @@ use octara::tree::{DirtyBitmap, NodeFlags, NodeId, NodeKind, RetiredNode, Tree, 
 use octara_core::model::geometry::WindowViewport;
 use octara_core::model::input::{CursorStyle, HostReply};
 use octara_core::model::paint::Image;
-use octara_core::model::semantics::Role;
+use octara_core::model::semantic::SemanticRole;
 use octara_core::model::style::{Display, State, UserSelect};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write;
@@ -21,7 +21,7 @@ pub(super) struct Affordance {
     cursor: Option<CursorStyle>,
     disabled: bool,
     hidden: bool,
-    role: Option<Role>,
+    role: Option<SemanticRole>,
     select: Option<UserSelect>,
 }
 
@@ -229,7 +229,7 @@ impl DomEngine {
                 activatable: tree.has_activation_handler(node),
                 cursor: tree.visual(node).cursor.or_else(|| slot.and_then(|slot| slot.cursor)),
                 disabled: core.state.contains(State::DISABLED),
-                hidden: core.flags.contains(NodeFlags::HIDDEN) || tree.layout_style_ref(node).display == Display::None,
+                hidden: core.flags.contains(NodeFlags::DECORATIVE) || tree.layout_style_ref(node).display == Display::None,
                 role: slot.and_then(|slot| slot.role),
                 select: tree.user_select(node),
             });

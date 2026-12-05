@@ -95,6 +95,7 @@ pub(crate) fn code_content(
         })
         .shrink(0.0)
         .selectable(false)
+        .decorative()
         .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).muted));
         let content = text(move |read: &mut ReadCx<'_>| read.get(value));
         hstack()
@@ -105,7 +106,8 @@ pub(crate) fn code_content(
             .child(if wrap { content.min_width(0).grow(1.0) } else { content.shrink(0.0).text_wrap(TextWrap::None) })
     });
     code = code.child(rows);
-    code_shell(build, header, options, search.view(code))
+    let find = search.clone();
+    code_shell(build, header, options, search.view(code)).semantic_action("find", "find(query)", move |write, args| find.find(write, args))
 }
 
 /// Shared header and fold behavior for code and patch previews.
@@ -182,7 +184,20 @@ pub(crate) fn code_shell(build: &mut BuildCx<'_>, source: ReadSignal<(Arc<str>, 
             let hide = read.get(folded) && fold_after.is_some_and(|limit| read.with(source, |(_, code)| line_count(code) > limit));
             patch.display(if hide { Display::None } else { Display::Flex })
         }))
-        .label(filename.unwrap_or_else(|| "Code".into()))
+        .semantic_role(SemanticRole::Code)
+        .semantic_label(filename.unwrap_or_else(|| "Code".into()))
+        .semantic_data(move |read| {
+            let (language, lines) = read.with(source, |(language, code)| (language.to_string(), line_count(code)));
+            crate::semantic::object([("language", language.into()), ("lines", lines.into()), ("folded", read.get(folded).into())])
+        })
+        .semantic_action("fold", "fold(boolean)", move |write, args| {
+            let Some(value) = args.and_then(SemanticValue::as_bool) else { return false };
+            if fold_after.is_none_or(|limit| write.with(source, |(_, code)| line_count(code) <= limit)) {
+                return false;
+            }
+            write.set(folded, value);
+            true
+        })
 }
 
 fn ghost(label: impl IntoText, action: impl Fn(&mut WriteCx<'_>) + 'static) -> El {

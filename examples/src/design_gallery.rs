@@ -171,7 +171,7 @@ pub fn view_with(build: &mut BuildCx<'_>, options: GalleryOptions) -> El {
                 .border_bottom(1)
                 .border_color(ColorToken::Border)
                 .background(ColorToken::Surface)
-                .child(text(TITLE).role(Role::Heading).level(1).font(Font::Title1).font_weight(700))
+                .child(text(TITLE).semantic_role(SemanticRole::Heading).level(1).font(Font::Title1).font_weight(700))
                 .child(sidebar),
         )
         .child(scroll_area().expand().min_height(0).padding(spacing_steps(4.0)).child(
@@ -192,7 +192,7 @@ fn section(title: &str) -> El {
         .padding(12)
         .shape(Shape::Rounded(22.into()))
         .background(ColorToken::Fill)
-        .child(text(title).role(Role::Heading).level(2).font(Font::Headline))
+        .child(text(title).semantic_role(SemanticRole::Heading).level(2).font(Font::Headline))
 }
 
 fn tiles() -> El {

@@ -100,7 +100,7 @@ fn tree_projects_reactive_children_and_keeps_focus_by_key() {
 
     let root = node(&driver, window, "tree");
     let parent = node(&driver, window, "item-10");
-    assert_eq!(tree(&driver, window).semantics(root).unwrap().role, Some(Role::Tree));
+    assert_eq!(tree(&driver, window).semantics(root).unwrap().role, Some(SemanticRole::Tree));
     assert_eq!(tree(&driver, window).semantics(root).unwrap().group_current, Some(parent));
     assert_eq!(tree(&driver, window).semantics(parent).unwrap().expanded, Some(false));
     assert!(tree(&driver, window).test_ids("item-12").is_empty());
@@ -116,7 +116,7 @@ fn tree_projects_reactive_children_and_keeps_focus_by_key() {
     assert_eq!(tree(&driver, window).focus(), Some(child));
     assert_eq!(tree(&driver, window).semantics(root).unwrap().group_current, Some(child));
     let semantics = tree(&driver, window).semantics(child).unwrap();
-    assert_eq!(semantics.role, Some(Role::TreeItem));
+    assert_eq!(semantics.role, Some(SemanticRole::Item));
     assert_eq!(semantics.expanded, None);
     assert_eq!(semantics.level, Some(2));
     assert_eq!(driver.app_mut().update(|w| w.get(selected)).unwrap(), None);

@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 pub(crate) fn block_image(url: &str, alt: &str) -> El {
     if url.is_empty() {
-        return text(alt.to_owned()).label(alt.to_owned()).role(Role::Image).foreground(ColorToken::LabelSecondary);
+        return text(alt.to_owned()).label(alt.to_owned()).semantic_role(SemanticRole::Media).foreground(ColorToken::LabelSecondary);
     }
     image_source(ImageSource::Uri(Arc::from(url)))
         .object_fit(ObjectFit::Contain)
         .max_width(fraction(1.0))
-        .role(Role::Image)
+        .semantic_role(SemanticRole::Media)
         .label(alt.to_owned())
 }
 

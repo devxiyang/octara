@@ -1,9 +1,6 @@
 //! Numeric slider behavior using the caller’s track geometry.
 
-use crate::headless::{
-    core::control::Control,
-    core::numeric::{Range, consumed},
-};
+use crate::headless::{core::control::Control, core::numeric::Range};
 use octara::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -39,20 +36,24 @@ impl SliderState {
         assert!(diameter.is_finite() && diameter >= 0.0, "slider requires a finite nonnegative thumb diameter");
         let inset = diameter / 2.0;
         element
-            .role(Role::Slider)
+            .semantic_role(SemanticRole::Input)
             .observe_geometry(self.bounds)
             .focusable()
             .numeric_range(bind(move |read| self.range.expose(Some(self.value(read)))))
+            .semantic_action("set_value", "set_value(number)", move |write, args| {
+                let Some(value) = args.and_then(SemanticValue::as_f64).filter(|value| value.is_finite()) else { return false };
+                self.set(write, value);
+                true
+            })
+            .semantic_action("step", "step(integer)", move |write, args| {
+                let Some(steps) = args.and_then(SemanticValue::as_i64).and_then(|steps| i32::try_from(steps).ok()) else { return false };
+                let current = write.read(|read| self.value(read));
+                self.set(write, self.range.step_by(current, steps));
+                true
+            })
             .behavior_first(|behavior| {
                 behavior
                     .on_key(move |write, event| self.key(write, event))
-                    .handle(HandlerKind::Accessibility, move |write, event| {
-                        let HandlerEvent::Accessibility(action) = event else { return HandlerOutcome::default() };
-                        let current = write.read(|read| self.value(read));
-                        let Some(Some(value)) = self.range.request(Some(current), action) else { return HandlerOutcome::default() };
-                        self.set(write, value);
-                        consumed()
-                    })
                     .on(HandlerKind::Press, move |write, event| {
                         if let HandlerEvent::Interaction { local_pos: Some(at), .. } = event {
                             self.move_to(write, at.x, inset);

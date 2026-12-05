@@ -29,7 +29,7 @@ type Decisions = Signal<HashMap<&'static str, String>>;
 
 fn action(label: impl IntoText, press: impl Fn(&mut WriteCx<'_>) + 'static) -> El {
     text(label)
-        .role(Role::Button)
+        .semantic_role(SemanticRole::Button)
         .focusable()
         .min_height(36)
         .padding(octara::Edges::horizontal(spacing_steps(3.0)))
@@ -80,7 +80,7 @@ fn approval_form(cx: &mut BuildCx<'_>, id: &'static str, decisions: Decisions) -
                 .border_color(ColorToken::Border)
                 .for_state(State::FOCUS_VISIBLE, |p| p.border_color(ColorToken::Focus)),
         )
-        .child(show(move |r| r.get(invalid), |_| text(NOTE_REQUIRED).test_id("review-note-error").role(Role::Status).live(Live::Polite)))
+        .child(show(move |r| r.get(invalid), |_| text(NOTE_REQUIRED).test_id("review-note-error").semantic_role(SemanticRole::Status)))
         .child(action("Approve", approve).test_id("review-approve").align_self(AlignItems::Start))
 }
 
@@ -124,7 +124,7 @@ fn view(cx: &mut BuildCx<'_>) -> El {
     });
     let list = vstack()
         .test_id("review-list")
-        .role(Role::List)
+        .semantic_role(SemanticRole::List)
         .label("Documents")
         .spacing(spacing_steps(2.0))
         .width(fraction(1.0))
@@ -134,7 +134,7 @@ fn view(cx: &mut BuildCx<'_>) -> El {
             show(
                 move |r| r.with(visible, |rows| rows.iter().any(|(key, _)| *key == id)),
                 move |_| {
-                    vstack().role(Role::ListItem).child(
+                    vstack().semantic_role(SemanticRole::Item).child(
                         action(doc.title, move |w| w.set(selection, Some(id)))
                             .test_id(format!("review-item-{id}"))
                             .selected(move |r: &mut ReadCx<'_>| r.get(active) == Some(id))
@@ -150,7 +150,7 @@ fn view(cx: &mut BuildCx<'_>) -> El {
         .background(ColorToken::Canvas)
         .foreground(ColorToken::Label)
         .overflow_y(Overflow::Scroll)
-        .child(text("Document review").test_id("review-heading").role(Role::Heading).font(Font::Title2).font_weight(600))
+        .child(text("Document review").test_id("review-heading").semantic_role(SemanticRole::Heading).font(Font::Title2).font_weight(600))
         .child(
             hstack()
                 .spacing(spacing_steps(2.0))
@@ -167,8 +167,7 @@ fn view(cx: &mut BuildCx<'_>) -> El {
                     .test_id("review-counts")
                     .font(Font::Subheadline)
                     .foreground(ColorToken::LabelSecondary)
-                    .role(Role::Status)
-                    .live(Live::Polite)
+                    .semantic_role(SemanticRole::Status)
                     .align_self(AlignItems::Center),
                 ),
         )

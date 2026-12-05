@@ -37,7 +37,7 @@ octara-core = { workspace = true, optional = true }
 
 [dev-dependencies]
 octara-inspect.workspace = true
-octara-pipeline = { workspace = true, features = ["paint", "a11y"] }
+octara-pipeline = { workspace = true, features = ["paint"] }
 octara-render.workspace = true
 png.workspace = true
 serde_json.workspace = true

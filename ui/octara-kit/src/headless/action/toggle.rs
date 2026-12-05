@@ -22,6 +22,6 @@ impl ToggleState {
     }
 
     pub fn button<C>(self, element: El<C>) -> El<C> {
-        checkable(element, self.pressed, Role::Button)
+        checkable(element, self.pressed, SemanticRole::Button)
     }
 }

@@ -24,7 +24,7 @@ pub fn default_list(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
         let tight = spacing.project(r, |block| matches!(block.kind, Kind::List { tight: true, .. }));
         r.with(theme, |t| if tight { t.tight_list_gap } else { t.loose_list_gap })
     });
-    vstack().role(Role::List).style_with(move |r, p| p.spacing(r.get(gap))).child(each(items, move |b, key, item| {
+    vstack().semantic_role(SemanticRole::List).style_with(move |r, p| p.spacing(r.get(gap))).child(each(items, move |b, key, item| {
         let item = b.memo(move |r| r.try_get(item));
         let index = key.index as u64;
         let bullet = move |r: &mut ReadCx<'_>| {
@@ -37,13 +37,13 @@ pub fn default_list(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
         let done = move |r: &mut ReadCx<'_>| r.with(item, |item| item.as_ref().is_some_and(|item| item.task == Some(true)));
         let renderer = context.renderer.clone();
         hstack()
-            .role(Role::ListItem)
+            .semantic_role(SemanticRole::Item)
             .align(octara::Align::Start)
             .style_with(move |r, p| p.spacing(r.with(theme, |t| t.list.marker_gap)))
             .child(show(
                 move |r| r.get(start).is_some() || !is_task(r),
                 move |_| {
-                    text(bullet).select_none().a11y_hidden().monospaced_digits(true).shrink(0.0).style_with(move |r, p| {
+                    text(bullet).select_none().decorative().monospaced_digits(true).shrink(0.0).style_with(move |r, p| {
                         p.min_width(if r.get(start).is_some() { spacing_steps(5.0) } else { spacing_steps(3.0) })
                             .foreground(r.with(theme, |t| t.list.marker_color))
                     })
@@ -56,7 +56,8 @@ pub fn default_list(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                 })
                 .shrink(0.0)
                 .select_none()
-                .role(Role::CheckBox)
+                .checkbox_style()
+                .semantic_role(SemanticRole::Toggle)
                 .checked(done)
                 .label(move |r: &mut ReadCx<'_>| {
                     r.with(item, |item| item.as_ref().map(|item| crate::block_text(item.blocks.iter())).unwrap_or_default())

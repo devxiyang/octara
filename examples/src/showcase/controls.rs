@@ -93,5 +93,5 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
                 )
                 .child(menu(actions).test_id("controls-menu").trigger(button("Actions").build()).build(cx)),
         )
-        .child(text(status).test_id("controls-status").role(Role::Status).live(Live::Polite).font(Font::Subheadline))
+        .child(text(status).test_id("controls-status").semantic_role(SemanticRole::Status).font(Font::Subheadline))
 }

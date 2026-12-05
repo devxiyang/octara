@@ -1,6 +1,5 @@
-#![cfg(feature = "a11y")]
+#![cfg(feature = "paint")]
 
-use accesskit::NodeId as AccessNodeId;
 use octara_core::model::geometry::{Placement, Point, Rect, Size, WindowViewport};
 use octara_core::model::identity::TreeId;
 use octara_core::model::overlay::AnchorTarget;
@@ -12,12 +11,10 @@ use octara_core::model::style::{
 use octara_core::model::text::Wrap;
 use octara_core::model::theme::Color as PaintColor;
 use octara_core::runtime::HostEngine;
-use octara_core::runtime::engine::AccessibilityConsumer;
 use octara_core::tree::tables::{AuthoredStyle, SemanticsSlot};
 use octara_core::tree::transaction::{OverlaySpec, PendingNode};
 use octara_core::tree::{NodeChange, NodeContent, NodeId, NodeRef, NodeSpec, RuntimeOp, Tree, TreeDelta, TxBuilder};
-use octara_pipeline::{NativeEngine, NativeEngineConfig, a11y::node_identity};
-use std::collections::{HashMap, HashSet};
+use octara_pipeline::{NativeEngine, NativeEngineConfig};
 
 const ROW_COUNT: usize = 160;
 const ROW_HEIGHT: f32 = 44.0;
@@ -32,11 +29,9 @@ fn viewport(height: f32) -> WindowViewport {
     WindowViewport { size: Size::new(320.0, height), scale: 1.0, safe_area: None, keyboard_inset: 0.0 }
 }
 
-fn engine(tree: &Tree) -> NativeEngine {
-    let engine = NativeEngine::new(NativeEngineConfig { check_layout_cache: true, check_a11y_cache: true, ..Default::default() })
-        .with_telemetry_backend(octara_core::model::telemetry::FrameBackend::DstHeadless);
-    engine.set_accessibility_active(tree, AccessibilityConsumer::Inspector, true);
-    engine
+fn engine() -> NativeEngine {
+    NativeEngine::new(NativeEngineConfig { check_layout_cache: true, ..Default::default() })
+        .with_telemetry_backend(octara_core::model::telemetry::FrameBackend::DstHeadless)
 }
 
 fn style(base: impl IntoIterator<Item = StyleProp>) -> NodeChange {
@@ -168,7 +163,7 @@ fn clipped_sidebar_hover_projects_only_the_changed_row() {
     let (rows, initial) = fixed_sidebar(&mut tree);
     let row = &rows[1];
     let viewport = viewport(440.0);
-    let mut engine = engine(&tree);
+    let mut engine = engine();
     engine.project(&tree, &initial, viewport, 0.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
 
@@ -246,7 +241,7 @@ fn row_growth_moves_later_rows_without_reprojecting_their_descendants() {
     let mut initial = tree.initial_delta();
     initial.merge(mounted);
     let viewport = viewport((ROW_COUNT + 2) as f32 * LINE_HEIGHT);
-    let mut engine = engine(&tree);
+    let mut engine = engine();
     engine.project(&tree, &initial, viewport, 0.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
 
@@ -260,29 +255,8 @@ fn row_growth_moves_later_rows_without_reprojecting_their_descendants() {
         .map(|node| (node, engine.geometry(node).unwrap(), engine.interaction_bounds(&tree, node).unwrap()))
         .collect();
 
-    // Include synthetic AccessKit text runs among the descendants that must stay untouched.
-    let published = engine.latest().unwrap();
-    let snapshot = engine
-        .sample_capture(&tree, published.viewport, published.sampled_at)
-        .unwrap()
-        .accessibility()
-        .cloned()
-        .expect("sampled accessibility tree");
-    let access_nodes: HashMap<_, _> = snapshot.nodes.iter().map(|(id, node)| (*id, node)).collect();
-    let mut pending: Vec<_> = shifted.iter().flat_map(|&row| access_nodes[&node_identity(row)].children().iter().copied()).collect();
-    let mut access_descendants = HashSet::new();
-    while let Some(id) = pending.pop() {
-        assert!(access_descendants.insert(id));
-        pending.extend(access_nodes[&id].children());
-    }
-    for (node, _, _) in &descendants {
-        assert!(access_descendants.contains(&node_identity(*node)), "descendant {node:?} must be exposed before growth");
-    }
-    assert!(access_descendants.len() > descendants.len(), "the fixture must expose synthetic text runs");
-
     let layout_before = engine.layout_work();
     let text_before = engine.text_work();
-    let access_before = engine.accessibility_work();
     let last_row_center = (ROW_COUNT as f32 - 0.5) * LINE_HEIGHT;
     assert_eq!(hit(&engine, &tree, Point::new(200.0, last_row_center)), rows.last().copied());
     let mut tx = tree.transaction();
@@ -291,21 +265,9 @@ fn row_growth_moves_later_rows_without_reprojecting_their_descendants() {
     engine.project(&tree, &delta, viewport, 0.1).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.1));
 
-    let frame = engine.latest().unwrap();
-    let access = engine.accessibility_work();
-    let update = frame.accessibility.as_ref().expect("the shifted row transforms must be published");
-    let updated: HashSet<AccessNodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
-    let projected = frame.text_work.nodes_projected - text_before.nodes_projected;
-    let nodes_built = access.nodes_built - access_before.nodes_built;
-    let geometry_updates = access.geometry_updates - access_before.geometry_updates;
-    let candidates = access.candidates - access_before.candidates;
-    let descendant_updates = updated.intersection(&access_descendants).count();
+    let projected = engine.text_work().nodes_projected - text_before.nodes_projected;
     let frames = engine.layout_work().frames - layout_before.frames;
-    println!(
-        "Row 100 growth: {frames} layout frames, {projected} text projections, {candidates} accessibility candidates, \
-         {nodes_built} accessibility builds, {geometry_updates} accessibility geometry updates, \
-         {descendant_updates} published accessibility descendant updates"
-    );
+    println!("Row 100 growth: {frames} layout frames, {projected} text projections");
 
     assert_eq!(engine.interaction_bounds(&tree, rows[GROWING_ROW]), Some(Rect { h: 2.0 * LINE_HEIGHT, ..growing_bounds }));
     assert_eq!(engine.text_geometry(&tree, growing_text).unwrap().lines.len(), 2);
@@ -318,9 +280,6 @@ fn row_growth_moves_later_rows_without_reprojecting_their_descendants() {
         assert_eq!(engine.interaction_bounds(&tree, node), Some(Rect { y: world.y + LINE_HEIGHT, ..world }));
     }
     assert_eq!(projected, 1, "only the growing text node needs projection");
-    assert_eq!(nodes_built, 1, "only the growing text needs a semantic rebuild");
-    assert_eq!(geometry_updates, shifted.len() as u64 + 2, "the changed row and its content need patches along with the shifted rows");
-    assert_eq!(descendant_updates, 0, "row transforms carry all accessibility descendants");
 }
 
 #[test]
@@ -348,7 +307,7 @@ fn anchor_fit_projects_only_the_overlay_subtree() {
     let [overlay, body] = [overlay, body].map(|node| receipt.node(node).unwrap());
     initial.merge(mounted);
     let viewport = viewport(440.0);
-    let mut engine = engine(&tree);
+    let mut engine = engine();
     let feedback = engine.project(&tree, &initial, viewport, 0.0).unwrap();
     let mut settled = TreeDelta::default();
     for update in feedback.updates {
@@ -430,7 +389,7 @@ fn strict_containment_isolates_intrinsic_size_fixed_positioning_and_paint() {
     let mut initial = tree.initial_delta();
     initial.merge(mounted);
     let viewport = viewport(160.0);
-    let mut engine = engine(&tree);
+    let mut engine = engine();
     engine.project(&tree, &initial, viewport, 0.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(0.0));
 
@@ -456,11 +415,9 @@ fn strict_containment_isolates_intrinsic_size_fixed_positioning_and_paint() {
     assert_eq!(engine.interaction_bounds(&tree, boundary), Some(boundary_rect));
     assert_eq!(engine.interaction_bounds(&tree, overflow), Some(Rect::new(0.0, 30.0, 80.0, 152.0)));
     assert_eq!(engine.interaction_bounds(&tree, fixed), Some(fixed_rect));
+    let range = engine.scroll_range(port).unwrap();
+    assert_eq!((range.max.x, range.max.y), (0.0, 0.0));
     let sample = engine.sample_capture(&tree, viewport, std::time::Duration::from_secs_f64(0.1)).unwrap();
-    let snapshot = sample.accessibility().unwrap();
-    let (_, access_port) = snapshot.nodes.iter().find(|(id, _)| *id == node_identity(port)).unwrap();
-    assert_eq!(access_port.scroll_x_max(), Some(0.0));
-    assert_eq!(access_port.scroll_y_max(), Some(0.0));
     let frame = sample.observe().unwrap();
     let draw = frame.draws_for(fixed).next().expect("visible fixed descendant");
     assert_eq!(draw.bounds(), fixed_rect);

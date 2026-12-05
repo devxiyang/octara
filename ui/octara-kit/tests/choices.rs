@@ -35,10 +35,7 @@ fn node<'a>(snapshot: &'a TreeSnapshot, test_id: &str) -> &'a NodeSnapshot {
 }
 
 fn focus(driver: &mut HeadlessDriver, window: WindowId, target: TargetRef) {
-    let receipt = driver.execute(AgentRequest::new(
-        Some(window),
-        AgentCommand::Act { target, action: AgentAction::Accessibility { action: A11yAction::Focus } },
-    ));
+    let receipt = driver.execute(AgentRequest::new(Some(window), AgentCommand::Act { target, action: AgentAction::Focus }));
     assert_eq!(receipt.handled, Some(true), "{receipt:?}");
 }
 
@@ -289,7 +286,7 @@ fn select_composition_precedes_selection_and_virtual_navigation_reveals_the_acti
 
     let initial = observe(&mut driver, window);
     let input = node(&initial, "query").target;
-    assert_eq!(node(&initial, "query").role, Some(Role::EditableComboBox));
+    assert_eq!(node(&initial, "query").role, Some(SemanticRole::Select));
     focus(&mut driver, window, input);
     assert!(key(&mut driver, window, Key::Down));
     let opened = observe(&mut driver, window);

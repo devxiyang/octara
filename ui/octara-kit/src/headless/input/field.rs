@@ -20,7 +20,7 @@ impl FieldsetState {
     }
 
     pub fn legend<C>(self, element: El<C>) -> El<C> {
-        element.role(Role::Label).id(self.id.part("legend"))
+        element.semantic_role(SemanticRole::Text).id(self.id.part("legend"))
     }
 }
 
@@ -50,7 +50,7 @@ impl FieldState {
     }
 
     pub fn label<C>(self, element: El<C>) -> El<C> {
-        element.role(Role::Label).id(self.label_id())
+        element.semantic_role(SemanticRole::Text).id(self.label_id())
     }
 
     pub fn description<C>(self, element: El<C>) -> El<C> {
@@ -68,15 +68,17 @@ pub fn fieldset<C, V: IntoView + 'static>(
     state: FieldsetState,
     content: impl FnOnce(&mut BuildCx<'_>) -> V + 'static,
 ) -> El<C> {
-    element.role(Role::Group).labelled_by(state.id.part("legend")).disabled_when(state.disabled).child(scoped(move |build| {
-        state.provide(build);
-        content(build)
-    }))
+    element.semantic_role(SemanticRole::Container).labelled_by(state.id.part("legend")).disabled_when(state.disabled).child(scoped(
+        move |build| {
+            state.provide(build);
+            content(build)
+        },
+    ))
 }
 
 /// Configures a field group and provides its state to dynamically built descendants.
 pub fn field<C, V: IntoView + 'static>(element: El<C>, state: FieldState, content: impl FnOnce(&mut BuildCx<'_>) -> V + 'static) -> El<C> {
-    element.role(Role::Group).child(scoped(move |build| {
+    element.semantic_role(SemanticRole::Container).child(scoped(move |build| {
         state.provide(build);
         content(build)
     }))

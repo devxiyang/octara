@@ -6,7 +6,7 @@ use crate::model::ask::{Answer, AskId, ClipboardItem, ServiceId, ServiceOutcome}
 use crate::model::geometry::{Point, Size, Vec2, WindowViewport};
 use crate::model::identity::{EditorSessionId, ExitTicket, TargetGuard};
 use crate::model::native::NativeMeasureTicket;
-use crate::model::semantics::A11yAction;
+use crate::model::semantic::SemanticAction;
 pub use crate::model::text::{CommitKind, TextEdit};
 use crate::model::window::{SystemPreferences, WindowChrome, WindowGeometry};
 use serde::{Deserialize, Serialize};
@@ -495,7 +495,8 @@ pub enum HostReply {
     NativeLive { target: TargetGuard, live: bool },
     NativeMeasurement { ticket: NativeMeasureTicket, size: Size },
     ExitFinished(ExitTicket),
-    AccessibilityAction { target: TargetGuard, action: A11yAction },
+    SemanticAction { target: TargetGuard, action: SemanticAction },
+    ContextMenuRequested { target: TargetGuard },
 }
 
 /// The cursor requested by the active target.

@@ -42,6 +42,6 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
                 .on_submit(move |w| w.update(refresh, |value| *value += 1))
                 .width(260),
         )
-        .child(text(result).role(Role::Status).live(Live::Polite))
+        .child(text(result).semantic_role(SemanticRole::Status))
         .child(button("Search again").on_tap(move |w| w.update(refresh, |value| *value += 1)))
 }

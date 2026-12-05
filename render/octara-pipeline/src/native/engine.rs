@@ -1,8 +1,6 @@
 //! Native engine projection and input through the host interface.
 
 use super::*;
-#[cfg(feature = "a11y")]
-use octara_core::runtime::task::WorkerQos;
 
 impl HostEngine for NativeEngine {
     fn register_caches(&mut self, caches: &Arc<octara_core::runtime::memory::CacheCoordinator>) {
@@ -32,15 +30,6 @@ impl HostEngine for NativeEngine {
 
     fn set_frame_interval(&mut self, interval: Duration) {
         self.frame_interval = (!interval.is_zero()).then_some(interval);
-    }
-
-    #[cfg(feature = "a11y")]
-    fn set_accessibility_active(&self, tree: &Tree, consumer: AccessibilityConsumer, active: bool) {
-        let publication = &self.access;
-        publication.set_active(consumer, active);
-        if active && self.frame != 0 && !publication.has_tree() {
-            self.accessibility.activate(tree, &self.layout, &self.text, self.committed_scale, self.config.check_a11y_cache);
-        }
     }
 
     fn set_window_active(&mut self, active: bool) {
@@ -125,21 +114,6 @@ impl HostEngine for NativeEngine {
             cold.project_with_shaping(tree, delta, layout_viewport, &mut text);
             self.check_layout(tree, &cold);
         }
-        #[cfg(feature = "a11y")]
-        {
-            let workers = self.semantic_workers();
-            let access_active = self.access.active();
-            let accessibility = &mut self.accessibility;
-            let layout = &self.layout;
-            let text = &mut self.text;
-            let verify = self.config.check_a11y_cache;
-            let mut project = move || accessibility.project(tree, delta, layout, text, viewport.scale, verify);
-            if access_active {
-                workers.run_scoped(WorkerQos::Utility, project);
-            } else {
-                project();
-            }
-        }
         self.native.project(tree, &self.layout, viewport);
         let interval = self.frame_interval.unwrap_or(Duration::from_nanos(16_666_667));
         let resize_deadline = self.layout.resize_reconciliation_deadline(sampled_at, interval);
@@ -149,7 +123,6 @@ impl HostEngine for NativeEngine {
 
     fn commit(&mut self, tree: &mut Tree, viewport: WindowViewport, now: Duration) -> CommitOutput {
         self.frame = self.frame.checked_add(1).expect("native frame identity exhausted");
-        self.committed_scale = viewport.scale;
         self.committed_at = now;
         self.layout.publish_geometry(tree);
         self.layout.commit_stage();
@@ -164,12 +137,6 @@ impl HostEngine for NativeEngine {
             self.paint.commit();
         }
         self.text.commit_stage();
-        #[cfg(feature = "a11y")]
-        let accessibility = self.accessibility.commit();
-        #[cfg(feature = "a11y")]
-        if let Some(update) = &accessibility {
-            self.access.publish_logical(self.frame, update.clone());
-        }
         let epoch = self.advance_epoch();
         let (native_changes, measurements) = self.native.commit(epoch);
         self.pending_native_changes.extend(native_changes);
@@ -194,8 +161,6 @@ impl HostEngine for NativeEngine {
                 })
             }),
             text_work: self.text_work(),
-            #[cfg(feature = "a11y")]
-            accessibility,
             measurements,
             editor_stamp,
             editor_caret,
@@ -216,8 +181,6 @@ impl HostEngine for NativeEngine {
         self.pending_animations.transactions.clear();
         self.pending_animations.origins.clear();
         self.text.rollback_stage();
-        #[cfg(feature = "a11y")]
-        self.accessibility.reset_staging();
         self.native.rollback();
     }
 

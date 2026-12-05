@@ -41,7 +41,7 @@ mod browser {
                 let content = vstack()
                     .child(
                         hstack()
-                            .role(Role::Button)
+                            .semantic_role(SemanticRole::Button)
                             .focusable()
                             .test_id("press")
                             .on_gesture(move |_, event| {

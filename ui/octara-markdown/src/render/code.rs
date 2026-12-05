@@ -116,7 +116,7 @@ pub fn default_code_block(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                         text(move |r: &mut ReadCx<'_>| format!("{number:>width$}", width = r.get(digits)))
                             .text_wrap(TextWrap::None)
                             .select_none()
-                            .a11y_hidden()
+                            .decorative()
                             .monospaced_digits(true)
                             .text_align(TextAlign::Right)
                             .foreground(ColorToken::LabelSecondary)
@@ -166,7 +166,7 @@ fn code_copy(build: &mut BuildCx<'_>, block: &RenderBlock, code: CodeSource, loc
     let caption = move |r: &mut ReadCx<'_>| if r.get(reset).is_some() { locale.copied } else { locale.copy };
     let renderer = block.context.renderer.clone();
     let action = renderer.on_code_copy().is_some().then(|| CodeAction::new(build, block));
-    focus_outline(text(caption).track_interaction().role(Role::Button).focusable())
+    focus_outline(text(caption).track_interaction().semantic_role(SemanticRole::Button).focusable())
         .label(caption)
         .select_none()
         .font(Font::Caption)

@@ -78,7 +78,7 @@ bitflags! {
     pub struct NodeFlags: u32 {
         const ATTACHED           = 1 << 0;
         const EXITING            = 1 << 1;
-        const HIDDEN             = 1 << 2;
+        const DECORATIVE             = 1 << 2;
         const FOCUSABLE          = 1 << 3;
         const FOCUS_PREFERRED    = 1 << 4;
         const PRESERVE_FOCUS     = 1 << 5;
@@ -100,11 +100,17 @@ bitflags! {
         const PARKED = 1 << 19;
         const DISMISS_KEYBOARD_IMMEDIATELY = 1 << 20;
         const DISMISS_KEYBOARD_INTERACTIVELY = 1 << 21;
+        /// Redacts this subtree in semantic observations.
+        const SENSITIVE = 1 << 22;
+        /// Render a horizontal terminal rule in this node's cell row.
+        const CELL_RULE = 1 << 23;
+        const CHECKBOX_STYLE = 1 << 24;
+        const SWITCH_STYLE = 1 << 25;
     }
 }
 
 impl NodeFlags {
-    const AUTHORED: Self = Self::HIDDEN
+    const AUTHORED: Self = Self::DECORATIVE
         .union(Self::FOCUSABLE)
         .union(Self::FOCUS_PREFERRED)
         .union(Self::PRESERVE_FOCUS)
@@ -117,7 +123,11 @@ impl NodeFlags {
         .union(Self::INTERACTION_STATE)
         .union(Self::WINDOW_DRAG_REGION)
         .union(Self::DISMISS_KEYBOARD_IMMEDIATELY)
-        .union(Self::DISMISS_KEYBOARD_INTERACTIVELY);
+        .union(Self::DISMISS_KEYBOARD_INTERACTIVELY)
+        .union(Self::SENSITIVE)
+        .union(Self::CELL_RULE)
+        .union(Self::CHECKBOX_STYLE)
+        .union(Self::SWITCH_STYLE);
 }
 
 #[repr(C, align(64))]

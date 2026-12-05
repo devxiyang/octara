@@ -320,7 +320,7 @@ impl MarkdownComposer {
             .value(self.model)
             .editor_backend(Arc::new(presentation::MarkdownBackend))
             .observe_editor(self.editor)
-            .role(Role::EditableComboBox)
+            .semantic_role(SemanticRole::Select)
             .expanded(open)
             .controls(bind(move |read| read.get(open).then(|| controls.clone())))
             .active_descendant(bind(move |read| read.get(open).then(|| option_id(read.get(selected)))))
@@ -380,7 +380,7 @@ impl MarkdownComposer {
                     .panel(vstack())
                     .labelled_by(None::<String>)
                     .label("Suggestions")
-                    .role(Role::ListBox)
+                    .semantic_role(SemanticRole::List)
                     .min_height(0)
                     .shrink(1.0)
                     .scroll(octara::Axis::Vertical)
@@ -389,7 +389,7 @@ impl MarkdownComposer {
                     let active = build.memo(move |read| read.get(selected) == index);
                     let option = hstack()
                         .id(option_id(index))
-                        .role(Role::ListBoxOption)
+                        .semantic_role(SemanticRole::Item)
                         .label(move |read: &mut ReadCx<'_>| read.try_with(item, |item| item.label.clone()).unwrap_or_default())
                         .description(move |read: &mut ReadCx<'_>| read.try_with(item, completion_description).unwrap_or_default())
                         .selected(active)
@@ -403,7 +403,7 @@ impl MarkdownComposer {
                                 choose(write, item);
                             }
                         })
-                        .child(render_row(build, item, active).a11y_hidden())
+                        .child(render_row(build, item, active).decorative())
                 }))
             },
         )

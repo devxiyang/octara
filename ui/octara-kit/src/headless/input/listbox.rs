@@ -198,7 +198,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> Picker<K, T> {
 
     pub(crate) fn button<C>(self, el: El<C>) -> El<C> {
         el.id(self.id.part("button"))
-            .role(Role::Button)
+            .semantic_role(SemanticRole::Button)
             .focusable()
             .disabled_when(bind(move |r| !r.get(self.available)))
             .expanded(bind(move |r| self.is_open(r)))
@@ -208,7 +208,10 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> Picker<K, T> {
 
     pub(crate) fn options_part<C>(self, el: El<C>) -> El<C> {
         self.option_commands(
-            el.id(self.options_id()).role(Role::ListBox).multi_selectable(self.selection.is_multiple()).preserve_focus_on_press(),
+            el.id(self.options_id())
+                .semantic_role(SemanticRole::List)
+                .multi_selectable(self.selection.is_multiple())
+                .preserve_focus_on_press(),
         )
     }
 
@@ -257,7 +260,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> Picker<K, T> {
         let selected = key.clone();
         let label = key.clone();
         el.id(self.option_id(&key))
-            .role(Role::ListBoxOption)
+            .semantic_role(SemanticRole::Item)
             .label(bind(move |r| self.collection.label(r, &label).unwrap_or_default()))
             .preserve_focus_on_press()
             .disabled_when(bind(move |r| !self.collection.is_enabled(r, &disabled)))

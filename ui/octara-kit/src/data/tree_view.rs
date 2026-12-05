@@ -131,7 +131,7 @@ fn branch_row<K: Clone + Eq + Hash + 'static>(state: TreeViewState<K>, key: &K, 
                     .grow(0.0)
                     .width(spacing_steps(6.5))
                     .for_input_mode(InputMode::Touch, |style| style.min_width(TOUCH_TARGET))
-                    .a11y_hidden();
+                    .decorative();
             }
             let key = key.clone();
             hstack()
@@ -141,7 +141,7 @@ fn branch_row<K: Clone + Eq + Hash + 'static>(state: TreeViewState<K>, key: &K, 
                 .distribute(octara::Distribute::Center)
                 .corner_radius(RadiusToken::Small)
                 .hover(|style| style.background(ColorToken::FillHover))
-                .a11y_hidden()
+                .decorative()
                 .preserve_focus_on_press()
                 .child(
                     icon(crate::icons::CARET_RIGHT.into())

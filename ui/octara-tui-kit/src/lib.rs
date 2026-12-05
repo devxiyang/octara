@@ -11,6 +11,7 @@ mod overlay;
 mod scroll;
 mod scroll_jump;
 mod search;
+mod semantic;
 mod split;
 mod theme;
 #[cfg(feature = "theme-files")]

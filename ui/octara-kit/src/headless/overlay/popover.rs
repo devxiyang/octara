@@ -65,15 +65,18 @@ impl PopoverState {
     }
 
     pub fn button<C>(self, element: El<C>) -> El<C> {
-        let button =
-            element.id(self.id.part("button")).role(Role::Button).focusable().expanded(self.open).controls(self.panel_id()).behavior_first(
-                |behavior| {
-                    behavior.on_tap(move |write| {
-                        let open = write.read(|read| self.is_open(read));
-                        self.set_open(write, !open);
-                    })
-                },
-            );
+        let button = element
+            .id(self.id.part("button"))
+            .semantic_role(SemanticRole::Button)
+            .focusable()
+            .expanded(self.open)
+            .controls(self.panel_id())
+            .behavior_first(|behavior| {
+                behavior.on_tap(move |write| {
+                    let open = write.read(|read| self.is_open(read));
+                    self.set_open(write, !open);
+                })
+            });
         self.layer.group_member(button)
     }
 
@@ -104,12 +107,12 @@ impl PopoverState {
     }
 
     pub fn panel<C>(self, element: El<C>) -> El<C> {
-        let panel = element.id(self.panel_id()).role(Role::Group).labelled_by(self.id.part("button"));
+        let panel = element.id(self.panel_id()).semantic_role(SemanticRole::Container).labelled_by(self.id.part("button"));
         self.layer.bind(panel, move |write| self.set_open(write, false))
     }
 
     /// Marks a sibling of the panel as decorative. The layer handles outside gestures.
     pub fn backdrop<C>(self, element: El<C>) -> El<C> {
-        element.a11y_hidden()
+        element.decorative()
     }
 }

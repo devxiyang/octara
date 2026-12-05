@@ -514,7 +514,7 @@ pub(crate) fn style(
             }
             ScrollbarVisibility::Hidden => css.push_str("scrollbar-width:none;"),
         }
-    } else if core.flags.contains(NodeFlags::HIDDEN) {
+    } else if core.flags.contains(NodeFlags::DECORATIVE) {
         css.push_str("overflow-anchor:none;");
     }
     if node == tree.root() {

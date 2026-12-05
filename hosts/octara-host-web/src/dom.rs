@@ -7,8 +7,8 @@ use octara::tree::{NodeFlags, NodeId, NodeKind, Tree};
 use octara_core::model::capture::{PaintOutcome, PaintReceipt};
 use octara_core::model::identity::TreeId;
 use octara_core::model::input::ContactTarget;
-use octara_core::model::semantics::{Checked, Live, Orientation, Role, SortDirection};
-use octara_core::model::style::State;
+use octara_core::model::semantic::SemanticRole;
+use octara_core::model::semantics::{Checked, Orientation, SortDirection};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::fmt::Write;
@@ -226,7 +226,9 @@ pub(crate) fn create_element(doc: &Document, tree: &Tree, node: NodeId) -> Resul
         NodeKind::Image => "canvas",
         NodeKind::Link => "a",
         NodeKind::Box if checkbox => "input",
-        NodeKind::Box if tree.semantics(node).and_then(|slot| slot.role) == Some(Role::Button) || tree.has_activation_handler(node) => {
+        NodeKind::Box
+            if tree.semantics(node).and_then(|slot| slot.role) == Some(SemanticRole::Button) || tree.has_activation_handler(node) =>
+        {
             "button"
         }
         _ => "div",
@@ -282,12 +284,12 @@ pub(crate) fn update_semantics(
     let semantics = tree.semantics(node);
     let in_modal = modal.is_none_or(|modal| tree.is_in_modal_scope(node, modal));
     let inert = tree.is_inert(node) || (!in_modal && !modal_ancestors.contains(&node));
-    let expose = in_modal && !inert && !core.flags.contains(NodeFlags::HIDDEN);
+    let expose = in_modal && !inert && !core.flags.contains(NodeFlags::DECORATIVE);
     let disabled = tree.is_disabled(node);
     let role = semantics.and_then(|slot| slot.role).or(match core.kind {
-        NodeKind::Image | NodeKind::Media => Some(Role::Image),
-        NodeKind::Link => Some(Role::Link),
-        _ if tree.has_activation_handler(node) => Some(Role::Button),
+        NodeKind::Image | NodeKind::Media => Some(SemanticRole::Media),
+        NodeKind::Link => Some(SemanticRole::Link),
+        _ if tree.has_activation_handler(node) => Some(SemanticRole::Button),
         _ => None,
     });
     macro_rules! set {
@@ -299,7 +301,7 @@ pub(crate) fn update_semantics(
     set!(
         "role",
         if expose {
-            role.and_then(aria_role)
+            role.and_then(|role| aria_role(role, core.flags, semantics.and_then(|slot| slot.numeric_range).is_some()))
         } else if in_modal || inert {
             None
         } else {
@@ -308,11 +310,11 @@ pub(crate) fn update_semantics(
     )?;
     set!("aria-label", semantics.filter(|_| expose).and_then(|slot| slot.label.as_deref()))?;
     set!("aria-description", semantics.filter(|_| expose).and_then(|slot| slot.description.as_deref().or(slot.tooltip.as_deref())))?;
-    set!("aria-valuetext", semantics.filter(|_| expose).and_then(|slot| slot.a11y_value.as_deref()))?;
+    set!("aria-valuetext", semantics.filter(|_| expose).and_then(|slot| slot.value.as_deref()))?;
     set!("data-octara-id", tree.provenance(node).and_then(|source| source.test_id.as_deref()))?;
     set!("data-octara-action", tree.has_activation_handler(node).then_some(""))?;
     set!("data-octara-preserve-focus", core.flags.contains(NodeFlags::PRESERVE_FOCUS).then_some(""))?;
-    set!("aria-hidden", (inert || core.flags.contains(NodeFlags::HIDDEN)).then_some("true"))?;
+    set!("aria-hidden", (inert || core.flags.contains(NodeFlags::DECORATIVE)).then_some("true"))?;
     set!("aria-disabled", (expose && disabled).then_some("true"))?;
     set!("aria-modal", (modal == Some(node)).then_some("true"))?;
     if matches!(element.local_name().as_str(), "button" | "input" | "textarea") {
@@ -340,7 +342,7 @@ pub(crate) fn update_semantics(
     let visible_semantics = semantics.filter(|_| expose);
     let orientation = visible_semantics.and_then(|slot| {
         slot.orientation.or_else(|| {
-            let group = slot.focus_group.filter(|_| role == Some(Role::TabList))?;
+            let group = slot.focus_group.filter(|_| role == Some(SemanticRole::TabList))?;
             Some(if group.is_vertical() { Orientation::Vertical } else { Orientation::Horizontal })
         })
     });
@@ -354,32 +356,22 @@ pub(crate) fn update_semantics(
         SortDirection::Descending => "descending",
     });
     set!("aria-sort", sort)?;
-    let level = match role {
-        Some(Role::Heading) if expose => Some(visible_semantics.and_then(|slot| slot.level).unwrap_or(2)),
-        Some(Role::TreeItem) => visible_semantics.and_then(|slot| slot.level),
-        _ => None,
+    let level = if role == Some(SemanticRole::Heading) && expose {
+        Some(visible_semantics.and_then(|slot| slot.level).unwrap_or(2))
+    } else {
+        visible_semantics.and_then(|slot| slot.level)
     }
     .map(|level| level.max(1).to_string());
     set!("aria-level", level.as_deref())?;
-    let live = semantics.filter(|_| expose).and_then(|slot| slot.live).map(|live| match live {
-        Live::Off => "off",
-        Live::Polite => "polite",
-        Live::Assertive => "assertive",
-    });
-    set!("aria-live", live)?;
-    let selected = match role {
-        Some(Role::Tab | Role::ListBoxOption) if expose => Some(core.state.contains(State::SELECTED)),
-        Some(Role::TreeItem | Role::Row) => visible_semantics.and_then(|slot| slot.selected),
-        _ => None,
-    };
+    let selected = visible_semantics.and_then(|slot| slot.selected);
     let checked = visible_semantics.and_then(|slot| slot.checked);
     let checked_string = checked.map(|checked| match checked {
         Checked::Unchecked => "false",
         Checked::Checked => "true",
         Checked::Mixed => "mixed",
     });
-    set!("aria-checked", checked_string.filter(|_| role != Some(Role::Button)))?;
-    set!("aria-pressed", checked_string.filter(|_| role == Some(Role::Button)))?;
+    set!("aria-checked", checked_string.filter(|_| role != Some(SemanticRole::Button)))?;
+    set!("aria-pressed", checked_string.filter(|_| role == Some(SemanticRole::Button)))?;
     if let Some(input) = element.dyn_ref::<web_sys::HtmlInputElement>().filter(|input| input.type_() == "checkbox") {
         undo.check(input, checked == Some(Checked::Checked), checked == Some(Checked::Mixed));
     }
@@ -430,58 +422,32 @@ pub(crate) fn update_relations(
     Ok(())
 }
 
-fn aria_role(role: Role) -> Option<&'static str> {
+fn aria_role(role: SemanticRole, flags: NodeFlags, numeric: bool) -> Option<&'static str> {
     Some(match role {
-        Role::Window => "application",
-        Role::GenericContainer | Role::Label | Role::PasswordInput => return None,
-        Role::Heading => "heading",
-        Role::Paragraph => "paragraph",
-        Role::Blockquote => "blockquote",
-        Role::Code => "code",
-        Role::Button => "button",
-        Role::CheckBox => "checkbox",
-        Role::RadioButton => "radio",
-        Role::RadioGroup => "radiogroup",
-        Role::Switch => "switch",
-        Role::TextInput | Role::MultilineTextInput => "textbox",
-        Role::ComboBox | Role::EditableComboBox => "combobox",
-        Role::List => "list",
-        Role::ListItem => "listitem",
-        Role::ListBox => "listbox",
-        Role::ListBoxOption => "option",
-        Role::Table => "table",
-        Role::Grid => "grid",
-        Role::Row => "row",
-        Role::Cell => "cell",
-        Role::GridCell => "gridcell",
-        Role::ColumnHeader => "columnheader",
-        Role::Tree => "tree",
-        Role::TreeItem => "treeitem",
-        Role::Navigation => "navigation",
-        Role::Separator => "separator",
-        Role::Tooltip => "tooltip",
-        Role::MenuItemCheckbox => "menuitemcheckbox",
-        Role::MenuItemRadio => "menuitemradio",
-        Role::Toolbar => "toolbar",
-        Role::Menu => "menu",
-        Role::MenuItem => "menuitem",
-        Role::Tab => "tab",
-        Role::TabList => "tablist",
-        Role::TabPanel => "tabpanel",
-        Role::Dialog => "dialog",
-        Role::AlertDialog => "alertdialog",
-        Role::Status => "status",
-        Role::Alert => "alert",
-        Role::Form => "form",
-        Role::Main => "main",
-        Role::Group | Role::ScrollView => "group",
-        Role::Document | Role::WebView => "document",
-        Role::Link => "link",
-        Role::Image => "img",
-        Role::Slider => "slider",
-        Role::SpinButton => "spinbutton",
-        Role::ProgressIndicator => "progressbar",
-        Role::Splitter => "separator",
+        SemanticRole::Container | SemanticRole::Text => return None,
+        SemanticRole::Window => "application",
+        SemanticRole::Region | SemanticRole::Terminal => "region",
+        SemanticRole::Heading => "heading",
+        SemanticRole::Code | SemanticRole::Diff => "code",
+        SemanticRole::Button => "button",
+        SemanticRole::Toggle if flags.contains(NodeFlags::SWITCH_STYLE) => "switch",
+        SemanticRole::Toggle => "checkbox",
+        SemanticRole::Input if numeric => "slider",
+        SemanticRole::Input => "textbox",
+        SemanticRole::Select => "combobox",
+        SemanticRole::TabList => "tablist",
+        SemanticRole::Tab => "tab",
+        SemanticRole::List => "list",
+        SemanticRole::Table => "table",
+        SemanticRole::Tree => "tree",
+        SemanticRole::Item => "listitem",
+        SemanticRole::Dialog => "dialog",
+        SemanticRole::Menu => "menu",
+        SemanticRole::Progress => "progressbar",
+        SemanticRole::Status => "status",
+        SemanticRole::Link => "link",
+        SemanticRole::Splitter => "separator",
+        SemanticRole::Media => "img",
     })
 }
 

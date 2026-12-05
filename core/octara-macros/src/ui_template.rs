@@ -142,12 +142,12 @@ fn node(expr: &Expr, patches: &mut Vec<Expr>) -> Option<TokenStream> {
             "id" => id = retained_text(literal(arg?)?),
             "test_id" => test_id = retained_text(literal(arg?)?),
             "label" => label = retained_text(literal(arg?)?),
-            "role" => {
+            "semantic_role" => {
                 let Expr::Path(path) = arg? else { return None };
                 let segments: Vec<_> = path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
                 if path.qself.is_some()
                     || path.path.leading_colon.is_none()
-                    || !matches!(segments.as_slice(), [root, kind, _] if root == "octara" && kind == "Role")
+                    || !matches!(segments.as_slice(), [root, kind, _] if root == "octara" && kind == "SemanticRole")
                 {
                     return None;
                 }

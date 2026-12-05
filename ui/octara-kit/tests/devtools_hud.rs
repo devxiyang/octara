@@ -156,7 +156,7 @@ fn toggle(driver: &mut HeadlessDriver, window: WindowId) {
 }
 
 fn press(driver: &mut HeadlessDriver, window: WindowId, target: TargetRef) {
-    let action = AgentAction::Accessibility { action: A11yAction::Press };
+    let action = AgentAction::Semantic { action: SemanticAction::Activate };
     let receipt = driver.execute(AgentRequest::new(Some(window), AgentCommand::Act { target, action }));
     assert_eq!(receipt.handled, Some(true));
 }

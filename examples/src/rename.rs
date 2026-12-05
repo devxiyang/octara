@@ -84,7 +84,7 @@ fn button(id: &str, label: &str, press: impl Fn(&mut WriteCx<'_>) + 'static) -> 
 fn file_row(id: u32, file: RowSignal<File>, model: Directory) -> El {
     hstack()
         .test_id(format!("rename-file-{id}"))
-        .role(Role::ListItem)
+        .semantic_role(SemanticRole::Item)
         .selected(move |r: &mut ReadCx<'_>| r.with(model.selected, |ids| ids.contains(&id)))
         .height(ROW_HEIGHT)
         .shrink(0.0)
@@ -201,12 +201,14 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
                 .child(button("rename-select", "Select A and B", move |w| w.set(model.selected, vec![A, B])))
                 .child(button("rename-outside", "Leave editor", |w| w.focus("rename-outside"))),
         )
-        .child(vstack().test_id("rename-list").role(Role::List).grow(1.0).min_height(0.0).overflow_y(Overflow::Scroll).child(virtual_each(
-            model.files,
-            VirtualOptions { estimated_row_height: ROW_HEIGHT, ..Default::default() },
-            move |_, id, file| file_row(*id, file, model),
-        )))
-        .child(text(model.status).test_id("rename-status").role(Role::Status).live(Live::Polite))
+        .child(
+            vstack().test_id("rename-list").semantic_role(SemanticRole::List).grow(1.0).min_height(0.0).overflow_y(Overflow::Scroll).child(
+                virtual_each(model.files, VirtualOptions { estimated_row_height: ROW_HEIGHT, ..Default::default() }, move |_, id, file| {
+                    file_row(*id, file, model)
+                }),
+            ),
+        )
+        .child(text(model.status).test_id("rename-status").semantic_role(SemanticRole::Status))
         .child(
             text(move |r: &mut ReadCx<'_>| {
                 format!("Edits: {} · Attempts: {} · Saves: {}", r.get(model.edits), r.get(model.attempts), r.get(model.saves))

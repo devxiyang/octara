@@ -125,6 +125,7 @@ impl WindowRuntime {
 
     pub(crate) fn abort_mount_state(&mut self, world: &mut ReactiveWorld) {
         self.resolve_mount_state(world, None);
+        self.work.agent_semantics.clear();
     }
 
     pub(crate) fn sync_scroll_snapshots(&self, world: &mut ReactiveWorld, now: Duration) {

@@ -137,6 +137,7 @@ struct RareProps {
     id: Option<Prop<Arc<str>>>,
     test_id: Option<Prop<Arc<str>>>,
     semantics: Option<Box<Semantics>>,
+    agent_semantics: Option<Box<octara_core::runtime::semantic::AgentSemantics>>,
     behavior: Behavior,
     drag_drop: Option<Box<DragDrop>>,
     commands: SmallVec<[Command; 1]>,
@@ -240,7 +241,7 @@ pub fn divider() -> El {
         .align_self(octara_core::model::style::AlignItems::Stretch)
         .fixed()
         .background(octara_core::model::theme::ColorToken::Separator)
-        .role(octara_core::model::semantics::Role::Separator)
+        .cell_rule()
 }
 
 #[track_caller]

@@ -229,7 +229,7 @@ fn rename_and_delete_conversation_through_nested_panels() {
     assert!(ui.press("thread-1-action-chat.thread.delete.1"));
     let confirmed = ui.now() + std::time::Duration::from_millis(60);
     ui.driver.borrow_mut().advance_to(confirmed).unwrap();
-    assert_eq!(ui.node("delete-thread-1").role, Some(Role::AlertDialog));
+    assert_eq!(ui.node("delete-thread-1").role, Some(SemanticRole::Dialog));
     assert!(ui.press("confirm-delete-1"));
     assert!(!ui.exists("thread-1"));
     store.flush();
@@ -246,7 +246,7 @@ fn conversation_context_menu_is_available_from_the_focused_row() {
     ui.update(|_, w| w.focus("thread-1"));
     let thread = ui.node("thread-1").target;
     ui.key(Key::F(10), Modifiers::SHIFT);
-    assert_eq!(ui.node("thread-1-menu").role, Some(Role::Menu));
+    assert_eq!(ui.node("thread-1-menu").role, Some(SemanticRole::Menu));
     assert_eq!(ui.snapshot().focus, Some(ui.node("thread-1-action-chat.thread.rename.1").target));
     ui.key(Key::Down, Modifiers::empty());
     assert_eq!(ui.snapshot().focus, Some(ui.node("thread-1-action-chat.thread.delete.1").target));
@@ -254,7 +254,7 @@ fn conversation_context_menu_is_available_from_the_focused_row() {
     assert!(!ui.exists("thread-1-menu"));
     assert_eq!(ui.snapshot().focus, Some(thread));
 
-    ui.act(thread, AgentAction::Accessibility { action: A11yAction::ShowContextMenu });
+    ui.act(thread, AgentAction::ContextMenu);
     ui.key(Key::Enter, Modifiers::empty());
     let confirmed = ui.now() + std::time::Duration::from_millis(60);
     ui.driver.borrow_mut().advance_to(confirmed).unwrap();
@@ -272,16 +272,13 @@ fn transcript_copy_menu_copies_original_markdown_across_blocks() {
     let find = |text: &str| snapshot.nodes.iter().find(|node| node.text.as_deref() == Some(text)).unwrap().target;
     let first = find("First");
     let second = find("Second");
-    ui.act(
-        ui.node("transcript").target,
-        AgentAction::Accessibility {
-            action: A11yAction::SetTextSelection {
-                anchor: TextPosition { node: first.node().unwrap(), offset: 0 },
-                focus: TextPosition { node: second.node().unwrap(), offset: 6 },
-            },
-        },
-    );
-    ui.act(second, AgentAction::Accessibility { action: A11yAction::ShowContextMenu });
+    ui.host(octara::HostReply::DocumentSelection {
+        selection: Some((
+            ui.node("transcript").target,
+            [TextPosition { node: first.node().unwrap(), offset: 0 }, TextPosition { node: second.node().unwrap(), offset: 6 }],
+        )),
+    });
+    ui.act(second, AgentAction::ContextMenu);
     assert!(ui.press("transcript-copy-markdown"));
     let copied = ui.driver.borrow_mut().take_host_commands().into_iter().find_map(|command| match command {
         HostCommand::Service { request: ServiceRequest::WriteClipboard { items }, .. } => Some(items),

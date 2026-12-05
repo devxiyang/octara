@@ -111,10 +111,7 @@ unsafe impl OsWindow for X11Window {
         let atoms = &native.atoms;
         let scale = native.scale.get();
         let states = self.states();
-        let position = self.state.bounds(native).map(|(outer, inner)| {
-            self.state.accessibility.borrow_mut().set_bounds(outer, inner);
-            Point::new(outer.x / scale, outer.y / scale)
-        });
+        let position = self.state.frame_position(native).map(|point| Point::new(point.x / scale, point.y / scale));
         WindowGeometry {
             position,
             size: viewport.size,
@@ -234,10 +231,6 @@ unsafe impl OsWindow for X11Window {
 
     fn text_input(&mut self) -> &mut dyn WindowTextInput {
         self
-    }
-
-    fn accessibility(&mut self) -> Option<&mut dyn WindowAccessibility> {
-        Some(self)
     }
 
     fn request_service(&mut self, id: ServiceId, request: ServiceRequest) -> Option<ServiceCleanup> {

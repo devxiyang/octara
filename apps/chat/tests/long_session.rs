@@ -7,7 +7,7 @@ mod long_session;
 
 use headless::Fixture;
 use long_session::Payload;
-use octara::prelude::{A11yAction, Modifiers, Point, Size, Vec2, WindowViewport};
+use octara::prelude::{Modifiers, Point, SemanticAction, Size, Vec2, WindowViewport};
 use octara::{HostReply, Input, InteractionEvent, WheelPhase};
 use octara_inspect::{AgentCommand, AgentRequest};
 use std::time::Duration;
@@ -81,7 +81,7 @@ fn scrolling_back_holds_the_reading_position_and_jump_resumes_following() {
     assert!((offset(&fixture) - reading).abs() < 1.0, "new output must not snap the reader to the end");
     let snapshot = fixture.driver.execute(AgentRequest::new(Some(fixture.window), AgentCommand::Observe)).snapshot.unwrap();
     let target = snapshot.nodes.iter().find(|node| node.test_id.as_deref() == Some("jump")).unwrap().target;
-    fixture.driver.dispatch(fixture.window, Input::Host(HostReply::AccessibilityAction { target, action: A11yAction::Press })).unwrap();
+    fixture.driver.dispatch(fixture.window, Input::Host(HostReply::SemanticAction { target, action: SemanticAction::Activate })).unwrap();
     let jumped = offset(&fixture);
     assert!(jumped > reading + 500.0);
     fixture.sample(8).unwrap();

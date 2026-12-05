@@ -86,7 +86,7 @@ impl Disclosure {
                     icon(crate::icons::CARET_RIGHT.into())
                         .size(spacing_steps(3.5))
                         .fixed()
-                        .a11y_hidden()
+                        .decorative()
                         .animation(Animation::snappy_with(0.20, 0.0))
                         .style_with(move |read, style| style.rotation(if disclosure.is_open(read) { 90.0 } else { 0.0 })),
                 )
@@ -95,7 +95,7 @@ impl Disclosure {
             ButtonVariant::Ghost,
         )
         .style_patch(&self.trigger_style);
-        let mut root = vstack().role(Role::Group).layout_animation(Animation::smooth());
+        let mut root = vstack().semantic_role(SemanticRole::Container).layout_animation(Animation::smooth());
         if let Some(id) = &self.id {
             trigger = trigger.test_id(format!("{id}-trigger"));
             root = root.test_id(id.clone());

@@ -57,7 +57,7 @@ impl<K: Clone + PartialEq + KeyDisplay + 'static> TabsState<K> {
             Orientation::Horizontal => RovingFocus::horizontal(),
             Orientation::Vertical => RovingFocus::vertical(),
         };
-        focus.wrap().group(element.role(Role::TabList))
+        focus.wrap().group(element.semantic_role(SemanticRole::TabList))
     }
 
     /// Distinct tab keys must have distinct display forms within this tab set.
@@ -67,7 +67,7 @@ impl<K: Clone + PartialEq + KeyDisplay + 'static> TabsState<K> {
         let preferred = key.clone();
         let pressed = key.clone();
         element
-            .role(Role::Tab)
+            .semantic_role(SemanticRole::Tab)
             .focusable()
             .track_interaction()
             .id(self.id.part(&format!("tab-{part}")))
@@ -83,13 +83,13 @@ impl<K: Clone + PartialEq + KeyDisplay + 'static> TabsState<K> {
     }
 
     pub fn panels<C>(self, element: El<C>) -> El<C> {
-        element.role(Role::Group)
+        element.semantic_role(SemanticRole::Container)
     }
 
     pub fn panel<C>(self, element: El<C>, key: K) -> El<C> {
         let part = key.to_string();
         element
-            .role(Role::TabPanel)
+            .semantic_role(SemanticRole::Region)
             .id(self.id.part(&format!("panel-{part}")))
             .labelled_by(self.id.part(&format!("tab-{part}")))
             .visible_when(bind(move |read| self.is_selected(read, &key)))

@@ -41,7 +41,7 @@ impl SecureField {
                 move |read| read.get(revealed),
                 |_, visible| {
                     let glyph = if *visible { icons::EYE_SLASH } else { icons::EYE };
-                    icon(glyph.into()).a11y_hidden()
+                    icon(glyph.into()).decorative()
                 },
             ))
             .on_tap(move |write| write.update(revealed, |visible| *visible = !*visible));
@@ -51,6 +51,7 @@ impl SecureField {
         let editor = self
             .editor
             .build("Password", &|editor| editor.content_type(TextContentType::Password))
+            .sensitive()
             .secure(move |read: &mut ReadCx<'_>| !read.get(revealed));
         self.root.apply(editor_group().child(editor).child(reveal))
     }

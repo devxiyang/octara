@@ -119,7 +119,7 @@ impl MarkdownRenderer for TerminalMarkdown {
                     inline_flow(inline).into_iter().enumerate().collect()
                 });
                 let block = block.clone();
-                vstack().fill_width().min_width(0).role(Role::Paragraph).child(each(parts, move |_, _, part| {
+                vstack().fill_width().min_width(0).semantic_role(SemanticRole::Text).child(each(parts, move |_, _, part| {
                     let block = block.clone();
                     vstack().fill_width().min_width(0).child(keyed(
                         move |read| read.with(part, |part| matches!(part, InlinePart::Image(..))),
@@ -194,7 +194,7 @@ impl MarkdownRenderer for TerminalMarkdown {
             })
         });
         vstack()
-            .role(Role::Blockquote)
+            .semantic_role(SemanticRole::Text)
             .cell_border(BorderStyle::LeftBar)
             .border_left(1)
             .padding_start(1)
@@ -319,7 +319,7 @@ pub(super) fn rule(build: &mut BuildCx<'_>) -> El {
     .min_width(0)
     .text_wrap(TextWrap::None)
     .selectable(false)
-    .a11y_hidden()
+    .decorative()
     .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).separator))
 }
 

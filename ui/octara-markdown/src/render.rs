@@ -303,7 +303,7 @@ pub fn default_block(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     } else {
         fallback(build, block)
     };
-    let node = if matches!(ast.kind, Kind::Code { .. }) { node.role(Role::Code) } else { node };
+    let node = if matches!(ast.kind, Kind::Code { .. }) { node.semantic_role(SemanticRole::Code) } else { node };
     block_actions(build, block, &ast.kind, node)
 }
 
@@ -358,7 +358,7 @@ pub fn default_paragraph(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
 
 pub fn default_heading(build: &mut BuildCx<'_>, block: &RenderBlock, level: u8) -> El {
     let theme = block.context.theme;
-    inline_text(build, block).role(Role::Heading).level(level).style_with(move |r, p| {
+    inline_text(build, block).semantic_role(SemanticRole::Heading).level(level).style_with(move |r, p| {
         let h = r.with(theme, |theme| theme.headings[usize::from(level.clamp(1, 6) - 1)]);
         let p = p
             .font_size(h.size)
@@ -422,7 +422,7 @@ pub fn default_style_inline(theme: &MarkdownTheme, style: &Style, _label: &str, 
 
 pub fn default_rule(block: &RenderBlock) -> El {
     let theme = block.context.theme;
-    hstack().width(fraction(1.0)).a11y_hidden().style_with(move |r, p| {
+    hstack().width(fraction(1.0)).decorative().style_with(move |r, p| {
         let rule = r.with(theme, |theme| theme.rule);
         p.height(rule.height).background(rule.color)
     })
@@ -440,7 +440,7 @@ pub fn default_image(_build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     #[cfg(feature = "media")]
     {
         let source = block.clone();
-        vstack().min_width(0).role(Role::Image).label(alt_text).child(keyed(
+        vstack().min_width(0).semantic_role(SemanticRole::Media).label(alt_text).child(keyed(
             move |r| {
                 source.project(r, |block| match &block.kind {
                     Kind::Image { url, alt, .. } => ImageKey(url.clone(), alt.clone()),
@@ -452,7 +452,7 @@ pub fn default_image(_build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     }
     #[cfg(not(feature = "media"))]
     {
-        text(alt_text.clone()).label(alt_text).role(Role::Image).foreground(ColorToken::LabelSecondary)
+        text(alt_text.clone()).label(alt_text).semantic_role(SemanticRole::Media).foreground(ColorToken::LabelSecondary)
     }
 }
 
@@ -585,7 +585,7 @@ pub fn default_spoiler(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
         .child(show(
             move |r| !r.get(visible),
             move |_| {
-                focus_outline(text(caption).track_interaction().role(Role::Button).focusable())
+                focus_outline(text(caption).track_interaction().semantic_role(SemanticRole::Button).focusable())
                     .align_self(AlignItems::Start)
                     .corner_radius(RadiusToken::Small)
                     .padding(octara::Edges::horizontal(spacing_steps(2.0)))

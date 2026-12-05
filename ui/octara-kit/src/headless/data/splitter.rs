@@ -33,7 +33,7 @@ impl SplitterState {
     /// Attaches resize behavior. The binding owns bounds and acceptance.
     pub fn handle<C>(self, element: El<C>) -> El<C> {
         let size = self.resize.value();
-        self.resize.handle(self.part(element)).a11y_value(bind(move |read| read.get(size).round().to_string()))
+        self.resize.handle(self.part(element)).semantic_value(bind(move |read| read.get(size).round().to_string()))
     }
 
     pub(crate) fn bounded<C>(self, element: El<C>, bounds: impl Fn(&mut ReadCx<'_>) -> (f32, f32) + Copy + 'static) -> El<C> {
@@ -44,21 +44,18 @@ impl SplitterState {
                 let (min, max) = bounds(read);
                 NumericRange { min: min.into(), max: max.into(), value: Some(read.get(size).into()), step: Some(self.step.into()) }
             }))
-            .behavior_first(|behavior| {
-                behavior.handle(HandlerKind::Accessibility, move |write, event| {
-                    let (min, max) = write.read(bounds);
-                    let current = write.get(size);
-                    let width = match event {
-                        HandlerEvent::Accessibility(A11yAction::SetNumericValue(value)) if value.is_finite() => {
-                            value.clamp(min.into(), max.into()) as f32
-                        }
-                        HandlerEvent::Accessibility(A11yAction::Increment) => current + self.step,
-                        HandlerEvent::Accessibility(A11yAction::Decrement) => current - self.step,
-                        _ => return HandlerOutcome::default(),
-                    };
-                    write.set(size, width.clamp(min, max));
-                    HandlerOutcome { consumed: true, ..Default::default() }
-                })
+            .semantic_action("set_value", "set_value(number)", move |write, args| {
+                let Some(value) = args.and_then(SemanticValue::as_f64).filter(|value| value.is_finite()) else { return false };
+                let (min, max) = write.read(bounds);
+                write.set(size, value.clamp(min.into(), max.into()) as f32);
+                true
+            })
+            .semantic_action("step", "step(integer)", move |write, args| {
+                let Some(steps) = args.and_then(SemanticValue::as_i64) else { return false };
+                let (min, max) = write.read(bounds);
+                let current = write.get(size);
+                write.set(size, (current + self.step * steps as f32).clamp(min, max));
+                true
             })
     }
 
@@ -67,6 +64,6 @@ impl SplitterState {
             Orientation::Horizontal => Orientation::Vertical,
             Orientation::Vertical => Orientation::Horizontal,
         };
-        element.role(Role::Splitter).orientation(orientation)
+        element.semantic_role(SemanticRole::Splitter).orientation(orientation)
     }
 }

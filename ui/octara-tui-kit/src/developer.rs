@@ -48,7 +48,7 @@ pub fn tool_card(
         .spacing(1)
         .fill_width()
         .selectable(false)
-        .role(Role::Button)
+        .semantic_role(SemanticRole::Button)
         .focusable()
         .expanded(move |read: &mut ReadCx<'_>| read.get(open))
         .on_tap(move |write| {

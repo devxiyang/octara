@@ -14,18 +14,16 @@ fn main() -> Result<(), octara_host_native::ShellError> {
 #[cfg(target_os = "macos")]
 mod macos {
     use block2::RcBlock;
+    use objc2::MainThreadMarker;
     use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{MainThreadMarker, msg_send};
     use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
     use objc2_core_graphics::{
         CGDisplayIsActive, CGEvent, CGEventField, CGMainDisplayID, CGMomentumScrollPhase, CGScrollEventUnit, CGScrollPhase,
         CGSessionCopyCurrentDictionary,
     };
-    use objc2_foundation::{NSArray, NSPoint, NSString, NSTimer};
+    use objc2_foundation::{NSPoint, NSString, NSTimer};
     use objc2_quartz_core::CAMetalLayer;
     use octara::model::input::{InteractionEvent, Key, Modifiers, WheelPhase, WheelStage};
-    use octara::model::semantics::Role;
     use octara::prelude::*;
     use octara::runtime::Input;
     use octara_host_native::{ShellError, ShellFrames, ShellHook, run_app_with_hook};
@@ -34,7 +32,6 @@ mod macos {
     use std::time::{Duration, Instant};
 
     const TITLE: &str = "Octara AppKit input test";
-    const BUTTON_LABEL: &str = "Confirm native accessibility";
     const WHEEL_SAMPLES: [(WheelPhase, f32); 2] =
         [(WheelPhase::Direct(WheelStage::Start), -7.0), (WheelPhase::Momentum(WheelStage::End), -3.0)];
 
@@ -42,7 +39,6 @@ mod macos {
     struct Observations {
         shortcut: Cell<bool>,
         text_entered: Cell<bool>,
-        pressed: Cell<bool>,
     }
 
     pub(super) fn run() -> Result<(), ShellError> {
@@ -61,47 +57,29 @@ mod macos {
                     let field = cx.signal(String::new());
                     let shortcut = state.clone();
                     let editor = state.clone();
-                    vstack()
-                        .padding(24)
-                        .spacing(8)
-                        .child(
-                            input()
-                                .value(field)
-                                .autofocus()
-                                .on_input(move |write, value| {
-                                    write.set(field, value.into());
-                                    editor.text_entered.set(value == "a");
-                                })
-                                .on_key(move |_, key| {
-                                    let handled =
-                                        key.modifiers == Modifiers::META && key.code == Some('j') && matches!(key.key, Key::Char(_));
-                                    shortcut.shortcut.set(shortcut.shortcut.get() || handled);
-                                    handled
-                                }),
-                        )
-                        .child(
-                            hstack()
-                                .role(Role::Button)
-                                .label(BUTTON_LABEL)
-                                .child(text(BUTTON_LABEL))
-                                .on_tap(move |_| state.pressed.set(true)),
-                        )
+                    vstack().padding(24).spacing(8).child(
+                        input()
+                            .value(field)
+                            .autofocus()
+                            .on_input(move |write, value| {
+                                write.set(field, value.into());
+                                editor.text_entered.set(value == "a");
+                            })
+                            .on_key(move |_, key| {
+                                let handled = key.modifiers == Modifiers::META && key.code == Some('j') && matches!(key.key, Key::Char(_));
+                                shortcut.shortcut.set(shortcut.shortcut.get() || handled);
+                                handled
+                            }),
+                    )
                 }
             },
         ));
 
         run_app_with_hook(
             fixture,
-            Test {
-                started: Instant::now(),
-                observations,
-                direct_and_momentum: Vec::new(),
-                input_scheduled: false,
-                ax_press_sent: false,
-                done: false,
-            },
+            Test { started: Instant::now(), observations, direct_and_momentum: Vec::new(), input_scheduled: false, done: false },
         )?;
-        println!("AppKit precise wheel, key equivalent, editor insertion and AccessKit action verified");
+        println!("AppKit precise wheel, key equivalent and editor insertion verified");
         Ok(())
     }
 
@@ -110,7 +88,6 @@ mod macos {
         observations: Rc<Observations>,
         direct_and_momentum: Vec<(WheelPhase, f32)>,
         input_scheduled: bool,
-        ax_press_sent: bool,
         done: bool,
     }
 
@@ -126,13 +103,11 @@ mod macos {
         fn tick(&mut self, app: &mut App, frames: &ShellFrames<'_>) -> Result<Option<Duration>, ShellError> {
             assert!(
                 self.started.elapsed() < Duration::from_secs(15),
-                "AppKit input stalled (scheduled {}, wheel {:?}, shortcut {}, text {}, AX press sent {}, pressed {})",
+                "AppKit input stalled (scheduled {}, wheel {:?}, shortcut {}, text {})",
                 self.input_scheduled,
                 self.direct_and_momentum,
                 self.observations.shortcut.get(),
                 self.observations.text_entered.get(),
-                self.ax_press_sent,
-                self.observations.pressed.get(),
             );
 
             let delay = Ok(Some(Duration::from_millis(16)));
@@ -140,28 +115,16 @@ mod macos {
             if !frames.presented(window).is_some_and(|frame| frame.gpu_complete) {
                 return delay;
             }
-            let Some(native) = appkit_window() else { return delay };
-            let view = render_view(&native);
+            if appkit_window().is_none() {
+                return delay;
+            }
             if !self.input_scheduled {
                 // SAFETY: The block captures no data. The selector calls run from
                 // this main-thread timer after the ShellHook releases the driver.
                 unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.0, false, &RcBlock::new(|_| synthesize_input())) };
-                let _ = children(&view);
                 self.input_scheduled = true;
             }
-            if !self.ax_press_sent
-                && let Some(button) = named_button(&view)
-            {
-                // SAFETY: The object was found by the AX button role and implements the press action.
-                let handled: bool = unsafe { msg_send![&*button, accessibilityPerformPress] };
-                assert!(handled, "AccessKit button rejected a native press");
-                self.ax_press_sent = true;
-            }
-            if self.direct_and_momentum == WHEEL_SAMPLES
-                && self.observations.shortcut.get()
-                && self.observations.text_entered.get()
-                && self.observations.pressed.get()
-            {
+            if self.direct_and_momentum == WHEEL_SAMPLES && self.observations.shortcut.get() && self.observations.text_entered.get() {
                 self.done = true;
                 return Ok(None);
             }
@@ -233,26 +196,5 @@ mod macos {
             code,
         )
         .expect("AppKit key event")
-    }
-
-    fn children(object: &AnyObject) -> Vec<Retained<AnyObject>> {
-        // SAFETY: Only walks the AppKit accessibility tree and uses its documented selector.
-        let children: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![object, accessibilityChildren] };
-        children.map_or_else(Vec::new, |children| children.to_vec())
-    }
-
-    fn named_button(object: &AnyObject) -> Option<Retained<AnyObject>> {
-        for child in children(object) {
-            // SAFETY: AX children support the role and title queries.
-            let role: Option<Retained<NSString>> = unsafe { msg_send![&*child, accessibilityRole] };
-            let title: Option<Retained<NSString>> = unsafe { msg_send![&*child, accessibilityTitle] };
-            if role.is_some_and(|role| role.to_string() == "AXButton") && title.is_some_and(|title| title.to_string() == BUTTON_LABEL) {
-                return Some(child);
-            }
-            if let Some(button) = named_button(&child) {
-                return Some(button);
-            }
-        }
-        None
     }
 }

@@ -401,7 +401,7 @@ fn follows_tail(tree: &Tree, node: NodeId) -> bool {
 
 fn anchor_child(tree: &Tree, node: NodeId) -> bool {
     tree.is_live(node)
-        && tree.node(node).is_some_and(|core| !core.flags.contains(NodeFlags::HIDDEN))
+        && tree.node(node).is_some_and(|core| !core.flags.contains(NodeFlags::DECORATIVE))
         && tree.layout_style_ref(node).display != Display::None
         && tree.overlay(node).is_none_or(|overlay| overlay.target.is_none())
 }

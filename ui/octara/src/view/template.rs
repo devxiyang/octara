@@ -2,12 +2,12 @@
 
 use super::{Component, Kind, View, region::mount_template_children};
 use octara_core::model::{
-    semantics::Role,
+    semantic::SemanticRole,
     style::{CompiledStyle, StyleProp},
 };
 use octara_core::runtime::MountCx;
 use octara_core::tree::{
-    NodeChange, NodeContent, NodeFlags, NodeRef, NodeSpec,
+    NodeChange, NodeContent, NodeRef, NodeSpec,
     tables::{AuthoredStyle, SemanticsSlot},
 };
 use std::{
@@ -23,7 +23,7 @@ pub struct TemplateBlueprint {
     pub base: &'static [StyleProp],
     pub id: Option<TemplateText>,
     pub test_id: Option<TemplateText>,
-    pub role: Option<Role>,
+    pub role: Option<SemanticRole>,
     pub label: Option<TemplateText>,
     pub children: &'static [TemplateChild],
 }
@@ -92,9 +92,6 @@ impl TemplateBlueprint {
         }
         if let Some(id) = self.test_id {
             cx.change(node, NodeChange::TestId(Some(id.retain())));
-        }
-        if self.text.is_none() && self.children.is_empty() && self.role == Some(Role::CheckBox) {
-            cx.change(node, NodeChange::Flags(NodeFlags::NATIVE_CHECKBOX));
         }
         if self.role.is_some() || self.label.is_some() {
             cx.change(

@@ -1,6 +1,6 @@
 //! Validate the Design Gallery's native layout and semantics.
 
-use octara::{A11yAction, HostReply, Input, prelude::*};
+use octara::{HostReply, Input, SemanticAction, prelude::*};
 use octara_examples::design_gallery::{GalleryOptions, GalleryPage, GalleryTheme, capture_cases, view};
 use octara_examples::{design_gallery, window_options};
 use octara_inspect::HeadlessDriver;
@@ -39,7 +39,7 @@ fn design_gallery_theme_change_retains_control_state() {
         let tree = driver.app().runtime().window(window).unwrap().tree();
         let target = tree.guard(node(driver, name));
         assert!(
-            driver.dispatch(window, Input::Host(HostReply::AccessibilityAction { target, action: A11yAction::Press })).unwrap().handled
+            driver.dispatch(window, Input::Host(HostReply::SemanticAction { target, action: SemanticAction::Activate })).unwrap().handled
         );
     };
     let loading = node(&driver, "gallery-toggle-loading");

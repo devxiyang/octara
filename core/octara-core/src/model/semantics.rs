@@ -1,69 +1,7 @@
-//! Host-independent accessibility roles, properties, and actions.
+//! Shared interaction and presentation properties.
 
 use crate::model::identity::NodeId;
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Role {
-    Window,
-    #[default]
-    GenericContainer,
-    Label,
-    Heading,
-    Paragraph,
-    Blockquote,
-    Code,
-    Button,
-    CheckBox,
-    RadioButton,
-    RadioGroup,
-    Switch,
-    TextInput,
-    MultilineTextInput,
-    PasswordInput,
-    ComboBox,
-    EditableComboBox,
-    List,
-    ListItem,
-    ListBox,
-    ListBoxOption,
-    Table,
-    Grid,
-    Row,
-    Cell,
-    GridCell,
-    ColumnHeader,
-    Tree,
-    TreeItem,
-    Menu,
-    MenuItem,
-    MenuItemCheckbox,
-    MenuItemRadio,
-    Tab,
-    TabList,
-    TabPanel,
-    Dialog,
-    AlertDialog,
-    Status,
-    Alert,
-    Form,
-    Main,
-    Navigation,
-    Separator,
-    Tooltip,
-    Toolbar,
-    Group,
-    Document,
-    Link,
-    Image,
-    Slider,
-    SpinButton,
-    ProgressIndicator,
-    WebView,
-    ScrollView,
-    Splitter,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -93,14 +31,6 @@ impl From<bool> for Checked {
     fn from(checked: bool) -> Self {
         if checked { Self::Checked } else { Self::Unchecked }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Live {
-    Off,
-    Polite,
-    Assertive,
 }
 
 /// Authored references or their resolved node handles.
@@ -134,26 +64,11 @@ pub struct NumericRange {
     pub step: Option<f64>,
 }
 
-/// A logical UTF-8 byte position supplied by an accessibility adapter.
+/// A logical UTF-8 byte position within a retained text node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextPosition {
     pub node: NodeId,
     pub offset: usize,
-}
-
-/// An assistive technology request expressed in the retained tree's terms.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum A11yAction {
-    Press,
-    Focus,
-    SetValue(String),
-    SetNumericValue(f64),
-    Increment,
-    Decrement,
-    ShowContextMenu,
-    SetTextSelection { anchor: TextPosition, focus: TextPosition },
-    CopyTextSelection,
 }
 
 /// A text limit observed by a host after layout.

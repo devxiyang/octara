@@ -89,7 +89,7 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
             move |b| {
                 vstack()
                     .test_id("choices-dialog")
-                    .role(Role::Dialog)
+                    .semantic_role(SemanticRole::Dialog)
                     .label("Choose a destination")
                     .width(320.0)
                     .padding(spacing_steps(4.0))

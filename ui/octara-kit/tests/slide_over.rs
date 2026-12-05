@@ -31,7 +31,7 @@ fn themed_slide_overs_follow_window_edges_and_the_sheet_scrim_dismisses() {
         let window = driver.app().runtime().window(id).unwrap();
         let [panel] = window.tree().test_ids("sheet") else { panic!("expected one sheet") };
         assert_eq!(window.geometry(*panel).unwrap().rect, Rect::new(0.0, 80.0, 400.0, 160.0));
-        assert_eq!(window.tree().semantics(*panel).unwrap().role, Some(Role::Dialog));
+        assert_eq!(window.tree().semantics(*panel).unwrap().role, Some(SemanticRole::Dialog));
         let pos = point(20.0, 30.0);
         let contact = PointerId(1);
         let mods = Modifiers::empty();

@@ -59,7 +59,7 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         .foreground(ColorToken::Label)
         .child(
             text("Coastal Album")
-                .role(Role::Heading)
+                .semantic_role(SemanticRole::Heading)
                 .level(1)
                 .font(Font::Title2)
                 .font_weight(600)
@@ -79,7 +79,7 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
                 .children(PHOTOS.iter().copied().enumerate().map(move |(index, (title, color))| {
                     hstack()
                         .test_id(format!("album-photo-{}", index + 1))
-                        .role(Role::Button)
+                        .semantic_role(SemanticRole::Button)
                         .label(title)
                         .focusable()
                         .height(80.0)
@@ -109,7 +109,7 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
 fn detail((title, color): (&str, u32), counts: Signal<Counts>, close: impl Fn(&mut WriteCx<'_>) + Copy + 'static) -> El {
     vstack()
         .test_id(DETAIL)
-        .role(Role::Dialog)
+        .semantic_role(SemanticRole::Dialog)
         .label(title)
         .size(fraction(1.0))
         .background(ColorToken::Surface)
@@ -125,7 +125,7 @@ fn detail((title, color): (&str, u32), counts: Signal<Counts>, close: impl Fn(&m
                 .padding(spacing_steps(4.0))
                 .for_input_mode(InputMode::Touch, |p| p.padding(octara::Edges::top(60.0)))
                 .child(button("Back").test_id(BACK).on_tap(close))
-                .child(text(title).role(Role::Heading).level(1).font(Font::Title2).font_weight(600)),
+                .child(text(title).semantic_role(SemanticRole::Heading).level(1).font(Font::Title2).font_weight(600)),
         )
         .child(
             vstack()

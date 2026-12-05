@@ -1,6 +1,6 @@
 [package]
 name = "octara-pipeline"
-description = "Native layout, text, motion, paint and accessibility for Octara."
+description = "Native layout, text, motion, and paint for Octara."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,17 +12,15 @@ categories.workspace = true
 publish = true
 
 [features]
-default = ["layout", "text", "paint", "a11y"]
+default = ["layout", "text", "paint"]
 layout = ["dep:bitflags", "dep:octara-core", "dep:rustc-hash", "dep:smallvec", "octara-core/retained-layout"]
 text = ["layout", "octara-core/layout-workers", "dep:color", "dep:icu_segmenter", "dep:linebender_resource_handle", "dep:parley", "dep:unicode-segmentation"]
 paint = ["text", "dep:memmap2", "dep:octara-render"]
-a11y = ["paint", "dep:accesskit"]
 system-fonts = ["text", "parley/system"]
 
 [dependencies]
 octara-core = { workspace = true, optional = true }
 octara-render = { workspace = true, optional = true }
-accesskit = { workspace = true, optional = true }
 bitflags = { workspace = true, optional = true }
 color = { workspace = true, optional = true }
 icu_segmenter = { workspace = true, optional = true }

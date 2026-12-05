@@ -399,9 +399,9 @@ fn inline_pills_use_natural_font_metrics_and_keep_logical_geometry() {
     assert!(widths[1] < widths[2]);
 }
 
-#[cfg(feature = "a11y")]
+#[cfg(feature = "paint")]
 #[test]
-fn inline_image_drawings_refresh_the_sample_and_keep_logical_accessibility_text() {
+fn inline_image_drawings_refresh_the_sample() {
     use crate::{NativeEngine, NativeEngineConfig};
     use octara_core::model::paint::{Image, ObjectFit};
     use octara_core::model::text::{InlineAlign, InlineContent};
@@ -452,8 +452,6 @@ fn inline_image_drawings_refresh_the_sample_and_keep_logical_accessibility_text(
     };
     let first = version(&mut engine, &tree, std::time::Duration::ZERO);
     assert_eq!(first.frame().version, 0);
-    engine.set_accessibility_active(&tree, octara_core::runtime::engine::AccessibilityConsumer::Inspector, true);
-    assert!(engine.snapshot_full().unwrap().nodes.iter().any(|(_, node)| node.value() == Some(source)));
     image.set(1, 1, [0, 180, 0, 255]);
     engine.project(&tree, &TreeDelta::default(), viewport, 1.0).unwrap();
     engine.commit(&mut tree, viewport, std::time::Duration::from_secs_f64(1.0));

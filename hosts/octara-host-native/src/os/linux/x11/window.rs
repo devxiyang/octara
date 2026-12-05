@@ -2,18 +2,16 @@ mod host;
 
 use super::clipboard::Clipboard;
 use super::{Native, XResult, drag, input};
-use crate::os::linux::accessibility::Accessibility;
 use crate::os::linux::compose::Compose;
 use crate::os::{
-    ActiveEditorView, OsWindow, OsWindowContext, PlatformEvent, PlatformSender, ServiceCleanup, WindowAccessibility, WindowHostEvent,
-    WindowTextInput,
+    ActiveEditorView, OsWindow, OsWindowContext, PlatformEvent, PlatformSender, ServiceCleanup, WindowHostEvent, WindowTextInput,
 };
 use crate::text_bridge::HostTextBridge;
 use octara::WindowOptions;
 use octara::module::{HostSurface, HostSurfaceKind, RawNativeSurface};
 use octara::runtime::WindowId;
 use octara_core::model::ask::{ServiceId, ServiceRequest};
-use octara_core::model::geometry::{Point, Rect, Size, WindowViewport};
+use octara_core::model::geometry::{Point, Size, WindowViewport};
 use octara_core::model::input::{CursorStyle, DragItem};
 use octara_core::model::theme::ColorScheme;
 use octara_core::model::window::{
@@ -42,7 +40,6 @@ pub(super) struct WindowState {
     pub primary_down: Cell<bool>,
     pub pointer: Cell<Option<input::PointerPosition>>,
     pub target: RefCell<Option<drag::DragTarget>>,
-    accessibility: RefCell<Accessibility>,
     urgent: Cell<bool>,
     options: WindowOptions,
 }
@@ -68,11 +65,6 @@ impl WindowState {
         let _ = hints.set_normal_hints(&native.conn, self.xid);
     }
 
-    pub fn update_accessibility(&self, native: &Native) {
-        let Some((outer, inner)) = self.bounds(native) else { return };
-        self.accessibility.borrow_mut().set_bounds(outer, inner);
-    }
-
     pub fn show_without_window_manager(&self, native: &Native) {
         if self.options.non_activating_panel {
             return;
@@ -90,7 +82,6 @@ impl WindowState {
 
     pub fn set_focused(&self, native: &Native, focused: bool) {
         self.focused.set(focused);
-        self.accessibility.borrow_mut().set_focused(focused);
         if focused && self.urgent.get() {
             self.set_urgency(native, false);
         }
@@ -102,32 +93,24 @@ impl WindowState {
         let _ = hints.set(&native.conn, self.xid);
     }
 
-    fn bounds(&self, native: &Native) -> Option<(Rect, Rect)> {
+    fn frame_position(&self, native: &Native) -> Option<Point> {
         let coordinates = native.conn.translate_coordinates(self.xid, native.root, 0, 0).ok()?;
         let extents = native.property32(self.xid, native.atoms._NET_FRAME_EXTENTS, AtomEnum::CARDINAL, 4).unwrap_or_default();
         let coordinates = coordinates.reply().ok()?;
         if !coordinates.same_screen {
             return None;
         }
-        let [width, height] = self.size.get().map(|value| value as f32);
-        // AT-SPI coordinates use the same screen pixels as the X11 properties.
         let x = f32::from(coordinates.dst_x);
         let y = f32::from(coordinates.dst_y);
-        let inner = Rect::new(x, y, width, height);
-        if let [left, right, top, bottom] = extents.as_slice() {
-            let [left, right, top, bottom] = [*left, *right, *top, *bottom].map(|value| value as f32);
-            let outer = Rect::new(x - left, y - top, width + left + right, height + top + bottom);
-            return Some((outer, inner));
+        if let [left, _, top, _] = extents.as_slice() {
+            return Some(Point::new(x - *left as f32, y - *top as f32));
         }
         let parent = native.conn.query_tree(self.xid).ok()?.reply().ok()?.parent;
         if parent == native.root {
-            return Some((inner, inner));
+            return Some(Point::new(x, y));
         }
-        let frame = native.conn.get_geometry(parent).ok()?.reply().ok()?;
-        let frame_position = native.conn.translate_coordinates(parent, native.root, 0, 0).ok()?.reply().ok()?;
-        let outer =
-            Rect::new(f32::from(frame_position.dst_x), f32::from(frame_position.dst_y), f32::from(frame.width), f32::from(frame.height));
-        Some((outer, inner))
+        let frame = native.conn.translate_coordinates(parent, native.root, 0, 0).ok()?.reply().ok()?;
+        Some(Point::new(f32::from(frame.dst_x), f32::from(frame.dst_y)))
     }
 }
 
@@ -179,7 +162,6 @@ impl X11Window {
             primary_down: Cell::new(false),
             pointer: Cell::new(None),
             target: RefCell::new(None),
-            accessibility: RefCell::new(Accessibility::new(id, sender.clone())),
             urgent: Cell::new(false),
             options: options.clone(),
         });
@@ -355,25 +337,6 @@ impl WindowTextInput for X11Window {
 
     fn inspect_text_input(&self) -> serde_json::Value {
         serde_json::json!({ "allowed": self.editor.session().is_some(), "native_focus": self.is_focused(), "has_marked": false })
-    }
-}
-
-impl WindowAccessibility for X11Window {
-    fn synchronize(&mut self, publication: &octara_pipeline::NativeEngine) {
-        self.state.accessibility.borrow_mut().synchronize(publication);
-    }
-
-    fn clear(&mut self) {
-        self.state.accessibility.borrow_mut().clear();
-    }
-
-    fn accepts_action(
-        &self,
-        publication: &octara_pipeline::NativeEngine,
-        target: octara_core::model::identity::TargetGuard,
-        action: &octara_core::model::semantics::A11yAction,
-    ) -> bool {
-        self.state.accessibility.borrow().accepts_action(publication, target, action)
     }
 }
 

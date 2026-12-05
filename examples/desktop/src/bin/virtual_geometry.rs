@@ -21,7 +21,7 @@ fn view(cx: &mut BuildCx<'_>) -> El {
         .size(fraction(1.0))
         .padding(spacing_steps(4.0))
         .spacing(spacing_steps(2.0))
-        .child(text("Virtual geometry").role(Role::Heading).font(Font::Title2))
+        .child(text("Virtual geometry").semantic_role(SemanticRole::Heading).font(Font::Title2))
         .child(
             hstack()
                 .spacing(spacing_steps(2.0))

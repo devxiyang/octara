@@ -88,8 +88,7 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
         .child(
             text(move |r: &mut ReadCx<'_>| if r.get(saved).is_empty() { "No settings saved yet.".into() } else { r.get(saved) })
                 .test_id("forms-status")
-                .role(Role::Status)
-                .live(Live::Polite)
+                .semantic_role(SemanticRole::Status)
                 .font(Font::Subheadline),
         )
 }

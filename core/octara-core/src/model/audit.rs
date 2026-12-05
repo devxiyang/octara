@@ -1,11 +1,6 @@
 //! Host-independent inputs and findings for an inspection audit.
 
-use crate::model::{
-    diagnostics::Severity,
-    geometry::LayoutBox,
-    identity::TargetGuard,
-    semantics::{Role, TextClip},
-};
+use crate::model::{diagnostics::Severity, geometry::LayoutBox, identity::TargetGuard, semantic::SemanticRole, semantics::TextClip};
 use serde::{Deserialize, Serialize};
 use std::{fmt, panic::Location};
 
@@ -46,13 +41,13 @@ pub struct AuditNode<'a> {
     pub parent: Option<TargetGuard>,
     pub provenance: Option<&'static Location<'static>>,
     pub test_id: Option<&'a str>,
-    pub role: Option<Role>,
+    pub role: Option<SemanticRole>,
     pub accessible_name: Option<&'a str>,
     pub text: Option<&'a str>,
     pub geometry: Option<LayoutBox>,
     pub text_clip: Option<TextClip>,
     pub shown: bool,
-    pub hidden_from_accessibility: bool,
+    pub decorative: bool,
     pub inert: bool,
     pub in_modal_scope: bool,
     pub authored_interactive: bool,

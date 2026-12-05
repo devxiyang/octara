@@ -14,7 +14,7 @@ impl fmt::Display for ToastId {
     }
 }
 
-/// Placement in the stack, independent of the screen reader announcement policy.
+/// Placement in the notification stack.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ToastPriority {
     Low,
@@ -25,7 +25,6 @@ pub enum ToastPriority {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ToastOptions {
-    pub live: Live,
     pub priority: ToastPriority,
     /// Time before dismissal. Use `None` to keep the toast until dismissed.
     pub duration: Option<Duration>,
@@ -33,14 +32,13 @@ pub struct ToastOptions {
 
 impl Default for ToastOptions {
     fn default() -> Self {
-        Self { live: Live::Polite, priority: ToastPriority::Normal, duration: Some(Duration::from_secs(5)) }
+        Self { priority: ToastPriority::Normal, duration: Some(Duration::from_secs(5)) }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toast<T> {
     pub value: T,
-    pub live: Live,
     pub priority: ToastPriority,
 }
 
@@ -83,7 +81,7 @@ impl<T: 'static> ToastQueue<T> {
         if let Some(duration) = options.duration {
             self.start_timer(write, id, duration);
         }
-        write.push_row(self.items, id, Toast { value, live: options.live, priority: options.priority });
+        write.push_row(self.items, id, Toast { value, priority: options.priority });
         id
     }
 
@@ -114,10 +112,16 @@ impl<T: 'static> ToastQueue<T> {
         true
     }
 
-    /// Applies the item's announcement setting to the caller's element.
-    pub fn item<C>(self, build: &mut BuildCx<'_>, element: El<C>, id: ToastId) -> El<C> {
-        let live = build.read(|read| read.with_row(self.items, &id, |toast| toast.map_or(Live::Off, |toast| toast.live)));
-        element.live(live)
+    /// Exposes the notification and its priority in semantic observations.
+    pub fn item<C>(self, _build: &mut BuildCx<'_>, element: El<C>, id: ToastId) -> El<C> {
+        element.semantic_role(SemanticRole::Status).semantic_data(move |read| {
+            read.with_row(self.items, &id, |toast| match toast.map(|toast| toast.priority) {
+                Some(ToastPriority::Low) => "low".into(),
+                Some(ToastPriority::Normal) => "normal".into(),
+                Some(ToastPriority::High) => "high".into(),
+                None => SemanticValue::Null,
+            })
+        })
     }
 
     /// Pauses auto-dismiss while the pointer is anywhere in this toast's row.

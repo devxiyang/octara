@@ -93,41 +93,6 @@ define_class!(
             });
         }
 
-        #[unsafe(method(isAccessibilityElement))]
-        fn accessible(&self) -> bool {
-            // The platform bridge supplies the semantic elements for this view.
-            false
-        }
-
-        #[unsafe(method_id(accessibilityElements))]
-        fn accessibility_elements(&self) -> Retained<NSArray> {
-            self.ivars().accessibility_elements.borrow().clone().unwrap_or_default()
-        }
-
-        #[unsafe(method(setAccessibilityElements:))]
-        fn set_accessibility_elements(&self, elements: Option<&NSArray>) {
-            *self.ivars().accessibility_elements.borrow_mut() = elements.map(Message::retain);
-        }
-
-        #[unsafe(method(accessibilityElementCount))]
-        fn accessibility_element_count(&self) -> isize {
-            self.ivars().accessibility_elements.borrow().as_ref().map_or(0, |elements| elements.count() as isize)
-        }
-
-        #[unsafe(method_id(accessibilityElementAtIndex:))]
-        fn accessibility_element(&self, index: isize) -> Option<Retained<AnyObject>> {
-            self.ivars().accessibility_elements.borrow().as_ref().and_then(|elements| {
-                usize::try_from(index).ok().filter(|&i| i < elements.count()).map(|i| elements.objectAtIndex(i))
-            })
-        }
-
-        #[unsafe(method(indexOfAccessibilityElement:))]
-        fn index_of_accessibility_element(&self, element: &AnyObject) -> isize {
-            self.ivars().accessibility_elements.borrow().as_ref().and_then(|elements| {
-                elements.iter().position(|entry| std::ptr::eq(&*entry, element)).map(|i| i as isize)
-            }).unwrap_or(isize::MAX)
-        }
-
         #[unsafe(method(canBecomeFirstResponder))]
         fn can_focus(&self) -> bool {
             self.editor().bridge.borrow().session().is_some()

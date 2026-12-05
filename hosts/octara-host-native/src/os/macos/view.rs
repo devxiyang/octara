@@ -1,9 +1,6 @@
 //! AppKit responder and Metal-backed content view.
 
-mod accessibility;
 mod pointer;
-pub(super) use accessibility::Accessibility;
-use accessibility::AccessibilityState;
 
 use super::super::{FileDropPhase, HostWake, PlatformEvent, PlatformKey, PointerPhase};
 use super::editor::{TextInput, marked_attributes};
@@ -61,7 +58,6 @@ pub(super) struct ViewIvars {
     gestures: RefCell<GestureState>,
     pending_drag_event: RefCell<Option<Retained<NSEvent>>>,
     accepted_drag: Cell<Option<isize>>,
-    accessibility: RefCell<Option<AccessibilityState>>,
 }
 
 struct PendingKey {
@@ -232,33 +228,6 @@ define_class!(
                 self.interaction(event, InteractionEvent::Gesture(gesture));
             }
         }
-
-        #[unsafe(method_id(accessibilityChildren))]
-        fn accessibility_children(&self) -> Option<Retained<NSArray<AnyObject>>> {
-            let children = self.ivars().accessibility.borrow_mut().as_mut().and_then(AccessibilityState::children);
-            // SAFETY: Preserve AppKit's children alongside the virtual tree.
-            let native: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![super(self), accessibilityChildren] };
-            match (children, native) {
-                (Some(children), Some(native)) if !native.is_empty() => {
-                    Some(NSArray::from_retained_slice(&[children.to_vec(), native.to_vec()].concat()))
-                }
-                (children, native) => children.or(native),
-            }
-        }
-
-        #[unsafe(method_id(accessibilityFocusedUIElement))]
-        fn accessibility_focus(&self) -> Option<Retained<AnyObject>> {
-            let focus = self.ivars().accessibility.borrow_mut().as_mut().and_then(AccessibilityState::focus);
-            // SAFETY: The default behavior applies when the virtual tree has no focus.
-            focus.or_else(|| unsafe { msg_send![super(self), accessibilityFocusedUIElement] })
-        }
-
-        #[unsafe(method_id(accessibilityHitTest:))]
-        fn accessibility_hit_test(&self, point: NSPoint) -> Option<Retained<AnyObject>> {
-            let hit = self.ivars().accessibility.borrow_mut().as_mut().and_then(|state| state.hit_test(point));
-            // SAFETY: The default behavior applies without an active virtual element.
-            hit.or_else(|| unsafe { msg_send![super(self), accessibilityHitTest: point] })
-        }
     }
 
     // SAFETY: This main-thread view implements the required source operation selector
@@ -393,7 +362,6 @@ impl OctaraView {
             gestures: RefCell::default(),
             pending_drag_event: RefCell::default(),
             accepted_drag: Cell::default(),
-            accessibility: RefCell::default(),
         });
         // SAFETY: The NSView initializer returns the allocated subclass with its ivars initialized.
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
@@ -428,10 +396,6 @@ impl OctaraView {
         if !active {
             self.ivars().pointer_inside.set(false);
             self.ivars().tried_equivalent.take();
-        }
-        let events = self.ivars().accessibility.borrow_mut().as_mut().and_then(|state| state.adapter.update_view_focus_state(active));
-        if let Some(events) = events {
-            events.raise();
         }
     }
 

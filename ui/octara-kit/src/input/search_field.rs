@@ -68,7 +68,7 @@ impl SearchField {
                         .fixed()
                         .foreground(ColorToken::LabelSecondary)
                         .size(spacing_steps(4.0))
-                        .a11y_hidden(),
+                        .decorative(),
                 )
                 .child(editor)
                 .child(clear),

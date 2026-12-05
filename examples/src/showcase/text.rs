@@ -3,7 +3,7 @@
 use octara::prelude::*;
 
 pub fn heading(value: &str) -> El {
-    text(value).role(Role::Heading).level(1).font(Font::Title2).font_weight(600)
+    text(value).semantic_role(SemanticRole::Heading).level(1).font(Font::Title2).font_weight(600)
 }
 
 pub fn view(_: &mut BuildCx<'_>) -> El {

@@ -22,7 +22,7 @@ pub fn view(cx: &mut BuildCx<'_>) -> El {
             text("Open the editor and type / for suggestions. Switching tabs keeps your draft and edit history.").font(Font::Subheadline),
         )
         .child(button("Open editor").test_id("interaction-open").on_tap(move |w| w.set(open, true)))
-        .child(text(chosen).test_id("interaction-chosen").role(Role::Status).live(Live::Polite).font(Font::Subheadline))
+        .child(text(chosen).test_id("interaction-chosen").semantic_role(SemanticRole::Status).font(Font::Subheadline))
         .child(
             text(move |r: &mut ReadCx<'_>| format!("Submissions: {}", r.get(submissions)))
                 .test_id("interaction-submissions")
@@ -196,7 +196,7 @@ fn editor_tools(cx: &mut BuildCx<'_>) -> El {
                             move |_| {
                                 vstack()
                                     .test_id("editor-tools-panel")
-                                    .role(Role::Group)
+                                    .semantic_role(SemanticRole::Container)
                                     .label("Editor settings")
                                     .width(208)
                                     .max_width(fraction(1.0))

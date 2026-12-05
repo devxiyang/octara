@@ -333,7 +333,10 @@ fn markdown_document(
     let context = RenderContext::new(build, renderer.clone(), theme, overlay, effects, finished, cache);
     let blocks = build.derive_list(move |r| r.with(rendered, |rendered| rendered.blocks.clone()));
     let announcement = streaming.then(|| {
-        hstack().size(0.0).live(Live::Polite).label(move |r: &mut ReadCx<'_>| r.with(rendered, |rendered| rendered.heard.clone()))
+        hstack()
+            .size(0.0)
+            .semantic_role(SemanticRole::Status)
+            .semantic_label(move |r: &mut ReadCx<'_>| r.with(rendered, |rendered| rendered.heard.clone()))
     });
     let copy_markdown = move |read: &mut ReadCx<'_>, copied: &[CopiedText]| {
         let selection = read.with(rendered, |rendered| source_selection(rendered, copied))?;
@@ -343,7 +346,7 @@ fn markdown_document(
         })
     };
     let document = vstack()
-        .role(Role::Document)
+        .semantic_role(SemanticRole::Region)
         .selectable(true)
         .copy_selection_with(copy_markdown)
         .copy_format(SmartCopy::Markdown.into(), copy_markdown)

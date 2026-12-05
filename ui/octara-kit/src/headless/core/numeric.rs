@@ -1,6 +1,6 @@
-//! Bounds, snapping, and accessibility values shared by numeric inputs.
+//! Bounds, snapping, and numeric state shared by numeric inputs.
 
-use octara::prelude::{A11yAction, HandlerOutcome, NumericRange};
+use octara::prelude::{HandlerOutcome, NumericRange};
 
 /// Finite bounds and a positive increment for an editable numeric control.
 #[derive(Clone, Copy, Debug)]
@@ -51,15 +51,6 @@ impl Range {
 
     pub(crate) fn expose(self, value: Option<f64>) -> NumericRange {
         NumericRange { value, min: self.min, max: self.max, step: Some(self.step) }
-    }
-
-    pub(crate) fn request(self, current: Option<f64>, action: &A11yAction) -> Option<Option<f64>> {
-        Some(match action {
-            A11yAction::SetNumericValue(value) if value.is_finite() => Some(*value),
-            A11yAction::Increment => current.map(|value| self.step_by(value, 1)),
-            A11yAction::Decrement => current.map(|value| self.step_by(value, -1)),
-            _ => return None,
-        })
     }
 }
 

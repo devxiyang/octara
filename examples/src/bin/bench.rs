@@ -1,7 +1,7 @@
 //! Time the v2 application and projection paths with seeded example state.
 
 use octara::prelude::*;
-use octara::{A11yAction, EditorEvent, TextEdit};
+use octara::{EditorEvent, SemanticAction, TextEdit};
 use octara_examples::{apps, window_options};
 use octara_inspect::{AgentAction, AgentCommand, AgentRequest, HeadlessDriver};
 use std::time::Instant;
@@ -30,7 +30,7 @@ fn profile(name: &str, app: AppDefinition, id: &str, iterations: u32) -> Result<
     let snapshot = driver.execute(AgentRequest::new(Some(window), AgentCommand::Observe)).snapshot.ok_or("missing settled observation")?;
     let target = snapshot.nodes.iter().find(|node| node.test_id.as_deref() == Some(id)).ok_or("missing benchmark target")?.target;
     if id == "composer" {
-        let focus = AgentAction::Accessibility { action: A11yAction::Focus };
+        let focus = AgentAction::Focus;
         let receipt = driver.execute(AgentRequest::new(Some(window), AgentCommand::Act { target, action: focus }));
         if !receipt.ok || receipt.handled != Some(true) {
             return Err("the benchmark could not focus the composer".into());
@@ -48,7 +48,7 @@ fn profile(name: &str, app: AppDefinition, id: &str, iterations: u32) -> Result<
             };
             AgentAction::Editor { event: event.into() }
         } else {
-            AgentAction::Accessibility { action: A11yAction::Press }
+            AgentAction::Semantic { action: SemanticAction::Activate }
         };
         let receipt = driver.execute(AgentRequest::new(Some(window), AgentCommand::Act { target, action }));
         if !receipt.ok || receipt.handled != Some(true) {

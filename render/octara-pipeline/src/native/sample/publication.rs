@@ -1,10 +1,6 @@
 //! Owned hit, editing, and platform state associated with one frame.
 
 use super::geometry::Geometry;
-#[cfg(feature = "a11y")]
-use super::geometry::NodeGeometry;
-#[cfg(feature = "a11y")]
-use super::geometry::rect_bounds;
 use super::{NativeHitRegions, PlacementPlan, SampleStamp, SampledFrame, native_hits, paint};
 use octara_core::model::{
     diagnostics::Diagnostic,
@@ -31,8 +27,6 @@ pub struct FramePublication {
     pub(super) retained_leaves: EntityMap<Arc<paint::Leaf>>,
     pub(super) retained_glass: EntityMap<paint::GlassPresentation>,
     diagnostics: Vec<Diagnostic>,
-    #[cfg(feature = "a11y")]
-    accessibility: Option<crate::a11y::AccessibilityCommit>,
 }
 
 impl FramePublication {
@@ -130,8 +124,6 @@ impl FramePublication {
             retained_leaves,
             retained_glass,
             diagnostics,
-            #[cfg(feature = "a11y")]
-            accessibility: sample.accessibility,
         }
     }
 
@@ -180,11 +172,6 @@ impl FramePublication {
     pub fn scrollbar_hit(&self, position: Point) -> Option<ScrollbarHit> {
         self.native_hits.geometry.scrollbar_hit(position)
     }
-
-    #[cfg(feature = "a11y")]
-    pub fn accessibility_commit(&self) -> Option<&crate::a11y::AccessibilityCommit> {
-        self.accessibility.as_ref()
-    }
 }
 
 /// Input queries over the same transforms and clip links emitted to the writer.
@@ -211,58 +198,4 @@ impl HitWorld<'_> {
             .then(|| self.geometry.local_point(node, position))
             .flatten()
     }
-}
-
-#[cfg(feature = "a11y")]
-pub(super) fn sample_accessibility(mut update: accesskit::TreeUpdate, geometry: &Geometry, scale: f32) -> accesskit::TreeUpdate {
-    use accesskit::{Affine, Rect as AccessRect};
-    use rustc_hash::FxHashMap;
-    let parents: FxHashMap<_, _> =
-        update.nodes.iter().flat_map(|(id, node)| node.children().iter().map(move |child| (*child, *id))).collect();
-    let sampled = |id: accesskit::NodeId| geometry.nodes.get(NodeId::from_bits(u32::try_from(id.0).ok()?));
-    let affine = |sample: &NodeGeometry| Affine::new(sample.transform.m.map(f64::from));
-    for (id, node) in &mut update.nodes {
-        if u32::try_from(id.0).is_err() {
-            // Text runs are relative to their owning semantic entry.
-            if let Some(owner) = geometry.nodes.get(NodeId::from_bits(id.0 as u32))
-                && owner.total_opacity > 0.0
-            {
-                let mut local = node.transform().copied().unwrap_or(Affine::IDENTITY);
-                if owner.scrolling_text {
-                    local = Affine::translate((-f64::from(owner.scroll_offset.x), -f64::from(owner.scroll_offset.y))) * local;
-                    node.set_transform(local);
-                }
-                let clip = owner.child_clip_bounds;
-                let clip = AccessRect::new(f64::from(clip.x), f64::from(clip.y), f64::from(clip.right()), f64::from(clip.bottom()));
-                let visible = (affine(owner) * local).inverse().transform_rect_bbox(clip);
-                if let Some(bounds) = node.bounds() {
-                    node.set_bounds(bounds.intersect(visible));
-                }
-            } else {
-                node.set_bounds(AccessRect::ZERO);
-            }
-            continue;
-        }
-        let Some(sample) = sampled(*id) else {
-            node.set_bounds(AccessRect::default());
-            continue;
-        };
-        let transform = affine(sample);
-        let relative = parents
-            .get(id)
-            .and_then(|&parent| sampled(parent))
-            .map_or_else(|| Affine::scale(f64::from(scale)) * transform, |parent| affine(parent).inverse() * transform);
-        node.set_transform(relative);
-        let bounds = if sample.total_opacity > 0.0 {
-            sample.local.intersect(&rect_bounds(sample.inverse, sample.clip_bounds))
-        } else {
-            Rect::default()
-        };
-        node.set_bounds(AccessRect::new(f64::from(bounds.x), f64::from(bounds.y), f64::from(bounds.right()), f64::from(bounds.bottom())));
-        if node.scroll_x().is_some() {
-            node.set_scroll_x(f64::from(sample.scroll_offset.x));
-            node.set_scroll_y(f64::from(sample.scroll_offset.y));
-        }
-    }
-    update
 }

@@ -1,5 +1,5 @@
 use crate::model::input::CursorStyle;
-use crate::model::semantics::Role;
+use crate::model::semantic::SemanticRole;
 use crate::model::style::State;
 use crate::tree::tables::HandlerKind;
 use crate::tree::{NodeId, NodeKind, Tree};
@@ -14,19 +14,9 @@ pub fn resolve_cursor(tree: &Tree, hit: Option<NodeId>) -> CursorStyle {
         let clickable = core.kind == NodeKind::Link
             || matches!(
                 semantics.and_then(|slot| slot.role),
-                Some(
-                    Role::Button
-                        | Role::Link
-                        | Role::Tab
-                        | Role::CheckBox
-                        | Role::Switch
-                        | Role::RadioButton
-                        | Role::MenuItem
-                        | Role::MenuItemCheckbox
-                        | Role::MenuItemRadio
-                        | Role::ListBoxOption
-                )
+                Some(SemanticRole::Button | SemanticRole::Link | SemanticRole::Tab | SemanticRole::Toggle)
             )
+            || (semantics.and_then(|slot| slot.role) == Some(SemanticRole::Item) && core.flags.contains(crate::tree::NodeFlags::FOCUSABLE))
             || tree.has_activation_handler(node);
         if core.state.contains(State::DISABLED) {
             return if clickable || core.kind == NodeKind::TextInput { CursorStyle::OperationNotAllowed } else { CursorStyle::Arrow };
@@ -88,7 +78,7 @@ mod tests {
             })),
         );
         tx.change(excluded, NodeChange::Flags(NodeFlags::SELECT_NONE));
-        tx.change(button, NodeChange::Semantics(Box::new(SemanticsSlot { role: Some(Role::Button), ..Default::default() })));
+        tx.change(button, NodeChange::Semantics(Box::new(SemanticsSlot { role: Some(SemanticRole::Button), ..Default::default() })));
         tx.change(action, NodeChange::Handler { kind: HandlerKind::Press, id: Some(HandlerId(1)) });
         for (index, child) in [region, editor, button, action].into_iter().enumerate() {
             tx.place(root, index, child);
@@ -139,7 +129,7 @@ mod tests {
             })),
         );
         tx.change(parent, NodeChange::Semantics(Box::new(SemanticsSlot { cursor: Some(Crosshair), ..Default::default() })));
-        tx.change(child, NodeChange::Semantics(Box::new(SemanticsSlot { role: Some(Role::MenuItem), ..Default::default() })));
+        tx.change(child, NodeChange::Semantics(Box::new(SemanticsSlot { role: Some(SemanticRole::Button), ..Default::default() })));
         tx.place(tree.node_ref(tree.root()), 0, parent);
         tx.place(parent, 0, child);
         let (receipt, _) = tree.apply(tx.finish()).unwrap();
@@ -152,7 +142,7 @@ mod tests {
         let mut tx = tree.transaction();
         tx.change(
             tree.node_ref(child),
-            NodeChange::Semantics(Box::new(SemanticsSlot { role: Some(Role::MenuItem), cursor: Some(Wait), ..Default::default() })),
+            NodeChange::Semantics(Box::new(SemanticsSlot { role: Some(SemanticRole::Item), cursor: Some(Wait), ..Default::default() })),
         );
         tree.apply(tx.finish()).unwrap();
         assert_eq!(resolve_cursor(&tree, Some(child)), Wait);

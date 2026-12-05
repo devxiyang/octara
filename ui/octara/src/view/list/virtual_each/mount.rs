@@ -84,7 +84,7 @@ impl<K: Clone + Eq + Hash + 'static> VirtualRows<K> {
                         .height(f64::from(slot.height))
                         .min_height(f64::from(slot.height))
                         .max_height(f64::from(slot.height))
-                        .a11y_hidden()
+                        .decorative()
                         .pointer_events_none()
                 } else {
                     render(cx, &slot.key, item)

@@ -142,7 +142,7 @@ impl IntoView for Dialog {
 }
 
 pub(super) fn portal_owner() -> El {
-    hstack().position(Position::Absolute).size(0.0).a11y_hidden()
+    hstack().position(Position::Absolute).size(0.0).decorative()
 }
 
 pub(super) type Content = Box<dyn FnMut(&mut BuildCx<'_>) -> View>;
@@ -216,7 +216,7 @@ impl ModalParts {
                         .corner_radius(Radius::Full)
                         .background(ColorToken::LabelTertiary)
                         .pointer_events_none()
-                        .a11y_hidden()
+                        .decorative()
                         .visible_when(move |read: &mut ReadCx<'_>| layout.is_bottom(read.get(viewport))),
                 )
         };

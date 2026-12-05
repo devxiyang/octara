@@ -6,7 +6,7 @@ use octara_core::model::{
     geometry::Placement,
     motion::{Animation, Transition},
     overlay::AnchorTarget,
-    semantics::Role,
+    semantic::SemanticRole,
     theme::{ColorToken, Font, Material, RadiusToken},
 };
 use octara_core::runtime::{BuildCx, HoveredTooltip, MountCx, ReadCx, ScopeId};
@@ -82,7 +82,7 @@ impl WindowTooltipLayer {
                             octara_core::model::motion::TransitionOffset::None,
                         ),
                     ))
-                    .role(Role::Tooltip)
+                    .semantic_role(SemanticRole::Status)
                     .flags(NodeFlags::INERT)
                     .select_none();
                     let placement = Placement::ABOVE.fit(true);

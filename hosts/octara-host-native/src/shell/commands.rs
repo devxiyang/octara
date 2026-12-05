@@ -33,11 +33,6 @@ impl Shell {
         if self.device.is_none() {
             self.create_device(&host.surface())?;
         }
-        if let Some(active) = os.platform_accessibility_active()
-            && let Some(runtime) = self.app.runtime().window(id)
-        {
-            host.set_accessibility_active(runtime, active);
-        }
         host.initial_fullscreen = initial_fullscreen;
         if host.externally_paced() {
             host.os.show();

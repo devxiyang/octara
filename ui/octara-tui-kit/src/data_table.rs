@@ -93,7 +93,7 @@ where
         let columns = columns.clone();
         move |read| column_widths(read, rows, &columns)
     });
-    let mut header = hstack().height(1).shrink(0.0).fill_width().role(Role::Row).selectable(false);
+    let mut header = hstack().height(1).shrink(0.0).fill_width().semantic_role(SemanticRole::Item).selectable(false);
     for (index, column) in columns.iter().enumerate() {
         let label = column.label.clone();
         header = header.child(sized(
@@ -114,7 +114,7 @@ where
                     write.set(sort, current.toggle(index));
                 },
             )
-            .role(Role::ColumnHeader)
+            .semantic_role(SemanticRole::Heading)
             .on_key(move |write, event| {
                 let descending = match event.key {
                     Key::Up => false,
@@ -130,6 +130,8 @@ where
     }
     let copy_id = id.clone();
     let keyboard_id = id.clone();
+    let semantic_id = id.clone();
+    let column_count = columns.len();
     let columns_for_keys = columns.clone();
     let body = vstack()
         .id(id.clone())
@@ -185,7 +187,7 @@ where
         })
         .child(virtual_each(sorted, VirtualOptions { estimated_row_height: 1.0, ..Default::default() }, move |_, key, row| {
             let selected = key.clone();
-            let mut result = hstack().height(1).fill_width().role(Role::Row).style_in_env(move |read, env, patch| {
+            let mut result = hstack().height(1).fill_width().semantic_role(SemanticRole::Item).style_in_env(move |read, env, patch| {
                 if read.get(selection).as_ref() == Some(&selected) { patch.background(TuiTheme::read(read, env).active) } else { patch }
             });
             for (index, column) in columns.iter().enumerate() {
@@ -194,7 +196,7 @@ where
                 result = result.child(sized(
                     text(move |read: &mut ReadCx<'_>| read.with(row, |value| value.get(index).cloned().unwrap_or_default()))
                         .text_align(column.align)
-                        .role(Role::Cell)
+                        .semantic_role(SemanticRole::Item)
                         .text_overflow(TextOverflow::Ellipsis)
                         .selectable(false)
                         .on_tap(move |write| {
@@ -209,11 +211,48 @@ where
             result
         }))
         .test_id(copy_id);
-    vstack().fill().min_height(0).role(Role::Table).child(header).child(rule()).child(body)
+    vstack()
+        .fill()
+        .min_height(0)
+        .semantic_role(SemanticRole::Table)
+        .semantic_key(semantic_id.clone())
+        .semantic_data(move |read| {
+            let order = read.get(sort);
+            let selected = read.get(selection).as_ref().and_then(|key| read.rank(sorted, key));
+            crate::semantic::object([
+                ("rows", read.len(sorted).into()),
+                ("columns", column_count.into()),
+                ("selected_row", selected.map_or(SemanticValue::Null, SemanticValue::from)),
+                ("sort_column", order.column.map_or(SemanticValue::Null, SemanticValue::from)),
+                ("descending", order.descending.into()),
+            ])
+        })
+        .semantic_action("sort", "sort({column, descending}) with a zero-based column", move |write, args| {
+            let Some(args) = args else { return false };
+            let Some(column) = args.get("column").and_then(index).filter(|&column| column < column_count) else { return false };
+            let descending = args.get("descending").and_then(SemanticValue::as_bool).unwrap_or(false);
+            write.set(sort, Sort { column: Some(column), descending });
+            true
+        })
+        .semantic_action("select", "select([row]) with a zero-based row number string", move |write, args| {
+            let Some([row]) = args.and_then(SemanticValue::as_array).map(Vec::as_slice) else { return false };
+            let Some(row) = row.as_str().and_then(|row| row.parse::<usize>().ok()) else { return false };
+            let Some(key) = write.read(|read| read.row(sorted, row)) else { return false };
+            write.reveal_row(&semantic_id, key.clone());
+            write.set(selection, Some(key));
+            true
+        })
+        .child(header)
+        .child(rule())
+        .child(body)
+}
+
+fn index(value: &SemanticValue) -> Option<usize> {
+    usize::try_from(value.as_u64()?).ok()
 }
 
 fn rule() -> El {
-    hstack().height(1).fill_width().shrink(0.0).role(Role::Separator).selectable(false).pointer_events_none()
+    hstack().height(1).fill_width().shrink(0.0).cell_rule().semantic_role(SemanticRole::Container).selectable(false).pointer_events_none()
 }
 
 fn column_widths<K: Clone + Eq + Hash + 'static>(

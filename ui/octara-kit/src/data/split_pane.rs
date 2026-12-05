@@ -84,14 +84,14 @@ impl SplitPane {
                 move |_, collapsed| {
                     let reversed = *collapsed == (pane == Pane::Primary);
                     let glyph = if reversed { toward_secondary } else { toward_primary };
-                    icon(glyph.into()).size(spacing_steps(3.5)).a11y_hidden()
+                    icon(glyph.into()).size(spacing_steps(3.5)).decorative()
                 },
             );
             let button = button_part(hstack().child(glyph), ControlSize::Small, ButtonVariant::Ghost)
                 .label(bind(move |read| if state.is_collapsed(read, pane) { open } else { close }));
             state.collapse_button(test_part(button, self.id.as_deref(), part), pane)
         };
-        let line = hstack().background(ColorToken::Border).a11y_hidden();
+        let line = hstack().background(ColorToken::Border).decorative();
         let line = if horizontal { line.width(1.0).fill_height() } else { line.fill_width().height(1.0) };
         let handle = test_part(
             hstack()

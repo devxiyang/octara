@@ -62,7 +62,7 @@ pub fn default_table(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     });
     let block = block.clone();
     vstack()
-        .role(Role::Table)
+        .semantic_role(SemanticRole::Table)
         .min_width(0)
         .overflow_x(Overflow::Scroll)
         .style_with(move |r, p| {
@@ -73,7 +73,7 @@ pub fn default_table(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
             let i = key.index;
             let cells = b.derive_list(move |r| r.try_with(cells, |cells| keyed_rows('c', cells.iter().cloned())).unwrap_or_default());
             let block = block.clone();
-            let line = hstack().role(Role::Row).style_with(move |r, p| {
+            let line = hstack().semantic_role(SemanticRole::Item).style_with(move |r, p| {
                 let s = r.with(theme, |t| t.table);
                 let color = match i {
                     0 => s.header_background,
@@ -97,7 +97,7 @@ pub fn default_table(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                 );
                 let block = block.clone();
                 hstack()
-                    .role(if i == 0 { Role::ColumnHeader } else { Role::Cell })
+                    .semantic_role(if i == 0 { SemanticRole::Heading } else { SemanticRole::Item })
                     .shrink(0.0)
                     .style_with(move |r, p| {
                         let w = r.with(widths, |widths| widths.get(j).copied().unwrap_or_default());

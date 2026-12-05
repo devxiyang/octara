@@ -1,4 +1,3 @@
-mod accessibility;
 pub(crate) mod activation;
 mod compose;
 mod glib;

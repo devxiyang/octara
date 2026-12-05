@@ -45,7 +45,7 @@ pub(super) fn view(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                 let mut table = vstack()
                     .fill_width()
                     .min_width(0)
-                    .role(Role::Table)
+                    .semantic_role(SemanticRole::Table)
                     .child(row(head, align, &widths, &renderer, true))
                     .child(rule(build));
                 for cells in rows {
@@ -88,7 +88,7 @@ fn column_widths(columns: usize, head: &[Inline], rows: &[Vec<Inline>]) -> Vec<u
 }
 
 fn row(values: &[Inline], align: &[ColumnAlign], widths: &[usize], renderer: &RenderBlock, heading: bool) -> El {
-    let mut row = hstack().spacing(GAP as f32).align(Align::Start).min_width(0).role(Role::Row);
+    let mut row = hstack().spacing(GAP as f32).align(Align::Start).min_width(0).semantic_role(SemanticRole::Item);
     for ((value, width), alignment) in values.iter().zip(widths).zip(align.iter().copied().chain(std::iter::repeat(ColumnAlign::Left))) {
         let alignment = match alignment {
             ColumnAlign::Center => TextAlign::Center,
@@ -96,15 +96,15 @@ fn row(values: &[Inline], align: &[ColumnAlign], widths: &[usize], renderer: &Re
             _ => TextAlign::Start,
         };
         let element = cell(value, renderer).width(*width as f32).min_width(0).shrink(0.0).text_align(alignment);
-        row = row.child(if heading { element.font_weight(Weight::Semibold).role(Role::ColumnHeader) } else { element });
+        row = row.child(if heading { element.font_weight(Weight::Semibold).semantic_role(SemanticRole::Heading) } else { element });
     }
     row
 }
 
 fn stacked(head: &[Inline], rows: &[Vec<Inline>], renderer: &RenderBlock) -> El {
-    let mut table = vstack().spacing(1).min_width(0).fill_width().role(Role::Table);
+    let mut table = vstack().spacing(1).min_width(0).fill_width().semantic_role(SemanticRole::Table);
     for values in rows {
-        let mut record = vstack().min_width(0).fill_width().role(Role::Row);
+        let mut record = vstack().min_width(0).fill_width().semantic_role(SemanticRole::Item);
         for (header, value) in head.iter().zip(values) {
             let renderer = renderer.clone();
             let prefix = format!("{}: ", header.text);

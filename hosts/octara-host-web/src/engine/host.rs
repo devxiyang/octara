@@ -182,7 +182,7 @@ impl HostEngine for DomEngine {
         let viewport = Rect::new(port.bounds.x + port.border.left, port.bounds.y + port.border.top, port.client.width, port.client.height);
         tree.children(node).iter().copied().find(|&child| {
             tree.is_live(child)
-                && tree.node(child).is_some_and(|core| !core.flags.contains(NodeFlags::HIDDEN))
+                && tree.node(child).is_some_and(|core| !core.flags.contains(NodeFlags::DECORATIVE))
                 && self.sample(child).is_some_and(|sample| !sample.bounds.intersect(&viewport).is_empty())
         })
     }

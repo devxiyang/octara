@@ -187,7 +187,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
     }
 
     pub fn button<C>(self, element: El<C>) -> El<C> {
-        self.trigger(element.role(Role::Button)).behavior_first(|behavior| {
+        self.trigger(element.semantic_role(SemanticRole::Button)).behavior_first(|behavior| {
             behavior
                 .on_tap(move |write| {
                     let open = write.read(|read| self.is_open(read));
@@ -224,8 +224,9 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
     }
 
     pub fn items<C>(self, element: El<C>) -> El<C> {
-        let items =
-            RovingFocus::vertical().wrap().group(element.id(self.id.part("items")).role(Role::Menu).labelled_by(self.id.part("trigger")));
+        let items = RovingFocus::vertical()
+            .wrap()
+            .group(element.id(self.id.part("items")).semantic_role(SemanticRole::Menu).labelled_by(self.id.part("trigger")));
         let focus = FocusScope::new(FocusTrapFeatures::INITIAL_FOCUS | FocusTrapFeatures::RESTORE_FOCUS | FocusTrapFeatures::AUTO_FOCUS);
         DismissableLayer::non_modal().focus_scope(focus).bind(items, move |write| self.set_open(write, false)).behavior_first(|behavior| {
             behavior.on(HandlerKind::Focus, move |write, _| self.apply_entry(write)).on_key(move |write, event| self.key(write, event))
@@ -235,11 +236,12 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
     /// Attaches an action item. Press handlers authored on the element run after dismissal is requested.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn item<C>(self, element: El<C>, key: &K) -> El<C> {
-        self.row(element.role(Role::MenuItem), key).behavior_first(|behavior| behavior.on_tap(move |write| self.close_root(write)))
+        self.row(element.semantic_role(SemanticRole::Item), key)
+            .behavior_first(|behavior| behavior.on_tap(move |write| self.close_root(write)))
     }
 
     pub(crate) fn command_item<C>(self, element: El<C>, key: &K, command: String) -> El<C> {
-        let item = self.row(element.role(Role::MenuItem), key);
+        let item = self.row(element.semantic_role(SemanticRole::Item), key);
         let id = self.item_id(key);
         let flash_id = id.clone();
         item.style_with(move |read, style| {
@@ -279,7 +281,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn checkbox_item<C, V: CheckValue>(self, element: El<C>, key: &K, checked: impl Into<Binding<V>>) -> El<C> {
         let checked = checked.into();
-        self.row(element.role(Role::MenuItemCheckbox), key).checked(bind(move |read| read.get(checked).checked())).behavior_first(
+        self.row(element.semantic_role(SemanticRole::Toggle), key).checked(bind(move |read| read.get(checked).checked())).behavior_first(
             |behavior| {
                 behavior.on_tap(move |write| {
                     let next = write.get(checked).toggle();
@@ -295,7 +297,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
         let selected = SelectionModel::Single(selected.into());
         let checked_key = key.clone();
         let key = key.clone();
-        self.row(element.role(Role::MenuItemRadio), &key)
+        self.row(element.semantic_role(SemanticRole::Toggle), &key)
             .checked(move |read: &mut ReadCx<'_>| selected.contains(read, &checked_key))
             .behavior_first(|behavior| {
                 behavior.on_tap(move |write| {
@@ -307,16 +309,16 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn section<C>(self, element: El<C>, section: MenuSection) -> El<C> {
-        element.role(Role::Group).labelled_by(section.0.part("heading"))
+        element.semantic_role(SemanticRole::Container).labelled_by(section.0.part("heading"))
     }
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn heading<C>(self, element: El<C>, section: MenuSection) -> El<C> {
-        element.id(section.0.part("heading")).role(Role::Heading)
+        element.id(section.0.part("heading")).semantic_role(SemanticRole::Heading)
     }
 
     pub fn separator<C>(self, element: El<C>) -> El<C> {
-        element.role(Role::Separator)
+        element.semantic_role(SemanticRole::Container)
     }
 
     /// Opens a nested menu from one item. Build its surface with the child state supplied to `content`.
@@ -349,7 +351,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> MenuState<K, T> {
         let hover_key = submenu_key.clone();
         let expanded_key = submenu_key.clone();
         let row = self
-            .row(element.role(Role::MenuItem), key)
+            .row(element.semantic_role(SemanticRole::Item), key)
             .expanded(bind(move |read| self.submenu_open(read, &expanded_key, child.open)))
             .controls(child.id.part("items"))
             .on_hover(move |write, hovering| {

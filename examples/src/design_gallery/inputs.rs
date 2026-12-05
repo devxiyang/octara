@@ -37,7 +37,7 @@ pub(super) fn view(build: &mut BuildCx<'_>) -> El {
                         .disabled(move |read: &mut ReadCx<'_>| read.with(name, |name| name.trim().is_empty()))
                         .on_tap(move |write| write.set(status, "Profile saved.".into())),
                 )
-                .child(text(status).role(Role::Status).font(Font::Subheadline).foreground(ColorToken::LabelSecondary)),
+                .child(text(status).semantic_role(SemanticRole::Status).font(Font::Subheadline).foreground(ColorToken::LabelSecondary)),
         );
     let editors = section("Editors")
         .expand()

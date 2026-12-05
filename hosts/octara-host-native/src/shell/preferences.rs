@@ -5,7 +5,6 @@ use octara_core::model::{input::HostReply, window::SystemPreferences};
 
 impl Shell {
     pub(super) fn refresh_system_preferences(&mut self, os: &dyn OsHost) -> Result<(), String> {
-        self.refresh_platform_accessibility(os);
         let mut next = self.app.runtime().host_system_preferences();
         next.color_scheme = os.color_scheme().unwrap_or(next.color_scheme);
         next.reduced_motion = os.reduced_motion().unwrap_or(next.reduced_motion);

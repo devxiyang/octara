@@ -24,7 +24,7 @@ fn advance(driver: &mut HeadlessDriver, millis: u64) {
 }
 
 #[test]
-fn toast_timers_preserve_remaining_time_and_publish_live_policies() {
+fn toast_timers_preserve_remaining_time_and_publish_status() {
     struct Message(&'static str);
 
     let mut driver = HeadlessDriver::default();
@@ -46,7 +46,7 @@ fn toast_timers_preserve_remaining_time_and_publish_live_policies() {
             let assertive = queue.push(
                 write,
                 Message("Same text"),
-                ToastOptions { live: Live::Assertive, duration: Some(Duration::from_millis(56)), priority: ToastPriority::High },
+                ToastOptions { duration: Some(Duration::from_millis(56)), priority: ToastPriority::High },
             );
             let persistent = queue.push(write, Message("Keep"), ToastOptions { duration: None, ..Default::default() });
             let dismissed =
@@ -64,8 +64,8 @@ fn toast_timers_preserve_remaining_time_and_publish_live_policies() {
     let polite_node = target(&driver, window, &polite_name).node().unwrap();
     let assertive_node = target(&driver, window, &assertive_name).node().unwrap();
     assert_ne!(polite_node, assertive_node);
-    assert_eq!(tree(&driver, window).semantics(polite_node).unwrap().live, Some(Live::Polite));
-    assert_eq!(tree(&driver, window).semantics(assertive_node).unwrap().live, Some(Live::Assertive));
+    assert_eq!(tree(&driver, window).semantics(polite_node).unwrap().role, Some(SemanticRole::Status));
+    assert_eq!(tree(&driver, window).semantics(assertive_node).unwrap().role, Some(SemanticRole::Status));
     assert_eq!(driver.app().runtime().next_deadline(), Some(Duration::from_millis(56)));
 
     advance(&mut driver, 30);

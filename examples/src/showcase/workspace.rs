@@ -111,11 +111,13 @@ pub(super) fn view(b: &mut BuildCx<'_>) -> El {
                                 .background(ColorToken::Accent)
                                 .align(octara::Align::Center)
                                 .distribute(octara::Distribute::Center)
-                                .child(icon(PACKAGE.into()).size(24.0).foreground(ColorToken::OnAccent).a11y_hidden()),
+                                .child(icon(PACKAGE.into()).size(24.0).foreground(ColorToken::OnAccent).decorative()),
                         )
                         .child(
                             vstack()
-                                .child(text("Release desk").role(Role::Heading).level(1).font(Font::Title2).font_weight(650))
+                                .child(
+                                    text("Release desk").semantic_role(SemanticRole::Heading).level(1).font(Font::Title2).font_weight(650),
+                                )
                                 .child(text("Build reviews and sign-off").font(Font::Subheadline).foreground(ColorToken::LabelSecondary)),
                         ),
                 )
@@ -305,7 +307,14 @@ fn review(b: &mut BuildCx<'_>, key: &'static str, toasts: ToastQueue<String>) ->
                 .align(octara::Align::Center)
                 .distribute(octara::Distribute::Between)
                 .spacing(spacing_steps(2.0))
-                .child(text(release.name).test_id("review-release-name").role(Role::Heading).level(2).font(Font::Title2).font_weight(650))
+                .child(
+                    text(release.name)
+                        .test_id("review-release-name")
+                        .semantic_role(SemanticRole::Heading)
+                        .level(2)
+                        .font(Font::Title2)
+                        .font_weight(650),
+                )
                 .child(text(release.status.label()).foreground(release.status.color()).font(Font::Caption)),
         )
         .child(text(format!("Owner · {}", release.owner)).font(Font::Subheadline).foreground(ColorToken::LabelSecondary))
@@ -337,5 +346,5 @@ fn panel() -> El {
 }
 
 fn subheading(title: impl IntoText) -> El {
-    text(title).role(Role::Heading).level(2).font_weight(600)
+    text(title).semantic_role(SemanticRole::Heading).level(2).font_weight(600)
 }

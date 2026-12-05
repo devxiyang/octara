@@ -216,7 +216,7 @@ pub(crate) fn prefetch_rich(inline: &Inline, theme: &MarkdownTheme) -> Option<Ri
 }
 
 pub(super) fn paragraph(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
-    let paragraph = super::inline_text(build, block).role(Role::Paragraph);
+    let paragraph = super::inline_text(build, block).semantic_role(SemanticRole::Text);
     let theme = build.env().theme;
     if build.read(|read| read.with(theme, |theme| theme.terminal_cell_size().is_some())) {
         paragraph.fill_width().min_width(0)

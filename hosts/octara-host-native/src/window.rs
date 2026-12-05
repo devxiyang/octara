@@ -14,7 +14,6 @@ mod surface;
 use crate::os::{ActiveEditorView, DrawableAcquisition, FrameClockActivity, NativeGpuContext, NativeSurfaceSession, OsWindow};
 use crate::presentation::{PendingNativeViews, Presentation};
 use octara::module::{ModuleDispatcher, NativeViewInstance, NativeViewMounts};
-use octara::runtime::engine::AccessibilityConsumer;
 use octara::runtime::{AppRuntime, WindowId, WindowRuntime};
 use octara::tree::editor::EditorSession;
 use octara::tree::resolve_cursor;
@@ -80,7 +79,6 @@ pub(crate) struct HostWindow {
     // Drop the surface before releasing the native handles it borrows.
     surface: NativeSurfaceSession,
     pub os: Box<dyn OsWindow>,
-    accessibility_active: bool,
     native_changes: Vec<NativeChange>,
     hit_regions: hit_routing::HitRegions,
     pub synchronized: Option<u64>,
@@ -191,7 +189,6 @@ impl HostWindow {
                     .flatten(),
             );
         }
-        self.synchronize_accessibility(runtime);
         self.synchronize_editor(runtime);
         self.synchronize_cursor(runtime);
     }
@@ -408,7 +405,6 @@ impl HostWindow {
 
     pub fn synchronize(&mut self, runtime: &WindowRuntime, frame: &NativeFrame) {
         self.synchronized = Some(frame.number);
-        self.synchronize_accessibility(runtime);
         let transparent = transparent_background(&runtime.presentation().theme) || frame.has_native_cutout || self.os.window_is_vibrant();
         if transparent != self.transparent {
             self.transparent = transparent;
@@ -421,28 +417,6 @@ impl HostWindow {
             scene.sync_back(runtime.back_target());
         }
         self.request_frame();
-    }
-
-    pub fn set_accessibility_active(&mut self, runtime: &WindowRuntime, active: bool) {
-        if active == self.accessibility_active {
-            return;
-        }
-        runtime.set_accessibility_active(AccessibilityConsumer::Platform, active);
-        self.accessibility_active = active;
-        if active {
-            self.synchronize_accessibility(runtime);
-        } else if let Some(accessibility) = self.os.accessibility() {
-            accessibility.clear();
-        }
-    }
-
-    fn synchronize_accessibility(&mut self, runtime: &WindowRuntime) {
-        if self.accessibility_active
-            && let Some(engine) = runtime.host_engine::<NativeEngine>()
-            && let Some(accessibility) = self.os.accessibility()
-        {
-            accessibility.synchronize(engine);
-        }
     }
 
     pub fn synchronize_editor(&mut self, runtime: &WindowRuntime) {

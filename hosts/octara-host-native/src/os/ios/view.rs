@@ -9,7 +9,7 @@ use crate::os::{PlatformEvent, PlatformKey, PlatformSender, PointerPhase};
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSArray, NSRect, NSSet};
+use objc2_foundation::{NSRect, NSSet};
 use objc2_ui_kit::{
     UIEvent, UIEventButtonMask, UIKey, UIKeyModifierFlags, UIPress, UIPressPhase, UIPressesEvent, UIStatusBarStyle, UITouch, UITouchType,
     UITraitCollection, UIView, UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
@@ -25,7 +25,6 @@ pub(super) struct ViewState {
     pub(super) id: WindowId,
     pub(super) sender: PlatformSender,
     pub(super) editor: EditorState,
-    pub(super) accessibility_elements: RefCell<Option<Retained<NSArray>>>,
     pub(super) native_container: Retained<UIView>,
     pub(super) native_hit_test: RefCell<Option<crate::os::NativeHitTest>>,
     contacts: RefCell<HashMap<PointerId, Button>>,
@@ -40,7 +39,6 @@ impl ContentView {
             id,
             sender,
             editor: EditorState::default(),
-            accessibility_elements: RefCell::default(),
             native_container: native_container.clone(),
             native_hit_test: RefCell::default(),
             contacts: RefCell::default(),

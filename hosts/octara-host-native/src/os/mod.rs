@@ -10,13 +10,11 @@ use octara_core::model::geometry::{Rect, WindowViewport};
 use octara_core::model::identity::{EditorSessionId, FrameStamp, TargetGuard};
 use octara_core::model::input::{CursorStyle, DragItem, HostReply};
 use octara_core::model::paint::Image;
-use octara_core::model::semantics::A11yAction;
 use octara_core::model::text::TextGeometry;
 use octara_core::model::theme::ColorScheme;
 use octara_core::model::window::{
     StatusBarStyle, TextHintingPreference, UserAttention, WindowChrome, WindowGeometry, WindowGeometryRequest, WindowLevel, WindowMaterial,
 };
-use octara_pipeline::NativeEngine;
 use octara_render::OutputColor;
 use octara_render::presentation::DrawablePresent;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
@@ -149,10 +147,6 @@ pub trait OsHost {
     fn font_hinting(&self) -> Option<TextHintingPreference> {
         None
     }
-    /// Demand reported directly by the OS. Other platforms use AccessKit's demand events.
-    fn platform_accessibility_active(&self) -> Option<bool> {
-        None
-    }
     fn supports_window_vibrancy(&self) -> bool {
         false
     }
@@ -205,9 +199,6 @@ pub unsafe trait OsWindow {
     }
     fn request_user_attention(&mut self, _attention: UserAttention) {}
     fn text_input(&mut self) -> &mut dyn WindowTextInput;
-    fn accessibility(&mut self) -> Option<&mut dyn WindowAccessibility> {
-        None
-    }
     fn request_service(&mut self, id: ServiceId, request: ServiceRequest) -> Option<ServiceCleanup>;
     fn asks(&mut self) -> Option<&mut dyn WindowAsks> {
         None
@@ -256,13 +247,6 @@ pub unsafe trait OsWindow {
     }
     fn show(&mut self) {}
     fn close(&mut self) {}
-}
-
-/// Direct delivery for platform accessibility consumers.
-pub trait WindowAccessibility {
-    fn synchronize(&mut self, publication: &NativeEngine);
-    fn clear(&mut self);
-    fn accepts_action(&self, publication: &NativeEngine, target: TargetGuard, action: &A11yAction) -> bool;
 }
 
 pub trait WindowTextInput {

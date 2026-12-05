@@ -35,7 +35,7 @@ tempfile.workspace = true
 
 [features]
 default = ["native"]
-native = ["dep:octara-pipeline", "octara-pipeline/a11y", "dep:octara-render"]
+native = ["dep:octara-pipeline", "octara-pipeline/paint", "dep:octara-render"]
 software = ["native", "octara-render/software"]
 live-shaders = ["dep:octara-shader-compiler", "octara-core/live-shaders"]
 system-fonts = ["native", "octara-pipeline/system-fonts"]

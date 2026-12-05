@@ -40,17 +40,17 @@ fn nested_dialog_and_popover_restore_each_openers_focus() {
                 }),
         )
     });
-    assert!(mounted.a11y("open", A11yAction::Focus));
-    assert!(mounted.a11y("open", A11yAction::Press));
+    assert!(mounted.focus("open"));
+    assert!(mounted.activate("open"));
     mounted.focus_is("choice");
     assert_eq!(mounted.tree().front_modal(), Some(mounted.node("dialog")));
-    assert!(mounted.a11y("choice", A11yAction::Press));
+    assert!(mounted.activate("choice"));
     mounted.focus_is("editor");
     assert_eq!(mounted.tree().front_modal(), Some(mounted.node("dialog")));
     assert!(mounted.tree().is_in_interaction_scope(mounted.node("nested"), mounted.node("choice-popover")));
-    assert!(mounted.a11y("nested", A11yAction::Focus));
+    assert!(mounted.focus("nested"));
     mounted.focus_is("nested");
-    assert!(mounted.a11y("editor", A11yAction::Focus));
+    assert!(mounted.focus("editor"));
     mounted.mark("日");
     assert!(!mounted.key(Key::Escape));
     mounted.commit("日本");
@@ -79,7 +79,7 @@ fn popup_tracks_trigger_width_and_keeps_the_callers_geometry_observer() {
             .content(|_| vstack().height(200).shrink(0.0))
             .build(b)
     });
-    assert!(mounted.a11y("popup", A11yAction::Press));
+    assert!(mounted.activate("popup"));
     let panel = mounted.node("popup-popover");
     assert_eq!(mounted.tree().overlay(panel).unwrap().placed.unwrap().side, Side::Right);
     assert_eq!(mounted.tree().visual(panel).background, Some(Color::BLACK));
@@ -118,7 +118,7 @@ fn outside_press_dismisses_only_the_popover_and_focuses_the_hit_control() {
                 .child(btn("Other control").test_id("external"))
         })
     });
-    assert!(mounted.a11y("trigger", A11yAction::Press));
+    assert!(mounted.activate("trigger"));
     mounted.focus_is("inside");
 
     let hit = mounted.tree().guard(mounted.node("external"));
@@ -159,12 +159,12 @@ fn grouped_popovers_keep_open_on_focus_to_a_sibling_trigger() {
             .child(btn("Second trigger").test_id("second").layer_group(group))
             .child(btn("Other control").test_id("external"))
     });
-    assert!(mounted.a11y("panel", A11yAction::Focus));
-    assert!(mounted.a11y("second", A11yAction::Focus));
+    assert!(mounted.focus("panel"));
+    assert!(mounted.focus("second"));
     assert!(mounted.update(|w| w.get(open)));
     assert!(mounted.tree().is_in_interaction_scope(mounted.node("second"), mounted.node("panel")));
     assert!(!mounted.tree().is_logically_owned_by(mounted.node("second"), mounted.node("panel")));
-    assert!(mounted.a11y("external", A11yAction::Focus));
+    assert!(mounted.focus("external"));
     mounted.focus_is("external");
     assert!(!mounted.update(|w| w.get(open)));
 }
@@ -199,8 +199,8 @@ fn searchable_select_retains_rows_and_search_while_tracking_the_active_option() 
             .trigger(btn)
             .render(choice_row)
     });
-    assert!(mounted.a11y("pick", A11yAction::Focus));
-    assert!(mounted.a11y("pick", A11yAction::Press));
+    assert!(mounted.focus("pick"));
+    assert!(mounted.activate("pick"));
     mounted.focus_is("pick-search");
     let search = mounted.node("pick-search");
     assert_eq!(mounted.window().geometry(mounted.node("pick")).unwrap().rect.w, 120.0);
@@ -223,7 +223,7 @@ fn searchable_select_retains_rows_and_search_while_tracking_the_active_option() 
     assert!(mounted.key(Key::Enter));
     mounted.focus_is("pick");
     assert_eq!(mounted.update(|w| w.get(selected)).as_deref(), Some("a"));
-    assert!(mounted.a11y("pick", A11yAction::Press));
+    assert!(mounted.activate("pick"));
     assert_eq!(mounted.tree().editor(mounted.node("pick-search")).unwrap().value(), "");
 }
 
@@ -241,7 +241,7 @@ fn select_reveals_focused_options_outside_the_initial_window() {
             .trigger(btn)
             .render(choice_row)
     });
-    assert!(mounted.a11y("pick", A11yAction::Press));
+    assert!(mounted.activate("pick"));
     mounted.focus_is("pick-list");
     let popup = mounted.window().geometry(mounted.node("pick-popover")).unwrap().rect;
     assert_eq!(popup.w, 140.0);
@@ -281,7 +281,7 @@ fn inline_select_respects_editor_composition_and_preserves_submit_callbacks() {
     assert_eq!(active_option(&mounted, "draft"), Some(mounted.node("draft-option-b")));
     mounted.mark("日");
     assert!(!mounted.key(Key::Down));
-    assert!(mounted.a11y("draft-option-c", A11yAction::Press));
+    assert!(mounted.activate("draft-option-c"));
     assert_eq!(mounted.update(|w| w.get(chosen)), None);
     mounted.commit("日本");
     assert!(mounted.key(Key::Down));
@@ -309,8 +309,8 @@ fn command_menu_delivers_the_command_and_restores_focus() {
             .child(text_field(draft.into()).test_id("editor").label("Editor").on_command("copy", move |w| w.set(fired, true)))
             .child(menu(state).test_id("actions").trigger(btn("Actions")).build(b))
     });
-    assert!(mounted.a11y("editor", A11yAction::Focus));
-    assert!(mounted.a11y("actions", A11yAction::Press));
+    assert!(mounted.focus("editor"));
+    assert!(mounted.activate("actions"));
     mounted.focus_is("actions-submenu-0");
     assert!(mounted.key(Key::Right));
     mounted.focus_is("actions-submenu-0-action-copy");
@@ -340,7 +340,7 @@ fn menu_typeahead_reads_one_snapshot_per_opening() {
         });
         menu(state).test_id("actions").trigger(btn("Actions")).build(b)
     });
-    assert!(mounted.a11y("actions", A11yAction::Focus));
+    assert!(mounted.focus("actions"));
     assert!(mounted.key(Key::Up));
     mounted.focus_is("actions-action-cut");
     assert!(mounted.key(Key::Char('c')));
@@ -384,7 +384,7 @@ fn menu_aligns_checked_unchecked_and_plain_actions() {
         assert_eq!(tree.icon(*mark).is_some(), checked == Some(true));
         assert_eq!(mounted.window().geometry(*mark).unwrap().rect.w, 14.0);
         assert_eq!(mounted.window().geometry(*label).unwrap().rect.x, 30.0);
-        let expected = if checked.is_some() { Role::MenuItemCheckbox } else { Role::MenuItem };
+        let expected = if checked.is_some() { SemanticRole::Toggle } else { SemanticRole::Item };
         assert_eq!(tree.semantics(row).unwrap().role, Some(expected));
     }
 }
@@ -402,16 +402,16 @@ fn multiselect_search_keeps_custom_options_open() {
             .trigger(btn)
             .render(|_, key, _| hstack().child(text(format!("Code {key}")).test_id(format!("code-{key}"))))
     });
-    assert!(mounted.a11y("cities", A11yAction::Focus));
-    assert!(mounted.a11y("cities", A11yAction::Press));
+    assert!(mounted.focus("cities"));
+    assert!(mounted.activate("cities"));
     mounted.focus_is("cities-search");
-    assert!(mounted.a11y("cities-option-12", A11yAction::Press));
+    assert!(mounted.activate("cities-option-12"));
     assert!(mounted.key(Key::Down));
     assert!(mounted.key(Key::Enter));
     assert_eq!(mounted.update(|w| w.get(selected)), vec![12, 84]);
     mounted.node("code-84");
     mounted.focus_is("cities-search");
-    assert!(mounted.a11y("cities-option-12", A11yAction::Press));
+    assert!(mounted.activate("cities-option-12"));
     assert_eq!(mounted.update(|w| w.get(selected)), vec![84]);
     assert!(mounted.key(Key::Escape));
     mounted.focus_is("cities");
@@ -428,7 +428,7 @@ fn context_menu_uses_keyboard_trigger_and_dispatches_command() {
             .trigger(btn("Document").on_command("copy", move |w| w.set(fired, true)))
             .build(b)
     });
-    assert!(mounted.a11y("document", A11yAction::Focus));
+    assert!(mounted.focus("document"));
     assert!(mounted.key(Key::Menu));
     mounted.focus_is("document-action-copy");
     assert!(mounted.key(Key::Enter));
@@ -446,9 +446,9 @@ fn toast_viewport_renders_and_dismisses_queue_items() {
     let queue = driver.app_mut().build(ToastQueue::<String>::new).unwrap();
     let mut mounted = Mounted::new(driver, move |_| vstack().size(fraction(1.0)).child(toast_viewport(queue).test_id("notifications")));
     let first =
-        mounted.update(|w| queue.push(w, "Saved".to_owned(), ToastOptions { live: Live::Assertive, duration: None, ..Default::default() }));
+        mounted.update(|w| queue.push(w, "Saved".to_owned(), ToastOptions { duration: None, ..Default::default() }));
     let second = mounted.update(|w| queue.push(w, "Updated".to_owned(), ToastOptions::default()));
-    assert!(mounted.a11y(&format!("notifications-{first}-dismiss"), A11yAction::Press));
+    assert!(mounted.activate(&format!("notifications-{first}-dismiss")));
     assert!(!mounted.update(|w| queue.dismiss(w, first)));
     let second = format!("notifications-{second}");
     let node = mounted.node(&second);
@@ -486,7 +486,7 @@ fn tooltip_on_kit_button_uses_the_shared_window_layer() {
     mounted.driver.dispatch(mounted.id, Input::Interaction(event)).unwrap();
     mounted.driver.advance_to(Duration::from_millis(456)).unwrap();
     let tooltips: Vec<_> =
-        mounted.tree().overlay_nodes().filter(|&node| mounted.tree().semantics(node).unwrap().role == Some(Role::Tooltip)).collect();
+        mounted.tree().overlay_nodes().filter(|&node| mounted.tree().semantics(node).unwrap().role == Some(SemanticRole::Status)).collect();
     let [tooltip] = tooltips.as_slice() else { panic!("expected one tooltip") };
     assert_eq!(mounted.tree().logical_parent(*tooltip), Some(anchor));
     assert!(mounted.window().geometry(*tooltip).unwrap().rect.w <= 280.0);
@@ -504,11 +504,11 @@ fn alert_dialog_labels_panel_and_inherits_close_handle() {
             .content(|_| headless::core::close::close_button(btn("Cancel").test_id("cancel").autofocus()))
     });
     let alert = mounted.tree().semantics(mounted.node("confirm")).unwrap();
-    assert_eq!(alert.role, Some(Role::AlertDialog));
+    assert_eq!(alert.role, Some(SemanticRole::Dialog));
     let title = alert.relations.labelled_by.as_deref().unwrap();
     let description = alert.relations.described_by.as_deref().unwrap();
     assert_eq!(mounted.tree().named_nodes(title), &[mounted.node("confirm-title")]);
     assert_eq!(mounted.tree().named_nodes(description), &[mounted.node("confirm-description")]);
-    assert!(mounted.a11y("cancel", A11yAction::Press));
+    assert!(mounted.activate("cancel"));
     assert!(!mounted.update(|w| w.get(open)));
 }

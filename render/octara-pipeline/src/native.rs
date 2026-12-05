@@ -8,8 +8,6 @@ pub use sample::{
     SampleStamp, SampledFrame,
 };
 
-#[cfg(feature = "a11y")]
-use crate::a11y::{AccessKitProjector, AccessPublication, AccessibilityCommit, AccessibilityContext, AccessibilityWork};
 use crate::interaction::InteractionGeometry;
 use crate::telemetry::{ProjectionProfile, WorkCounters};
 use crate::text::TextEngine;
@@ -26,8 +24,6 @@ use octara_core::model::telemetry::{
 };
 use octara_core::model::text::{TextGeometry, TextPreShaper};
 use octara_core::model::window::WindowMaterial;
-#[cfg(feature = "a11y")]
-use octara_core::runtime::engine::AccessibilityConsumer;
 use octara_core::runtime::engine::ScrollRange;
 use octara_core::runtime::layout::LayoutKernel;
 use octara_core::runtime::{CommitOutput, HostEngine, ProjectError, ProjectFeedback};
@@ -42,8 +38,6 @@ use std::time::Duration;
 pub struct NativeEngineConfig {
     /// Verify incremental geometry against an independent cold layout.
     pub check_layout_cache: bool,
-    #[cfg(feature = "a11y")]
-    pub check_a11y_cache: bool,
     pub system_fonts: bool,
     pub reduced_motion: bool,
     pub transparent_window: bool,
@@ -60,9 +54,6 @@ pub struct NativeFrame {
     pub has_native_cutout: bool,
     /// Cumulative text work through this publication, including its projection rounds.
     pub text_work: TextWork,
-    #[cfg(feature = "a11y")]
-    /// The incremental accessibility update, if this frame changed the active tree.
-    pub accessibility: Option<Arc<accesskit::TreeUpdate>>,
     /// The session and revision that produced the caret and text geometry.
     pub editor_stamp: Option<(octara_core::model::identity::EditorSessionId, u64)>,
     pub editor_caret: Option<Rect>,
@@ -90,17 +81,12 @@ pub struct NativeEngine {
     submitted: Option<Box<(octara_core::model::identity::FrameStamp, FramePublication)>>,
     scrollbar_focus: sample::ScrollbarFocus,
     frame_interval: Option<Duration>,
-    #[cfg(feature = "a11y")]
-    accessibility: AccessKitProjector,
     native: NativeViews,
     frame: u64,
-    committed_scale: f32,
     committed_at: Duration,
     interaction_time: Option<Duration>,
     latest: Option<NativeFrame>,
     pending_native_changes: Vec<NativeChange>,
-    #[cfg(feature = "a11y")]
-    access: AccessPublication,
     clock: Cell<FencingEpoch>,
     geometry_floor: Cell<FencingEpoch>,
     frame_backend: FrameBackend,
@@ -109,8 +95,6 @@ pub struct NativeEngine {
 
 impl NativeEngine {
     pub fn new(config: NativeEngineConfig) -> Self {
-        #[cfg(feature = "a11y")]
-        let access = AccessPublication::for_window_host();
         Self {
             config,
             window_active: true,
@@ -125,32 +109,17 @@ impl NativeEngine {
             submitted: None,
             scrollbar_focus: sample::ScrollbarFocus::default(),
             frame_interval: None,
-            #[cfg(feature = "a11y")]
-            accessibility: AccessKitProjector::new(access.clone()),
             native: NativeViews::default(),
             frame: 0,
-            committed_scale: 1.0,
             committed_at: Duration::ZERO,
             interaction_time: None,
             latest: None,
             pending_native_changes: Vec::new(),
-            #[cfg(feature = "a11y")]
-            access,
             clock: Cell::default(),
             geometry_floor: Cell::default(),
             frame_backend: FrameBackend::NativeProjection,
             profile: None,
         }
-    }
-
-    #[cfg(feature = "a11y")]
-    fn semantic_workers(&self) -> octara_core::runtime::task::WorkerPool {
-        use octara_core::runtime::task::WorkerPool;
-        #[cfg(not(target_family = "wasm"))]
-        if self.layout.parallel() {
-            return WorkerPool::native();
-        }
-        WorkerPool::inline()
     }
 
     pub fn with_telemetry_backend(mut self, backend: FrameBackend) -> Self {
@@ -415,61 +384,5 @@ impl NativeViews {
     fn rollback(&mut self) {
         self.staged.clear();
         self.staged_measurements.clear();
-    }
-}
-
-#[cfg(feature = "a11y")]
-impl NativeEngine {
-    /// Build a complete snapshot of the active AccessKit tree.
-    pub fn snapshot_full(&self) -> Option<accesskit::TreeUpdate> {
-        if let Some(commit) = self.submitted_accessibility() {
-            return Some(commit.update.as_ref().clone());
-        }
-        self.access.snapshot_full()
-    }
-
-    fn submitted_accessibility(&self) -> Option<&AccessibilityCommit> {
-        let (stamp, frame) = self.submitted()?;
-        if self.latest.as_ref().is_none_or(|latest| latest.epoch != stamp.epoch) {
-            return None;
-        }
-        frame.accessibility_commit()
-    }
-
-    pub fn accessibility_work(&self) -> AccessibilityWork {
-        self.access.work()
-    }
-
-    /// Drain active platform updates in committed frame order.
-    pub fn take_accessibility_updates(&self) -> Vec<(u64, Arc<accesskit::TreeUpdate>)> {
-        self.access.take_platform_updates()
-    }
-
-    /// Drain the same platform queue with each update's committed scope and scale.
-    pub fn take_accessibility_commits(&self) -> Vec<AccessibilityCommit> {
-        self.access.take_platform_commits()
-    }
-
-    /// Scope and scale of the tree returned by `snapshot_full`.
-    pub fn accessibility_context(&self) -> Option<AccessibilityContext> {
-        self.access.context()
-    }
-
-    /// Resolve an exposed, committed platform node to a guarded runtime target.
-    pub fn accessibility_target(&self, id: accesskit::NodeId) -> Option<octara_core::model::identity::TargetGuard> {
-        self.access.target(id)
-    }
-
-    /// Check whether the current committed target still exposes a platform action.
-    pub fn accessibility_supports_action(&self, target: octara_core::model::identity::TargetGuard, action: accesskit::Action) -> bool {
-        self.access.supports_action(target, action)
-    }
-
-    pub fn accessibility_node(&self, id: accesskit::NodeId) -> Option<NodeId> {
-        self.access.node(id)
-    }
-
-    pub fn accessibility_host_action(&self, tree: &Tree, request: accesskit::ActionRequest) -> Option<HostReply> {
-        self.access.host_action(tree, request)
     }
 }

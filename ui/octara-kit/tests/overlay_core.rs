@@ -33,9 +33,14 @@ impl WindowTest {
         self.driver.dispatch(self.id, input).unwrap()
     }
 
-    fn a11y(&mut self, name: &str, action: A11yAction) {
+    fn activate(&mut self, name: &str) {
         let target = self.tree().guard(self.node(name));
-        assert!(self.send(Input::Host(HostReply::AccessibilityAction { target, action })).handled);
+        assert!(self.send(Input::Host(HostReply::SemanticAction { target, action: SemanticAction::Activate })).handled);
+    }
+
+    fn focus(&mut self, name: &str) {
+        let target = Some(self.tree().guard(self.node(name)));
+        assert!(self.send(Input::Host(HostReply::FocusChanged { target, visible: true })).handled);
     }
 
     fn key(&mut self, key: Key, modifiers: Modifiers) {
@@ -59,7 +64,7 @@ impl WindowTest {
 }
 
 fn button(label: &'static str, name: &'static str, press: impl Fn(&mut WriteCx<'_>) + 'static) -> El {
-    text(label).width(110).height(32).test_id(name).role(Role::Button).focusable().on_tap(press)
+    text(label).width(110).height(32).test_id(name).semantic_role(SemanticRole::Button).focusable().on_tap(press)
 }
 
 #[test]
@@ -88,9 +93,9 @@ fn nested_dismissal_routes_only_to_the_front_layer() {
         )
     });
     let none = Modifiers::empty();
-    window.a11y("outer-trigger", A11yAction::Focus);
-    window.a11y("outer-trigger", A11yAction::Press);
-    window.a11y("inner-trigger", A11yAction::Press);
+    window.focus("outer-trigger");
+    window.activate("outer-trigger");
+    window.activate("inner-trigger");
     window.focus_is("inner-action");
 
     window.key(Key::Escape, none);
@@ -98,7 +103,7 @@ fn nested_dismissal_routes_only_to_the_front_layer() {
     assert_eq!(window.tree().front_modal(), Some(window.node("outer")));
     window.focus_is("inner-trigger");
 
-    window.a11y("inner-trigger", A11yAction::Press);
+    window.activate("inner-trigger");
     window.click(point(20.0, 48.0), "outside");
     assert!(window.tree().test_ids("inner").is_empty());
     assert_eq!(window.tree().front_modal(), Some(window.node("outer")));
@@ -129,8 +134,8 @@ fn focus_scope_wraps_tab_and_restores_the_opener() {
         vstack().child(trigger).child(button("Outside", "outside", |_| {}))
     });
     let none = Modifiers::empty();
-    window.a11y("trigger", A11yAction::Focus);
-    window.a11y("trigger", A11yAction::Press);
+    window.focus("trigger");
+    window.activate("trigger");
     window.focus_is("first");
     window.key(Key::Tab, Modifiers::SHIFT);
     window.focus_is("last");

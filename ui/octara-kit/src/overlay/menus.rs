@@ -258,7 +258,7 @@ fn menu_panel(build: &mut BuildCx<'_>, panel: El, id: &str, state: HeadlessMenu<
             let item = columns.row(format!("{id}-{key}"), glyph, label, shortcut, false).style_patch(&styles.row);
             let item = if let Some(description) = description { item.description(description) } else { item };
             let item = state.command_item(item, &key, command);
-            if let Some(checked) = checked { item.role(Role::MenuItemCheckbox).checked(checked) } else { item }
+            if let Some(checked) = checked { item.semantic_role(SemanticRole::Toggle).checked(checked) } else { item }
         }
         MenuItem::Submenu { menu, .. } => {
             let key = submenu_key(index);
@@ -317,12 +317,12 @@ impl MenuColumns {
             .children(self.leading.then(|| glyph_slot(leading)))
             .child(text(label).min_width(0).grow(1.0).text_overflow(TextOverflow::Ellipsis))
             .children(self.shortcut.then(|| {
-                text(shortcut.unwrap_or_default()).shrink(0.0).foreground(ColorToken::LabelSecondary).monospaced_digits(true).a11y_hidden()
+                text(shortcut.unwrap_or_default()).shrink(0.0).foreground(ColorToken::LabelSecondary).monospaced_digits(true).decorative()
             }))
             .children(self.trailing.then(|| glyph_slot(submenu.then(|| crate::icons::CARET_RIGHT.into()))))
     }
 }
 
 fn glyph_slot(glyph: Option<Icon>) -> El {
-    glyph.map_or_else(hstack, icon).size(spacing_steps(3.5)).shrink(0.0).a11y_hidden()
+    glyph.map_or_else(hstack, icon).size(spacing_steps(3.5)).shrink(0.0).decorative()
 }

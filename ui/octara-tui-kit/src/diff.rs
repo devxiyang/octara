@@ -69,38 +69,49 @@ pub fn diff_view(build: &mut BuildCx<'_>, source: DiffSource, options: DiffOptio
         .ilog10() as usize
         + 1;
     let unified = diff.clone();
+    let rows = diff.len();
+    let label = title.text.clone();
+    let find = search.clone();
     let panel = if title.text.is_empty() { vstack().fill_width() } else { panel(BorderStyle::Rounded, Some(title)) };
-    panel.child(search.view(vstack().child(keyed(split, move |_, split| {
-        let mut content = vstack().fill_width().min_width(0);
-        if *split {
-            for (left, right) in diff.iter() {
-                if let Some(hunk) = left.as_ref().filter(|line| line.change == Change::Hunk) {
-                    content = content.child(line_view(Some(hunk), width));
-                } else {
-                    content = content.child(
-                        hstack()
-                            .fill_width()
-                            .min_width(0)
-                            .child(line_view(left.as_ref(), width).basis(0).grow(1.0).min_width(0))
-                            .child(text("│").width(1).shrink(0.0).selectable(false))
-                            .child(line_view(right.as_ref(), width).basis(0).grow(1.0).min_width(0)),
-                    );
+    panel
+        .semantic_role(SemanticRole::Diff)
+        .semantic_label(label)
+        .semantic_data(move |read| {
+            let layout = if split(read) { "split" } else { "unified" };
+            crate::semantic::object([("rows", rows.into()), ("layout", layout.into())])
+        })
+        .semantic_action("find", "find(query)", move |write, args| find.find(write, args))
+        .child(search.view(vstack().child(keyed(split, move |_, split| {
+            let mut content = vstack().fill_width().min_width(0);
+            if *split {
+                for (left, right) in diff.iter() {
+                    if let Some(hunk) = left.as_ref().filter(|line| line.change == Change::Hunk) {
+                        content = content.child(line_view(Some(hunk), width));
+                    } else {
+                        content = content.child(
+                            hstack()
+                                .fill_width()
+                                .min_width(0)
+                                .child(line_view(left.as_ref(), width).basis(0).grow(1.0).min_width(0))
+                                .child(text("│").width(1).shrink(0.0).selectable(false).decorative())
+                                .child(line_view(right.as_ref(), width).basis(0).grow(1.0).min_width(0)),
+                        );
+                    }
+                }
+            } else {
+                for (left, right) in unified.iter() {
+                    if let Some(line) = left {
+                        content = content.child(line_view(Some(line), width));
+                    }
+                    if let Some(line) = right
+                        && left.as_ref().is_none_or(|left| left.change != Change::Context)
+                    {
+                        content = content.child(line_view(Some(line), width));
+                    }
                 }
             }
-        } else {
-            for (left, right) in unified.iter() {
-                if let Some(line) = left {
-                    content = content.child(line_view(Some(line), width));
-                }
-                if let Some(line) = right
-                    && left.as_ref().is_none_or(|left| left.change != Change::Context)
-                {
-                    content = content.child(line_view(Some(line), width));
-                }
-            }
-        }
-        content
-    }))))
+            content
+        }))))
 }
 
 fn effective_layout(preferred: DiffLayout, columns: u16) -> DiffLayout {
@@ -134,7 +145,7 @@ fn line_view(line: Option<&Line>, digits: usize) -> El {
             };
             patch.background(color)
         })
-        .child(text(format!("{number:>digits$} {marker} ")).width((digits + 3) as f32).shrink(0.0).selectable(false))
+        .child(text(format!("{number:>digits$} {marker} ")).width((digits + 3) as f32).shrink(0.0).selectable(false).decorative())
         .child(scoped(move |build| {
             let env = build.env();
             text(move |read: &mut ReadCx<'_>| {

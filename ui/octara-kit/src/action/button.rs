@@ -189,8 +189,8 @@ impl Button {
         self.configure(move |element| element.selected(selected))
     }
 
-    pub fn role(self, role: Role) -> Self {
-        self.configure(move |element| element.role(role))
+    pub fn role(self, role: SemanticRole) -> Self {
+        self.configure(move |element| element.semantic_role(role))
     }
 
     pub fn tooltip(self, tooltip: impl IntoProp<Arc<str>>) -> Self {
@@ -250,7 +250,7 @@ impl Button {
 }
 
 fn decorative_content(content: View) -> El {
-    hstack().fixed().a11y_hidden().child(content)
+    hstack().fixed().decorative().child(content)
 }
 
 pub(crate) fn tactile(element: El, scale: Option<f32>, asymmetric_hover: bool) -> El {
@@ -272,7 +272,7 @@ fn loading_indicator(active: impl FnMut(&mut ReadCx<'_>) -> bool + 'static) -> E
         .align(octara::Align::Center)
         .distribute(octara::Distribute::Center)
         .pointer_events_none()
-        .a11y_hidden()
+        .decorative()
         .child(show(active, |_| crate::overlay::spinner::spinner()))
 }
 

@@ -96,7 +96,7 @@ fn row_part<K: Clone + Eq + Hash + KeyDisplay + 'static>(
         text(move |read: &mut ReadCx<'_>| if read.get(selected) { "(●)" } else { "( )" })
             .foreground(ColorToken::Accent)
             .shrink(0.0)
-            .a11y_hidden()
+            .decorative()
     } else {
         radio_mark(selected)
     };
@@ -130,7 +130,7 @@ fn radio_mark(selected: ReadSignal<bool>) -> El {
                 .background(ColorToken::OnAccent)
                 .opacity(move |r: &mut ReadCx<'_>| if r.get(selected) { 1.0_f32 } else { 0.0 }),
         )
-        .a11y_hidden()
+        .decorative()
 }
 
 fn radio_row(element: El, item: RowSignal<Choice>, mark: El, style_row: &StylePatch) -> El {

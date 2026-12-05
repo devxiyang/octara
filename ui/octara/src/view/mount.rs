@@ -13,7 +13,6 @@ use octara_core::model::{
     image::ImageSource,
     motion::Animation,
     paint::{Canvas, ObjectFit, PaintInput, PaintMount, PaintProgram},
-    semantics::Role,
     style::{CompiledStyle, StyleCondition, StyleProp},
 };
 use octara_core::runtime::{MountCx, ReadCx};
@@ -198,11 +197,9 @@ fn mount_element(
     let HotProps { content, origin, mut flags, preset, children, styles, mut rare } = *element.props;
     if matches!(&content, Content::Node(NodeContent::Box))
         && children.is_empty()
-        && rare.as_ref().is_some_and(|rare| {
-            rare.custom_paint.is_none()
-                && rare.transition_paint.is_none()
-                && rare.semantics.as_ref().and_then(|value| value.authored.role) == Some(Role::CheckBox)
-        })
+        && rare
+            .as_ref()
+            .is_some_and(|rare| rare.custom_paint.is_none() && rare.transition_paint.is_none() && flags.contains(NodeFlags::CHECKBOX_STYLE))
     {
         flags.insert(NodeFlags::NATIVE_CHECKBOX);
     }
@@ -392,6 +389,9 @@ fn mount_element(
     mount_flags(cx, node, flags);
     if let Some(semantics) = rare.semantics {
         mount_semantics(cx, node, *semantics);
+    }
+    if let Some(semantics) = rare.agent_semantics {
+        cx.register_semantics(node, *semantics);
     }
     if rare.drag_drop.is_some() {
         cx.change(node, NodeChange::DragDrop(rare.drag_drop));

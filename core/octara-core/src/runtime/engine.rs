@@ -60,13 +60,6 @@ impl std::fmt::Display for ProjectError {
 
 impl std::error::Error for ProjectError {}
 
-/// Independent consumers of a window's platform accessibility projection.
-#[derive(Clone, Copy, Debug)]
-pub enum AccessibilityConsumer {
-    Platform,
-    Inspector,
-}
-
 pub trait HostEngine: std::any::Any {
     /// Registers any rebuildable projection caches owned by this engine.
     fn register_caches(&mut self, _caches: &Arc<crate::runtime::memory::CacheCoordinator>) {}
@@ -245,8 +238,6 @@ pub trait HostEngine: std::any::Any {
         self.native_reply(reply);
         true
     }
-
-    fn set_accessibility_active(&self, _tree: &Tree, _consumer: AccessibilityConsumer, _active: bool) {}
 
     /// Update the host's accessibility motion policy before the next projection.
     fn set_reduced_motion(&mut self, _reduced_motion: bool) {}

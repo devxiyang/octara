@@ -238,6 +238,7 @@ impl Composer {
 
     fn view_with_options(self, build: &mut BuildCx<'_>, field: TextInput, options: ComposerOptions) -> El {
         let focused = build.signal(false);
+        let streaming = options.streaming;
         let field = field
             .on_focus(move |write| {
                 write.set_if_changed(focused, true);
@@ -275,6 +276,19 @@ impl Composer {
             }));
         let metadata = options.show_metadata.then(|| self.metadata(build, options.streaming, options.status));
         let shell = vstack()
+            .semantic_label("Composer")
+            .semantic_role(SemanticRole::Region)
+            .semantic_data(move |read| {
+                crate::semantic::object([
+                    ("attachments", read.with(self.attachments, Vec::len).into()),
+                    ("streaming", streaming.is_some_and(|signal| read.get(signal)).into()),
+                ])
+            })
+            .semantic_action("clear", "clear()", move |write, _| {
+                write.set(self.value, String::new());
+                write.set(self.attachments, Vec::new());
+                true
+            })
             .fill_width()
             .min_width(0)
             .cell_border(BorderStyle::Rounded)

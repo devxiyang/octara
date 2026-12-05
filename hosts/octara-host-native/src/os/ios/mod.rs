@@ -1,6 +1,5 @@
 //! UIKit application, window, and platform services.
 
-mod a11y;
 mod app;
 mod back;
 mod editor;
@@ -15,8 +14,8 @@ use super::apple_frame_clock::DisplayClock;
 use super::apple_media::encode_oriented_png;
 use crate::os::{
     ActiveEditorView, Drawable, DrawableAcquisition, FrameClockActivity, HostWake, NativeSurfaceSession, OsHost, OsWindow, OsWindowContext,
-    PlatformEvent, PlatformKey, PlatformSender, ServiceCleanup, ShellDriver, WindowAccessibility, WindowHostEvent, WindowPresentation,
-    WindowScene, WindowTextInput, reply,
+    PlatformEvent, PlatformKey, PlatformSender, ServiceCleanup, ShellDriver, WindowHostEvent, WindowPresentation, WindowScene,
+    WindowTextInput, reply,
 };
 use back::BackNavigation;
 use editor::{ContentView, TextInput};
@@ -106,10 +105,6 @@ impl OsHost for IosHost {
         Some(UIAccessibilityDarkerSystemColorsEnabled())
     }
 
-    fn platform_accessibility_active(&self) -> Option<bool> {
-        Some(a11y::platform_accessibility_active())
-    }
-
     fn take_launch_items(&mut self) -> (Vec<String>, Vec<PathBuf>) {
         scene::take_launch_items()
     }
@@ -171,9 +166,7 @@ impl OsHost for IosHost {
         let render = metal_view::MetalView::new(&content);
         let layer = render.layer().downcast::<CAMetalLayer>().map_err(|_| "UIKit render view has no CAMetalLayer")?;
         let clock = (!config.manual_clock).then(|| DisplayClock::new(&plain_content, &layer, id, sender.clone()));
-        let accessibility = a11y::Bridge::new(plain_content, id, sender.clone());
         let mut host = IosWindow {
-            accessibility,
             editor,
             back,
             _gestures: gestures,
@@ -211,7 +204,6 @@ impl OsHost for IosHost {
 }
 
 struct IosWindow {
-    accessibility: a11y::Bridge,
     editor: TextInput,
     back: BackNavigation,
     _gestures: gestures::Recognizers,
@@ -265,10 +257,6 @@ unsafe impl OsWindow for IosWindow {
 
     fn scale_factor(&self) -> f32 {
         self.content.contentScaleFactor() as f32
-    }
-
-    fn accessibility(&mut self) -> Option<&mut dyn WindowAccessibility> {
-        Some(&mut self.accessibility)
     }
 
     fn window_geometry(&mut self, viewport: WindowViewport) -> WindowGeometry {

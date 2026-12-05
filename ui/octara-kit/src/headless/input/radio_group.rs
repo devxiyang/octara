@@ -41,7 +41,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> RadioGroupState<K, T> {
 
     /// Attaches group semantics and arrow-key selection to the caller's container.
     pub fn group<C>(self, el: El<C>) -> El<C> {
-        RovingFocus::both().wrap().activate_on_navigation().group(el.role(Role::RadioGroup))
+        RovingFocus::both().wrap().activate_on_navigation().group(el.semantic_role(SemanticRole::Select))
     }
 
     pub fn radio<C>(self, el: El<C>, key: K) -> El<C> {
@@ -50,7 +50,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> RadioGroupState<K, T> {
         let preferred = key.clone();
         let checked = key.clone();
         let label = key.clone();
-        el.role(Role::RadioButton)
+        el.semantic_role(SemanticRole::Toggle)
             .label(bind(move |r| self.collection.label(r, &label).unwrap_or_default()))
             .focusable()
             .disabled_when(bind(move |r| !self.collection.is_enabled(r, &disabled)))

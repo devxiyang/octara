@@ -84,7 +84,7 @@ impl IconButton {
     /// Resolves the button to its semantic element for typed authoring APIs.
     #[track_caller]
     pub fn build(self) -> El {
-        let mut glyph = icon(self.glyph).a11y_hidden();
+        let mut glyph = icon(self.glyph).decorative();
         if let Some(size) = self.icon_size {
             glyph = glyph.size(size);
         }

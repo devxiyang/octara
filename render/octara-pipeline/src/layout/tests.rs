@@ -37,7 +37,7 @@ fn scroll_anchoring_keeps_window_bounds_stable_in_the_layout_that_moves_the_chil
     let leading = tx.create(NodeSpec::new(NodeContent::Box));
     let hidden = tx.create(NodeSpec::new(NodeContent::Box));
     let anchor = tx.create(NodeSpec::new(NodeContent::Box));
-    tx.change(hidden, NodeChange::Flags(NodeFlags::HIDDEN));
+    tx.change(hidden, NodeChange::Flags(NodeFlags::DECORATIVE));
     let height = |px| style([StyleProp::Height(Length::Px(px)), StyleProp::Shrink(0.0)]);
     for (index, (row, length)) in [(leading, 80.0), (hidden, 20.0), (anchor, 160.0)].into_iter().enumerate() {
         tx.change(row, height(length));

@@ -97,6 +97,13 @@ impl SearchState {
         write.focus(previous.as_deref().unwrap_or(&self.region));
     }
 
+    pub(crate) fn find(&self, write: &mut WriteCx<'_>, args: Option<&SemanticValue>) -> bool {
+        let Some(query) = args.and_then(SemanticValue::as_str) else { return false };
+        self.open(write);
+        write.set(self.query, query.to_owned());
+        true
+    }
+
     pub fn next(&self, write: &mut WriteCx<'_>) {
         self.refresh(write, Some(true));
     }

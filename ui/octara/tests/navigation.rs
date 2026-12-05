@@ -54,7 +54,7 @@ fn node(app: &App, window: WindowId, name: &str) -> NodeId {
 fn press(app: &mut App, window: WindowId, name: &str) {
     let id = node(app, window, name);
     let target = app.window(window).unwrap().runtime().tree().guard(id);
-    assert!(app.dispatch(window, Input::Host(HostReply::AccessibilityAction { target, action: A11yAction::Press })).unwrap().handled);
+    assert!(app.dispatch(window, Input::Host(HostReply::SemanticAction { target, action: SemanticAction::Activate })).unwrap().handled);
 }
 
 fn url_event(url: &str, source: UrlSource) -> SystemEvent {
@@ -224,7 +224,11 @@ fn close_uses_the_nearest_live_provider_even_inside_a_portal() {
                         vstack()
                             .child(scoped(move |b| {
                                 let close = b.close_handle().unwrap();
-                                hstack().test_id("close-outer").role(Role::Button).focusable().on_tap(move |w| close.close(w))
+                                hstack()
+                                    .test_id("close-outer")
+                                    .semantic_role(SemanticRole::Button)
+                                    .focusable()
+                                    .on_tap(move |w| close.close(w))
                             }))
                             .child(hstack().portal(move |r| r.get(inner), {
                                 let saved = saved.clone();
@@ -237,7 +241,11 @@ fn close_uses_the_nearest_live_provider_even_inside_a_portal() {
                                     *saved.lock().unwrap() = b.close_handle();
                                     scoped(move |b| {
                                         let close = b.close_handle().unwrap();
-                                        hstack().test_id("close-inner").role(Role::Button).focusable().on_tap(move |w| close.close(w))
+                                        hstack()
+                                            .test_id("close-inner")
+                                            .semantic_role(SemanticRole::Button)
+                                            .focusable()
+                                            .on_tap(move |w| close.close(w))
                                     })
                                 }
                             }))

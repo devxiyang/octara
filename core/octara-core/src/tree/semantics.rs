@@ -33,7 +33,7 @@ impl Tree {
     pub fn is_locally_accessible(&self, node: NodeId) -> bool {
         self.is_locally_shown(node)
             && self.overlay_target_shown(node)
-            && self.node(node).is_some_and(|core| !core.flags.contains(NodeFlags::HIDDEN))
+            && self.node(node).is_some_and(|core| !core.flags.contains(NodeFlags::DECORATIVE))
             && !self.is_inert(node)
             && (node != self.overlay_root() || !self.children(node).is_empty())
     }
@@ -79,5 +79,24 @@ impl Tree {
             }
         }
         scope
+    }
+}
+
+impl Tree {
+    /// Decorative content is omitted from the semantic outline and cannot receive semantic actions.
+    pub fn is_semantically_decorative(&self, node: NodeId) -> bool {
+        self.logical_ancestors(node).any(|id| self.node(id).is_some_and(|core| core.flags.contains(NodeFlags::DECORATIVE)))
+    }
+
+    pub(crate) fn is_semantically_sensitive_root(&self, node: NodeId) -> bool {
+        self.node(node).is_some_and(|core| core.flags.contains(NodeFlags::SENSITIVE))
+            || self.editor(node).is_some_and(|editor| editor.is_secure())
+    }
+
+    /// Whether semantic observations must redact this node, including relocated descendants.
+    pub fn is_semantically_sensitive(&self, node: NodeId) -> bool {
+        self.logical_ancestors(node).any(|id| self.is_semantically_sensitive_root(id))
+            || std::iter::successors(self.physical_parent(node), |&id| self.physical_parent(id))
+                .any(|id| self.is_semantically_sensitive_root(id))
     }
 }

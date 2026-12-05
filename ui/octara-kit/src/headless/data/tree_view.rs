@@ -5,7 +5,7 @@ use std::fmt::Display;
 use std::hash::Hash;
 
 use octara::prelude::{
-    Binding, BuildCx, El, HandlerKind, IntoReadList, Key, KeyEvent, Modifiers, ReadCx, ReadList, Role, RowSignal, Signal, View,
+    Binding, BuildCx, El, HandlerKind, IntoReadList, Key, KeyEvent, Modifiers, ReadCx, ReadList, RowSignal, SemanticRole, Signal, View,
     VirtualOptions, WriteCx, each, virtual_each,
 };
 
@@ -128,7 +128,8 @@ impl<K: Clone + Eq + Hash + 'static> TreeViewState<K> {
     }
 
     pub fn root(self, el: El) -> El {
-        RovingFocus::vertical().group(el.id(self.id.part("tree")).role(Role::Tree).multi_selectable(self.selection.is_multiple()))
+        RovingFocus::vertical()
+            .group(el.id(self.id.part("tree")).semantic_role(SemanticRole::Tree).multi_selectable(self.selection.is_multiple()))
     }
 }
 
@@ -185,7 +186,7 @@ impl<K: Clone + Eq + Hash + 'static> TreeViewState<K> {
         let keyboard_key = key.clone();
         el.id(id)
             .observe_geometry(geometry)
-            .role(Role::TreeItem)
+            .semantic_role(SemanticRole::Item)
             .label(move |r: &mut ReadCx<'_>| r.try_with(row, |row| row.item.label.clone()).unwrap_or_default())
             .expanded_state(move |r: &mut ReadCx<'_>| r.try_with(row, |row| row.has_children.then_some(row.expanded)).flatten())
             .level(move |r: &mut ReadCx<'_>| r.try_with(row, |row| u8::try_from(row.depth + 1).unwrap_or(u8::MAX)).unwrap_or(1))

@@ -26,7 +26,7 @@ impl DisclosureState {
     pub fn button<C>(self, element: El<C>) -> El<C> {
         element
             .id(self.id.part("button"))
-            .role(Role::Button)
+            .semantic_role(SemanticRole::Button)
             .focusable()
             .expanded(self.open)
             .controls(self.id.part("panel"))
@@ -49,7 +49,7 @@ impl DisclosureState {
                         write.focus(&self.id.part("button"));
                     }
                 });
-                build_panel(build).id(self.id.part("panel")).role(Role::Group).labelled_by(self.id.part("button"))
+                build_panel(build).id(self.id.part("panel")).semantic_role(SemanticRole::Container).labelled_by(self.id.part("button"))
             },
         )
     }

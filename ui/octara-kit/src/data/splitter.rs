@@ -38,7 +38,7 @@ impl Splitter {
             .distribute(octara::Distribute::Center)
             .cursor(CursorStyle::ResizeLeftRight)
             .focus_visible(|style| style.background(ColorToken::Focus.alpha(0.3)))
-            .child(hstack().width(1.0).fill_height().background(ColorToken::Border).a11y_hidden());
+            .child(hstack().width(1.0).fill_height().background(ColorToken::Border).decorative());
         self.root.apply(SplitterState::new(build, self.width).handle(delayed_highlight(build, handle)))
     }
 }

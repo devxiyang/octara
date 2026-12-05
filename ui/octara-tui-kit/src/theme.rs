@@ -303,6 +303,6 @@ impl TuiIcon {
             .width(1)
             .shrink(0.0)
             .selectable(false)
-            .a11y_hidden()
+            .decorative()
     }
 }

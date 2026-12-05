@@ -18,6 +18,8 @@ pub mod memory;
 pub mod module;
 pub mod navigation;
 pub mod scroll;
+#[doc(hidden)]
+pub mod semantic;
 pub mod task;
 mod telemetry;
 pub mod terminal;

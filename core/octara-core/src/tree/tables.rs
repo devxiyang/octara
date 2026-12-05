@@ -9,7 +9,8 @@ use crate::model::motion::{Animation, TextReveal};
 use crate::model::native::{NativeSlot as NativeLayer, TypedNativeProps};
 use crate::model::overlay::AnchorTarget;
 use crate::model::paint::{CanvasOp, Image, NodeIcon, ObjectFit, PaintInput, PaintMount, PaintProgram};
-use crate::model::semantics::{Checked, Live, NumericRange, Orientation, Relations, Role, SortDirection};
+use crate::model::semantic::SemanticRole;
+use crate::model::semantics::{Checked, NumericRange, Orientation, Relations, SortDirection};
 use crate::model::style::{CompiledStyle, Inherited, StyleCondition, StyleProp};
 use crate::model::text::{InlineAttachment, RichSpan};
 use crate::model::theme::Theme;
@@ -205,11 +206,11 @@ pub struct PaintSlot {
 
 #[derive(Clone, Debug, Default)]
 pub struct SemanticsSlot {
-    pub role: Option<Role>,
+    pub role: Option<SemanticRole>,
     pub label: Option<Arc<str>>,
     pub description: Option<Arc<str>>,
     pub tooltip: Option<Arc<str>>,
-    pub a11y_value: Option<Arc<str>>,
+    pub value: Option<Arc<str>>,
     pub relations: Relations<Arc<str>>,
     pub numeric_range: Option<NumericRange>,
     pub orientation: Option<Orientation>,
@@ -221,7 +222,6 @@ pub struct SemanticsSlot {
     pub invalid: Option<bool>,
     pub expanded: Option<bool>,
     pub level: Option<u8>,
-    pub live: Option<Live>,
     pub cursor: Option<CursorStyle>,
     pub tab_index: i32,
     pub focus_preferred: bool,
@@ -260,7 +260,6 @@ pub enum HandlerKind {
     Command,
     Link,
     Native,
-    Accessibility,
 }
 
 #[derive(Debug, Default)]

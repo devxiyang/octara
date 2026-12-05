@@ -316,7 +316,7 @@ fn brightness_chart(code: ReadSignal<Arc<str>>, complete: ReadSignal<bool>) -> E
         .width(fraction(1.0))
         .height(94.0)
         .foreground(ColorToken::LabelSecondary)
-        .role(Role::Image)
+        .semantic_role(SemanticRole::Media)
         .label(move |r: &mut ReadCx<'_>| r.with(code, |code| format!("Relative lunar brightness. {}", code.replace(',', " ")))),
     )
 }
@@ -331,7 +331,7 @@ fn artifact(title: &str, symbol: icons::PhosphorIcon) -> El {
             hstack()
                 .align(octara::Align::Center)
                 .spacing(spacing_steps(2.0))
-                .child(icon(symbol.into()).size(16.0).foreground(ColorToken::Accent).a11y_hidden())
+                .child(icon(symbol.into()).size(16.0).foreground(ColorToken::Accent).decorative())
                 .child(text(title).font(Font::Subheadline).font_weight(600)),
         )
 }

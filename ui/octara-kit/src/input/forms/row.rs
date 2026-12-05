@@ -134,8 +134,7 @@ fn support_part(state: FieldState, info: ReadSignal<FormRowInfo>, id: Option<Str
                 id.as_deref(),
                 "error",
             )
-            .role(Role::Alert)
-            .live(Live::Polite)
+            .semantic_role(SemanticRole::Status)
             .font(Font::Subheadline)
             .foreground(ColorToken::Danger)
         },

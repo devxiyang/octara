@@ -55,8 +55,19 @@ impl Mounted {
         self.driver.dispatch(self.id, input).unwrap()
     }
 
-    fn a11y(&mut self, name: &str, action: A11yAction) {
-        assert!(self.send(Input::Host(HostReply::AccessibilityAction { target: self.guard(name), action })).handled);
+    fn activate(&mut self, name: &str) {
+        let target = self.guard(name);
+        assert!(self.send(Input::Host(HostReply::SemanticAction { target, action: SemanticAction::Activate })).handled);
+    }
+
+    fn focus(&mut self, name: &str) {
+        let target = Some(self.guard(name));
+        assert!(self.send(Input::Host(HostReply::FocusChanged { target, visible: true })).handled);
+    }
+
+    fn context_menu(&mut self, name: &str) {
+        let target = self.guard(name);
+        assert!(self.send(Input::Host(HostReply::ContextMenuRequested { target })).handled);
     }
 
     fn key(&mut self, key: Key, modifiers: Modifiers) {
@@ -159,7 +170,7 @@ fn drawer_rebounds_cancels_exit_on_reopen_and_restores_focus() {
                 .height(30)
                 .test_id("open-drawer")
                 .focusable()
-                .role(Role::Button)
+                .semantic_role(SemanticRole::Button)
                 .on_tap(move |write| drawer.set_open(write, true)),
             move |_| {
                 vstack()
@@ -182,8 +193,8 @@ fn drawer_rebounds_cancels_exit_on_reopen_and_restores_focus() {
             },
         )
     });
-    mounted.a11y("open-drawer", A11yAction::Focus);
-    mounted.a11y("open-drawer", A11yAction::Press);
+    mounted.focus("open-drawer");
+    mounted.activate("open-drawer");
     mounted.focus_is("first");
     mounted.key(Key::Tab, Modifiers::SHIFT);
     mounted.focus_is("last");
@@ -235,7 +246,11 @@ fn nested_popover_escape_outside_press_and_logical_scope() {
     let mut mounted = Mounted::new(HeadlessDriver::default(), |build| {
         let dialog = DialogState::new(build, Control::Uncontrolled(false));
         dialog.root(
-            text("Open dialog").test_id("opener").role(Role::Button).focusable().on_tap(move |write| dialog.set_open(write, true)),
+            text("Open dialog")
+                .test_id("opener")
+                .semantic_role(SemanticRole::Button)
+                .focusable()
+                .on_tap(move |write| dialog.set_open(write, true)),
             move |build| {
                 let group = PopoverGroup::new();
                 let popover = PopoverState::new(build, Control::Uncontrolled(false))
@@ -271,31 +286,31 @@ fn nested_popover_escape_outside_press_and_logical_scope() {
             },
         )
     });
-    mounted.a11y("opener", A11yAction::Focus);
-    mounted.a11y("opener", A11yAction::Press);
+    mounted.focus("opener");
+    mounted.activate("opener");
     mounted.focus_is("trigger");
     assert_eq!(mounted.tree().front_modal(), Some(mounted.node("dialog")));
     assert_eq!(mounted.tree().overlay(mounted.node("dialog")).unwrap().mount.unwrap().owner, mounted.node("opener"));
 
-    mounted.a11y("trigger", A11yAction::Press);
+    mounted.activate("trigger");
     mounted.focus_is("inside");
     let panel = mounted.node("popover");
     assert_eq!(mounted.tree().overlay(panel).unwrap().mount.unwrap().owner, mounted.node("trigger"));
     assert!(mounted.tree().is_in_interaction_scope(mounted.node("nested"), panel));
     assert!(mounted.tree().is_in_interaction_scope(mounted.node("sibling"), panel));
-    mounted.a11y("nested", A11yAction::Focus);
+    mounted.focus("nested");
     mounted.focus_is("nested");
-    mounted.a11y("sibling", A11yAction::Focus);
+    mounted.focus("sibling");
     assert!(mounted.tree().is_shown(panel));
     mounted.focus_is("sibling");
 
-    mounted.a11y("inside", A11yAction::Focus);
+    mounted.focus("inside");
     mounted.key(Key::Escape, Modifiers::empty());
     assert!(mounted.tree().test_ids("popover").is_empty());
     assert_eq!(mounted.tree().front_modal(), Some(mounted.node("dialog")));
     mounted.focus_is("trigger");
 
-    mounted.a11y("trigger", A11yAction::Press);
+    mounted.activate("trigger");
     mounted.focus_is("inside");
     let external = mounted.rect("external");
     let panel = mounted.rect("dialog");
@@ -306,10 +321,10 @@ fn nested_popover_escape_outside_press_and_logical_scope() {
     assert_eq!(mounted.tree().front_modal(), Some(mounted.node("dialog")));
     mounted.focus_is("external");
 
-    mounted.a11y("trigger", A11yAction::Focus);
-    mounted.a11y("trigger", A11yAction::Press);
-    mounted.a11y("nested", A11yAction::Focus);
-    mounted.a11y("nested", A11yAction::Press);
+    mounted.focus("trigger");
+    mounted.activate("trigger");
+    mounted.focus("nested");
+    mounted.activate("nested");
     assert!(mounted.tree().test_ids("popover").is_empty());
     mounted.focus_is("trigger");
 
@@ -338,8 +353,8 @@ fn reopening_an_exiting_popover_rejects_old_input_targets_and_completion() {
             )
         })
     });
-    mounted.a11y("opener", A11yAction::Focus);
-    mounted.a11y("opener", A11yAction::Press);
+    mounted.focus("opener");
+    mounted.activate("opener");
     mounted.focus_is("action");
     let old = mounted.guard("action");
     let old_panel = mounted.node("panel");
@@ -351,7 +366,7 @@ fn reopening_an_exiting_popover_rejects_old_input_targets_and_completion() {
 
     let stale = mounted.driver.execute(AgentRequest::new(
         Some(mounted.id),
-        AgentCommand::Act { target: old, action: AgentAction::Accessibility { action: A11yAction::Press } },
+        AgentCommand::Act { target: old, action: AgentAction::Semantic { action: SemanticAction::Activate } },
     ));
     assert_eq!(stale.code.as_deref(), Some("STALE_TARGET"));
     assert_eq!(stale.delivery, Delivery::Refused);
@@ -373,7 +388,7 @@ fn reopening_an_exiting_popover_rejects_old_input_targets_and_completion() {
     mounted.focus_is("action");
     assert_eq!(mounted.guard("action"), replacement);
     assert!(mounted.tree().node(old_panel).is_none());
-    mounted.a11y("action", A11yAction::Press);
+    mounted.activate("action");
     assert_eq!(mounted.driver.app_mut().update(|write| write.get(presses)).unwrap(), 1);
 }
 
@@ -388,7 +403,7 @@ fn context_menu_uses_pointer_position_and_keyboard_owner_geometry() {
             menu.items(vstack().width(100).test_id("menu").child(action))
         })
     });
-    mounted.a11y("source", A11yAction::Focus);
+    mounted.focus("source");
     let cursor = point(105.0, 40.0);
     mounted.click(cursor, Button::Secondary);
     mounted.focus_is("action");
@@ -408,7 +423,7 @@ fn context_menu_uses_pointer_position_and_keyboard_owner_geometry() {
         mounted.key(Key::Escape, Modifiers::empty());
         mounted.focus_is("source");
     }
-    mounted.a11y("source", A11yAction::ShowContextMenu);
+    mounted.context_menu("source");
     mounted.focus_is("action");
     assert_eq!(mounted.rect("menu").y, mounted.rect("source").bottom());
 }
@@ -453,7 +468,7 @@ fn menu_keyboard_navigation_and_submenu_restore_focus() {
             )
         })
     });
-    mounted.a11y("button", A11yAction::Focus);
+    mounted.focus("button");
     mounted.key(Key::Up, Modifiers::empty());
     mounted.focus_is("radio");
     mounted.key(Key::Home, Modifiers::empty());
@@ -537,7 +552,7 @@ fn submenu_dismissal_clears_open_bindings_and_blocks_vetoed_reopen() {
         })
     });
     let none = Modifiers::empty();
-    mounted.a11y("root-button", A11yAction::Focus);
+    mounted.focus("root-button");
     mounted.key(Key::Down, none);
     mounted.key(Key::Right, none);
     mounted.key(Key::Right, none);

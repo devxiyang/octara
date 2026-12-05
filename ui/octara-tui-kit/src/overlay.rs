@@ -174,8 +174,17 @@ pub fn command_palette<C>(build: &mut BuildCx<'_>, owner: El<C>, commands: impl 
                 write.set_if_changed(active, 0);
             },
         );
-        vstack().child(hstack().height(1).spacing(1).child(icon).child(query_field.grow(1.0))).child(
-            vstack().max_height(15).min_height(1).overflow_y(Overflow::Scroll).child(each(rows, move |_, &key, row| {
+        vstack()
+            .semantic_role(SemanticRole::Menu)
+            .semantic_label("Command palette")
+            .semantic_data(move |read| crate::semantic::object([("query", read.get(query).into()), ("matches", read.len(rows).into())]))
+            .semantic_action("filter", "filter(query)", move |write, args| {
+                let Some(value) = args.and_then(SemanticValue::as_str) else { return false };
+                write.set(query, value.to_owned());
+                true
+            })
+            .child(hstack().height(1).spacing(1).child(icon).child(query_field.grow(1.0)))
+            .child(vstack().max_height(15).min_height(1).overflow_y(Overflow::Scroll).child(each(rows, move |_, &key, row| {
                 let title = move |read: &mut ReadCx<'_>| read.with(row, |(command, _)| command.title.clone());
                 let shortcut = move |read: &mut ReadCx<'_>| read.with(row, |(command, _)| command.shortcut.clone());
                 let selected = move |read: &mut ReadCx<'_>| read.rank(rows, &key) == Some(read.get(active));
@@ -193,7 +202,7 @@ pub fn command_palette<C>(build: &mut BuildCx<'_>, owner: El<C>, commands: impl 
                             .height(1)
                             .spacing(1)
                             .fill_width()
-                            .role(Role::ListBoxOption)
+                            .semantic_role(SemanticRole::Item)
                             .focusable()
                             .selectable(false)
                             .selected(selected)
@@ -208,8 +217,7 @@ pub fn command_palette<C>(build: &mut BuildCx<'_>, owner: El<C>, commands: impl 
                                 write.request_command_after_commit(&command);
                             }),
                     )
-            })),
-        )
+            })))
     })
 }
 
@@ -291,7 +299,7 @@ pub fn progress(amount: impl IntoProp<f32>, columns: usize) -> El {
                 .span("─".repeat(columns - complete - head), Span { color: Some(theme.separator.into()), ..Span::default() })
         })
     });
-    hstack().width(columns as f32).height(1).shrink(0.0).role(Role::ProgressIndicator).selectable(false).child(display)
+    hstack().width(columns as f32).height(1).shrink(0.0).semantic_role(SemanticRole::Progress).selectable(false).child(display)
 }
 
 pub fn spinner(build: &mut BuildCx<'_>) -> El {
@@ -306,7 +314,7 @@ pub fn spinner(build: &mut BuildCx<'_>) -> El {
     text(move |read: &mut ReadCx<'_>| if animated(read) { FRAMES[read.get(phase) % FRAMES.len()] } else { "●" })
         .width(1)
         .height(1)
-        .role(Role::ProgressIndicator)
+        .semantic_role(SemanticRole::Progress)
         .label("Working")
         .selectable(false)
 }

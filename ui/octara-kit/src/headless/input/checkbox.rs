@@ -51,13 +51,13 @@ impl<T: CheckValue> CheckboxState<T> {
     }
 
     pub fn checkbox<C>(self, element: El<C>) -> El<C> {
-        checkable(element, self.value, Role::CheckBox)
+        checkable(element.checkbox_style(), self.value, SemanticRole::Toggle)
     }
 }
 
-pub(crate) fn checkable<C, T: CheckValue>(element: El<C>, value: Binding<T>, role: Role) -> El<C> {
+pub(crate) fn checkable<C, T: CheckValue>(element: El<C>, value: Binding<T>, role: SemanticRole) -> El<C> {
     crate::headless::action::interactive::data_interactive(element)
-        .role(role)
+        .semantic_role(role)
         .focusable()
         .checked(move |read: &mut ReadCx<'_>| read.get(value).checked())
         .behavior_first(|behavior| {

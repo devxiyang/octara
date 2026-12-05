@@ -143,7 +143,7 @@ impl Tree {
 
     fn selection_excluded(&self, node: NodeId) -> bool {
         !self.is_locally_shown(node)
-            || self.node(node).is_some_and(|core| core.flags.contains(NodeFlags::HIDDEN))
+            || self.node(node).is_some_and(|core| core.flags.contains(NodeFlags::DECORATIVE))
             || self.user_select(node) == Some(UserSelect::None)
     }
 

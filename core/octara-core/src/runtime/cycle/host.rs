@@ -183,7 +183,10 @@ impl AppRuntime {
                 }
                 true
             }
-            HostReply::AccessibilityAction { target, action } => self.route_a11y(id, target, action, routed),
+            HostReply::SemanticAction { target, action } => self.route_semantic(id, target, action, routed),
+            HostReply::ContextMenuRequested { target } => {
+                target.node().is_some_and(|node| self.windows[&id].tree.is_interactive(node) && self.context_menu(id, node, None))
+            }
             reply @ HostReply::NativeMeasurement { .. } => {
                 let window = self.windows.get_mut(&id).expect("known window");
                 let accepted = window.engine.accept_native_reply(&reply);

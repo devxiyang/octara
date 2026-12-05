@@ -1,6 +1,6 @@
 use octara::diagnostics::codes;
 use octara::prelude::*;
-use octara::{A11yAction, BackPhase, CommitKind, EditorEvent, Input, InteractionEvent, PointerId, PointerKind, TextEdit};
+use octara::{BackPhase, CommitKind, EditorEvent, Input, InteractionEvent, PointerId, PointerKind, SemanticAction, TextEdit};
 use octara_examples::{album_back, apps, panel_scroll, showcase, window_options};
 use octara_inspect::protocol::{Delivery, NodeSnapshot, TreeSnapshot};
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, HeadlessDriver, TargetRef};
@@ -29,18 +29,18 @@ fn act(driver: &mut HeadlessDriver, window: WindowId, target: TargetRef, action:
     driver.execute(AgentRequest::new(Some(window), AgentCommand::Act { target, action }))
 }
 
-fn accessible(driver: &mut HeadlessDriver, window: WindowId, id: &str, action: A11yAction) {
+fn act_named(driver: &mut HeadlessDriver, window: WindowId, id: &str, action: AgentAction) {
     let target = node(&observe(driver, window), id).target;
-    let receipt = act(driver, window, target, AgentAction::Accessibility { action });
+    let receipt = act(driver, window, target, action);
     assert!(receipt.ok && receipt.handled == Some(true), "{id}: {receipt:?}");
 }
 
 fn press(driver: &mut HeadlessDriver, window: WindowId, id: &str) {
-    accessible(driver, window, id, A11yAction::Press);
+    act_named(driver, window, id, AgentAction::Semantic { action: SemanticAction::Activate });
 }
 
 fn input(driver: &mut HeadlessDriver, window: WindowId, id: &str, value: &str) {
-    accessible(driver, window, id, A11yAction::Focus);
+    act_named(driver, window, id, AgentAction::Focus);
     let snapshot = observe(driver, window);
     let target = node(&snapshot, id).target;
     let editor = snapshot.editor.expect("focused editor");
@@ -71,7 +71,7 @@ fn counter_restarts_with_persisted_state_and_fresh_targets() {
     let new_window = apps::counter_app().launch(restarted.app_mut(), Some(driver.app().export_persisted())).unwrap()[0];
     let current = observe(&mut restarted, new_window);
     assert_eq!(node(&current, "count").text.as_deref(), Some("Count: 3"));
-    let stale = act(&mut restarted, new_window, target, AgentAction::Accessibility { action: A11yAction::Press });
+    let stale = act(&mut restarted, new_window, target, AgentAction::Semantic { action: SemanticAction::Activate });
     assert_eq!(stale.delivery, Delivery::Refused);
     assert_eq!(stale.code.as_deref(), Some(codes::STALE_TARGET.id));
     press(&mut restarted, new_window, "reset");
@@ -128,7 +128,7 @@ fn markdown_showcase_replays_with_a_reveal_and_caret_command() {
         std::iter::successors(Some(image), |node| node.parent.and_then(|parent| initial.nodes.iter().find(|node| node.target == parent)))
             .find(|node| node.target.node().is_some_and(|node| tree.handler(node, HandlerKind::Press).is_some()))
             .expect("the Markdown image has an activation target");
-    let receipt = act(&mut driver, window, open_image.target, AgentAction::Accessibility { action: A11yAction::Press });
+    let receipt = act(&mut driver, window, open_image.target, AgentAction::Semantic { action: SemanticAction::Activate });
     assert!(receipt.ok && receipt.handled == Some(true), "{receipt:?}");
     assert!(observe(&mut driver, window).modal.is_some());
     press(&mut driver, window, "eclipse-lightbox-close");
@@ -198,7 +198,7 @@ fn backing_out_of_an_album_retires_the_detail_and_restores_access() {
     let closed = observe(&mut driver, window);
     assert!(closed.modal.is_none());
     assert_eq!(node(&closed, album_back::COUNTERS).text.as_deref(), Some("Back 1 · Released 1"));
-    let stale = act(&mut driver, window, back, AgentAction::Accessibility { action: A11yAction::Press });
+    let stale = act(&mut driver, window, back, AgentAction::Semantic { action: SemanticAction::Activate });
     assert_eq!(stale.code.as_deref(), Some(codes::STALE_TARGET.id));
 }
 
@@ -281,7 +281,7 @@ fn showcase_dialog_retains_its_draft_and_routes_enter_to_suggestions_first() {
     assert_eq!(node(&preview, "editor-preview-text").text.as_deref(), Some("Preview: Please review the current changes."));
     press(&mut driver, window, "editor-tabs-tab-draft");
     assert_eq!(node(&observe(&mut driver, window), "suggest-editor").target, draft);
-    accessible(&mut driver, window, "suggest-editor", A11yAction::Focus);
+    act_named(&mut driver, window, "suggest-editor", AgentAction::Focus);
     assert!(driver.dispatch(window, enter).unwrap().handled);
     assert_eq!(node(&observe(&mut driver, window), "interaction-submissions").text.as_deref(), Some("Submissions: 1"));
 }
@@ -289,7 +289,7 @@ fn showcase_dialog_retains_its_draft_and_routes_enter_to_suggestions_first() {
 #[test]
 fn editor_rejects_a_proposal_for_an_old_document_revision() {
     let (mut driver, window) = launch(|b| apps::undo_document(b, "A"));
-    accessible(&mut driver, window, "editor", A11yAction::Focus);
+    act_named(&mut driver, window, "editor", AgentAction::Focus);
     let view = observe(&mut driver, window);
     let before = view.editor.unwrap();
     let target = node(&observe(&mut driver, window), "editor").target;
@@ -322,8 +322,8 @@ fn all_showcase_cards_publish_a_settled_window() {
 fn release_workspace_filters_and_sorts_the_table_and_retains_the_review_draft() {
     let (mut driver, window) = launch(|b| showcase::page(b, "workspace").unwrap());
     let initial = observe(&mut driver, window);
-    let tree = initial.nodes.iter().find(|item| item.role == Some(Role::TreeItem) && item.label.as_deref() == Some("Web")).unwrap();
-    let receipt = act(&mut driver, window, tree.target, AgentAction::Accessibility { action: A11yAction::Press });
+    let tree = initial.nodes.iter().find(|item| item.role == Some(SemanticRole::Item) && item.label.as_deref() == Some("Web")).unwrap();
+    let receipt = act(&mut driver, window, tree.target, AgentAction::Semantic { action: SemanticAction::Activate });
     assert!(receipt.ok && receipt.handled == Some(true), "{receipt:?}");
     let filtered = observe(&mut driver, window);
     assert_eq!(node(&filtered, "workspace-filter").text.as_deref(), Some("Web releases"));
@@ -354,7 +354,7 @@ fn release_workspace_filters_and_sorts_the_table_and_retains_the_review_draft() 
 fn reopening_the_same_menu_item_has_its_own_confirmation_deadline() {
     let (mut driver, window) = launch(|b| showcase::page(b, "workspace").unwrap());
     let press_item = |driver: &mut HeadlessDriver| {
-        accessible(driver, window, "queue-actions", A11yAction::ShowContextMenu);
+        act_named(driver, window, "queue-actions", AgentAction::ContextMenu);
         press(driver, window, "queue-actions-action-queue.reset");
     };
     press_item(&mut driver);
@@ -384,7 +384,7 @@ fn release_workspace_reorders_keyed_checks_and_announces_menu_actions() {
     press(&mut driver, window, "queue-notify");
     assert_eq!(node(&observe(&mut driver, window), "queue-notify").checked, Some(Checked::Unchecked));
 
-    accessible(&mut driver, window, "queue-smoke", A11yAction::Focus);
+    act_named(&mut driver, window, "queue-smoke", AgentAction::Focus);
     for key in [Key::Space, Key::Down, Key::Enter] {
         driver.dispatch(window, Input::Interaction(InteractionEvent::Key(KeyEvent::new(key, Modifiers::empty())))).unwrap();
     }
@@ -394,7 +394,7 @@ fn release_workspace_reorders_keyed_checks_and_announces_menu_actions() {
     assert!(node(&reordered, "queue-notes").geometry.unwrap().rect.y < node(&reordered, "queue-smoke").geometry.unwrap().rect.y);
     assert!(!reordered.nodes.iter().any(|node| node.text.as_deref().is_some_and(|text| text.starts_with("Moved "))));
 
-    accessible(&mut driver, window, "queue-actions", A11yAction::ShowContextMenu);
+    act_named(&mut driver, window, "queue-actions", AgentAction::ContextMenu);
     press(&mut driver, window, "queue-actions-action-queue.reset");
     let reset = observe(&mut driver, window);
     assert_eq!(node(&reset, "queue-smoke").target, smoke);

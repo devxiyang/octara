@@ -51,7 +51,7 @@ mod browser {
                         },
                     ));
                 let rename = hstack()
-                    .role(Role::Button)
+                    .semantic_role(SemanticRole::Button)
                     .focusable()
                     .test_id("rename-field")
                     .on_tap(move |write| write.set(label, "Display name"))

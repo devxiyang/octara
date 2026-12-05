@@ -86,14 +86,14 @@ impl<S: Readable<Option<f64>>> IntoView for Progress<S> {
                             format!("{}{}", "━".repeat(filled.min(12)), "─".repeat(12_usize.saturating_sub(filled)))
                         })
                         .foreground(ColorToken::Accent)
-                        .a11y_hidden();
+                        .decorative();
                     }
                     hstack()
                         .fill_width()
                         .height(spacing_steps(1.5))
                         .shape(Shape::Capsule)
                         .background(ColorToken::FillPressed)
-                        .a11y_hidden()
+                        .decorative()
                         .style_patch(&track_style)
                         .child(
                             hstack()
@@ -106,7 +106,7 @@ impl<S: Readable<Option<f64>>> IntoView for Progress<S> {
                         )
                 },
             );
-            let pending = show(move |read| state.value(read).is_none(), |_| hstack().a11y_hidden().child(spinner()));
+            let pending = show(move |read| state.value(read).is_none(), |_| hstack().decorative().child(spinner()));
             root.apply(
                 state.progress(
                     vstack()

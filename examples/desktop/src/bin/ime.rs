@@ -14,7 +14,7 @@ fn view(cx: &mut BuildCx<'_>) -> El {
         .overflow_y(Overflow::Scroll)
         .padding(spacing_steps(4.0))
         .spacing(spacing_steps(3.0))
-        .child(text("Octara IME Validation").role(Role::Heading).font(Font::Title2).font_weight(600))
+        .child(text("Octara IME Validation").semantic_role(SemanticRole::Heading).font(Font::Title2).font_weight(600))
         .child(text("Single line"))
         .child(keyed(
             move |r| r.get(revision),

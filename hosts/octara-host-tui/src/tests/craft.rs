@@ -88,7 +88,7 @@ fn retained_hit_grid_distinguishes_pointer_shapes() {
             .fill_width()
             .child(textarea().width(8).rows(2, 2))
             .child(text("│").width(1).cursor(CursorStyle::ResizeLeftRight))
-            .child(text("Action").width(8).role(Role::Button).focusable())
+            .child(text("Action").width(8).semantic_role(SemanticRole::Button).focusable())
     });
     assert_eq!(term.pointer_shape(3, 0), TuiPointer::Text);
     let row = mock.0.borrow().line(0);

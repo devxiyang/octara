@@ -20,6 +20,7 @@ pub mod overlay;
 pub mod paint;
 pub mod privacy;
 pub mod scroll;
+pub mod semantic;
 pub mod semantics;
 pub mod style;
 pub mod system;

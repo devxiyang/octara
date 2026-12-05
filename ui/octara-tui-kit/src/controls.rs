@@ -17,7 +17,7 @@ pub(crate) fn button_surface(action: impl Fn(&mut WriteCx<'_>) + 'static) -> El 
         .padding(Edges::horizontal(Length::Px(1.0)))
         .focusable()
         .selectable(false)
-        .role(Role::Button)
+        .semantic_role(SemanticRole::Button)
         .style_in_env(|read, env, patch| {
             let theme = TuiTheme::read(read, env);
             patch.background(theme.elevated).foreground(theme.primary).ring_color(theme.focus_ring)
@@ -82,7 +82,7 @@ fn binary_control(value: Binding<bool>, label: impl IntoText, toggle: El) -> El 
 
 pub fn tabs<T: AsRef<str>>(active: impl Into<Binding<usize>>, choices: &[T]) -> El {
     let active = active.into();
-    let mut row = hstack().role(Role::TabList).height(1).shrink(0.0).spacing(1).selectable(false);
+    let mut row = hstack().semantic_role(SemanticRole::TabList).height(1).shrink(0.0).spacing(1).selectable(false);
     for (index, label) in choices.iter().enumerate() {
         row = row.child(
             button_surface(move |write| write.set(active, index))
@@ -91,10 +91,10 @@ pub fn tabs<T: AsRef<str>>(active: impl Into<Binding<usize>>, choices: &[T]) -> 
                         .width(1)
                         .shrink(0.0)
                         .selectable(false)
-                        .a11y_hidden(),
+                        .decorative(),
                 )
                 .child(text(label.as_ref().to_owned()))
-                .role(Role::Tab)
+                .semantic_role(SemanticRole::Tab)
                 .selected(move |read: &mut ReadCx<'_>| read.get(active) == index)
                 .style_in_env(move |read, env, patch| {
                     let theme = TuiTheme::read(read, env);
@@ -113,14 +113,14 @@ pub fn select(build: &mut BuildCx<'_>, selection: impl Into<Binding<usize>>, cho
     let trigger = open
         .button(button(move |read: &mut ReadCx<'_>| labels.get(read.get(selection)).cloned().unwrap_or_else(|| "Select".into()), |_| {}));
     open.overlay(trigger, Placement::BELOW.gap(0.0).viewport_inset(1.0), None, move |_| {
-        let mut options = panel(BorderStyle::Rounded, None).width(24).role(Role::ListBox);
+        let mut options = panel(BorderStyle::Rounded, None).width(24).semantic_role(SemanticRole::List);
         for (index, label) in choices.iter().enumerate() {
             options = options.child(
                 button(label.clone(), move |write| {
                     write.set(selection, index);
                     open.set_open(write, false);
                 })
-                .role(Role::ListBoxOption),
+                .semantic_role(SemanticRole::Item),
             );
         }
         open.panel(RovingFocus::vertical().wrap().group(options))
@@ -136,14 +136,12 @@ where
     K: Clone + Eq + Hash + 'static,
     T: 'static,
 {
-    RovingFocus::vertical().group(vstack().role(Role::ListBox).fill().min_height(0).overflow_y(Overflow::Scroll).child(virtual_each(
-        rows,
-        VirtualOptions { estimated_row_height: 1.0, ..VirtualOptions::default() },
-        move |build, key, row| {
+    RovingFocus::vertical().group(vstack().semantic_role(SemanticRole::List).fill().min_height(0).overflow_y(Overflow::Scroll).child(
+        virtual_each(rows, VirtualOptions { estimated_row_height: 1.0, ..VirtualOptions::default() }, move |build, key, row| {
             let select = key.clone();
             let current = key.clone();
             label(build, key, row)
-                .role(Role::ListBoxOption)
+                .semantic_role(SemanticRole::Item)
                 .height(1)
                 .fill_width()
                 .focusable()
@@ -154,8 +152,8 @@ where
                 })
                 .focus_visible(|patch| patch.ring(1))
                 .on_tap(move |write| selection.select(write, select.clone()))
-        },
-    )))
+        }),
+    ))
 }
 
 pub fn tree_view<K>(state: TreeViewState<K>) -> El

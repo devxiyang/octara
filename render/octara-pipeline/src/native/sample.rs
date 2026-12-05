@@ -19,8 +19,6 @@ pub(super) use queries::QueryCache;
 pub(super) use scrollbar::Focus as ScrollbarFocus;
 
 use self::geometry::{Geometry, GeometryInputs, Motion};
-#[cfg(feature = "a11y")]
-use self::publication::sample_accessibility;
 use super::{NativeEngine, WindowViewport};
 use crate::text::TextEngine;
 use octara_core::model::identity::{EntityMap, FencingEpoch, FrameStamp, NativeId, TreeId};
@@ -162,7 +160,7 @@ impl SampleCache {
 /// One CPU view of a committed tree at a presentation time.
 ///
 /// The same sample can be queried for logical geometry and replayed through multiple
-/// writers. Emission is independent of layout, input, and accessibility publication.
+/// writers. Emission is independent of layout and input publication.
 pub struct SampledFrame<'a> {
     pub stamp: SampleStamp,
     pub viewport: WindowViewport,
@@ -175,8 +173,6 @@ pub struct SampledFrame<'a> {
     retirement: &'a retire::Retirement,
     background: Option<Color>,
     active: bool,
-    #[cfg(feature = "a11y")]
-    accessibility: Option<crate::a11y::AccessibilityCommit>,
 }
 
 impl NativeEngine {
@@ -198,10 +194,6 @@ impl NativeEngine {
             })
         {
             return false;
-        }
-        #[cfg(feature = "a11y")]
-        if let Some(commit) = publication.accessibility_commit() {
-            self.access.publish_sampled(commit);
         }
         self.submitted = Some(Box::new((stamp, publication)));
         true
@@ -311,13 +303,6 @@ impl NativeEngine {
         }
         placements.sort_unstable_by_key(|placement| placement.id.node());
         let placement_plan = PlacementPlan { stamp, placements };
-        #[cfg(feature = "a11y")]
-        let accessibility =
-            self.access.snapshot_full().zip(self.access.context()).map(|(update, context)| crate::a11y::AccessibilityCommit {
-                version: stamp.native_revision,
-                context,
-                update: std::sync::Arc::new(sample_accessibility(update, &geometry, viewport.scale)),
-            });
         Ok(SampledFrame {
             stamp,
             viewport,
@@ -330,8 +315,6 @@ impl NativeEngine {
             retirement: &cache.retirement,
             active: self.window_active,
             background: (!self.config.transparent_window && !self.vibrant_window).then(|| tree.theme().get(ColorToken::Canvas)),
-            #[cfg(feature = "a11y")]
-            accessibility,
         })
     }
 }
@@ -416,16 +399,6 @@ impl SampledFrame<'_> {
 
     pub fn native_placement(&self, id: NativeId) -> Option<&NativePlacement> {
         self.placement_plan.placements.iter().find(|placement| placement.id == id)
-    }
-
-    #[cfg(feature = "a11y")]
-    pub fn accessibility(&self) -> Option<&accesskit::TreeUpdate> {
-        Some(self.accessibility_commit()?.update.as_ref())
-    }
-
-    #[cfg(feature = "a11y")]
-    pub fn accessibility_commit(&self) -> Option<&crate::a11y::AccessibilityCommit> {
-        self.accessibility.as_ref()
     }
 
     /// Freeze the sampled state so it can outlive the staged engine and tree.

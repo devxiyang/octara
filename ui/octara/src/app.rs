@@ -49,6 +49,11 @@ impl App {
         self.runtime.window(id).map(Window)
     }
 
+    /// Pull a compact, host-independent view of the window's semantics.
+    pub fn semantic_snapshot(&mut self, id: WindowId) -> Option<crate::SemanticSnapshot> {
+        self.runtime.semantic_snapshot(id)
+    }
+
     pub fn close_window(&mut self, id: WindowId) -> Result<(), AppError> {
         self.runtime.close_window(id)
     }

@@ -8,7 +8,7 @@ use crate::effects::Effects;
 use crate::measure::{CellTextMeasure, TextPlacement, UnitScale};
 use octara::tui::{BorderStyle, CellEffectHint, UnderlineStyle};
 use octara_core::model::geometry::{Point, Rect};
-use octara_core::model::semantics::{Checked, Role};
+use octara_core::model::semantics::Checked;
 use octara_core::model::text::Wrap;
 use octara_core::model::theme::{Color, TerminalBorder};
 use octara_core::runtime::layout::{LayoutKernel, TextMeasure};
@@ -105,7 +105,8 @@ impl Raster<'_> {
             return;
         }
         let visual = self.tree.visual(node);
-        let toggle = self.tree.semantics(node).and_then(toggle_glyphs);
+        let flags = self.tree.node(node).map_or_default(|core| core.flags);
+        let toggle = self.tree.semantics(node).and_then(|semantics| toggle_glyphs(flags, semantics.checked));
         let metadata = self.tree.cell_metadata(node);
         let effect = metadata.and_then(|_| self.effects?.amount(node));
         let fade = effect.filter(|(hint, _)| *hint == CellEffectHint::FadeOverlay).map_or(1.0, |(_, amount)| amount);
@@ -177,7 +178,7 @@ impl Raster<'_> {
                     {
                         self.title(bounds, visible, color, title);
                     }
-                } else if self.tree.semantics(node).is_some_and(|semantics| semantics.role == Some(Role::Separator)) {
+                } else if flags.contains(NodeFlags::CELL_RULE) {
                     self.rule(bounds, visible, alpha(theme.palette.separator, opacity));
                 }
 
@@ -455,16 +456,18 @@ impl Raster<'_> {
     }
 }
 
-fn toggle_glyphs(semantics: &octara_core::tree::tables::SemanticsSlot) -> Option<[&'static str; 4]> {
-    Some(match semantics.role? {
-        Role::CheckBox => match semantics.checked.unwrap_or_default() {
+fn toggle_glyphs(flags: NodeFlags, checked: Option<Checked>) -> Option<[&'static str; 4]> {
+    if flags.contains(NodeFlags::CHECKBOX_STYLE) {
+        return Some(match checked.unwrap_or_default() {
             Checked::Unchecked => ["[", " ", "]", " "],
             Checked::Checked => ["[", "✓", "]", " "],
             Checked::Mixed => ["[", "−", "]", " "],
-        },
-        Role::Switch if semantics.checked == Some(Checked::Checked) => ["[", " ", "●", "]"],
-        Role::Switch => ["[", "●", " ", "]"],
-        _ => return None,
+        });
+    }
+    flags.contains(NodeFlags::SWITCH_STYLE).then_some(if checked == Some(Checked::Checked) {
+        ["[", " ", "●", "]"]
+    } else {
+        ["[", "●", " ", "]"]
     })
 }
 

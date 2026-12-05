@@ -14,7 +14,7 @@ pub(super) fn selection_indicator<K: PartialEq + 'static>(
         move |read| read.with(selected, |value| value.as_ref() == Some(&key)),
         move |_| {
             let indicator =
-                indicator().absolute().inset(0).z_index(-1).a11y_hidden().pointer_events_none().matched_geometry("selection", scope);
+                indicator().absolute().inset(0).z_index(-1).decorative().pointer_events_none().matched_geometry("selection", scope);
             if let Some(id) = &id { indicator.test_id(format!("{id}-indicator")) } else { indicator }
         },
     ))

@@ -4,9 +4,7 @@ use objc2_foundation::{NSCurrentLocaleDidChangeNotification, NSNotificationCente
 use objc2_ui_kit::{
     UIAccessibilityBoldTextStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
     UIAccessibilityReduceMotionStatusDidChangeNotification, UIAccessibilityReduceTransparencyStatusDidChangeNotification,
-    UIAccessibilitySpeakScreenStatusDidChangeNotification, UIAccessibilitySwitchControlStatusDidChangeNotification,
-    UIAccessibilityVoiceOverStatusDidChangeNotification, UIApplicationDidReceiveMemoryWarningNotification,
-    UIContentSizeCategoryDidChangeNotification,
+    UIApplicationDidReceiveMemoryWarningNotification, UIContentSizeCategoryDidChangeNotification,
 };
 use octara_core::model::{memory::MemoryPressure, system::SystemEvent};
 
@@ -22,9 +20,6 @@ impl IosHost {
                 UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
                 UIAccessibilityReduceMotionStatusDidChangeNotification,
                 UIAccessibilityReduceTransparencyStatusDidChangeNotification,
-                UIAccessibilityVoiceOverStatusDidChangeNotification,
-                UIAccessibilitySwitchControlStatusDidChangeNotification,
-                UIAccessibilitySpeakScreenStatusDidChangeNotification,
             ]
         };
         let center = NSNotificationCenter::defaultCenter();

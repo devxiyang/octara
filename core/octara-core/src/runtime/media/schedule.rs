@@ -247,7 +247,7 @@ impl AppRuntime {
                     let mut prefetch = expand(view);
                     let mut hidden = false;
                     for ancestor in std::iter::successors(Some(node), |&node| runtime.tree.physical_parent(node)) {
-                        hidden |= runtime.tree.node(ancestor).is_some_and(|core| core.flags.contains(NodeFlags::HIDDEN))
+                        hidden |= runtime.tree.node(ancestor).is_some_and(|core| core.flags.contains(NodeFlags::DECORATIVE))
                             || runtime.tree.layout_style(ancestor).display == Display::None;
                         if ancestor != node
                             && runtime.tree.scroll(ancestor).is_some()

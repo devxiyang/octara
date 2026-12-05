@@ -8,7 +8,7 @@ pub fn default_quote(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
     let theme = block.context.theme;
     let locale = MarkdownLocale::get(build);
     hstack()
-        .role(Role::Blockquote)
+        .semantic_role(SemanticRole::Text)
         .style_with(move |r, p| {
             let kind = callout_kind(&appearance, r);
             r.with(theme, |theme| {
@@ -53,7 +53,7 @@ pub fn default_quote(build: &mut BuildCx<'_>, block: &RenderBlock) -> El {
                                 .font_weight(650)
                                 .select_none()
                                 .style_with(move |r, p| p.foreground(r.with(theme, |t| t.quote.callouts.get(kind).tone)))
-                                .child(icon(glyph.into()).size(spacing_steps(4.0)).a11y_hidden())
+                                .child(icon(glyph.into()).size(spacing_steps(4.0)).decorative())
                                 .child(text(label)),
                         )
                     },

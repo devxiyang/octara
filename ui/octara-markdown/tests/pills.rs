@@ -71,9 +71,10 @@ fn metadata_updates_link_presentation_without_changing_its_destination() {
     let target = tree.guard(root);
     let start = TextPosition { node: paragraph, offset: link.range.start };
     let end = TextPosition { node: paragraph, offset: link.range.end };
-    for action in [A11yAction::SetTextSelection { anchor: start, focus: end }, A11yAction::CopyTextSelection] {
-        assert!(driver.dispatch(window, Input::Host(HostReply::AccessibilityAction { target, action })).unwrap().handled);
-    }
+    let selection = HostReply::DocumentSelection { selection: Some((target, [start, end])) };
+    assert!(driver.dispatch(window, Input::Host(selection)).unwrap().handled);
+    let copy = octara::InteractionEvent::Key(KeyEvent::new(Key::Char('c'), Modifiers::CTRL));
+    assert!(driver.dispatch(window, Input::Interaction(copy)).unwrap().handled);
     assert!(driver.take_host_commands().iter().any(|command| {
         matches!(command, HostCommand::Service { request: ServiceRequest::WriteClipboard { items }, .. }
             if items.as_slice() == [ClipboardItem::Text(URL.into())])

@@ -84,8 +84,7 @@ pub(super) fn settings_dialog(chat: Chat, open: Signal<bool>, choices: ReadList<
                             .unwrap_or_else(|| if r.get(valid) { r.get(error) } else { "Choose an available model.".into() })
                     })
                     .test_id("settings-error")
-                    .role(Role::Status)
-                    .live(Live::Polite)
+                    .semantic_role(SemanticRole::Status)
                     .font(Font::Subheadline)
                     .foreground(ColorToken::Danger),
                 )

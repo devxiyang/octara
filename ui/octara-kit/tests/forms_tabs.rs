@@ -23,10 +23,9 @@ fn lookup(driver: &HeadlessDriver, window: WindowId, name: &str) -> TargetRef {
     tree.guard(tree.test_ids(name)[0])
 }
 
-fn action(driver: &mut HeadlessDriver, window: WindowId, name: &str, action: A11yAction) {
+fn action(driver: &mut HeadlessDriver, window: WindowId, name: &str, action: AgentAction) {
     let target = lookup(driver, window, name);
-    let receipt =
-        driver.execute(AgentRequest::new(Some(window), AgentCommand::Act { target, action: AgentAction::Accessibility { action } }));
+    let receipt = driver.execute(AgentRequest::new(Some(window), AgentCommand::Act { target, action: action }));
     assert!(receipt.ok && receipt.handled == Some(true), "{receipt:?}");
 }
 
@@ -172,10 +171,10 @@ fn disclosure_close_button_uses_the_panel_scope_and_restores_focus() {
                 .child(disclosure.panel(|_| hstack().test_id("panel").child(close_button(text("Close").test_id("close")))))
         })
         .unwrap();
-    action(&mut driver, window, "opener", A11yAction::Press);
+    action(&mut driver, window, "opener", AgentAction::Semantic { action: SemanticAction::Activate });
     let panel = lookup(&driver, window, "panel");
-    action(&mut driver, window, "close", A11yAction::Focus);
-    action(&mut driver, window, "close", A11yAction::Press);
+    action(&mut driver, window, "close", AgentAction::Focus);
+    action(&mut driver, window, "close", AgentAction::Semantic { action: SemanticAction::Activate });
     let snapshot = observe(&mut driver, window);
     assert!(!snapshot.nodes.iter().any(|node| node.target == panel));
     assert_eq!(snapshot.focus, Some(lookup(&driver, window, "opener")));
@@ -203,7 +202,7 @@ fn manual_tabs_move_focus_without_selecting_until_confirmation() {
                 )
         })
         .unwrap();
-    action(&mut driver, window, "one", A11yAction::Focus);
+    action(&mut driver, window, "one", AgentAction::Focus);
     key(&mut driver, window, Key::Right);
     let before = observe(&mut driver, window);
     assert_eq!(before.focus, Some(lookup(&driver, window, "three")));
@@ -239,13 +238,18 @@ fn checked_mixed_switch_and_range_use_the_callers_actual_elements() {
         .unwrap();
     let snapshot = observe(&mut driver, window);
     assert_eq!(snapshot.nodes.iter().find(|node| node.test_id.as_deref() == Some("check")).unwrap().checked, Some(Checked::Mixed));
-    action(&mut driver, window, "check", A11yAction::Press);
-    action(&mut driver, window, "switch", A11yAction::Press);
-    action(&mut driver, window, "toggle", A11yAction::Press);
+    action(&mut driver, window, "check", AgentAction::Semantic { action: SemanticAction::Activate });
+    action(&mut driver, window, "switch", AgentAction::Semantic { action: SemanticAction::Activate });
+    action(&mut driver, window, "toggle", AgentAction::Semantic { action: SemanticAction::Activate });
     let snapshot = observe(&mut driver, window);
     assert_eq!(snapshot.nodes.iter().find(|node| node.test_id.as_deref() == Some("toggle")).unwrap().checked, Some(Checked::Checked));
-    action(&mut driver, window, "volume", A11yAction::SetNumericValue(8.8));
-    action(&mut driver, window, "volume", A11yAction::Focus);
+    action(
+        &mut driver,
+        window,
+        "volume",
+        AgentAction::Semantic { action: SemanticAction::Invoke { command: "set_value".into(), args: Some(8.8.into()) } },
+    );
+    action(&mut driver, window, "volume", AgentAction::Focus);
     key(&mut driver, window, Key::Left);
     let state = driver.app_mut().update(|w| (w.get(checked), w.get(switched), w.get(volume))).unwrap();
     assert_eq!(state, (Checked::Checked, true, 8.5));

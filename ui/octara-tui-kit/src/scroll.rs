@@ -116,6 +116,8 @@ impl ScrollBox {
 
     pub fn view(&self, build: &mut BuildCx<'_>, content: impl IntoView) -> El {
         let navigation = self.clone();
+        let semantic = self.clone();
+        let search = self.search.clone();
         let mut viewport = vstack()
             .grow(1.0)
             .min_width(0)
@@ -124,6 +126,17 @@ impl ScrollBox {
             .focusable()
             .selectable(true)
             .overflow_y(Overflow::Scroll)
+            .semantic_key(self.id.clone())
+            .semantic_role(SemanticRole::Region)
+            .semantic_data(move |read| {
+                let measure = semantic.measure(read);
+                crate::semantic::object([
+                    ("offset", measure.offset.into()),
+                    ("maximum", measure.maximum.into()),
+                    ("pinned", read.get(semantic.pinned).into()),
+                ])
+            })
+            .semantic_action("find", "find(query)", move |write, args| search.find(write, args))
             .observe_geometry(self.viewport)
             .observe_scroll(self.offset)
             .on_key(move |write, event| {

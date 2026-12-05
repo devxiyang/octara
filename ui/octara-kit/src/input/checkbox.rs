@@ -104,7 +104,7 @@ fn checkbox_mark(_: &mut BuildCx<'_>, mark: &&str) -> Option<El> {
 
 pub(super) fn toggle_target(visual: El) -> El {
     focus_outline(hstack())
-        .child(visual.a11y_hidden())
+        .child(visual.decorative())
         .align(octara::Align::Center)
         .distribute(octara::Distribute::Center)
         .border_color(Color::TRANSPARENT)

@@ -51,7 +51,7 @@ fn viewport(expansion: Signal<f32>, activations: Signal<u32>) -> El {
 fn place(index: usize, activations: Signal<u32>) -> El {
     hstack()
         .test_id(format!("pan-place-{index}"))
-        .role(Role::Button)
+        .semantic_role(SemanticRole::Button)
         .label(format!("Place {}", index + 1))
         .focusable()
         .height(40)

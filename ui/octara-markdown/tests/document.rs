@@ -12,7 +12,7 @@ fn tree(driver: &HeadlessDriver, id: WindowId) -> &Tree {
 
 fn paragraph(tree: &Tree, document: &str) -> NodeId {
     let root = tree.test_ids(document)[0];
-    tree.subtree(root).find(|&node| tree.semantics(node).is_some_and(|sem| sem.role == Some(Role::Paragraph))).unwrap()
+    tree.subtree(root).find(|&node| tree.semantics(node).is_some_and(|sem| sem.role == Some(SemanticRole::Text))).unwrap()
 }
 
 fn set_reduced_motion(driver: &mut HeadlessDriver, id: WindowId, reduced_motion: bool) {
@@ -170,26 +170,14 @@ fn context_menu_offers_smart_copy_formats_for_the_selection() {
     let a = find_text(&driver, "A");
     let beta = find_text(&driver, "β");
     let image = find_text(&driver, "A sample image");
-    let on_document = |driver: &mut HeadlessDriver, action| {
-        let target = tree(driver, id).guard(document);
-        assert!(driver.dispatch(id, Input::Host(HostReply::AccessibilityAction { target, action })).unwrap().handled);
-    };
     let select = |driver: &mut HeadlessDriver, anchor, focus, end| {
-        on_document(
-            driver,
-            A11yAction::SetTextSelection {
-                anchor: TextPosition { node: anchor, offset: 0 },
-                focus: TextPosition { node: focus, offset: end },
-            },
-        );
+        let target = tree(driver, id).guard(document);
+        let selection = [TextPosition { node: anchor, offset: 0 }, TextPosition { node: focus, offset: end }];
+        let reply = HostReply::DocumentSelection { selection: Some((target, selection)) };
+        assert!(driver.dispatch(id, Input::Host(reply)).unwrap().handled);
         // Target a selected text node so the runtime finds its selection region.
         let target = tree(driver, id).guard(focus);
-        assert!(
-            driver
-                .dispatch(id, Input::Host(HostReply::AccessibilityAction { target, action: A11yAction::ShowContextMenu }))
-                .unwrap()
-                .handled
-        );
+        assert!(driver.dispatch(id, Input::Host(HostReply::ContextMenuRequested { target })).unwrap().handled);
     };
     select(&mut driver, a, beta, "β".len());
     select(&mut driver, image, image, "A sample image".len());

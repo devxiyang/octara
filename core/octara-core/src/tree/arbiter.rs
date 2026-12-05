@@ -29,7 +29,7 @@ use crate::model::{
     identity::{NodeId, TargetGuard},
     input::{Button, ContactTarget, DropEvent, DropHover, InteractionEvent, Key, Modifiers, PointerId, PointerKind},
     motion::VelocityTracker,
-    semantics::Role,
+    semantic::SemanticRole,
     style::State,
 };
 
@@ -475,7 +475,7 @@ fn window_drag_region(tree: &Tree, hit: NodeId, modal: Option<NodeId>) -> Option
         }
         if core.flags.contains(NodeFlags::FOCUSABLE)
             || matches!(core.kind, NodeKind::TextInput | NodeKind::Link | NodeKind::Native)
-            || tree.semantics(node).is_some_and(|semantics| matches!(semantics.role, Some(Role::Button | Role::Link)))
+            || tree.semantics(node).is_some_and(|semantics| matches!(semantics.role, Some(SemanticRole::Button | SemanticRole::Link)))
             || tree.handlers(node).any(|(kind, _)| {
                 matches!(
                     kind,

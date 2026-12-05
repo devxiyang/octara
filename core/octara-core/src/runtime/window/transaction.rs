@@ -101,6 +101,15 @@ impl WindowRuntime {
                 *node = self.tree.node_ref(id);
             }
         };
+        for (mut node, semantics) in self.work.agent_semantics.drain(..) {
+            resolve(&mut node);
+            if let NodeRef::Existing { tree, id } = node
+                && tree == self.tree.id()
+                && (self.tree.is_live(id) || self.tree.is_parked(id))
+            {
+                self.agent_semantics.insert(id, semantics);
+            }
+        }
         self.handlers.retain(|&id, handler| {
             resolve(&mut handler.node);
             matches!(handler.node, NodeRef::Existing { id: node, .. } if (self.tree.is_live(node) || self.tree.is_parked(node)) && if handler.kind == HandlerKind::Command {

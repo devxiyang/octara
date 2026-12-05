@@ -150,7 +150,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> Select<K, T> {
             };
             let parts = self.parts;
             return AnchorPosition::new(parts.popup.placement).with_target(parts.popup.anchor_target).attach(
-                state.button(trigger).role(Role::ComboBox),
+                state.button(trigger).semantic_role(SemanticRole::Select),
                 move |r| state.is_open(r),
                 move |b| {
                     let id = parts.id.as_deref();

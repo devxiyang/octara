@@ -19,7 +19,7 @@ impl<S: Readable<Option<f64>>> ProgressState<S> {
     }
 
     pub fn progress<C>(self, element: El<C>) -> El<C> {
-        element.role(Role::ProgressIndicator).numeric_range(bind(move |read| NumericRange {
+        element.semantic_role(SemanticRole::Progress).numeric_range(bind(move |read| NumericRange {
             value: self.value(read),
             min: 0.0,
             max: self.max,

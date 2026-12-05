@@ -22,6 +22,6 @@ impl SwitchState {
     }
 
     pub fn switch<C>(self, element: El<C>) -> El<C> {
-        checkable(element, self.value, Role::Switch)
+        checkable(element.switch_style(), self.value, SemanticRole::Toggle)
     }
 }

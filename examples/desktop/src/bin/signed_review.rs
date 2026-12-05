@@ -169,8 +169,7 @@ mod macos {
                     .child(
                         text(status)
                             .test_id("review-save-status")
-                            .role(Role::Status)
-                            .live(Live::Polite)
+                            .semantic_role(SemanticRole::Status)
                             .font(Font::Subheadline)
                             .foreground(ColorToken::LabelSecondary),
                     ),
@@ -190,7 +189,7 @@ mod macos {
             .align(octara::Align::Center)
             .child(
                 text(presentation.title.clone())
-                    .role(Role::Heading)
+                    .semantic_role(SemanticRole::Heading)
                     .test_id("review-title")
                     .font(Font::Title1)
                     .foreground(ColorToken::Accent)
@@ -240,7 +239,7 @@ mod macos {
             .spacing(spacing_steps(3.0))
             .align(octara::Align::Center)
             .child(octara_kit::button("Check for updates").test_id("review-check-update").disabled(checking).on_tap(check))
-            .child(text(status).test_id("review-update-status").role(Role::Status).live(Live::Polite).font(Font::Subheadline))
+            .child(text(status).test_id("review-update-status").semantic_role(SemanticRole::Status).font(Font::Subheadline))
     }
 
     fn policy() -> io::Result<Policy> {

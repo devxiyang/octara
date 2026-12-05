@@ -53,7 +53,8 @@ pub fn split_pane_with(primary: impl IntoView, secondary: impl IntoView, width: 
         .shrink(0.0)
         .selectable(false)
         .focusable()
-        .role(Role::Separator)
+        .cell_rule()
+        .semantic_role(SemanticRole::Container)
         .cursor(CursorStyle::ResizeLeftRight)
         .label("Resize panes")
         .style_in_env(move |read, env, patch| {

@@ -88,7 +88,7 @@ pub fn run_dom_layers() -> Result<(), JsValue> {
     document.body().unwrap().append_child(&surface)?;
     let app = WebApp::mount(surface.clone(), |b| {
         let open = b.signal(false);
-        let button = |name| hstack().test_id(name).role(Role::Button).focusable().child(text(name));
+        let button = |name| hstack().test_id(name).semantic_role(SemanticRole::Button).focusable().child(text(name));
         vstack().child(button("outside")).child(button("trigger").on_tap(move |w| w.set(open, true)).overlay(
             Placement::BELOW,
             move |r| r.get(open),
@@ -216,7 +216,7 @@ pub fn mount_dom_modal() -> Result<ModalFixture, JsValue> {
             let inner = build.signal(false);
             let value = build.signal(String::new());
             open.set(Some(outer));
-            let button = |name| hstack().test_id(name).role(Role::Button).focusable().child(text(name));
+            let button = |name| hstack().test_id(name).semantic_role(SemanticRole::Button).focusable().child(text(name));
             let fields =
                 |ids| typed_native_view(modal_native::KIND, octara::module::TypedNativeProps::new(ids, None)).width(120).height(32);
             vstack()
@@ -227,14 +227,14 @@ pub fn mount_dom_modal() -> Result<ModalFixture, JsValue> {
                     move |_| {
                         vstack()
                             .test_id("outer-modal")
-                            .role(Role::Dialog)
+                            .semantic_role(SemanticRole::Dialog)
                             .layer(LayerPolicy::modal(), move |write| write.set(outer, false))
                             .child(input().value(value).test_id("modal-first").width(120).height(32))
                             .child(button("inner-opener").on_tap(move |write| write.set(inner, true)).portal_part(
                                 move |read| read.get(inner),
                                 move |_| {
                                     vstack()
-                                        .role(Role::Dialog)
+                                        .semantic_role(SemanticRole::Dialog)
                                         .test_id("inner-modal")
                                         .layer(LayerPolicy::modal(), move |write| write.set(inner, false))
                                         .child(button("inner-first"))
@@ -255,7 +255,7 @@ pub fn mount_dom_modal() -> Result<ModalFixture, JsValue> {
 pub fn run_dom_pointer_styles() -> Result<(), JsValue> {
     use octara::tree::NodeFlags;
     use octara_core::model::input::CursorStyle;
-    use octara_core::model::semantics::Role;
+    use octara_core::model::semantic::SemanticRole;
     use octara_core::model::style::{State, StyleCondition, UserSelect};
 
     let browser = web_sys::window().unwrap();
@@ -337,7 +337,10 @@ pub fn run_dom_pointer_styles() -> Result<(), JsValue> {
 
     let mut tx = tree.transaction();
     tx.change(tree.node_ref(front), style(bounds.iter().cloned()));
-    tx.change(tree.node_ref(front), NodeChange::Semantics(Box::new(SemanticsSlot { role: Some(Role::Button), ..Default::default() })));
+    tx.change(
+        tree.node_ref(front),
+        NodeChange::Semantics(Box::new(SemanticsSlot { role: Some(SemanticRole::Button), ..Default::default() })),
+    );
     let (_, delta) = tree.apply(tx.finish()).unwrap();
     settle(&mut engine, &mut tree, delta);
     assert_eq!(child_cursor()?, "pointer");
@@ -451,7 +454,7 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
     tx.change(description, NodeChange::TestId(Some("description".into())));
     let semantics = |checked| {
         NodeChange::Semantics(Box::new(SemanticsSlot {
-            role: Some(Role::CheckBox),
+            role: Some(SemanticRole::Toggle),
             checked: Some(checked),
             relations: Relations { described_by: Some("description".into()), ..Default::default() },
             ..Default::default()
@@ -504,7 +507,8 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
             toggles.set(Some(show_child));
             hstack()
                 .test_id("composite")
-                .role(Role::CheckBox)
+                .checkbox_style()
+                .semantic_role(SemanticRole::Toggle)
                 .checked(Checked::Mixed)
                 .child(show(move |r| r.get(show_child), |_| text("Now visible").test_id("child")))
         }

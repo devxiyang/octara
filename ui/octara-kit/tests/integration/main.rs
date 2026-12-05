@@ -38,9 +38,22 @@ impl Mounted {
         self.driver.app_mut().update_window(self.id, update).unwrap()
     }
 
-    fn a11y(&mut self, name: &str, action: A11yAction) -> bool {
+    fn intent(&mut self, name: &str, action: SemanticAction) -> bool {
         let target = self.tree().guard(self.node(name));
-        self.driver.dispatch(self.id, Input::Host(HostReply::AccessibilityAction { target, action })).unwrap().handled
+        self.driver.dispatch(self.id, Input::Host(HostReply::SemanticAction { target, action })).unwrap().handled
+    }
+
+    fn activate(&mut self, name: &str) -> bool {
+        self.intent(name, SemanticAction::Activate)
+    }
+
+    fn focus(&mut self, name: &str) -> bool {
+        let node = self.node(name);
+        if !self.tree().is_interactive(node) {
+            return false;
+        }
+        let target = Some(self.tree().guard(node));
+        self.driver.dispatch(self.id, Input::Host(HostReply::FocusChanged { target, visible: true })).unwrap().handled
     }
 
     fn key(&mut self, key: Key) -> bool {

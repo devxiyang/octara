@@ -63,7 +63,7 @@ ALLOWED = {
     "tui_dashboard": {"octara", "octara-host-tui", "octara-tui-kit"},
     "tui_inline": {"octara", "octara-host-tui", "octara-tui-kit", "octara-markdown"},
     "octara-inspect": {"octara", "octara-core", "octara-pipeline", "octara-render", "octara-shader-compiler"},
-    "octara-cli": {"octara", "octara-core", "octara-inspect", "octara-modules", "octara-host-tui", "octara-tui-kit"},
+    "octara-cli": {"octara", "octara-core", "octara-inspect", "octara-modules", "octara-host-tui", "octara-host-native", "octara-tui-kit"},
     "octara-chat": {"octara", "octara-kit", "octara-markdown"},
     "octara-chat-desktop": {"octara", "octara-chat", "octara-host-native"},
     "octara-examples": {
@@ -130,11 +130,9 @@ EXEMPT_RUST_FILES = {
 TEMPORARY_RUST_LIMITS = {
     # U1: Style and theme kernel cleanup.
     # U2: Authoring and remaining handwritten source cleanup.
-    "apps/chat/src/ui.rs": (1438, "U2"),
     "core/octara-core/src/runtime/cycle/scroll.rs": (879, "U2"),
     "core/octara-core/src/runtime/graph/list/mod.rs": (739, "U2"),
     "core/octara-core/src/runtime/graph/list/seq.rs": (842, "U2"),
-    "core/octara-core/src/runtime/window.rs": (1437, "U2"),
     "tooling/octara-cli/src/api/source.rs": (1013, "U2"),
     "ui/octara-markdown/src/ast.rs": (742, "U2"),
 }

@@ -73,5 +73,5 @@ pub fn drag_ghost<C, T: 'static>(
 where
     El<C>: IntoView + 'static,
 {
-    show(move |read| read.with(preview, Option::is_some), move |build| render(build, preview).inert().a11y_hidden())
+    show(move |read| read.with(preview, Option::is_some), move |build| render(build, preview).inert().decorative())
 }

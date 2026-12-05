@@ -121,7 +121,7 @@ impl SplitPaneState {
     }
 
     pub fn root(self, element: El) -> El {
-        element.role(Role::Group).observe_geometry(self.frame)
+        element.semantic_role(SemanticRole::Container).observe_geometry(self.frame)
     }
 
     pub fn pane(self, element: El, pane: Pane) -> El {
@@ -130,7 +130,7 @@ impl SplitPaneState {
 
     pub fn collapse_button(self, element: El, pane: Pane) -> El {
         element
-            .role(Role::Button)
+            .semantic_role(SemanticRole::Button)
             .focusable()
             .controls(self.pane_id(pane))
             .expanded(move |r: &mut ReadCx<'_>| !self.is_collapsed(r, pane))

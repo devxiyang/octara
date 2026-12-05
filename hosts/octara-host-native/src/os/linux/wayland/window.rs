@@ -1,12 +1,10 @@
 use super::{Protocol, Shared, presentation, underlay};
-use crate::os::{
-    ActiveEditorView, OsWindow, PlatformEvent, PlatformSender, ServiceCleanup, WindowAccessibility, WindowHostEvent, WindowTextInput,
-};
+use crate::os::{ActiveEditorView, OsWindow, PlatformEvent, PlatformSender, ServiceCleanup, WindowHostEvent, WindowTextInput};
 use octara::WindowOptions;
 use octara::module::{HostSurface, HostSurfaceKind, RawNativeSurface};
 use octara::runtime::WindowId;
 use octara_core::model::ask::{ServiceId, ServiceRequest};
-use octara_core::model::geometry::{Rect, Size, WindowViewport};
+use octara_core::model::geometry::{Size, WindowViewport};
 use octara_core::model::input::{CursorStyle, DragItem};
 use octara_core::model::theme::ColorScheme;
 use octara_core::model::window::{
@@ -24,7 +22,7 @@ use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1;
 use wayland_protocols::wp::viewporter::client::wp_viewport;
 
-use super::super::{accessibility::Accessibility, compose::Compose};
+use super::super::compose::Compose;
 use crate::text_bridge::HostTextBridge;
 
 pub(super) struct WindowState {
@@ -55,7 +53,6 @@ pub(super) struct WaylandWindow {
     pub(super) native: Rc<WindowState>,
     pub(super) shared: Rc<Shared>,
     sender: PlatformSender,
-    accessibility: Accessibility,
     non_activating: bool,
     pub(super) transactional: bool,
 }
@@ -182,25 +179,13 @@ impl WaylandWindow {
         });
         shared.windows.borrow_mut().insert(surface.id(), Rc::downgrade(&native));
         native.native.commit();
-        Self {
-            native,
-            shared,
-            accessibility: Accessibility::new(id, sender.clone()),
-            sender,
-            non_activating: options.non_activating_panel,
-            transactional: false,
-        }
+        Self { native, shared, sender, non_activating: options.non_activating_panel, transactional: false }
     }
 
     fn native_handles(&self) -> Result<(WaylandDisplayHandle, WaylandWindowHandle), String> {
         let display = NonNull::new(self.shared.connection.backend().display_ptr().cast()).ok_or("Wayland display is unavailable")?;
         let surface = NonNull::new(self.native.native.wl_surface().id().as_ptr().cast()).ok_or("Wayland surface is unavailable")?;
         Ok((WaylandDisplayHandle::new(display), WaylandWindowHandle::new(surface)))
-    }
-
-    fn update_bounds(&mut self, size: Size) {
-        let rect = Rect::new(0.0, 0.0, size.width, size.height);
-        self.accessibility.set_bounds(rect, rect);
     }
 }
 
@@ -277,7 +262,6 @@ unsafe impl OsWindow for WaylandWindow {
     }
 
     fn window_geometry(&mut self, viewport: WindowViewport) -> WindowGeometry {
-        self.update_bounds(viewport.size);
         WindowGeometry {
             position: None,
             size: viewport.size,
@@ -387,10 +371,6 @@ unsafe impl OsWindow for WaylandWindow {
         self
     }
 
-    fn accessibility(&mut self) -> Option<&mut dyn WindowAccessibility> {
-        Some(&mut self.accessibility)
-    }
-
     fn request_service(&mut self, id: ServiceId, request: ServiceRequest) -> Option<ServiceCleanup> {
         if let ServiceRequest::Print { document } = request {
             let outcome = super::super::printing::present(&document);
@@ -432,7 +412,6 @@ impl WindowTextInput for WaylandWindow {
     }
 
     fn focused(&mut self, active: bool) {
-        self.accessibility.set_focused(active);
         if !active && let Some(compose) = &self.native.compose {
             compose.reset();
         }

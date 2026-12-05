@@ -12,7 +12,7 @@ fn view(cx: &mut BuildCx<'_>) -> El {
         .spacing(spacing_steps(3.0))
         .padding(spacing_steps(4.0))
         .on_command("trackpad.remove", move |w| w.set(visible, false))
-        .child(text("Nested trackpad scrolling").role(Role::Heading).font(Font::Title2))
+        .child(text("Nested trackpad scrolling").semantic_role(SemanticRole::Heading).font(Font::Title2))
         .child(button("Reset").test_id("trackpad-reset").on_tap(move |w| {
             w.set(visible, true);
             w.update(revision, |value| *value += 1);

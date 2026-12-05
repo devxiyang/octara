@@ -15,7 +15,7 @@ pub struct DialogState {
     open: Binding<bool>,
     id: Id,
     layer: DismissableLayer,
-    role: Role,
+    role: SemanticRole,
 }
 
 impl DialogState {
@@ -25,7 +25,7 @@ impl DialogState {
 
     /// Uses an existing open binding without allocating any state in a build scope.
     pub fn controlled(open: Binding<bool>) -> Self {
-        Self { open, id: Id::new(), layer: DismissableLayer::modal(), role: Role::Dialog }
+        Self { open, id: Id::new(), layer: DismissableLayer::modal(), role: SemanticRole::Dialog }
     }
 
     pub fn focus_trap(mut self, features: FocusTrapFeatures) -> Self {
@@ -39,7 +39,7 @@ impl DialogState {
     }
 
     pub fn alert(mut self) -> Self {
-        self.role = Role::AlertDialog;
+        self.role = SemanticRole::Dialog;
         self
     }
 
@@ -67,20 +67,20 @@ impl DialogState {
     }
 
     pub fn panel<C>(self, element: El<C>) -> El<C> {
-        let panel = element.role(self.role).labelled_by(self.id.part("title")).described_by(self.id.part("description"));
+        let panel = element.semantic_role(self.role).labelled_by(self.id.part("title")).described_by(self.id.part("description"));
         self.layer.bind(panel, move |write| self.set_open(write, false))
     }
 
     /// Marks a sibling of the panel as a decorative backdrop. The layer handles dismissal.
     pub fn backdrop<C>(self, element: El<C>) -> El<C> {
-        element.a11y_hidden()
+        element.decorative()
     }
 
     pub fn title<C>(self, element: El<C>) -> El<C> {
-        element.id(self.id.part("title")).role(Role::Heading)
+        element.id(self.id.part("title")).semantic_role(SemanticRole::Heading)
     }
 
     pub fn description<C>(self, element: El<C>) -> El<C> {
-        element.id(self.id.part("description")).role(Role::Paragraph)
+        element.id(self.id.part("description")).semantic_role(SemanticRole::Text)
     }
 }

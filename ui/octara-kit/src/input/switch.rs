@@ -111,7 +111,7 @@ impl Switch {
                 }
             })
             .style_patch(&self.track_style);
-        let target = focus_outline(hstack()).child(track.a11y_hidden()).align(Align::Center).distribute(Distribute::Center).style_in_env(
+        let target = focus_outline(hstack()).child(track.decorative()).align(Align::Center).distribute(Distribute::Center).style_in_env(
             |read, env, style| {
                 if read.get(env.input_mode) == InputMode::Touch {
                     style.min_width(crate::TOUCH_TARGET).min_height(crate::TOUCH_TARGET)

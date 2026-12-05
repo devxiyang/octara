@@ -1,6 +1,5 @@
 //! The atomic ingress, react, commit, project and publish cycle.
 
-mod a11y;
 mod commit;
 mod editor;
 mod host;
@@ -8,6 +7,7 @@ mod pointer;
 mod projection;
 mod publish;
 pub(crate) mod scroll;
+mod semantic;
 mod text;
 
 pub(crate) use text::{PasteTarget, TextInteraction};
@@ -361,7 +361,8 @@ impl AppRuntime {
             Input::Host(
                 HostReply::NativeLive { target, .. }
                 | HostReply::ScrollChanged { target, .. }
-                | HostReply::AccessibilityAction { target, .. },
+                | HostReply::SemanticAction { target, .. }
+                | HostReply::ContextMenuRequested { target },
             ) => window.settled.is_some() && window.tree.contains_target(*target),
             Input::Host(HostReply::FocusChanged { target, .. }) => {
                 window.settled.is_some() && target.is_none_or(|target| target.node().is_some() && window.tree.contains_target(target))

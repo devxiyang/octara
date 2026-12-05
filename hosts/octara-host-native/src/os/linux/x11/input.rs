@@ -254,7 +254,6 @@ pub(super) fn translate(native: &Native, keyboard: &mut Keyboard, event: Event) 
         Event::MapNotify(event) => {
             let window = native.window(event.window)?;
             window.mapped.set(true);
-            window.update_accessibility(native);
             window.show_without_window_manager(native);
             Some(PlatformEvent::WindowRedrawRequested(window.id))
         }

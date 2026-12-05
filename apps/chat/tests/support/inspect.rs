@@ -1,4 +1,4 @@
-use octara::prelude::{A11yAction, Key, KeyEvent, Modifiers, Size, WindowViewport};
+use octara::prelude::{Key, KeyEvent, Modifiers, SemanticAction, Size, WindowViewport};
 use octara::{EditorEvent, EditorSessionId, HostReply, Input, TextEdit};
 use octara_inspect::protocol::{NodeSnapshot, TreeSnapshot};
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, TargetRef};
@@ -32,7 +32,7 @@ impl Session {
 
     pub fn press(&self, id: &str) -> bool {
         let node = self.node(id);
-        let action = AgentAction::Accessibility { action: A11yAction::Press };
+        let action = AgentAction::Semantic { action: SemanticAction::Activate };
         let receipt =
             self.driver.borrow_mut().execute(AgentRequest::new(Some(self.window), AgentCommand::Act { target: node.target, action }));
         if !node.interactive {

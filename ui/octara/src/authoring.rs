@@ -58,7 +58,11 @@ pub use octara_core::model::scroll::{
     OverscrollBehavior, ScrollActivity, ScrollAnchorPolicy, ScrollAxes, ScrollChaining, ScrollEdge, ScrollPolicy, ScrollSnap, ScrollState,
     ScrollWindow,
 };
-pub use octara_core::model::semantics::{A11yAction, Checked, Live, Orientation, Role, SortDirection, TextPosition};
+pub use octara_core::model::semantic::{
+    SEMANTIC_PROTOCOL, ScrollTarget, SemanticAction, SemanticActionHint, SemanticDelta, SemanticNode, SemanticRole, SemanticSnapshot,
+    SemanticValue,
+};
+pub use octara_core::model::semantics::{Checked, Orientation, SortDirection, TextPosition};
 pub use octara_core::model::style::{
     AlignItems, ColorTarget, Contain, Direction, Display, FlexDirection, FlexWrap, GridPos, JustifyContent, LayoutLength, Overflow,
     Position, ScrollbarVisibility, StyleProp, Transform3D, TransformOrigin, UserSelect,

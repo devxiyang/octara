@@ -23,10 +23,10 @@ fn touch_controls_preserve_hit_targets_and_mixed_checkbox_semantics() {
     }
     let node = mounted.node("check");
     assert_eq!(mounted.tree().semantics(node).unwrap().checked, Some(Checked::Mixed));
-    assert!(mounted.a11y("check", A11yAction::Press));
+    assert!(mounted.activate("check"));
     assert_eq!(mounted.update(|w| w.get(checked)), Checked::Checked);
     assert_eq!(mounted.node("check"), node);
-    assert!(mounted.a11y("check", A11yAction::Press));
+    assert!(mounted.activate("check"));
     assert_eq!(mounted.update(|w| w.get(checked)), Checked::Unchecked);
 }
 
@@ -38,11 +38,11 @@ fn toggle_button_commits_its_pressed_binding() {
         toggle_button("Pin").pressed(pressed.into()).control_size(octara_kit::ControlSize::Small).ghost().test_id("toggle")
     });
     let node = mounted.node("toggle");
-    assert_eq!(mounted.tree().semantics(node).unwrap().role, Some(Role::Button));
-    assert!(mounted.a11y("toggle", A11yAction::Press));
+    assert_eq!(mounted.tree().semantics(node).unwrap().role, Some(SemanticRole::Button));
+    assert!(mounted.activate("toggle"));
     assert!(mounted.update(|w| w.get(pressed)));
     assert_eq!(mounted.tree().semantics(node).unwrap().checked, Some(Checked::Checked));
-    assert!(mounted.a11y("toggle", A11yAction::Focus));
+    assert!(mounted.focus("toggle"));
     assert!(mounted.key(Key::Space));
     assert!(!mounted.update(|w| w.get(pressed)));
 }
@@ -63,12 +63,12 @@ fn search_clears_and_password_reveal_retains_the_editor() {
             .child(secure_field(password.into()).input_id("password").label("Password"))
     });
     assert!(mounted.tree().test_ids("query-clear").is_empty());
-    assert!(mounted.a11y("query", A11yAction::Focus));
+    assert!(mounted.focus("query"));
     mounted.commit("notes");
     assert!(mounted.key(Key::Enter));
     assert_eq!(mounted.update(|w| w.get(submitted)), "notes");
     let query_node = mounted.node("query");
-    assert!(mounted.a11y("query-clear", A11yAction::Focus));
+    assert!(mounted.focus("query-clear"));
     assert!(mounted.key(Key::Space));
     assert!(mounted.tree().test_ids("query-clear").is_empty());
     assert!(mounted.update(|w| w.get(query)).is_empty());
@@ -77,13 +77,13 @@ fn search_clears_and_password_reveal_retains_the_editor() {
 
     let password_node = mounted.node("password");
     assert!(mounted.tree().editor(password_node).unwrap().is_secure());
-    assert!(mounted.a11y("password", A11yAction::Focus));
-    assert!(mounted.a11y("password-reveal", A11yAction::Press));
+    assert!(mounted.focus("password"));
+    assert!(mounted.activate("password-reveal"));
     mounted.focus_is("password");
     assert!(!mounted.tree().editor(password_node).unwrap().is_secure());
     let reveal = mounted.node("password-reveal");
     assert_eq!(mounted.tree().semantics(reveal).unwrap().label.as_deref(), Some("Hide password"));
-    assert!(mounted.a11y("password-reveal", A11yAction::Press));
+    assert!(mounted.activate("password-reveal"));
     assert!(mounted.tree().editor(password_node).unwrap().is_secure());
     assert_eq!(mounted.node("password-reveal"), reveal);
     assert_eq!(mounted.node("password"), password_node);
@@ -119,12 +119,12 @@ fn editors_show_keyboard_focus_and_composites_follow_descendant_focus() {
     tap(&mut mounted, "textarea");
     mounted.focus_is("textarea");
     assert!(!focused(&mounted, "textarea"));
-    assert!(mounted.a11y("input", A11yAction::Focus));
+    assert!(mounted.focus("input"));
     assert!(focused(&mounted, "input"));
 
-    assert!(mounted.a11y("search-clear", A11yAction::Focus));
+    assert!(mounted.focus("search-clear"));
     assert!(focused(&mounted, "search-group"));
-    assert!(mounted.a11y("password-reveal", A11yAction::Focus));
+    assert!(mounted.focus("password-reveal"));
     assert!(focused(&mounted, "password-group"));
     assert!(!focused(&mounted, "search-group"));
     assert!(mounted.key(Key::Tab));
@@ -157,17 +157,17 @@ fn fieldset_disables_contained_fields_and_keeps_their_ids_and_relations() {
     let name = mounted.node("name");
     let legend = mounted.node("profile-legend");
     let group = mounted.tree().semantics(mounted.node("profile")).unwrap();
-    assert_eq!(group.role, Some(Role::Group));
+    assert_eq!(group.role, Some(SemanticRole::Container));
     assert_eq!(group.relations.labelled_by, mounted.tree().provenance(legend).unwrap().id);
     assert!(mounted.tree().semantics(name).unwrap().relations.described_by.is_some());
-    assert!(mounted.a11y("name-label", A11yAction::Press));
+    assert!(mounted.activate("name-label"));
     mounted.focus_is("name");
     mounted.update(|w| w.set(disabled, true));
     assert!(!mounted.tree().is_interactive(name));
-    assert!(!mounted.a11y("name", A11yAction::Focus));
+    assert!(!mounted.focus("name"));
     mounted.update(|w| w.set(disabled, false));
     assert_eq!(mounted.node("name"), name);
-    assert!(mounted.a11y("name", A11yAction::Focus));
+    assert!(mounted.focus("name"));
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn loading_button_retains_content_geometry_and_blocks_activation() {
     assert_eq!(mounted.node("deploy-icon"), leading);
     assert_eq!(mounted.window().geometry(target).unwrap().rect, bounds);
     assert!(mounted.tree().is_disabled(target));
-    assert!(!mounted.a11y("deploy", A11yAction::Press));
+    assert!(!mounted.activate("deploy"));
     assert_eq!(mounted.update(|write| write.get(presses)), 0);
 
     mounted.update(|write| {
@@ -205,7 +205,7 @@ fn loading_button_retains_content_geometry_and_blocks_activation() {
     assert!(mounted.tree().is_disabled(target));
     assert_eq!(mounted.window().geometry(target).unwrap().rect, bounds);
     mounted.update(|write| write.set(disabled, false));
-    assert!(mounted.a11y("deploy", A11yAction::Press));
+    assert!(mounted.activate("deploy"));
     assert_eq!(mounted.update(|write| write.get(presses)), 1);
 }
 

@@ -55,7 +55,7 @@ fn chinese_search_selects_same_named_models_by_id_without_consuming_the_draft() 
     ui.text("Keep this draft 😀");
     let composer = ui.node("composer").target;
     assert!(ui.press("model"));
-    assert_eq!(ui.node("model").role, Some(Role::ComboBox));
+    assert_eq!(ui.node("model").role, Some(SemanticRole::Select));
     assert_eq!(ui.snapshot().focus, Some(ui.node("model-search").target));
     ui.text("聊天");
     assert!(!ui.exists("model-option-writer"));

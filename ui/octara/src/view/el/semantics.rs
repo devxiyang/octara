@@ -1,4 +1,4 @@
-//! Accessibility, focus, and semantic properties.
+//! Semantic authoring and focus properties.
 
 use super::super::{
     bind,
@@ -7,9 +7,13 @@ use super::super::{
 use super::{El, RareProps, ReadSemantics};
 use octara_core::model::{
     input::CursorStyle,
-    semantics::{Checked, Live, NumericRange, Orientation, Role, SortDirection},
+    semantic::{SemanticRole, SemanticValue},
+    semantics::{Checked, NumericRange, Orientation, SortDirection},
 };
-use octara_core::runtime::ReadCx;
+use octara_core::runtime::{
+    ReadCx, WriteCx,
+    semantic::{AgentSemantics, NamedSemanticAction, SemanticData, SemanticLabel},
+};
 use octara_core::tree::{NodeFlags, focus::FocusGroup, tables::SemanticsSlot};
 use std::sync::Arc;
 
@@ -42,11 +46,51 @@ macro_rules! bool_properties {
 }
 
 impl<C> El<C> {
-    pub fn role(self, role: Role) -> Self {
+    pub fn semantic_role(self, role: SemanticRole) -> Self {
         self.semantic_prop(Prop::Static(role), |slot, role| slot.role = Some(role))
     }
 
-    string_properties!(label, description, tooltip, a11y_value);
+    string_properties!(label, description, tooltip);
+
+    /// Human-readable name in semantic observations.
+    pub fn semantic_label(mut self, label: impl IntoProp<Arc<str>>) -> Self {
+        self.agent_semantics().label = Some(match label.into_prop() {
+            Prop::Static(label) => SemanticLabel::Static(label),
+            Prop::Dyn(read) => SemanticLabel::dynamic(read),
+        });
+        self
+    }
+
+    /// Stable application anchor. Dispatch still requires the observed target guard.
+    pub fn semantic_key(mut self, key: impl Into<Arc<str>>) -> Self {
+        self.agent_semantics().key = Some(key.into());
+        self
+    }
+
+    pub fn semantic_value(self, value: impl IntoProp<Arc<str>>) -> Self {
+        self.semantic_prop(value.into_prop(), |slot, value| slot.value = Some(value))
+    }
+
+    /// Read structured state only when a semantic snapshot is requested.
+    pub fn semantic_data(mut self, read: impl Fn(&mut ReadCx<'_>) -> SemanticValue + 'static) -> Self {
+        self.agent_semantics().data = Some(SemanticData::new(read));
+        self
+    }
+
+    /// Register a named intent. The handler returns whether it accepted the arguments.
+    pub fn semantic_action(
+        mut self,
+        name: impl Into<String>,
+        hint: impl Into<String>,
+        handler: impl Fn(&mut WriteCx<'_>, Option<&SemanticValue>) -> bool + 'static,
+    ) -> Self {
+        let slot = self.agent_semantics();
+        let action = NamedSemanticAction::new(name.into(), hint.into(), handler);
+        assert!(!action.name.trim().is_empty(), "semantic actions require a name");
+        slot.actions.retain(|old| old.name != action.name);
+        slot.actions.push(action);
+        self
+    }
     bool_properties!(selected, required, invalid, expanded);
 
     pub fn expanded_state(self, expanded: impl IntoProp<Option<bool>>) -> Self {
@@ -109,10 +153,6 @@ impl<C> El<C> {
         self.semantic_prop(Prop::Static(cursor), |slot, cursor| slot.cursor = Some(cursor))
     }
 
-    pub fn live(self, live: Live) -> Self {
-        self.semantic_prop(Prop::Static(live), |slot, live| slot.live = Some(live))
-    }
-
     pub fn level(self, level: impl IntoProp<u8>) -> Self {
         self.semantic_prop(level.into_prop(), |slot, level| slot.level = Some(level))
     }
@@ -138,13 +178,38 @@ impl<C> El<C> {
         self.flags(NodeFlags::AUTOFOCUS)
     }
 
-    pub fn a11y_hidden(self) -> Self {
-        self.flags(NodeFlags::HIDDEN)
+    /// Exclude this subtree from semantic observation.
+    pub fn decorative(self) -> Self {
+        self.flags(NodeFlags::DECORATIVE)
+    }
+
+    /// Redact this subtree in all semantic observations.
+    pub fn sensitive(self) -> Self {
+        self.flags(NodeFlags::SENSITIVE)
+    }
+
+    #[doc(hidden)]
+    pub fn cell_rule(self) -> Self {
+        self.flags(NodeFlags::CELL_RULE).decorative()
+    }
+
+    #[doc(hidden)]
+    pub fn checkbox_style(self) -> Self {
+        self.flags(NodeFlags::CHECKBOX_STYLE)
+    }
+
+    #[doc(hidden)]
+    pub fn switch_style(self) -> Self {
+        self.flags(NodeFlags::SWITCH_STYLE)
     }
 
     /// Excludes this subtree from interaction and focus.
     pub fn inert(self) -> Self {
         self.flags(NodeFlags::INERT)
+    }
+
+    fn agent_semantics(&mut self) -> &mut AgentSemantics {
+        self.props.rare_mut().agent_semantics.get_or_insert_with(Box::default)
     }
 
     fn semantic_prop<T: 'static>(mut self, value: Prop<T>, apply: fn(&mut SemanticsSlot, T)) -> Self {

@@ -169,10 +169,10 @@ fn default_completion_row_displays_icon_description_and_category() {
         .children(popup)
         .iter()
         .copied()
-        .find(|&node| tree.semantics(node).is_some_and(|semantics| semantics.role == Some(Role::ListBoxOption)))
+        .find(|&node| tree.semantics(node).is_some_and(|semantics| semantics.role == Some(SemanticRole::Item)))
         .unwrap();
     let semantics = tree.semantics(option).unwrap();
-    assert_eq!(semantics.role, Some(Role::ListBoxOption));
+    assert_eq!(semantics.role, Some(SemanticRole::Item));
     assert_eq!(semantics.label.as_deref(), Some("@Alice"));
     assert_eq!(semantics.description.as_deref(), Some("People. Design team"));
     assert!(tree.subtree(option).any(|node| tree.icon(node).is_some_and(|icon| icon.name == "hash")));
@@ -286,7 +286,7 @@ fn channel_click_and_slash_action_use_the_retained_input_path() {
         .children(popup)
         .iter()
         .copied()
-        .find(|&node| tree.semantics(node).is_some_and(|semantics| semantics.role == Some(Role::ListBoxOption)))
+        .find(|&node| tree.semantics(node).is_some_and(|semantics| semantics.role == Some(SemanticRole::Item)))
         .unwrap();
     let panel = mounted.window().geometry(popup).unwrap().rect;
     let rect = mounted.window().geometry(option).unwrap().rect;

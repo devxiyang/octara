@@ -26,10 +26,10 @@ fn controls_update_bindings_before_application_handlers() {
             .child(button("Confirm").primary().test_id("primary").on_tap(|_| {}))
             .child(button("Disabled").test_id("disabled").disabled(true).on_tap(|_| panic!("disabled button activated")))
     });
-    assert!(mounted.a11y("check", A11yAction::Press));
-    assert!(mounted.a11y("switch", A11yAction::Focus));
+    assert!(mounted.activate("check"));
+    assert!(mounted.focus("switch"));
     assert!(mounted.key(Key::Space));
-    assert!(mounted.a11y("draft", A11yAction::Focus));
+    assert!(mounted.focus("draft"));
     mounted.commit("日本語");
     assert_eq!(mounted.update(|w| w.get(observed)), ["true", "true", "[日本語]"]);
     assert_eq!(mounted.tree().semantics(mounted.node("check")).unwrap().checked, Some(Checked::Checked));
@@ -37,7 +37,7 @@ fn controls_update_bindings_before_application_handlers() {
     assert_eq!(copy_semantics.label.as_deref(), Some("Copy"));
     assert_eq!(copy_semantics.tooltip, None);
     assert_eq!(mounted.tree().provenance(mounted.node("primary")).unwrap().component.unwrap().name, "button");
-    assert!(!mounted.a11y("disabled", A11yAction::Press));
+    assert!(!mounted.activate("disabled"));
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn tabs_rove_without_activation_and_radio_groups_activate() {
             )
             .child(segmented(radio.into(), segments.read_only()).id("segments").label("Segments"))
     });
-    assert!(mounted.a11y("before", A11yAction::Focus));
+    assert!(mounted.focus("before"));
     assert!(mounted.key(Key::Tab));
     mounted.focus_is("tabs-tab-a");
     assert!(mounted.key(Key::Right));
@@ -172,7 +172,7 @@ fn offset_slider_uses_pointer_local_coordinates_and_the_same_steps_as_a11y() {
     let at = Point::new(155.0, 69.0);
     assert!(mounted.pointer("level", AgentAction::Tap { pos: at, modifiers: Modifiers::empty() }));
     assert_eq!(mounted.update(|w| w.get(value)), 5.0);
-    assert!(mounted.a11y("level", A11yAction::SetNumericValue(7.24)));
+    assert!(mounted.intent("level", SemanticAction::Invoke { command: "set_value".into(), args: Some(7.24.into()) }));
     assert_eq!(mounted.update(|w| w.get(value)), 7.0);
     assert!(mounted.key(Key::Left));
     assert_eq!(mounted.update(|w| w.get(value)), 6.5);
@@ -208,18 +208,18 @@ fn collapsible_progress_and_split_use_controlled_state_and_clock() {
             .child(progress(value).max(10.0).test_id("progress"))
             .child(list().child(list_item("Current").selected(true)))
     });
-    assert!(mounted.a11y("details-trigger", A11yAction::Press));
+    assert!(mounted.activate("details-trigger"));
     let mounted_content = mounted.node("details-content");
-    assert!(mounted.a11y("details-trigger", A11yAction::Press));
+    assert!(mounted.activate("details-trigger"));
     assert!(mounted.tree().test_ids("details-content").is_empty());
-    assert!(mounted.a11y("details-trigger", A11yAction::Press));
+    assert!(mounted.activate("details-trigger"));
     assert_ne!(mounted.node("details-content"), mounted_content);
-    assert!(mounted.a11y("panes-divider", A11yAction::Focus));
+    assert!(mounted.focus("panes-divider"));
     assert!(mounted.key(Key::Right));
     assert_eq!(mounted.update(|w| w.get(split.value())), SplitPaneValue::new(188.0));
     assert!(mounted.key(Key::Enter));
     assert_eq!(mounted.update(|w| w.get(split.value()).collapsed), Some(Pane::Primary));
-    assert!(mounted.a11y("panes-primary-toggle", A11yAction::Press));
+    assert!(mounted.activate("panes-primary-toggle"));
     assert_eq!(mounted.update(|w| w.get(split.value())), SplitPaneValue::new(188.0));
     let fixed = mounted.node("progress");
     let spinner_geometry = |mounted: &mut Mounted| {
@@ -253,13 +253,13 @@ fn tree_and_divider_project_their_actual_semantics() {
             .child(tree_view(tree).virtualized(VirtualOptions::default()).height(128.0).test_id("tree"))
     });
     let role = |app: &Mounted, name| app.tree().semantics(app.node(name)).unwrap().role;
-    assert_eq!(role(&mounted, "separator"), Some(Role::Separator));
-    assert_eq!(role(&mounted, "tree"), Some(Role::Tree));
+    assert_eq!(role(&mounted, "separator"), Some(SemanticRole::Container));
+    assert_eq!(role(&mounted, "tree"), Some(SemanticRole::Tree));
     let subtree = mounted.tree().subtree(mounted.node("tree"));
     let labels: Vec<_> = subtree
         .filter_map(|node| {
             let slot = mounted.tree().semantics(node)?;
-            (slot.role == Some(Role::TreeItem)).then(|| slot.label.as_deref().unwrap())
+            (slot.role == Some(SemanticRole::Item)).then(|| slot.label.as_deref().unwrap())
         })
         .collect();
     assert_eq!(labels, ["Branch", "Leaf"]);
@@ -291,6 +291,6 @@ fn list_status_changes_preserve_rows_and_keyboard_actions() {
 
     let actions = mounted.tree().physical_parent(mounted.node("archive")).unwrap();
     assert_eq!(mounted.tree().visual(actions).opacity, 0.0);
-    assert!(mounted.a11y("archive", A11yAction::Focus));
+    assert!(mounted.focus("archive"));
     assert_eq!(mounted.tree().visual(actions).opacity, 1.0);
 }

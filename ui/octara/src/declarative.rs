@@ -1,7 +1,7 @@
 //! Compile verified scene data into the same transactions as authored Rust views.
 
 use crate::{El, Styled, View, WriteCx, hstack, text};
-use octara_core::model::semantics::Role;
+use octara_core::model::semantic::SemanticRole;
 use octara_core::model::style::{FlexDirection, Length, StyleProp};
 use octara_core::model::theme::{Color, Fill};
 use octara_core::tree::tables::{AuthoredStyle, CommandSlot, HandlerId, HandlerKind, SemanticsSlot};
@@ -58,7 +58,7 @@ struct Spec {
     style: Style,
     test_id: Option<String>,
     label: Option<String>,
-    role: Option<Role>,
+    role: Option<SemanticRole>,
     press: Option<String>,
 }
 
@@ -199,7 +199,7 @@ impl Spec {
             node = node.label(label);
         }
         if let Some(role) = self.role {
-            node = node.role(role);
+            node = node.semantic_role(role);
         }
         if let Some(name) = self.press {
             let Some(command) = commands(&name) else { return Err(SceneError::Command(name)) };

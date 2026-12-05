@@ -59,7 +59,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> PickerParts<K, T> {
                     .child(
                         icon(crate::icons::CHECK.into())
                             .size(12)
-                            .a11y_hidden()
+                            .decorative()
                             .opacity(move |read: &mut ReadCx<'_>| if selection.contains(read, &key) { 1.0_f32 } else { 0.0_f32 }),
                     )
             }),
@@ -88,7 +88,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> PickerParts<K, T> {
                 ButtonVariant::Secondary,
             ),
         };
-        test_part(trigger, self.id.as_deref(), "").label(label.to_owned()).a11y_value(caption).min_width(0)
+        test_part(trigger, self.id.as_deref(), "").label(label.to_owned()).semantic_value(caption).min_width(0)
     }
 
     pub fn panel(&self, trigger_width: Option<ReadSignal<Option<f32>>>) -> El {

@@ -119,7 +119,7 @@ impl List {
 
     pub fn build(self, build: &mut BuildCx<'_>) -> El {
         let locale = KitLocale::get(build);
-        let mut list = vstack().role(Role::ListBox).focus_group(FocusGroup::vertical()).spacing(spacing_steps(0.5));
+        let mut list = vstack().semantic_role(SemanticRole::List).focus_group(FocusGroup::vertical()).spacing(spacing_steps(0.5));
         if let Some(header) = self.header {
             list = list.child(vstack().style_patch(&self.header_style).child(header));
         }
@@ -149,8 +149,7 @@ impl List {
                 let content = self.loading_view.unwrap_or_else(|| text(locale.loading).into_view());
                 list = list.child(
                     style()
-                        .role(Role::Status)
-                        .live(Live::Polite)
+                        .semantic_role(SemanticRole::Status)
                         .child(content)
                         .visible_when(move |read: &mut ReadCx<'_>| read.get(status) == Status::Loading),
                 );
@@ -257,7 +256,7 @@ impl ListItem {
 
     fn element(self) -> El {
         let item = hstack()
-            .role(Role::ListBoxOption)
+            .semantic_role(SemanticRole::Item)
             .focusable()
             .align(octara::Align::Center)
             .spacing(spacing_steps(2.0))
@@ -326,7 +325,7 @@ impl ListHeader {
     fn element(self) -> El {
         self.root.apply(
             self.heading
-                .role(Role::Heading)
+                .semantic_role(SemanticRole::Heading)
                 .level(3)
                 .padding(octara::Edges::horizontal(spacing_steps(2.0)))
                 .padding(octara::Edges::top(spacing_steps(3.0)))

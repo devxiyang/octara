@@ -36,7 +36,7 @@ pub(super) fn view(b: &mut BuildCx<'_>, toasts: ToastQueue<String>) -> El {
                 .child(hstack().align(octara::Align::Center).spacing(spacing_steps(2.0)).child(notify_on_move(notify)).child(actions)),
         )
         .child(text("Drag to prioritize, or use Space, ↑/↓ and Enter.").font(Font::Caption).foreground(ColorToken::LabelSecondary))
-        .child(vstack().role(Role::List).spacing(spacing_steps(1.0)).child(each(checks, move |b, &key, item| {
+        .child(vstack().semantic_role(SemanticRole::List).spacing(spacing_steps(1.0)).child(each(checks, move |b, &key, item| {
             let label = b.sample(item);
             check_row(b, checks, key, label, notify, toasts)
         })))
@@ -55,7 +55,7 @@ fn check_row(
     hstack()
         .test_id(format!("queue-{key}"))
         .label(label)
-        .role(Role::ListItem)
+        .semantic_role(SemanticRole::Item)
         .position(Position::Relative)
         .align(octara::Align::Center)
         .spacing(spacing_steps(2.0))
@@ -92,7 +92,7 @@ fn check_row(
             w.set_if_changed(hover, event.position);
         })
         .reorder_keys()
-        .child(icon(DOTS_SIX_VERTICAL.into()).size(16.0).foreground(ColorToken::LabelSecondary).a11y_hidden())
+        .child(icon(DOTS_SIX_VERTICAL.into()).size(16.0).foreground(ColorToken::LabelSecondary).decorative())
         .child(text(label).font(Font::Subheadline).select_none())
         .children([DropPosition::Before, DropPosition::After].map(|position| {
             let indicator = hstack()
@@ -102,7 +102,7 @@ fn check_row(
                 .height(2.0)
                 .corner_radius(RadiusToken::Medium)
                 .background(ColorToken::Accent)
-                .a11y_hidden()
+                .decorative()
                 .style_with(move |r, p| p.display(if r.get(hover) == Some(position) { Display::Flex } else { Display::None }));
             if position == DropPosition::Before { indicator.top(0.0) } else { indicator.bottom(0.0) }
         }))

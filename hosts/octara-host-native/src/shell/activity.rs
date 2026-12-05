@@ -129,16 +129,6 @@ impl Shell {
         LoopState { exit: false, deadline }
     }
 
-    pub(super) fn refresh_platform_accessibility(&mut self, os: &dyn OsHost) {
-        let Some(active) = os.platform_accessibility_active() else { return };
-        let runtime = self.app.runtime();
-        for host in self.windows.values_mut() {
-            if let Some(window) = runtime.window(host.id) {
-                host.set_accessibility_active(window, active);
-            }
-        }
-    }
-
     fn launch_definition(&mut self, os: &mut dyn OsHost) -> Result<(), String> {
         if !os.is_ready() {
             return Ok(());
@@ -247,7 +237,6 @@ impl Shell {
         for host in self.windows.values_mut() {
             host.set_suspended(false);
         }
-        self.refresh_platform_accessibility(os);
         if os.application_active().unwrap_or(true) {
             self.lifecycle(HostLifecycleEvent::AppForeground)?;
         }
@@ -422,28 +411,6 @@ impl Shell {
                 next.font_contrast = font_contrast.unwrap_or(next.font_contrast);
                 next.font_hinting = font_hinting.unwrap_or(next.font_hinting);
                 self.apply_system_preferences(next)?;
-            }
-            PlatformEvent::AccessibilityEnabledChanged { window, enabled } => {
-                if let (Some(host), Some(runtime)) = (self.windows.get_mut(&window), self.app.runtime().window(window)) {
-                    host.set_accessibility_active(runtime, enabled);
-                }
-            }
-            PlatformEvent::AccessKitAction { window, request } => {
-                if let Some(runtime) = self.app.runtime().window(window)
-                    && let Some(engine) = runtime.host_engine::<octara_pipeline::NativeEngine>()
-                    && let Some(reply) = engine.accessibility_host_action(runtime.tree(), request)
-                {
-                    return self.dispatch(window, Input::Host(reply));
-                }
-            }
-            PlatformEvent::PlatformAccessibilityAction { window, target, action } => {
-                if let Some(host) = self.windows.get_mut(&window)
-                    && let Some(accessibility) = host.os.accessibility()
-                    && let Some(engine) = self.app.runtime().window(window).and_then(|w| w.host_engine::<octara_pipeline::NativeEngine>())
-                    && accessibility.accepts_action(engine, target, &action)
-                {
-                    return self.dispatch(window, Input::Host(HostReply::AccessibilityAction { target, action }));
-                }
             }
             PlatformEvent::Device { generation, notice: DeviceNotice::FrameCompleted } if generation == self.generation => {
                 for host in self.windows.values_mut() {

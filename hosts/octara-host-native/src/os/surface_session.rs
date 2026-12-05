@@ -20,7 +20,6 @@ impl HostWindow {
             native_mounts: NativeViewMounts::default(),
             pending_module_views: PendingNativeViews::default(),
             os,
-            accessibility_active: false,
             hit_regions,
             native_changes: Vec::new(),
             synchronized: None,

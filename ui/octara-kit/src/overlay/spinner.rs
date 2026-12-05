@@ -84,13 +84,13 @@ impl IntoView for Spinner {
                         .width(cell.width)
                         .height(cell.height)
                         .shrink(0.0)
-                        .role(Role::ProgressIndicator)
+                        .semantic_role(SemanticRole::Progress)
                         .label(KitLocale::get(build).loading)
                         .child(text(move |read: &mut ReadCx<'_>| BRAILLE[read.get(phase)]).foreground(self.indicator)),
                 );
             }
-            self.root.apply(hstack().size(16).shrink(0.0).role(Role::ProgressIndicator).label(KitLocale::get(build).loading).child(
-                canvas(move |_, canvas| draw(canvas, self.track, self.indicator)).fill().spin(Duration::from_millis(850)).a11y_hidden(),
+            self.root.apply(hstack().size(16).shrink(0.0).semantic_role(SemanticRole::Progress).label(KitLocale::get(build).loading).child(
+                canvas(move |_, canvas| draw(canvas, self.track, self.indicator)).fill().spin(Duration::from_millis(850)).decorative(),
             ))
         })
     }

@@ -518,7 +518,7 @@ impl TextEngine {
         let geometry = TextGeometry { origin: projected.paint.local_origin, lines: projected.paint.presentation.lines.clone() };
         let Some((document, width, layout)) = self.block_presentation(node) else { return Some(geometry) };
         let blocks = document.blocks.as_ref()?;
-        // AccessKit exposes complete text runs up to this same source-size limit.
+        // Bound the cost of rebuilding geometry for offscreen lines.
         if blocks.text_len() > 64 * 1024 {
             return Some(geometry);
         }

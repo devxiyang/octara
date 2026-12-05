@@ -129,7 +129,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> SelectSearch<K, T> {
         self.picker
             .option_commands(el)
             .id(self.input_id())
-            .role(Role::EditableComboBox)
+            .semantic_role(SemanticRole::Select)
             .disabled_when(bind(move |r| !r.get(self.picker.available)))
             .layer_group(self.picker.group)
             .expanded(bind(move |r| self.is_open(r)))
@@ -172,7 +172,7 @@ impl<K: Clone + Eq + Hash + Display + 'static, T: 'static> SelectSearch<K, T> {
         let state = Self { presentation: Presentation::Anchored, ..self };
         let layer = DismissableLayer::non_modal().focus_scope(FocusScope::INITIAL_AND_RESTORE);
         AnchorPosition::new(placement).with_target(target).attach(
-            state.button(button).role(Role::ComboBox),
+            state.button(button).semantic_role(SemanticRole::Select),
             move |r| state.is_open(r),
             move |b| state.picker.layer(content(b, state), layer),
         )

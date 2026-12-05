@@ -342,7 +342,7 @@ impl FocusRestore {
             .iter()
             .rev()
             .filter(|layer| tree.is_logically_owned_by(focus, layer.node))
-            .filter(|layer| tree.semantics(layer.node).is_some_and(|slot| slot.role == Some(crate::model::semantics::Role::Menu)))
+            .filter(|layer| tree.semantics(layer.node).is_some_and(|slot| slot.role == Some(crate::model::semantic::SemanticRole::Menu)))
             .flat_map(|layer| layer.openers.iter().copied())
             .find(|&node| tree.is_interactive(node))
     }

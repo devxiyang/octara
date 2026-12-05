@@ -17,7 +17,7 @@ mod window;
 use super::apple_frame_clock::DisplayClock;
 use super::{
     Drawable, DrawableAcquisition, FrameClockActivity, HostWake, NativeSurfaceSession, OsHost, OsWindow, OsWindowContext, PlatformEvent,
-    PlatformSender, ServiceCleanup, ShellDriver, WindowAccessibility, WindowAsks, WindowPresentation, WindowTextInput, reply,
+    PlatformSender, ServiceCleanup, ShellDriver, WindowAsks, WindowPresentation, WindowTextInput, reply,
 };
 use application::{Application, EventQueue, Launch};
 use objc2::rc::Retained;
@@ -148,7 +148,6 @@ impl OsHost for MacHost {
         let view = view::OctaraView::new(mtm, NSRect::new(NSPoint::ZERO, content_size), id, dispatch, sender.wake());
         let container = window::attach(&window, &view);
         let editor = editor::Editor::new(&view);
-        let accessibility = view::Accessibility::new(&view, sender.clone());
         let fullscreen = Rc::default();
         let closed = Rc::default();
         let layer = view.layer().and_then(|layer| layer.downcast::<CAMetalLayer>().ok()).ok_or("AppKit render view has no CAMetalLayer")?;
@@ -178,7 +177,6 @@ impl OsHost for MacHost {
             closed,
             chrome,
             editor,
-            accessibility,
             vibrancy: None,
             asks: Rc::default(),
             clock,
@@ -243,7 +241,6 @@ struct MacWindow {
     closed: Rc<Cell<bool>>,
     chrome: chrome::Chrome,
     editor: editor::Editor,
-    accessibility: view::Accessibility,
     vibrancy: Option<Retained<NSVisualEffectView>>,
     asks: Rc<asks::Shown>,
     clock: Option<Rc<DisplayClock>>,
@@ -329,10 +326,6 @@ unsafe impl OsWindow for MacWindow {
 
     fn text_input(&mut self) -> &mut dyn WindowTextInput {
         &mut self.editor
-    }
-
-    fn accessibility(&mut self) -> Option<&mut dyn WindowAccessibility> {
-        Some(&mut self.accessibility)
     }
 
     fn configure_chrome(&mut self, options: &WindowOptions) {

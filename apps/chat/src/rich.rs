@@ -209,7 +209,7 @@ fn transit_chart(b: &mut BuildCx<'_>, code: ReadSignal<Arc<str>>, complete: Read
     .width(fraction(1.0))
     .height(104.0)
     .foreground(ColorToken::LabelSecondary)
-    .role(Role::Image)
+    .semantic_role(SemanticRole::Media)
     .label(move |r: &mut ReadCx<'_>| {
         let mut label = String::from("Relative stellar brightness");
         for (stage, flux) in r.get(points) {
@@ -232,7 +232,7 @@ fn panel(title: &str, symbol: icons::PhosphorIcon, action: El) -> El {
             hstack()
                 .align(octara::Align::Center)
                 .spacing(spacing_steps(2.0))
-                .child(icon(symbol.into()).size(16.0).foreground(ColorToken::Accent).a11y_hidden())
+                .child(icon(symbol.into()).size(16.0).foreground(ColorToken::Accent).decorative())
                 .child(text(title).grow(1.0).font_weight(600).font(Font::Subheadline))
                 .child(action),
         )
