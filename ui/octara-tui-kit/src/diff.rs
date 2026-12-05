@@ -49,6 +49,7 @@ struct Line {
 type DiffRow = (Option<Line>, Option<Line>);
 
 pub fn diff_view(build: &mut BuildCx<'_>, source: DiffSource, options: DiffOptions) -> El {
+    let search = crate::SearchState::automatic(build);
     let caps = build.env_key::<TuiCapabilitiesKey>();
     let split = move |read: &mut ReadCx<'_>| {
         let columns = caps.map_or(100, |caps| read.get(caps).columns);
@@ -68,7 +69,7 @@ pub fn diff_view(build: &mut BuildCx<'_>, source: DiffSource, options: DiffOptio
         .ilog10() as usize
         + 1;
     let unified = diff.clone();
-    panel(BorderStyle::Rounded, Some(title)).child(keyed(split, move |_, split| {
+    panel(BorderStyle::Rounded, Some(title)).child(search.view(vstack().child(keyed(split, move |_, split| {
         let mut content = vstack().fill_width().min_width(0);
         if *split {
             for (left, right) in diff.iter() {
@@ -98,7 +99,7 @@ pub fn diff_view(build: &mut BuildCx<'_>, source: DiffSource, options: DiffOptio
             }
         }
         content
-    }))
+    }))))
 }
 
 fn effective_layout(preferred: DiffLayout, columns: u16) -> DiffLayout {
@@ -126,18 +127,18 @@ fn line_view(line: Option<&Line>, digits: usize) -> El {
         .style_in_env(move |read, env, patch| {
             let theme = TuiTheme::read(read, env);
             let color = match change {
-                Change::Added => theme.success,
-                Change::Removed => theme.danger,
+                Change::Added => theme.diff_added_bg,
+                Change::Removed => theme.diff_removed_bg,
                 _ => return patch,
             };
-            patch.background(theme.surface.lerp_rect(color, 0.11))
+            patch.background(color)
         })
         .child(text(format!("{number:>digits$} {marker} ")).width((digits + 3) as f32).shrink(0.0).selectable(false))
         .child(scoped(move |build| {
             let env = build.env();
             text(move |read: &mut ReadCx<'_>| {
                 let theme = TuiTheme::read(read, env);
-                let color = if change == Change::Added { theme.success } else { theme.danger };
+                let color = if change == Change::Added { theme.diff_added_word } else { theme.diff_removed_word };
                 let mut rich = rich();
                 let mut cursor = 0;
                 for range in &line.emphasis {

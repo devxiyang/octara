@@ -371,6 +371,9 @@ impl AppRuntime {
                         self.staged_host.push(HostCommand::Service { window, id: ServiceId(id), request });
                     }
                 }
+                AppCommand::SearchMarks(window, region, marks) => {
+                    self.apply_operation(window, RuntimeOp::SearchMarks { region, marks }, routed);
+                }
                 AppCommand::EditorEdit { window, event } => routed.push_back(Routed::input(window, Input::Editor(event))),
                 AppCommand::Paste { window, target, event } => {
                     self.deliver_paste(window, Some(target), event, routed);

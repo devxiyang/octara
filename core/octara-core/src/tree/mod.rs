@@ -24,6 +24,7 @@ pub mod overlay;
 pub mod reconcile;
 mod retained;
 pub mod runtime_op;
+pub mod search;
 pub mod selection;
 pub mod semantics;
 pub mod style;
@@ -176,6 +177,7 @@ pub struct Tree {
     logical_portals: EntityMap<SmallVec<[NodeId; 2]>>,
     native_index: DirtyBitmap,
     doc_selections: EntityMap<DocSelection>,
+    search_marks: EntityMap<Vec<search::SearchMark>>,
     exit_roots: EntityMap<usize>,
     pending_exits: EntityMap<NodeId>,
     focus: Option<NodeId>,
@@ -246,6 +248,7 @@ impl Tree {
             logical_portals: EntityMap::new(),
             native_index: DirtyBitmap::default(),
             doc_selections: EntityMap::new(),
+            search_marks: EntityMap::new(),
             exit_roots: EntityMap::new(),
             pending_exits: EntityMap::new(),
             focus: None,

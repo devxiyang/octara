@@ -1,0 +1,203 @@
+//! A shared search controller for retained terminal documents.
+
+use crate::{TuiTheme, button, text_input};
+use octara::prelude::*;
+pub use octara_core::tree::search::SearchMatch;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
+#[derive(Clone)]
+pub struct SearchState {
+    region: Arc<str>,
+    field: Arc<str>,
+    open: Signal<bool>,
+    query: Signal<String>,
+    case_sensitive: Signal<bool>,
+    matches: Signal<Vec<SearchMatch>>,
+    active_index: Signal<Option<usize>>,
+    colors: ReadSignal<[Color; 2]>,
+}
+
+impl SearchState {
+    pub fn new(build: &mut BuildCx<'_>, region: impl Into<Arc<str>>) -> Self {
+        let region = region.into();
+        let env = build.env();
+        let colors = build.memo(move |read| {
+            let theme = TuiTheme::read(read, env);
+            [theme.search_match, theme.search_active]
+        });
+        let state = Self {
+            colors,
+            field: format!("{region}-find-query").into(),
+            region,
+            open: build.signal(false),
+            query: build.signal(String::new()),
+            case_sensitive: build.signal(false),
+            matches: build.signal(Vec::new()),
+            active_index: build.signal(None),
+        };
+        let watch = state.clone();
+        let (visible, query, case) = (state.open, state.query, state.case_sensitive);
+        build.watch(
+            move |read| (read.get(visible), read.get(query), read.get(case), read.get(colors)),
+            move |write, _, _| watch.refresh(write, None),
+        );
+        state
+    }
+
+    pub(crate) fn automatic(build: &mut BuildCx<'_>) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        Self::new(build, format!("tui-document-{id}"))
+    }
+
+    pub fn query(&self) -> ReadSignal<String> {
+        self.query.read_only()
+    }
+
+    pub fn matches(&self) -> ReadSignal<Vec<SearchMatch>> {
+        self.matches.read_only()
+    }
+
+    pub fn active_index(&self) -> ReadSignal<Option<usize>> {
+        self.active_index.read_only()
+    }
+
+    pub fn case_sensitive(&self) -> ReadSignal<bool> {
+        self.case_sensitive.read_only()
+    }
+
+    pub fn open(&self, write: &mut WriteCx<'_>) {
+        if write.get(self.open) {
+            write.focus(&self.field);
+        } else {
+            write.set(self.open, true);
+        }
+    }
+
+    pub fn close(&self, write: &mut WriteCx<'_>) {
+        write.set_if_changed(self.open, false);
+        write.focus(&self.region);
+    }
+
+    pub fn next(&self, write: &mut WriteCx<'_>) {
+        self.refresh(write, Some(true));
+    }
+
+    pub fn previous(&self, write: &mut WriteCx<'_>) {
+        self.refresh(write, Some(false));
+    }
+
+    fn refresh(&self, write: &mut WriteCx<'_>, direction: Option<bool>) {
+        let matches = if write.get(self.open) {
+            let query = write.get(self.query);
+            let match_case = write.get(self.case_sensitive);
+            write.find_text(&self.region, &query, match_case)
+        } else {
+            Vec::new()
+        };
+        let count = matches.len();
+        let current = write.get(self.active_index);
+        let active = if count == 0 {
+            None
+        } else {
+            Some(match (direction, current) {
+                (Some(true), Some(current)) => (current + 1) % count,
+                (Some(false), Some(current)) => (current.min(count - 1) + count - 1) % count,
+                (Some(false), None) => count - 1,
+                _ => 0,
+            })
+        };
+        let colors = write.get(self.colors);
+        write.mark_search_matches(&self.region, &matches, active, colors);
+        write.set_if_changed(self.matches, matches);
+        write.set_if_changed(self.active_index, active);
+    }
+
+    pub fn bind_content(&self, content: El) -> El {
+        let state = self.clone();
+        content.id(self.region.clone()).test_id(self.region.clone()).focusable().on_key(move |write, event| {
+            match (event.key, event.modifiers) {
+                (Key::Char('f'), Modifiers::CTRL) => state.open(write),
+                (Key::Char('/'), mods) if mods.is_empty() => state.open(write),
+                (Key::Char('n'), mods) if mods.is_empty() && write.get(state.open) => state.next(write),
+                (Key::Char('N'), mods) if (mods - Modifiers::SHIFT).is_empty() && write.get(state.open) => state.previous(write),
+                (Key::Escape, mods) if mods.is_empty() && write.get(state.open) => state.close(write),
+                _ => return false,
+            }
+            true
+        })
+    }
+
+    pub fn overlay(&self) -> View {
+        let state = self.clone();
+        let visible = state.open;
+        show(
+            move |read| read.get(visible),
+            move |_| {
+                let keyboard = state.clone();
+                let dismiss = state.clone();
+                let (matches, index, case) = (state.matches, state.active_index, state.case_sensitive);
+                hstack()
+                    .position(Position::Absolute)
+                    .top(0)
+                    .right(1)
+                    .width(38)
+                    .max_width(fraction(0.96))
+                    .height(1)
+                    .z_index(30)
+                    .spacing(1)
+                    .selectable(false)
+                    .style_in_env(|read, env, patch| patch.background(TuiTheme::read(read, env).elevated))
+                    .child(
+                        text_input(state.query)
+                            .placeholder("Find")
+                            .test_id(state.field.clone())
+                            .autofocus()
+                            .height(1)
+                            .grow(1.0)
+                            .min_width(4)
+                            .on_key(move |write, event| match (event.key, event.modifiers) {
+                                (Key::Escape, _) => {
+                                    keyboard.close(write);
+                                    true
+                                }
+                                (Key::Enter, mods) if mods.is_empty() => {
+                                    keyboard.next(write);
+                                    true
+                                }
+                                (Key::Enter, Modifiers::SHIFT) => {
+                                    keyboard.previous(write);
+                                    true
+                                }
+                                (Key::Tab, mods) if mods.is_empty() => {
+                                    write.focus(&keyboard.region);
+                                    true
+                                }
+                                _ => false,
+                            }),
+                    )
+                    .child(
+                        text(move |read: &mut ReadCx<'_>| {
+                            format!("{}/{}", read.get(index).map_or(0, |i| i + 1), read.with(matches, Vec::len))
+                        })
+                        .shrink(0.0),
+                    )
+                    .child(
+                        button("Aa", move |write| {
+                            let mode = !write.get(case);
+                            write.set(case, mode);
+                        })
+                        .label("Toggle match case"),
+                    )
+                    .child(button("×", move |write| dismiss.close(write)).label("Close find"))
+            },
+        )
+    }
+
+    pub fn view(&self, content: El) -> El {
+        vstack().position(Position::Relative).fill_width().min_height(0).child(self.bind_content(content)).child(self.overlay())
+    }
+}

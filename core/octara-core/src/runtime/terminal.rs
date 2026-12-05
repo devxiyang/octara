@@ -22,8 +22,31 @@ pub enum ClipboardOutcome {
     Unsupported,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub enum ClipboardContent {
+    Text(String),
+    Image { png_bytes: Vec<u8>, width: u32, height: u32 },
+    Empty,
+    Unsupported,
+}
+
+impl std::fmt::Debug for ClipboardContent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Text(_) => "Text(<redacted>)",
+            Self::Image { .. } => "Image(<redacted>)",
+            Self::Empty => "Empty",
+            Self::Unsupported => "Unsupported",
+        })
+    }
+}
+
 pub trait ClipboardSink {
     fn copy(&self, text: &str) -> ClipboardOutcome;
+
+    fn read(&self) -> ClipboardContent {
+        ClipboardContent::Unsupported
+    }
 }
 
 #[derive(Clone)]

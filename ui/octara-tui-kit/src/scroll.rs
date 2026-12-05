@@ -1,6 +1,6 @@
 //! Scrollports that release tail following as soon as the user leaves the end.
 
-use crate::TuiTheme;
+use crate::{SearchState, TuiTheme};
 use octara::prelude::*;
 use std::sync::Arc;
 
@@ -10,13 +10,16 @@ pub struct ScrollBox {
     viewport: Signal<Option<LayoutBox>>,
     content: Signal<Option<LayoutBox>>,
     offset: Signal<Vec2>,
+    search: SearchState,
     pinned: Signal<bool>,
     sticky_bottom: bool,
 }
 
 pub fn scroll_box(build: &mut BuildCx<'_>, id: impl Into<Arc<str>>, sticky_bottom: bool) -> ScrollBox {
+    let id = id.into();
     let state = ScrollBox {
-        id: id.into(),
+        search: SearchState::new(build, id.clone()),
+        id,
         viewport: build.signal(None),
         content: build.signal(None),
         offset: build.signal(Vec2::default()),
@@ -57,6 +60,10 @@ impl ScrollMeasure {
 }
 
 impl ScrollBox {
+    pub fn search(&self) -> &SearchState {
+        &self.search
+    }
+
     pub fn is_pinned_bottom(&self) -> ReadSignal<bool> {
         self.pinned.read_only()
     }
@@ -80,7 +87,6 @@ impl ScrollBox {
     pub fn view(&self, build: &mut BuildCx<'_>, content: impl IntoView) -> El {
         let navigation = self.clone();
         let mut viewport = vstack()
-            .id(self.id.clone())
             .grow(1.0)
             .min_width(0)
             .min_height(0)
@@ -108,7 +114,14 @@ impl ScrollBox {
         if self.sticky_bottom {
             viewport = viewport.follow_tail();
         }
-        hstack().fill_width().grow(1.0).min_height(0).child(viewport).child(vstack().shrink(0.0).child(scroll_bar(build, self.clone())))
+        hstack()
+            .position(Position::Relative)
+            .fill_width()
+            .grow(1.0)
+            .min_height(0)
+            .child(self.search.bind_content(viewport))
+            .child(vstack().shrink(0.0).child(scroll_bar(build, self.clone())))
+            .child(self.search.overlay())
     }
 }
 

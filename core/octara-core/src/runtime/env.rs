@@ -370,3 +370,12 @@ impl BuildCx<'_> {
         custom_source::<K>(self.world, self.scope).map(|(_, value)| value).or_else(K::default_value)
     }
 }
+
+impl crate::runtime::ReadCx<'_> {
+    /// Reads a scoped environment key from a tracked computation.
+    /// An unscoped read uses the root environment.
+    pub fn env_key<K: EnvKey>(&self) -> Option<K::Value> {
+        let scope = self.observer().map_or_else(|| self.world.root_scope(), |id| self.world.owner(id).0);
+        custom_source::<K>(self.world, scope).map(|(_, value)| value).or_else(K::default_value)
+    }
+}

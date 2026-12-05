@@ -126,6 +126,7 @@ pub(crate) enum AppCommand {
     Reveal { window: WindowId, container: String, key: Box<dyn std::any::Any> },
     Ask { window: WindowId, scope: ScopeId, ask: Ask, done: AnswerCallback },
     Service { window: WindowId, scope: ScopeId, request: ServiceRequest, done: ServiceCallback },
+    SearchMarks(WindowId, NodeId, Vec<crate::tree::search::SearchMark>),
     EditorEdit { window: WindowId, event: EditorEvent },
     Paste { window: WindowId, target: crate::runtime::cycle::PasteTarget, event: PasteEvent },
     TypedNativeCommand { window: WindowId, command: TypedNativeCommand },

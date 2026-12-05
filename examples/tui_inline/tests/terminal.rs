@@ -314,3 +314,108 @@ fn split_footer_completion_menu_uses_cell_geometry() {
     deliver(&mut session, &mut decoder, b"\r");
     assert!(session.app_mut().update(|write| write.get(value.get().unwrap())).unwrap().is_empty());
 }
+
+#[test]
+fn search_uses_retained_text_and_marks_the_active_match() {
+    use octara_tui_kit::scroll_box;
+    let mock = Mock::new(60, 10);
+    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), |build| {
+        let port = scroll_box(build, "search-test", false);
+        let search = port.search().clone();
+        build.on_chord(Chord { key: Key::Char('f'), modifiers: Modifiers::CTRL, platform_mod: false }, move |write| search.open(write));
+        let content = vstack().child(text("First Alpha")).child(text("Second alpha"));
+        vstack().fill().child(port.view(build, content))
+    });
+    let mut decoder = InputDecoder::default();
+    deliver(&mut session, &mut decoder, b"\x06alpha");
+    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("1/2")), "{:?}", mock.0.borrow().screen());
+    deliver(&mut session, &mut decoder, b"\r");
+    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("2/2")), "{:?}", mock.0.borrow().screen());
+    let window = session.app().runtime().window(session.window()).unwrap();
+    let tree = window.tree();
+    let [region] = tree.named_nodes("search-test") else { panic!("missing search region") };
+    let matches = tree.find_text(*region, "alpha", false);
+    assert_eq!(matches.len(), 2);
+    assert!(tree.search_marks(matches[1].node).any(|mark| mark.active));
+}
+
+#[test]
+fn composer_submits_exact_attachment_bytes_without_expanding_the_input() {
+    use octara_tui_kit::{Composer, ComposerAttachment, PasteAttachmentPolicy, text_area};
+    let mock = Mock::new(68, 10);
+    let output = Rc::new(std::cell::RefCell::new(None));
+    let saved = output.clone();
+    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), move |build| {
+        let value = build.signal("Draft".to_owned());
+        let composer = Composer::new(build, value, PasteAttachmentPolicy::default());
+        let area = composer.editor(text_area(value).rows(2, 4).autofocus().on_key(move |write, key| {
+            if key.key == Key::Enter && key.modifiers.is_empty() {
+                *saved.borrow_mut() = Some(composer.take_submission(write));
+                true
+            } else {
+                false
+            }
+        }));
+        composer.view(build, area)
+    });
+    let mut decoder = InputDecoder::default();
+    let original = "one\r\ntwo\r\nthree\r\nfour\r\nfive";
+    deliver(&mut session, &mut decoder, format!("\x1b[200~{original}\x1b[201~").as_bytes());
+    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("Pasted text #1")), "{:?}", mock.0.borrow().screen());
+    deliver(&mut session, &mut decoder, b"\r");
+    let (text, attachments) = output.borrow_mut().take().unwrap();
+    assert_eq!(text, "Draft");
+    assert_eq!(attachments, [ComposerAttachment::PastedText { id: 1, content: original.to_owned(), lines: 5, bytes: original.len() }]);
+}
+
+#[test]
+fn table_mounts_a_visible_band_and_sorts_with_its_fixed_header() {
+    use octara_tui_kit::{ColumnSize, DataColumn, data_table};
+    let mock = Mock::new(32, 8);
+    let mut session = init(&mock, TuiOptions::default(), Capabilities::default(), move |build| {
+        let rows = build.derive_list(|_| (0..10_000).map(|index| (index, vec![format!("Item {index:05}"), index.to_string()])).collect());
+        let selected = build.signal(None);
+        data_table(
+            build,
+            "table-test",
+            rows,
+            vec![DataColumn::new("Name", ColumnSize::Fill), DataColumn::new("Count", ColumnSize::Fixed(12))],
+            selected,
+        )
+    });
+    let window = session.app().runtime().window(session.window()).unwrap();
+    assert!(window.tree().nodes().count() < 300);
+    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("Item 00000")));
+    let mut decoder = InputDecoder::default();
+    deliver(&mut session, &mut decoder, b"\x1b[<0;23;1M\x1b[<0;23;1m\x1b[<0;23;1M\x1b[<0;23;1m");
+    assert!(mock.0.borrow().line(0).contains("Count ↓"));
+    assert!(mock.0.borrow().screen().iter().any(|line| line.contains("Item 09999")), "{:?}", mock.0.borrow().screen());
+}
+
+#[test]
+fn terminal_theme_override_reacts_within_the_next_commit() {
+    use octara_tui_kit::{TuiTheme, TuiThemeKey};
+    let mock = Mock::new(20, 6);
+    let saved = Rc::new(Slot::new(None));
+    let sink = saved.clone();
+    let mut session =
+        init(&mock, TuiOptions::default(), Capabilities { color: ColorTier::TrueColor, ..Default::default() }, move |build| {
+            let mut initial = TuiTheme::for_scheme(ColorScheme::Dark);
+            initial.primary = rgb(0x123456);
+            let theme = build.signal(initial);
+            sink.set(Some(theme));
+            build.provide_env::<TuiThemeKey>(theme.read_only());
+            text("Theme").style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).primary))
+        });
+    assert!(mock.0.borrow().styled(0, 0).contains("38;2;18;52;86"), "{}", mock.0.borrow().styled(0, 0));
+    let appearance = saved.get().unwrap();
+    session
+        .app_mut()
+        .update(|write| {
+            let mut theme = write.get(appearance);
+            theme.primary = rgb(0x654321);
+            write.set(appearance, theme);
+        })
+        .unwrap();
+    assert!(mock.0.borrow().styled(0, 0).contains("38;2;101;67;33"), "{}", mock.0.borrow().styled(0, 0));
+}

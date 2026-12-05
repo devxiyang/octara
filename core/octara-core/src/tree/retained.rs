@@ -258,6 +258,7 @@ impl Tree {
         self.overlay_index.remove(node);
         self.native_index.remove(node);
         self.doc_selections.remove(node);
+        self.search_marks.remove(node);
         #[cfg(debug_assertions)]
         self.layout_probes.remove(node);
         if self.nodes[node].present.contains(TableMask::STYLES) {

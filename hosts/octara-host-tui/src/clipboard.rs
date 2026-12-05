@@ -1,7 +1,10 @@
 //! Terminal clipboard transport, including multiplexer passthrough.
 
 use crate::FrameWriter;
-use octara::tui::{ClipboardOutcome, ClipboardSink};
+use octara::tui::{ClipboardContent, ClipboardOutcome, ClipboardSink};
+
+#[path = "clipboard_read.rs"]
+mod read;
 use std::cell::RefCell;
 
 const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
@@ -82,6 +85,10 @@ impl<W: FrameWriter> TerminalClipboard<W> {
 }
 
 impl<W: FrameWriter> ClipboardSink for TerminalClipboard<W> {
+    fn read(&self) -> ClipboardContent {
+        if self.local { read::local() } else { ClipboardContent::Unsupported }
+    }
+
     fn copy(&self, text: &str) -> ClipboardOutcome {
         if text.len() > MAX_CLIPBOARD_BYTES {
             return ClipboardOutcome::Unsupported;

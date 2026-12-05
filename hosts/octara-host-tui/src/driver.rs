@@ -2,7 +2,9 @@ use crate::clipboard::ClipboardFormat;
 use crate::integration::{Handoff, Integration};
 use crate::tty::{Startup, Terminal};
 use crate::{InputDecoder, TerminalEvent, TuiOptions, TuiSession};
-use octara::tui::{ClipboardOutcome, TuiNotificationKey, TuiProcessHandoffKey, TuiUrlOpener, TuiUrlOpenerKey, TuiWindowKey};
+use octara::tui::{
+    ClipboardContent, ClipboardOutcome, TuiNotificationKey, TuiProcessHandoffKey, TuiUrlOpener, TuiUrlOpenerKey, TuiWindowKey,
+};
 use octara::{BuildCx, IntoView, WindowId};
 use octara_core::model::ask::{Answer, ClipboardItem, ServiceError, ServiceId, ServiceOutcome, ServiceRequest};
 use octara_core::model::input::HostReply;
@@ -274,13 +276,26 @@ impl Driver {
                     ServiceOutcome::Error(ServiceError::Unavailable)
                 }
             }
-            ServiceRequest::ReadClipboard { accept } if accept.contains(octara_core::model::ask::ClipboardKinds::TEXT) => {
-                if self.clipboard.is_some() {
-                    ServiceOutcome::Error(ServiceError::Busy)
-                } else {
-                    self.terminal.send(&ClipboardFormat::detect().read_request())?;
-                    self.clipboard = Some((window, id, Instant::now() + CLIPBOARD_DELAY));
-                    return Ok(());
+            ServiceRequest::ReadClipboard { accept } => {
+                use octara_core::model::ask::ClipboardKinds;
+                match self.session.read_clipboard() {
+                    ClipboardContent::Image { png_bytes, .. } if accept.contains(ClipboardKinds::IMAGE) => {
+                        ServiceOutcome::Clipboard(vec![ClipboardItem::Image { media_type: "image/png".into(), bytes: png_bytes }])
+                    }
+                    ClipboardContent::Text(text) if accept.contains(ClipboardKinds::TEXT) => {
+                        ServiceOutcome::Clipboard(vec![ClipboardItem::Text(text)])
+                    }
+                    ClipboardContent::Empty => ServiceOutcome::Clipboard(Vec::new()),
+                    ClipboardContent::Unsupported if accept.contains(ClipboardKinds::TEXT) => {
+                        if self.clipboard.is_some() {
+                            ServiceOutcome::Error(ServiceError::Busy)
+                        } else {
+                            self.terminal.send(&ClipboardFormat::detect().read_request())?;
+                            self.clipboard = Some((window, id, Instant::now() + CLIPBOARD_DELAY));
+                            return Ok(());
+                        }
+                    }
+                    _ => ServiceOutcome::Error(ServiceError::Unavailable),
                 }
             }
             _ => ServiceOutcome::Error(ServiceError::Unavailable),

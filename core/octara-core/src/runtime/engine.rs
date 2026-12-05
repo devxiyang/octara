@@ -176,6 +176,12 @@ pub trait HostEngine: std::any::Any {
     }
 
     /// Undo grouping for the host's paste gesture.
+    /// Maps clipboard line separators before inline text insertion.
+    /// Authored paste handlers receive the original input.
+    fn inline_paste_text(&self, text: String) -> String {
+        text
+    }
+
     fn paste_commit_kind(&self) -> crate::model::text::CommitKind {
         crate::model::text::CommitKind::Typing
     }

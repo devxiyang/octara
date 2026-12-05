@@ -51,6 +51,10 @@ pub enum RuntimeOp {
         node: NodeId,
         update: EditorRuntimeUpdate,
     },
+    SearchMarks {
+        region: NodeId,
+        marks: Vec<super::search::SearchMark>,
+    },
     SetDocSelection {
         region: NodeId,
         selection: Option<DocSelection>,
@@ -201,6 +205,7 @@ impl Tree {
                     self.editor_changed(node, &mut delta);
                 }
             }
+            RuntimeOp::SearchMarks { region, marks } => self.update_search_marks(region, marks, &mut delta),
             RuntimeOp::SetDocSelection { region, selection } => {
                 if let Some(selection) = selection
                     && !self.valid_doc_selection(region, selection)

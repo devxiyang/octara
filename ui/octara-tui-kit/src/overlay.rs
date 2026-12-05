@@ -33,7 +33,7 @@ pub fn dialog<C>(
                     vstack()
                         .absolute()
                         .inset(0)
-                        .background(Color::new([0.0, 0.0, 0.0, 0.5]))
+                        .style_in_env(|read, env, patch| patch.background(TuiTheme::read(read, env).scrim))
                         .cell_effect(CellEffectHint::FadeOverlay)
                         .selectable(false),
                 ),

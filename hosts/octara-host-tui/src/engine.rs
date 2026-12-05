@@ -474,6 +474,10 @@ impl HostEngine for TuiHostEngine {
         true
     }
 
+    fn inline_paste_text(&self, text: String) -> String {
+        if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text }
+    }
+
     fn paste_commit_kind(&self) -> octara_core::model::text::CommitKind {
         octara_core::model::text::CommitKind::Other
     }

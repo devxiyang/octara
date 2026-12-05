@@ -98,6 +98,7 @@ impl AppRuntime {
         }) else {
             return false;
         };
+        text = self.windows[&id].engine.inline_paste_text(text);
         if self.windows[&id].tree.editor(session.node).is_some_and(|editor| !editor.multiline) {
             text.retain(|ch| !matches!(ch, '\r' | '\n'));
         }

@@ -53,6 +53,7 @@ pub(crate) fn code_content(
     mut source: impl FnMut(&mut ReadCx<'_>) -> (Arc<str>, String) + 'static,
     options: CodeOptions,
 ) -> El {
+    let search = crate::SearchState::automatic(build);
     let env = build.env();
     #[cfg(feature = "markdown")]
     let highlighter = build.env_key::<CodeHighlighterKey>().or_else(default_highlighter);
@@ -113,7 +114,7 @@ pub(crate) fn code_content(
                     .style_in_env(|read, env, patch| patch.foreground(TuiTheme::read(read, env).secondary))
             },
         ))
-        .child(code)
+        .child(search.view(code))
         .label(filename.unwrap_or_else(|| "Code".into()))
 }
 

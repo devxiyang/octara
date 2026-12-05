@@ -16,10 +16,10 @@ pub fn button(label: impl IntoText, action: impl Fn(&mut WriteCx<'_>) + 'static)
         .role(Role::Button)
         .style_in_env(|read, env, patch| {
             let theme = TuiTheme::read(read, env);
-            patch.background(theme.elevated).foreground(theme.primary)
+            patch.background(theme.elevated).foreground(theme.primary).ring_color(theme.focus_ring)
         })
         .hover(|patch| patch.underline(true))
-        .focus_visible(|patch| patch.ring(1).ring_color(ColorToken::Focus))
+        .focus_visible(|patch| patch.ring(1))
         .on_tap(action)
         .child(text(label))
 }
@@ -38,9 +38,9 @@ fn editor(editor: TextInput) -> TextInput {
         .padding(Edges::horizontal(Length::Px(1.0)))
         .style_in_env(|read, env, patch| {
             let theme = TuiTheme::read(read, env);
-            patch.background(theme.elevated).foreground(theme.primary)
+            patch.background(theme.elevated).foreground(theme.primary).ring_color(theme.focus_ring)
         })
-        .focus_visible(|patch| patch.ring(1).ring_color(ColorToken::Focus))
+        .focus_visible(|patch| patch.ring(1))
 }
 
 pub fn checkbox(value: impl Into<Binding<bool>>, label: impl IntoText) -> El {
@@ -54,7 +54,7 @@ pub fn switch(value: impl Into<Binding<bool>>, label: impl IntoText) -> El {
 }
 
 fn toggle_surface() -> El {
-    hstack().width(4).height(1).shrink(0.0).focus_visible(|patch| patch.ring(1).ring_color(ColorToken::Focus))
+    hstack().width(4).height(1).shrink(0.0).focus_visible(|patch| patch.ring(1))
 }
 
 fn binary_control(value: Binding<bool>, label: impl IntoText, toggle: El) -> El {
@@ -138,7 +138,7 @@ where
                     let theme = TuiTheme::read(read, env);
                     if selection.contains(read, &current) { patch.background(theme.selection).underline(true) } else { patch }
                 })
-                .focus_visible(|patch| patch.ring(1).ring_color(ColorToken::Focus))
+                .focus_visible(|patch| patch.ring(1))
                 .on_tap(move |write| selection.select(write, select.clone()))
         },
     )))
@@ -166,7 +166,7 @@ where
             .height(1)
             .fill_width()
             .selectable(false)
-            .focus_visible(|patch| patch.ring(1).ring_color(ColorToken::Focus))
+            .focus_visible(|patch| patch.ring(1))
         },
     )))
 }

@@ -2,11 +2,15 @@
 
 mod chrome;
 mod code;
+mod composer;
 mod controls;
+mod data_table;
 mod developer;
 mod diff;
 mod overlay;
 mod scroll;
+mod search;
+mod split;
 mod theme;
 
 #[cfg(feature = "markdown")]
@@ -14,14 +18,18 @@ mod markdown;
 #[cfg(all(feature = "syntax-highlight", not(target_arch = "wasm32")))]
 mod syntax;
 
-pub use chrome::{keybind_bar, panel, split_pane, status_bar};
+pub use chrome::{keybind_bar, panel, status_bar};
 pub use code::{CodeOptions, PlainHighlighter, code_view};
+pub use composer::{Composer, ComposerAttachment, EditorKeymap, PasteAttachmentPolicy};
 pub use controls::{TreeItem, button, checkbox, list, select, switch, tabs, text_area, text_input, tree_view};
+pub use data_table::{ColumnSize, DataColumn, data_table};
 pub use developer::{ToolStatus, tool_card};
 pub use diff::{DiffLayout, DiffOptions, DiffSource, diff_view};
 pub use overlay::{Command, command_palette, confirm_dialog, console_overlay, dialog, progress, spinner, toast};
 pub use scroll::{ScrollBox, scroll_bar, scroll_box};
-pub use theme::{SyntaxPalette, TuiIcon, TuiTheme};
+pub use search::{SearchMatch, SearchState};
+pub use split::{SplitPaneOptions, split_pane, split_pane_with};
+pub use theme::{SyntaxPalette, ThemeSeed, ThemeSurfaceMode, TuiIcon, TuiTheme, TuiThemeKey};
 
 pub use octara::tui::{BorderStyle, BorderTitle, FrameBuffer, FrameCell, IconProfile, TitleAlignment};
 pub use octara_kit::headless::{DialogState, SelectionModel, ToastOptions, ToastQueue, TreeViewState};

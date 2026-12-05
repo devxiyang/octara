@@ -2,8 +2,8 @@ use crate::clipboard::TerminalClipboard;
 use crate::wheel::WheelBurst;
 use crate::{Capabilities, FrameWriter, KeyPhase, MouseEvent, ScrollbackSink, TerminalEvent, TuiHostEngine, TuiOptions};
 use octara::tui::{
-    ClipboardOutcome, ClipboardSink, ConsoleLogSink, ScrollbackCommit, TuiCapabilities, TuiCapabilitiesKey, TuiClipboardKey,
-    TuiConsoleLogKey, TuiScrollbackKey,
+    ClipboardContent, ClipboardOutcome, ClipboardSink, ConsoleLogSink, ScrollbackCommit, TuiCapabilities, TuiCapabilitiesKey,
+    TuiClipboardKey, TuiConsoleLogKey, TuiScrollbackKey,
 };
 use octara::{App, BuildCx, IntoView, Signal, WindowId, WindowOptions};
 use octara_core::model::ask::ClipboardItem;
@@ -220,7 +220,6 @@ impl TuiSession {
             }
             TerminalEvent::Paste(text) => {
                 // A bracketed payload is one host gesture and one EditorSession edit.
-                let text = if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text };
                 self.app.dispatch(self.window, Input::Host(HostReply::Paste(PasteEvent { items: vec![ClipboardItem::Text(text)] })))?;
             }
             TerminalEvent::Key { event, phase, text } if phase != KeyPhase::Release => {
@@ -277,6 +276,10 @@ impl TuiSession {
             return Ok(self.app.dispatch(self.window, Input::Editor(event))?.handled);
         }
         self.key(key, None)
+    }
+
+    pub(crate) fn read_clipboard(&self) -> ClipboardContent {
+        self.clipboard.read()
     }
 
     pub(crate) fn copy(&self, text: &str) -> ClipboardOutcome {

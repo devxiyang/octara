@@ -4,7 +4,7 @@ use super::{AppCommand, HostCommand, PresentationUpdate};
 use crate::model::ask::{Answer, Ask, PrintDocument, PrintOutcome, ServiceError, ServiceOutcome, ServiceRequest};
 use crate::model::geometry::Vec2;
 use crate::model::identity::{NativeId, WindowId};
-use crate::model::input::{DragItem, EditorEvent, TextEdit};
+use crate::model::input::{DragItem, EditorCommand, EditorEvent, TextEdit};
 use crate::model::native::TypedNativeCommand;
 use crate::model::theme::Theme;
 use crate::model::window::{StatusBarStyle, UserAttention, WindowGeometryRequest, WindowLevel, WindowMaterial, WindowPresentation};
@@ -113,6 +113,73 @@ impl WriteCx<'_> {
         if let Some(window) = self.window_id() {
             self.commands().queued.push_back(AppCommand::Focus { window, test_id: None });
         }
+    }
+
+    /// Finds source byte ranges within a uniquely identified document region.
+    pub fn find_text(&self, container: &str, query: &str, case_sensitive: bool) -> Vec<crate::tree::search::SearchMatch> {
+        let Some(tree) = self.tree else { return Vec::new() };
+        let [region] = tree.named_nodes(container) else { return Vec::new() };
+        tree.find_text(*region, query, case_sensitive)
+    }
+
+    /// Updates search marks and centers the active match in its nearest scrollport.
+    pub fn mark_search_matches(
+        &mut self,
+        container: &str,
+        matches: &[crate::tree::search::SearchMatch],
+        active: Option<usize>,
+        colors: [crate::model::theme::Color; 2],
+    ) {
+        let (Some(window), Some(tree)) = (self.window_id(), self.tree) else { return };
+        let [region] = tree.named_nodes(container) else { return };
+        let region = *region;
+        let scroll = active.and_then(|index| self.search_scroll(matches.get(index)?));
+        let marks = matches
+            .iter()
+            .enumerate()
+            .map(|(index, target)| crate::tree::search::SearchMark {
+                target: target.clone(),
+                active: Some(index) == active,
+                color: colors[usize::from(Some(index) == active)],
+            })
+            .collect();
+        self.commands().queued.push_back(AppCommand::SearchMarks(window, region, marks));
+        if let Some((port, target)) = scroll {
+            self.scroll_to(port, target);
+        }
+    }
+
+    fn search_scroll(&self, target: &crate::tree::search::SearchMatch) -> Option<(NodeId, Vec2)> {
+        let tree = self.tree?;
+        let engine = self.engine?;
+        let port = std::iter::successors(tree.physical_parent(target.node), |&node| tree.physical_parent(node))
+            .find(|&node| engine.scroll_range(node).is_some_and(|range| range.max.y > 0.0))?;
+        let area = engine.interaction_bounds(tree, port)?;
+        let offset = tree.scroll(port)?.offset;
+        let center = engine
+            .text_geometry(tree, target.node)
+            .and_then(|text| {
+                let line = text.lines.iter().find(|line| line.range.end > target.bytes.start)?;
+                Some(text.origin.y + line.rect.y + line.rect.h * 0.5)
+            })
+            .or_else(|| engine.interaction_bounds(tree, target.node).map(|rect| rect.y + rect.h * 0.5))?;
+        Some((port, Vec2::new(offset.x, offset.y + center - area.y - area.h * 0.5)))
+    }
+
+    /// Captures the focused editor revision for an authored keyboard controller.
+    pub fn focused_editor(&self) -> Option<EditorState> {
+        EditorSession::active(self.tree?)?.state()
+    }
+
+    /// Queues an editing or movement command against the focused document.
+    pub fn editor_command(&mut self, state: EditorState, command: EditorCommand) -> bool {
+        let Some(window) = self.window_id() else { return false };
+        if state.composing || self.focused_editor() != Some(state) {
+            return false;
+        }
+        let event = EditorEvent::Command { session: state.session, expected_rev: state.revision, command };
+        self.commands().queued.push_back(AppCommand::EditorEdit { window, event });
+        true
     }
 
     /// Queues an undoable edit against the current focused editor revision.
