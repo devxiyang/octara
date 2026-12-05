@@ -21,7 +21,7 @@ fn increment_button(count: Signal<u32>) -> El {
         .shape(Shape::Concentric)
         .background(ColorToken::Surface)
         .hover(|s| s.background(ColorToken::FillHover))
-        .role(Role::Button)
+        .semantic_role(SemanticRole::Button)
         .label("Increment")
         .test_id("increment")
         .focusable()
@@ -37,7 +37,7 @@ fn counter(cx: &mut BuildCx<'_>) -> El {
         .padding(16)
         .spacing(8)
         .child((
-            text("Counter").role(Role::Heading),
+            text("Counter").semantic_role(SemanticRole::Heading),
             move |r: &mut ReadCx<'_>| format!("Count {}", r.get(count)),
             increment_button(count),
         ))
@@ -147,7 +147,7 @@ fn workspace() -> WindowDefinition {
             .child(hstack()
                 .style_with(move |r, style| style.padding(Edges::left(r.get(chrome).leading_inset)))
                 .window_drag_region(true)
-                .child(hstack().role(Role::Button).focusable().on_tap(|w| {
+                .child(hstack().semantic_role(SemanticRole::Button).focusable().on_tap(|w| {
                     w.set_window_title("Workspace settings");
                 }).child("Settings")))
             .child(text(move |r: &mut ReadCx<'_>| {
@@ -172,7 +172,7 @@ use octara_modules::webview::{WebViewCommand, WebViewEvent, WebViewProps, send, 
 
 fn preview() -> El {
     vstack().child((
-        hstack().role(Role::Button).focusable().on_tap(|w| {
+        hstack().semantic_role(SemanticRole::Button).focusable().on_tap(|w| {
             send(w, "preview", WebViewCommand::Evaluate {
                 script: "document.title".into(),
                 request_id: Some("preview-title".into()),
@@ -280,7 +280,7 @@ fn document(cx: &mut BuildCx<'_>) -> El {
                 w.set_if_changed(title, next.to_owned());
             }))
         .child(text(move |r: &mut ReadCx<'_>| format!("Views: {}", r.get(views))))
-        .child(hstack().role(Role::Button).focusable().on_tap(move |w| {
+        .child(hstack().semantic_role(SemanticRole::Button).focusable().on_tap(move |w| {
             w.mutate(views, |views| {
                 if *views == 10 {
                     return false;
@@ -327,7 +327,7 @@ fn tasks(cx: &mut BuildCx<'_>) -> El {
     let rows = cx.list::<u64, String>();
     vstack()
         .child(
-            hstack().role(Role::Button).focusable().test_id("add").on_tap(move |w| {
+            hstack().semantic_role(SemanticRole::Button).focusable().test_id("add").on_tap(move |w| {
                 let id = w.len(rows) as u64;
                 w.push_row(rows, id, format!("Task {id}"));
             }).child("Add"),

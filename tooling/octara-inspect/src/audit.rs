@@ -7,7 +7,7 @@ use octara::{
 use octara_core::model::{
     diagnostics::{Severity, codes},
     identity::NodeId,
-    semantic::{SemanticRole, SemanticSnapshot},
+    semantic::SemanticRole,
     semantics::TextClip,
 };
 use std::{
@@ -84,15 +84,18 @@ impl AuditRule for DeadFocusTarget {
     }
 }
 
-pub(crate) fn run(
-    window: &WindowRuntime,
-    semantic: &SemanticSnapshot,
-    world: &ReactiveWorld,
-    rules: &[Arc<dyn AuditRule>],
-) -> Vec<AuditFinding> {
+pub(crate) fn run(window: &WindowRuntime, world: &ReactiveWorld, rules: &[Arc<dyn AuditRule>]) -> Vec<AuditFinding> {
     let tree = window.tree();
     let modal = tree.front_modal();
-    let outline: HashMap<_, _> = semantic.nodes.iter().map(|node| (node.target, node)).collect();
+    let mut tree_flags = NodeFlags::empty();
+    for (id, core) in tree.nodes() {
+        tree_flags |= core.flags;
+        if !tree_flags.contains(NodeFlags::SENSITIVE) && tree.editor(id).is_some_and(|editor| editor.is_secure()) {
+            tree_flags.insert(NodeFlags::SENSITIVE);
+        }
+    }
+    let is_sensitive = |node| tree_flags.contains(NodeFlags::SENSITIVE) && tree.is_semantically_sensitive(node);
+    let focus = tree.focus();
     let clips: BTreeMap<_, _> = window.clipped_text().into_iter().collect();
     let mut nodes = Vec::new();
     let mut scoped_rules: Vec<(Arc<dyn AuditRule>, Vec<AuditNode<'_>>)> = Vec::new();
@@ -102,39 +105,43 @@ pub(crate) fn run(
         let core = tree.node(id).expect("live node");
         let semantics = tree.semantics(id);
         let activation = tree.has_activation_handler(id);
-        let target = tree.guard(id);
-        let projected = outline.get(&target);
-        let role = projected.map(|node| node.role).or_else(|| role(core.kind, semantics, activation));
-        let has_intent = projected.is_some_and(|node| node.actions.iter().any(|action| action.name != "scroll_to"));
-        let sensitive = tree.is_semantically_sensitive(id);
-        let provenance = tree.provenance(id);
-        let source = provenance.or_else(|| tree.physical_parent(id).and_then(|parent| tree.provenance(parent)));
+        let role = role(core.kind, semantics, activation);
+        let sensitive = is_sensitive(id);
         let focusable = core.flags.contains(NodeFlags::FOCUSABLE);
+        let authored_interactive = !sensitive && (focusable || activation || role.is_some_and(interactive_role));
+        let authored_focusable = focusable || tree.is_layer_focus_container(id);
+        let focused = focus == Some(id);
+        let text_clip = clips.get(&id).copied();
+        let scoped_rule = window.node_env::<AuditRuleKey>(world, id);
+        // Built-in rules only read nodes that can report clipping, a missing name, or a focus problem.
+        if rules.is_empty() && scoped_rule.is_none() && text_clip.is_none() && !(authored_interactive || authored_focusable || focused) {
+            continue;
+        }
+        let parent = tree.physical_parent(id);
+        let provenance = tree.provenance(id);
+        let source = provenance.or_else(|| parent.and_then(|parent| tree.provenance(parent)));
         let mut node = AuditNode {
-            node: target,
-            parent: tree.physical_parent(id).map(|parent| tree.guard(parent)),
+            node: tree.guard(id),
+            parent: parent.map(|parent| tree.guard(parent)),
             test_id: provenance.filter(|_| !sensitive).and_then(|provenance| provenance.test_id.as_deref()),
             provenance: source.map(|provenance| provenance.origin),
             role,
             accessible_name: None,
-            text: projected.filter(|node| !node.sensitive).and_then(|node| node.text.as_deref()),
+            text: tree.text(id).filter(|_| !sensitive).map(|text| text.text.as_ref()),
             geometry: window.geometry(id),
-            text_clip: clips.get(&id).copied(),
+            text_clip,
             shown: tree.is_shown(id),
-            decorative: decorative(tree, id),
-            inert: tree.is_inert(id),
+            decorative: tree_flags.contains(NodeFlags::DECORATIVE) && decorative(tree, id),
+            inert: tree_flags.contains(NodeFlags::INERT) && tree.is_inert(id),
             in_modal_scope: modal.is_none_or(|modal| tree.is_in_modal_scope(id, modal)),
-            authored_interactive: !sensitive && (focusable || activation || has_intent || role.is_some_and(interactive_role)),
-            authored_focusable: focusable || tree.is_layer_focus_container(id),
-            focused: tree.focus() == Some(id),
+            authored_interactive,
+            authored_focusable,
+            focused,
         };
         if exposes_semantics(&node) && !sensitive {
-            node.accessible_name = projected
-                .and_then(|node| node.label.as_deref())
-                .filter(|label| !label.trim().is_empty())
-                .or_else(|| accessible_name(tree, id, role, modal));
+            node.accessible_name = accessible_name(tree, id, role, modal, is_sensitive);
         }
-        if let Some((scope, rule)) = window.node_env::<AuditRuleKey>(world, id) {
+        if let Some((scope, rule)) = scoped_rule {
             let index = *rule_indices.entry(scope).or_insert_with(|| {
                 let index = scoped_rules.len();
                 scoped_rules.push((rule, Vec::new()));
@@ -194,11 +201,17 @@ fn interactive_role(role: SemanticRole) -> bool {
     )
 }
 
-fn accessible_name(tree: &Tree, id: NodeId, node_role: Option<SemanticRole>, modal: Option<NodeId>) -> Option<&str> {
+fn accessible_name(
+    tree: &Tree,
+    id: NodeId,
+    node_role: Option<SemanticRole>,
+    modal: Option<NodeId>,
+    is_sensitive: impl Fn(NodeId) -> bool,
+) -> Option<&str> {
     let read_inline_link = || {
         let link = tree.link(id)?;
         let parent = tree.physical_parent(id)?;
-        if tree.is_semantically_sensitive(parent) {
+        if is_sensitive(parent) {
             return None;
         }
         tree.text(parent)?.text.get(link.range.clone()).filter(|label| !label.trim().is_empty())
@@ -209,7 +222,7 @@ fn accessible_name(tree: &Tree, id: NodeId, node_role: Option<SemanticRole>, mod
     if let Some(name) = tree.semantics(id).and_then(|slot| slot.relations.labelled_by.as_deref()) {
         // A named relationship replaces the implicit caption in the native projection.
         let [target] = tree.named_nodes(name) else { return None };
-        if *target != id && exposes_node(tree, *target, modal) {
+        if *target != id && !is_sensitive(*target) && exposes_node(tree, *target, modal) {
             return own_name(tree, *target);
         }
         return None;
@@ -220,10 +233,7 @@ fn accessible_name(tree: &Tree, id: NodeId, node_role: Option<SemanticRole>, mod
     }
     let mut remaining = tree.children(id).iter().rev().copied().collect::<Vec<_>>();
     while let Some(child) = remaining.pop() {
-        if tree.is_semantically_sensitive(child)
-            || !tree.is_locally_accessible(child)
-            || modal.is_some_and(|modal| !tree.is_in_modal_scope(child, modal))
-        {
+        if is_sensitive(child) || !tree.is_locally_accessible(child) || modal.is_some_and(|modal| !tree.is_in_modal_scope(child, modal)) {
             continue;
         }
         let core = tree.node(child).expect("locally accessible node");
@@ -241,9 +251,6 @@ fn accessible_name(tree: &Tree, id: NodeId, node_role: Option<SemanticRole>, mod
 }
 
 fn own_name(tree: &Tree, id: NodeId) -> Option<&str> {
-    if tree.is_semantically_sensitive(id) {
-        return None;
-    }
     let label = tree.semantics(id).and_then(|slot| slot.label.as_deref());
     let text = || tree.text(id).map(|text| text.text.as_ref()).filter(|text| !text.trim().is_empty());
     label.filter(|label| !label.trim().is_empty()).or_else(text)

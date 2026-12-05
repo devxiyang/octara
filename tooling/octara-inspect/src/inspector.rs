@@ -248,9 +248,7 @@ impl InspectionState {
                     let _ = patch;
                 }
                 AgentCommand::Audit => {
-                    let semantic = app.runtime_mut().semantic_snapshot(id).expect("validated window");
-                    let window = app.runtime().window(id).expect("validated window");
-                    receipt.findings = Some(audit::run(window, &semantic, app.runtime().world(), &self.rules));
+                    receipt.findings = Some(audit::run(state, app.runtime().world(), &self.rules));
                 }
                 AgentCommand::Act { target, action } => match self.act(app, id, target, action) {
                     Ok(cycle) => {

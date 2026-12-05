@@ -19,7 +19,7 @@ use octara_inspect::{
 };
 use octara_pipeline::NativeEngine;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     hint::black_box,
     rc::Rc,
     sync::Arc,
@@ -52,22 +52,34 @@ fn target(driver: &HeadlessDriver, window: WindowId, test_id: &str) -> TargetRef
 }
 
 #[test]
-fn native_audit_reads_the_settled_semantic_outline_without_repainting() {
+fn native_audit_uses_static_semantics_without_reading_data_or_repainting() {
     use octara_core::model::semantic::SEMANTIC_PROTOCOL;
 
     let mut app = App::new(|_, _| Box::new(NativeEngine::new(Default::default())));
     let label = app.build(|build| build.signal(String::from("Original"))).unwrap();
-    let window = app.open_window(options(), move |_| text(label)).unwrap();
+    let reads = Rc::new(Cell::new(0));
+    let count = reads.clone();
+    let window = app
+        .open_window(options(), move |_| {
+            text(label).semantic_data(move |_| {
+                count.set(count.get() + 1);
+                serde_json::Value::Null
+            })
+        })
+        .unwrap();
     let mut inspector = Inspector::default();
     let mut inspect = |app: &mut App, command| inspector.execute(app, &mut (), AgentRequest::new(Some(window), command));
     let frame = |app: &App| app.runtime().window(window).unwrap().host_engine::<NativeEngine>().unwrap().latest().unwrap().number;
 
     for expected in ["Original", "Updated"] {
         let before = frame(&app);
+        let before_reads = reads.get();
         assert!(inspect(&mut app, AgentCommand::Audit).ok);
+        assert_eq!(reads.get(), before_reads);
         let observed = inspect(&mut app, AgentCommand::Observe).semantic.unwrap();
         assert_eq!(observed.protocol, SEMANTIC_PROTOCOL);
         assert!(observed.nodes.iter().any(|node| node.text.as_deref() == Some(expected)));
+        assert_eq!(reads.get(), before_reads + 1);
         assert_eq!(frame(&app), before);
         app.update(|write| write.set(label, String::from("Updated"))).unwrap();
     }
@@ -85,7 +97,6 @@ fn built_ins_report_host_clips_missing_names_and_unreachable_focus_targets() {
                 .child(text("An ellipsis should appear in this long single line").width(39).truncate().test_id("ellipsis"))
                 .child(text("This much longer phrase wraps over several of its lines").width(58).line_limit(2).test_id("clamp"))
                 .child(hstack().size(20).semantic_role(SemanticRole::Button).label(" ").test_id("unnamed"))
-                .child(hstack().size(20).semantic_action("run", "", |_, _| true).test_id("unnamed-intent"))
                 .child(hstack().size(20).semantic_role(SemanticRole::Button).child(text("Text content")).test_id("content-name"))
                 .child(text("Connected label").id("caption"))
                 .child(input().labelled_by("caption").test_id("related-name"))
@@ -115,7 +126,6 @@ fn built_ins_report_host_clips_missing_names_and_unreachable_focus_targets() {
         ("ellipsis", &codes::CLIPPED_TEXT, "ellipsis", Severity::Warning),
         ("clamp", &codes::CLIPPED_TEXT, "2-line", Severity::Warning),
         ("unnamed", &codes::MISSING_SEMANTICS, "accessible name", Severity::Error),
-        ("unnamed-intent", &codes::MISSING_SEMANTICS, "accessible name", Severity::Error),
         ("broken-name", &codes::MISSING_SEMANTICS, "accessible name", Severity::Error),
         ("display-hidden", &codes::DEAD_FOCUS_TARGET, "hidden", Severity::Warning),
         ("decorative", &codes::DEAD_FOCUS_TARGET, "hidden", Severity::Warning),
