@@ -20,6 +20,11 @@ pub fn text_area(value: Binding<String>) -> TextArea {
 impl TextArea {
     text_editor_methods!();
 
+    /// Lets the enclosing input group supply the surface, border and focus ring.
+    pub fn plain(self) -> Self {
+        self.configure_editor(|editor| editor.background(Color::TRANSPARENT).border(0).ring(0))
+    }
+
     /// Sets the minimum and maximum visible row counts.
     pub fn rows(self, min: u16, max: u16) -> Self {
         self.configure_editor(|editor| editor.rows(min, max))

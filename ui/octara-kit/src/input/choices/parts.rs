@@ -83,7 +83,9 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> PickerParts<K, T> {
         let trigger = match self.trigger.take() {
             Some(trigger) => trigger(caption),
             None => button_part(
-                hstack().spacing(spacing_steps(2.0)).child(option_caption(move |r| r.get(caption))),
+                hstack().spacing(spacing_steps(2.0)).child(option_caption(move |r| r.get(caption)).grow(1.0)).child(
+                    icon(crate::icons::CARET_UP_DOWN.into()).size(spacing_steps(3.0)).foreground(ColorToken::LabelSecondary).decorative(),
+                ),
                 ControlSize::Regular,
                 ButtonVariant::Secondary,
             ),

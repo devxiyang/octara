@@ -1,10 +1,11 @@
 //! Semantic system palettes for light and dark appearance.
 
-use super::{Color, ColorScheme, Palette, Theme, rgb};
+use super::{Color, ColorScheme, Palette, RadiusToken, Theme, rgb};
 
 impl Theme {
     pub fn system(scheme: ColorScheme) -> Self {
         let mut theme = Self::base_system(scheme);
+        theme.metrics.radii[RadiusToken::Medium as usize] = 8.0;
         let dark = scheme == ColorScheme::Dark;
         let neutral = if dark { Color::WHITE } else { Color::BLACK };
         let palette = &mut theme.palette;

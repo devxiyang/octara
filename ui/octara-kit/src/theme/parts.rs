@@ -14,7 +14,8 @@ pub fn input_outline<C>(element: El<C>) -> El<C> {
     outline(element, State::FOCUS_VISIBLE)
 }
 
-pub(crate) fn input_group_outline<C>(element: El<C>) -> El<C> {
+/// Gives a compound input a shared focus ring when any child has focus.
+pub fn input_group_outline<C>(element: El<C>) -> El<C> {
     outline(element, State::FOCUS_WITHIN)
 }
 
@@ -48,7 +49,7 @@ pub(crate) fn button_part<C>(element: El<C>, size: ControlSize, variant: ButtonV
         })
         .align(octara::Align::Center)
         .distribute(octara::Distribute::Center)
-        .shape(Shape::Capsule)
+        .shape(Shape::Concentric)
         .font_size(font)
         .font_weight(500)
         .foreground(ColorToken::Label)
@@ -69,7 +70,20 @@ pub(crate) fn button_part<C>(element: El<C>, size: ControlSize, variant: ButtonV
             })
             .pressed(|style| style.background(ColorToken::AccentPressed)),
         ButtonVariant::Secondary => element
-            .background(ColorToken::Fill)
+            .style_in_env(|read, env, style| {
+                read.with(env.theme, |theme| {
+                    if theme.terminal_cell_size().is_some() {
+                        return style.background(ColorToken::Fill);
+                    }
+                    let style = style.border(1);
+                    match theme.scheme {
+                        ColorScheme::Light => {
+                            style.background(ColorToken::Elevated).border_color(ColorToken::Border).shadow(Elevation::Subtle)
+                        }
+                        ColorScheme::Dark => style.background(ColorToken::Fill).border_color(ColorToken::Border.alpha(0.7)),
+                    }
+                })
+            })
             .for_state(State::HOVER, |p| p.background(ColorToken::FillHover))
             .for_state(State::PRESSED, |p| p.background(ColorToken::FillPressed)),
         ButtonVariant::Ghost => element
@@ -115,9 +129,22 @@ pub fn popup_surface<C>(element: El<C>) -> El<C> {
         .foreground(ColorToken::Label)
 }
 
-/// Applies the Kit input surface and focused border to an editor.
+/// Applies the Kit surface, border and focus ring to a standalone editor.
 pub fn editor_style(editor: TextInput) -> TextInput {
-    editor_content(input_outline(editor)).shape(Shape::Concentric).background(ColorToken::Fill)
+    editor_content(input_outline(editor)).shape(Shape::Concentric).style_in_env(|read, env, style| {
+        read.with(env.theme, |theme| {
+            if theme.terminal_cell_size().is_some() {
+                return style.background(ColorToken::Fill);
+            }
+            let surface = if theme.scheme == ColorScheme::Light { ColorToken::Canvas } else { ColorToken::Surface };
+            style.background(surface).border(1).border_color(ColorToken::Border)
+        })
+    })
+}
+
+/// Styles an editor embedded in a compound input with its own surface and focus ring.
+pub fn plain_editor_style(editor: TextInput) -> TextInput {
+    editor_content(editor).border(0).ring(0)
 }
 
 pub(crate) fn editor_content(editor: TextInput) -> TextInput {

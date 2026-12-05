@@ -364,7 +364,7 @@ fn typed_styles_and_builder_overrides_resolve_inside_theme_scopes() {
     assert_eq!(text.font_size, dark.text_scale_of(Font::Subheadline).size);
     assert_eq!(text.line_height, text.font_size * 1.375);
     assert_eq!(text.weight, 800);
-    assert_eq!(style.radius, [6.0; 4]);
+    assert_eq!(style.radius, [8.0; 4]);
     let layout = tree.layout_style(dark_node);
     assert_eq!(layout.padding.left, Px(13.0));
     assert_eq!(layout.padding.top, Px(2.0));

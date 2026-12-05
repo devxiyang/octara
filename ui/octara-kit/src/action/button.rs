@@ -136,6 +136,11 @@ impl Button {
         self
     }
 
+    /// Uses a capsule instead of the default concentric silhouette.
+    pub fn pill(self) -> Self {
+        self.shape(Shape::Capsule)
+    }
+
     /// Adds decorative content before the label and corrects the optical start padding.
     pub fn leading(mut self, leading: impl IntoView) -> Self {
         self.leading = Some(leading.into_view());
