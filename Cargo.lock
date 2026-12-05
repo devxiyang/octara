@@ -2546,6 +2546,7 @@ dependencies = [
  "notify",
  "octara",
  "octara-core",
+ "octara-host-native",
  "octara-host-tui",
  "octara-inspect",
  "octara-kit",

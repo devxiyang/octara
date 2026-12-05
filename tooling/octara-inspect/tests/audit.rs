@@ -2,7 +2,7 @@
 
 use octara::{
     prelude::*,
-    runtime::{Input, engine::AccessibilityConsumer},
+    runtime::Input,
     tree::{NodeChange, NodeContent, NodeFlags, NodeSpec},
 };
 use octara_core::model::{
@@ -52,30 +52,25 @@ fn target(driver: &HeadlessDriver, window: WindowId, test_id: &str) -> TargetRef
 }
 
 #[test]
-fn a_native_audit_activates_accessibility_from_the_already_published_frame() {
+fn native_audit_reads_the_settled_semantic_outline_without_repainting() {
+    use octara_core::model::semantic::SEMANTIC_PROTOCOL;
+
     let mut app = App::new(|_, _| Box::new(NativeEngine::new(Default::default())));
     let label = app.build(|build| build.signal(String::from("Original"))).unwrap();
     let window = app.open_window(options(), move |_| text(label)).unwrap();
     let mut inspector = Inspector::default();
     let mut inspect = |app: &mut App, command| inspector.execute(app, &mut (), AgentRequest::new(Some(window), command));
+    let frame = |app: &App| app.runtime().window(window).unwrap().host_engine::<NativeEngine>().unwrap().latest().unwrap().number;
 
-    fn engine(app: &App, window: octara::runtime::WindowId) -> &NativeEngine {
-        app.runtime().window(window).unwrap().host_engine::<NativeEngine>().unwrap()
+    for expected in ["Original", "Updated"] {
+        let before = frame(&app);
+        assert!(inspect(&mut app, AgentCommand::Audit).ok);
+        let observed = inspect(&mut app, AgentCommand::Observe).semantic.unwrap();
+        assert_eq!(observed.protocol, SEMANTIC_PROTOCOL);
+        assert!(observed.nodes.iter().any(|node| node.text.as_deref() == Some(expected)));
+        assert_eq!(frame(&app), before);
+        app.update(|write| write.set(label, String::from("Updated"))).unwrap();
     }
-    let number = engine(&app, window).latest().unwrap().number;
-    assert!(inspect(&mut app, AgentCommand::Observe).ok);
-    assert_eq!(engine(&app, window).accessibility_work(), Default::default());
-    assert!(inspect(&mut app, AgentCommand::Audit).ok);
-    assert_eq!(engine(&app, window).latest().unwrap().number, number);
-    assert!(engine(&app, window).snapshot_full().unwrap().nodes.iter().any(|(_, node)| node.value() == Some("Original")));
-
-    let state = app.runtime().window(window).unwrap();
-    state.set_accessibility_active(AccessibilityConsumer::Platform, true);
-    state.set_accessibility_active(AccessibilityConsumer::Platform, false);
-    app.update(|write| write.set(label, String::from("Updated"))).unwrap();
-    let frame = engine(&app, window).latest().unwrap();
-    assert!(frame.accessibility.as_ref().unwrap().nodes.iter().any(|(_, node)| node.value() == Some("Updated")));
-    assert!(engine(&app, window).take_accessibility_updates().is_empty());
 }
 
 #[test]
@@ -89,20 +84,21 @@ fn built_ins_report_host_clips_missing_names_and_unreachable_focus_targets() {
             let view = vstack()
                 .child(text("An ellipsis should appear in this long single line").width(39).truncate().test_id("ellipsis"))
                 .child(text("This much longer phrase wraps over several of its lines").width(58).line_limit(2).test_id("clamp"))
-                .child(hstack().size(20).role(Role::Button).label(" ").test_id("unnamed"))
-                .child(hstack().size(20).role(Role::Button).child(text("Text content")).test_id("content-name"))
+                .child(hstack().size(20).semantic_role(SemanticRole::Button).label(" ").test_id("unnamed"))
+                .child(hstack().size(20).semantic_action("run", "", |_, _| true).test_id("unnamed-intent"))
+                .child(hstack().size(20).semantic_role(SemanticRole::Button).child(text("Text content")).test_id("content-name"))
                 .child(text("Connected label").id("caption"))
                 .child(input().labelled_by("caption").test_id("related-name"))
                 .child(
                     hstack()
                         .size(20)
-                        .role(Role::Button)
+                        .semantic_role(SemanticRole::Button)
                         .labelled_by("missing")
                         .child(text("Unusable implicit caption"))
                         .test_id("broken-name"),
                 )
                 .child(hstack().display(Display::None).child(hstack().size(20).focusable().test_id("display-hidden")))
-                .child(hstack().a11y_hidden().child(hstack().size(20).focusable().test_id("a11y-hidden")))
+                .child(hstack().decorative().child(hstack().size(20).focusable().test_id("decorative")))
                 .child(hstack().width(0).height(20).label("Empty button").focusable().autofocus().test_id("empty"));
             view.into_view().mount(mount, parent, 0);
 
@@ -119,9 +115,10 @@ fn built_ins_report_host_clips_missing_names_and_unreachable_focus_targets() {
         ("ellipsis", &codes::CLIPPED_TEXT, "ellipsis", Severity::Warning),
         ("clamp", &codes::CLIPPED_TEXT, "2-line", Severity::Warning),
         ("unnamed", &codes::MISSING_SEMANTICS, "accessible name", Severity::Error),
+        ("unnamed-intent", &codes::MISSING_SEMANTICS, "accessible name", Severity::Error),
         ("broken-name", &codes::MISSING_SEMANTICS, "accessible name", Severity::Error),
         ("display-hidden", &codes::DEAD_FOCUS_TARGET, "hidden", Severity::Warning),
-        ("a11y-hidden", &codes::DEAD_FOCUS_TARGET, "hidden", Severity::Warning),
+        ("decorative", &codes::DEAD_FOCUS_TARGET, "hidden", Severity::Warning),
         ("empty", &codes::DEAD_FOCUS_TARGET, "empty bounds", Severity::Error),
         ("inert-child", &codes::DEAD_FOCUS_TARGET, "inert", Severity::Warning),
     ];
@@ -230,7 +227,7 @@ fn custom_codec_dispatches_ordinary_requests_and_trace_records_redacted_entries(
         .with_transport(BinaryAudit(AgentRequest::new(None, AgentCommand::Audit)))
         .with_trace_recorder(recording.clone());
     let mut driver = driver().with_inspector(inspector);
-    let window = driver.app_mut().open_window(options(), |_| hstack().size(20).role(Role::Button)).unwrap();
+    let window = driver.app_mut().open_window(options(), |_| hstack().size(20).semantic_role(SemanticRole::Button)).unwrap();
     assert_eq!(driver.exchange(&[255, 0, 128]), [254, 1]);
     driver.advance_to(Duration::from_millis(17)).unwrap();
     driver
@@ -245,7 +242,7 @@ fn custom_codec_dispatches_ordinary_requests_and_trace_records_redacted_entries(
     driver.execute(AgentRequest::new(Some(window), AgentCommand::Observe));
 
     let mut fresh = self::driver().with_inspector(Inspector::default().with_trace_recorder(recording.clone()));
-    fresh.app_mut().open_window(options(), |_| hstack().size(20).role(Role::Button)).unwrap();
+    fresh.app_mut().open_window(options(), |_| hstack().size(20).semantic_role(SemanticRole::Button)).unwrap();
     let recording = recording.borrow();
     assert_eq!(fresh.replay(&recording).unwrap().len(), 3);
     let recorded = recording.entries();
@@ -269,10 +266,10 @@ fn full_built_in_sweep_stays_under_ten_milliseconds() {
                 .children((0..ROWS).map(|index| {
                     hstack()
                         .child(text(format!("Row {index}")))
-                        .child(hstack().width(40).height(16).role(Role::Button).label("Details").focusable())
+                        .child(hstack().width(40).height(16).semantic_role(SemanticRole::Button).label("Details").focusable())
                 }))
                 .child(text("This label is long enough to be clipped").width(35).truncate())
-                .child(hstack().size(18).role(Role::Button))
+                .child(hstack().size(18).semantic_role(SemanticRole::Button))
                 .child(hstack().width(0).height(18).label("Empty").focusable())
         })
         .unwrap();

@@ -3,29 +3,27 @@
 mod control;
 mod events;
 mod host;
+mod snapshot;
+pub(crate) use snapshot::observe;
 #[cfg(all(debug_assertions, feature = "native", not(target_arch = "wasm32")))]
 mod recording;
 
-use crate::protocol::{
-    AgentAction, AgentCommand, AgentReceipt, AgentRequest, EditorSnapshot, NodeSnapshot, PROTOCOL, Progress, TargetRef, TreeSnapshot,
-    WindowInfo, WindowRef,
-};
+use crate::protocol::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, PROTOCOL, Progress, TargetRef, WindowInfo, WindowRef};
 use crate::{AuditRule, InspectTransport, JsonLines, TraceRecorder, audit, replay};
 use octara::{
     App,
     runtime::{
         Input, WindowRuntime,
         cycle::{AppError, CycleReceipt},
-        engine::AccessibilityConsumer,
     },
-    tree::{NodeKind, editor::EditorSession, tables::HandlerKind},
+    tree::{editor::EditorSession, tables::HandlerKind},
 };
 use octara_core::model::{
     diagnostics::{Code, codes},
     geometry::{Point, Rect},
     identity::WindowId,
     input::{Button, ContactTarget, HostReply, InteractionEvent, Modifiers, PointerId, PointerKind, WheelPhase},
-    semantics::{Relations, Role},
+    semantic::SEMANTIC_PROTOCOL,
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
 
@@ -135,8 +133,17 @@ impl InspectionState {
         if matches!(request.command, AgentCommand::PollEvents { .. }) {
             return self.events.dispatch(app, host, request);
         }
-        if request.protocol != PROTOCOL {
-            receipt.fail(&codes::INSPECT_PROTOCOL, "expected the octara.inspect/1 protocol", false);
+        if request.protocol == SEMANTIC_PROTOCOL {
+            receipt.protocol = SEMANTIC_PROTOCOL.into();
+            if !matches!(
+                request.command,
+                AgentCommand::Observe | AgentCommand::ListWindows | AgentCommand::Act { action: AgentAction::Semantic { .. }, .. }
+            ) {
+                receipt.fail(&codes::INSPECT_PROTOCOL, "the semantic protocol supports list_windows, observe and semantic actions", false);
+                return receipt;
+            }
+        } else if request.protocol != PROTOCOL {
+            receipt.fail(&codes::INSPECT_PROTOCOL, "expected octara.inspect/1 or octara.semantic/1", false);
             return receipt;
         }
         if let Err(error) = host.synchronize(app) {
@@ -213,12 +220,17 @@ impl InspectionState {
                 AgentCommand::Observe => {
                     receipt.event_sequence = Some(self.events.snapshot_cursor(app, host));
                     let enabled = self.picking.get(&id).copied().unwrap_or(false);
-                    let mut observed = snapshot(state, enabled);
-                    for node in &mut observed.nodes {
-                        node.env_sources =
-                            node.target.node().and_then(|target| app.runtime_mut().env_sources(id, target)).unwrap_or_default();
+                    if request.protocol == SEMANTIC_PROTOCOL {
+                        receipt.semantic = app.runtime_mut().semantic_snapshot(id);
+                    } else {
+                        observe(app, id, enabled, &mut receipt);
+                        if let Some(observed) = &mut receipt.snapshot {
+                            for node in &mut observed.nodes {
+                                node.env_sources =
+                                    node.target.node().and_then(|target| app.runtime_mut().env_sources(id, target)).unwrap_or_default();
+                            }
+                        }
                     }
-                    receipt.snapshot = Some(observed);
                 }
                 AgentCommand::FrameTelemetry => {
                     app.runtime_mut().enable_frame_telemetry();
@@ -236,8 +248,9 @@ impl InspectionState {
                     let _ = patch;
                 }
                 AgentCommand::Audit => {
-                    state.set_accessibility_active(AccessibilityConsumer::Inspector, true);
-                    receipt.findings = Some(audit::run(state, app.runtime().world(), &self.rules));
+                    let semantic = app.runtime_mut().semantic_snapshot(id).expect("validated window");
+                    let window = app.runtime().window(id).expect("validated window");
+                    receipt.findings = Some(audit::run(window, &semantic, app.runtime().world(), &self.rules));
                 }
                 AgentCommand::Act { target, action } => match self.act(app, id, target, action) {
                     Ok(cycle) => {
@@ -354,11 +367,19 @@ impl InspectionState {
                 }
                 Input::Editor(*event)
             }
-            AgentAction::Accessibility { action } => {
+            AgentAction::Semantic { action } => Input::Host(HostReply::SemanticAction { target, action }),
+            AgentAction::Focus | AgentAction::ContextMenu | AgentAction::DocumentSelection { .. } => {
                 if target.node().is_none_or(|node| !tree.is_interactive(node)) {
-                    return Err(ActionError::rejected("the accessibility target is blocked"));
+                    return Err(ActionError::rejected("the input target is blocked"));
                 }
-                Input::Host(HostReply::AccessibilityAction { target, action })
+                Input::Host(match action {
+                    AgentAction::Focus => HostReply::FocusChanged { target: Some(target), visible: true },
+                    AgentAction::ContextMenu => HostReply::ContextMenuRequested { target },
+                    AgentAction::DocumentSelection { positions } => {
+                        HostReply::DocumentSelection { selection: positions.map(|positions| (target, positions)) }
+                    }
+                    _ => unreachable!(),
+                })
             }
             AgentAction::MenuCommand { name } => {
                 if target.node().is_some() {
@@ -495,83 +516,5 @@ fn progress(window: &WindowRuntime, host: &impl InspectHost) -> Progress {
         settled: window.settled().is_some(),
         committed_frame: window.last_commit().and_then(|commit| commit.frame),
         presented_frame: host.presented_frame(window.id()),
-    }
-}
-
-pub(crate) fn snapshot(window: &WindowRuntime, picking: bool) -> TreeSnapshot {
-    let tree = window.tree();
-    let scope = tree.semantic_scope();
-    let relation = |name: &str| {
-        let [node] = tree.named_nodes(name) else { return None };
-        scope.exposes(*node).then(|| tree.guard(*node))
-    };
-    let nodes = tree
-        .subtree(tree.root())
-        .filter(|&node| tree.is_live(node))
-        .map(|node| {
-            let semantics = tree.semantics(node);
-            let editor = tree.editor(node);
-            let value = match editor {
-                Some(editor) => editor.reportable_value().map(str::to_owned),
-                None => semantics.and_then(|slot| slot.a11y_value.as_deref()).map(str::to_owned),
-            };
-            NodeSnapshot {
-                target: tree.guard(node),
-                parent: tree.physical_parent(node).map(|parent| tree.guard(parent)),
-                env_sources: Vec::new(),
-                test_id: tree.provenance(node).and_then(|slot| slot.test_id.as_deref()).map(str::to_owned),
-                role: semantics.and_then(|slot| slot.role).or_else(|| match tree.node(node)?.kind {
-                    NodeKind::Root => Some(Role::Window),
-                    NodeKind::Text => Some(Role::Label),
-                    NodeKind::TextInput => match editor {
-                        Some(editor) if editor.is_secure() => Some(Role::PasswordInput),
-                        Some(editor) if editor.multiline => Some(Role::MultilineTextInput),
-                        _ => Some(Role::TextInput),
-                    },
-                    NodeKind::Link => Some(Role::Link),
-                    NodeKind::Image | NodeKind::Media => Some(Role::Image),
-                    _ => None,
-                }),
-                label: semantics.and_then(|slot| slot.label.as_deref()).map(str::to_owned),
-                checked: semantics.and_then(|slot| slot.checked),
-                relations: semantics.filter(|_| scope.exposes(node)).map_or_else(Relations::default, |slot| {
-                    let links = &slot.relations;
-                    Relations {
-                        active_descendant: links.active_descendant.as_deref().and_then(relation),
-                        labelled_by: links.labelled_by.as_deref().and_then(relation),
-                        described_by: links.described_by.as_deref().and_then(relation),
-                        controls: links.controls.as_deref().and_then(relation),
-                    }
-                }),
-                value,
-                text: tree.text(node).map(|slot| slot.text.to_string()),
-                native_props: tree.native(node).and_then(|view| view.props.as_ref()?.inspect.clone()),
-                geometry: window.geometry(node),
-                slot_origin: tree.slot_origin(node),
-                scroll_offset: tree.scroll(node).map(|slot| slot.offset),
-                shown: tree.is_shown(node),
-                interactive: tree.is_interactive(node),
-            }
-        })
-        .collect();
-    let editor = EditorSession::active(tree).map(|session| {
-        let editor = session.editor();
-        EditorSnapshot {
-            session: session.id(),
-            document_rev: editor.document_rev(),
-            secure: editor.is_secure(),
-            value: editor.reportable_value().map(str::to_owned),
-            selection: (!editor.is_secure()).then(|| editor.selection()),
-            marked: if editor.is_secure() { None } else { editor.composition().map(|composition| composition.marked()) },
-        }
-    });
-    TreeSnapshot {
-        viewport: window.options().viewport,
-        target: TargetRef::for_window(tree.id()),
-        focus: tree.focus().map(|node| tree.guard(node)),
-        modal: tree.front_modal().map(|node| tree.guard(node)),
-        picking,
-        nodes,
-        editor,
     }
 }

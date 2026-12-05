@@ -15,9 +15,10 @@ use octara::{
 };
 use octara_core::model::{
     ask::ServiceOutcome,
-    identity::{EditorSessionId, WindowId},
+    identity::{EditorSessionId, TargetGuard, WindowId},
     input::{EditorEvent, HostReply, InputTimestamps, InteractionEvent, Key, KeyEvent, TimedPacket},
-    semantics::A11yAction,
+    semantic::SemanticAction,
+    semantics::TextPosition,
     system::SystemEvent,
     window::SystemPreferences,
 };
@@ -499,7 +500,8 @@ impl std::error::Error for ReplayError {}
 
 fn private_editor(app: &App, window: WindowId, session: EditorSessionId) -> bool {
     app.runtime().window(window).is_none_or(|window| {
-        EditorSession::active(window.tree()).is_none_or(|editor| editor.id() != session || editor.editor().is_secure())
+        let tree = window.tree();
+        EditorSession::active(tree).is_none_or(|editor| editor.id() != session || tree.is_semantically_sensitive(session.node))
     })
 }
 
@@ -512,7 +514,7 @@ fn private_interaction(app: &App, window: WindowId, event: &InteractionEvent) ->
     printable_key(key)
         && app.runtime().window(window).is_none_or(|window| {
             let tree = window.tree();
-            tree.focus().and_then(|node| tree.editor(node)).is_some_and(|editor| editor.is_secure())
+            tree.focus().is_some_and(|node| tree.is_semantically_sensitive(node))
         })
 }
 
@@ -521,10 +523,8 @@ fn private_reply(app: &App, window: WindowId, reply: &HostReply) -> bool {
         HostReply::FilesDropped { .. } | HostReply::Paste(_) | HostReply::ServiceReply { outcome: ServiceOutcome::Clipboard(_), .. } => {
             true
         }
-        HostReply::AccessibilityAction { target, action: A11yAction::SetValue(_) } => app.runtime().window(window).is_none_or(|window| {
-            !window.tree().contains_target(*target)
-                || target.node().is_none_or(|node| window.tree().editor(node).is_some_and(|editor| editor.is_secure()))
-        }),
+        HostReply::SemanticAction { target, action } => private_semantic(app, Some(window), *target, action),
+        HostReply::DocumentSelection { selection: Some((target, positions)) } => private_selection(app, Some(window), *target, positions),
         _ => false,
     }
 }
@@ -538,13 +538,25 @@ fn private_request(app: &App, request: &AgentRequest) -> bool {
         AgentAction::Key { event } => {
             printable_key(event) && window.is_none_or(|id| private_interaction(app, id, &InteractionEvent::Key(*event)))
         }
-        AgentAction::Accessibility { action: A11yAction::SetValue(_) } => window.is_none_or(|id| {
-            app.runtime().window(id).is_none_or(|window| {
-                let tree = window.tree();
-                !tree.contains_target(*target)
-                    || target.node().is_none_or(|node| tree.editor(node).is_some_and(|editor| editor.is_secure()))
-            })
-        }),
+        AgentAction::Semantic { action } => private_semantic(app, window, *target, action),
+        AgentAction::DocumentSelection { positions: Some(positions) } => private_selection(app, window, *target, positions),
         _ => false,
     }
+}
+
+fn private_semantic(app: &App, window: Option<WindowId>, target: TargetGuard, action: &SemanticAction) -> bool {
+    matches!(action, SemanticAction::SetText(_) | SemanticAction::Select(_) | SemanticAction::Invoke { .. })
+        && private_target(app, window, target)
+}
+
+fn private_target(app: &App, window: Option<WindowId>, target: TargetGuard) -> bool {
+    window.and_then(|id| app.runtime().window(id)).is_none_or(|window| {
+        let tree = window.tree();
+        !tree.contains_target(target) || target.node().is_none_or(|node| tree.is_semantically_sensitive(node))
+    })
+}
+
+fn private_selection(app: &App, window: Option<WindowId>, target: TargetGuard, positions: &[TextPosition; 2]) -> bool {
+    private_target(app, window, target)
+        || positions.iter().any(|position| private_target(app, window, TargetGuard::for_node(target.tree, position.node)))
 }

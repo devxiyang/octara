@@ -8,11 +8,16 @@ use octara::tui::{
 use octara::{App, BuildCx, IntoView, Signal, WindowId, WindowOptions};
 use octara_core::model::ask::ClipboardItem;
 use octara_core::model::geometry::{Point, Vec2};
+use octara_core::model::identity::TargetGuard;
 use octara_core::model::input::{
     Button, EditorEvent, HostReply, InteractionEvent, Key, KeyEvent, Modifiers, PasteEvent, PointerId, PointerKind, TextEdit, WheelPhase,
 };
+use octara_core::model::semantic::{SemanticAction, SemanticSnapshot};
 use octara_core::model::window::SystemPreferences;
-use octara_core::runtime::{HostEngine, Input, cycle::AppError};
+use octara_core::runtime::{
+    HostEngine, Input,
+    cycle::{AppError, CycleReceipt},
+};
 use octara_core::tree::{NodeId, editor::EditorSession};
 use std::{cell::Cell, rc::Rc};
 use std::{io, time::Duration};
@@ -133,6 +138,22 @@ impl TuiSession {
 
     pub fn window(&self) -> WindowId {
         self.window
+    }
+
+    /// Read the compact semantic outline for this terminal session.
+    pub fn semantic_snapshot(&mut self) -> Option<SemanticSnapshot> {
+        if !self.is_open() {
+            return None;
+        }
+        self.app.runtime_mut().semantic_snapshot(self.window)
+    }
+
+    /// Submit a semantic action to a target from this session's outline.
+    pub fn dispatch_semantic(&mut self, target: TargetGuard, action: SemanticAction) -> Result<CycleReceipt, AppError> {
+        if !self.is_open() {
+            return Ok(CycleReceipt::default());
+        }
+        self.app.dispatch(self.window, Input::Host(HostReply::SemanticAction { target, action }))
     }
 
     pub fn is_open(&self) -> bool {

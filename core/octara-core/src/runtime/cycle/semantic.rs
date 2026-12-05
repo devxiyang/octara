@@ -31,17 +31,7 @@ impl AppRuntime {
             return false;
         };
         match action {
-            SemanticAction::Activate => {
-                if tree.link(node).is_some() {
-                    return self.deliver_link(id, node, LinkEventKind::Press, Modifiers::empty());
-                }
-                let Some((kind, handler)) = activation_handler(tree, node) else { return false };
-                if window.handlers.get(&handler).is_none_or(|entry| !self.world.is_scope_alive(entry.scope)) {
-                    return false;
-                }
-                self.invoke(id, handler, HandlerEvent::Interaction { target, kind, payload: InteractionPayload::None, local_pos: None });
-                true
-            }
+            SemanticAction::Activate => self.activate_guarded(id, target),
             SemanticAction::SetText(text) => {
                 if tree.editor(node).is_none() {
                     return false;
@@ -85,6 +75,21 @@ impl AppRuntime {
             ),
             SemanticAction::Invoke { command, args } => self.invoke_semantic(id, node, &command, args.as_ref()),
         }
+    }
+
+    pub(super) fn activate_guarded(&mut self, id: WindowId, target: TargetGuard) -> bool {
+        let window = &self.windows[&id];
+        let tree = &window.tree;
+        let Some(node) = target.node().filter(|&node| tree.contains_target(target) && tree.is_interactive(node)) else { return false };
+        if tree.link(node).is_some() {
+            return self.deliver_link(id, node, LinkEventKind::Press, Modifiers::empty());
+        }
+        let Some((kind, handler)) = activation_handler(tree, node) else { return false };
+        if window.handlers.get(&handler).is_none_or(|entry| !self.world.is_scope_alive(entry.scope)) {
+            return false;
+        }
+        self.invoke(id, handler, HandlerEvent::Interaction { target, kind, payload: InteractionPayload::None, local_pos: None });
+        true
     }
 
     fn invoke_semantic(&mut self, id: WindowId, node: NodeId, command: &str, args: Option<&SemanticValue>) -> bool {

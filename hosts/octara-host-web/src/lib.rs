@@ -51,7 +51,7 @@ use octara_core::model::capture::PaintReceipt;
 use octara_core::model::geometry::{LayoutBox, Point, Size, WindowViewport};
 use octara_core::model::identity::{NodeId, TargetGuard};
 use octara_core::model::input::{Button, ContactTarget, DroppedFile, HostReply, InteractionEvent, Modifiers, PointerId, PointerKind};
-use octara_core::model::semantics::A11yAction;
+use octara_core::model::semantic::{SemanticAction, SemanticSnapshot};
 use octara_core::model::telemetry::FrameDisplayTick;
 use octara_core::model::theme::ColorToken;
 use octara_core::model::window::WindowGeometry;
@@ -288,6 +288,17 @@ impl WebApp {
 
     pub fn dispatch(&self, input: Input) -> Result<CycleReceipt, AppError> {
         self.0.cycle(|app, id| app.dispatch(id, input))
+    }
+
+    /// Pull the same semantic outline as a native or terminal Octara window.
+    pub fn semantic_snapshot(&self) -> Option<SemanticSnapshot> {
+        let mut slot = self.0.app.try_borrow_mut().ok()?;
+        slot.as_mut()?.semantic_snapshot(self.0.window.get()?)
+    }
+
+    /// Deliver a semantic action against an observed target guard.
+    pub fn dispatch_semantic(&self, target: TargetGuard, action: SemanticAction) -> Result<CycleReceipt, AppError> {
+        self.dispatch(Input::Host(HostReply::SemanticAction { target, action }))
     }
 
     /// Enables collection for subsequent DOM projections and animation callbacks.

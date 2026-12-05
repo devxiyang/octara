@@ -136,3 +136,57 @@ fn inspect_v1_items_preserve_window_and_sequence_fields() {
     assert_eq!(serde_json::from_str::<EventBatch>(golden).unwrap(), expected);
     assert_eq!(serde_json::to_string(&expected).unwrap(), golden);
 }
+
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+#[test]
+fn semantic_wire_observes_dispatches_and_redacts() {
+    use octara::prelude::*;
+    use octara_core::model::semantic::{REDACTED, SEMANTIC_PROTOCOL, SemanticAction, SemanticRole};
+    use octara_inspect::{AgentAction, HeadlessDriver, conformance, protocol::WindowRef};
+
+    let mut driver = HeadlessDriver::default();
+    let count = driver.app_mut().build(|build| build.signal(0)).unwrap();
+    let window = driver
+        .app_mut()
+        .open_window(WindowOptions::default(), move |_| {
+            vstack().child((
+                hstack()
+                    .semantic_role(SemanticRole::Button)
+                    .semantic_key("increment")
+                    .semantic_label("Increment")
+                    .on_tap(move |write| write.update(count, |count| *count += 1)),
+                vstack()
+                    .sensitive()
+                    .semantic_key("private-key")
+                    .semantic_label("private-label")
+                    .test_id("private-test")
+                    .child(text("private-text").test_id("private-child")),
+            ))
+        })
+        .unwrap();
+    let request = AgentRequest::semantic(Some(WindowRef::from(window)), AgentCommand::Observe);
+    let response = driver.exchange(&serde_json::to_vec(&request).unwrap());
+    let receipt: AgentReceipt = serde_json::from_slice(&response).unwrap();
+    conformance::verify_receipt(&request, &receipt).unwrap();
+    assert_eq!(receipt.protocol, SEMANTIC_PROTOCOL);
+    assert!(receipt.snapshot.is_none());
+    let semantic = receipt.semantic.unwrap();
+    assert!(semantic.nodes.iter().any(|node| node.sensitive && node.text.as_deref() == Some(REDACTED)));
+    let button = semantic.nodes.iter().find(|node| node.key.as_deref() == Some("increment")).unwrap();
+
+    let diagnostics = driver.execute(AgentRequest::new(Some(window), AgentCommand::Observe));
+    assert_eq!(diagnostics.semantic, Some(semantic.clone()));
+    let serialized = serde_json::to_string(&diagnostics).unwrap();
+    for content in ["private-key", "private-label", "private-test", "private-text", "private-child"] {
+        assert!(!serialized.contains(content));
+    }
+
+    let request = AgentRequest::semantic(
+        None,
+        AgentCommand::Act { target: button.target, action: AgentAction::Semantic { action: SemanticAction::Activate } },
+    );
+    let delivered = driver.execute(request.clone());
+    conformance::verify_receipt(&request, &delivered).unwrap();
+    assert_eq!(delivered.handled, Some(true));
+    assert_eq!(driver.app_mut().update(|write| write.get(count)).unwrap(), 1);
+}

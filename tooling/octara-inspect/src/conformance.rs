@@ -1,6 +1,7 @@
 //! Assertions clients can share across headless, native, and browser inspection hosts.
 
 use crate::protocol::{AgentCommand, AgentReceipt, AgentRequest, Delivery, PROTOCOL, SoftwareCaptureOutcome};
+use octara_core::model::semantic::SEMANTIC_PROTOCOL;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,7 +17,8 @@ impl std::error::Error for ContractError {}
 
 /// Validate a receipt's wire contract without assuming a specific presentation backend.
 pub fn verify_receipt(request: &AgentRequest, receipt: &AgentReceipt) -> Result<(), ContractError> {
-    if receipt.protocol != PROTOCOL {
+    let expected_protocol = if request.protocol == SEMANTIC_PROTOCOL { SEMANTIC_PROTOCOL } else { PROTOCOL };
+    if receipt.protocol != expected_protocol {
         return Err(ContractError("unexpected receipt protocol"));
     }
     if request.window.is_some() && request.window != receipt.window {
@@ -37,7 +39,11 @@ pub fn verify_receipt(request: &AgentRequest, receipt: &AgentReceipt) -> Result<
         return Err(ContractError("successful command has an inconsistent delivery or code"));
     }
     match &request.command {
-        AgentCommand::Observe if !receipt.progress.settled || receipt.snapshot.is_none() => {
+        AgentCommand::Observe
+            if !receipt.progress.settled
+                || receipt.semantic.as_ref().is_none_or(|snapshot| snapshot.protocol != SEMANTIC_PROTOCOL)
+                || (expected_protocol == PROTOCOL && receipt.snapshot.is_none()) =>
+        {
             Err(ContractError("observe succeeded without a settled snapshot"))
         }
         AgentCommand::Audit if !receipt.progress.settled || receipt.findings.is_none() => {

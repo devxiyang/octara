@@ -69,9 +69,11 @@ fn audit_reports_source_and_fails_only_the_windows_with_errors() {
         AppDefinition::new()
             .window(WindowDefinition::new(options("Ready"), |_| text("Ready")))
             .window(WindowDefinition::new(options("Warning"), |_| {
-                hstack().width(30).height(30).label("Unavailable").focusable().a11y_hidden()
+                hstack().width(30).height(30).label("Unavailable").focusable().decorative()
             }))
-            .window(WindowDefinition::new(options("Broken"), |_| hstack().width(30).height(30).role(Role::Button).on_tap(|_| {})))
+            .window(WindowDefinition::new(options("Broken"), |_| {
+                hstack().width(30).height(30).semantic_role(SemanticRole::Button).on_tap(|_| {})
+            }))
     });
     let run =
         |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_octara")).arg("audit").arg("--connect").arg(&socket).args(args).output().unwrap();

@@ -418,7 +418,7 @@ The native host uses direct Metal on macOS and iOS and `wgpu` on Linux. Enable t
 
 The iOS output of `octara modules merge` enables ProMotion through `CADisableMinimumFrameDurationOnPhone` by default and preserves an explicit app value. The display and system determine the available refresh rate.
 
-Native scrollports retain the layout, text, and drawing data of unchanged children. Compatible GPU frames update the spatial offsets and reuse their instance buffers. For a small changed region in a compatible frame, the renderer redraws that region in a persistent backing texture before presenting the complete image. The native accessibility projection starts when the platform or an Inspect audit requests it.
+Native scrollports retain the layout, text, and drawing data of unchanged children. Compatible GPU frames update the spatial offsets and reuse their instance buffers. For a small changed region in a compatible frame, the renderer redraws that region in a persistent backing texture before presenting the complete image. The semantic outline is built when a client requests it.
 
 Use `octara inspect` to check committed and presented frame revisions separately. Use `octara audit` for accessible names, focus targets, and clipped text. To measure scroll and list-update work in the Octara checkout, run `cargo run --release -p octara-examples --bin scroll_bench -- 120`. That argument selects the benchmark input rate. Measure presentation with the native host and a display that supports the refresh rate you want to verify.
 
@@ -483,9 +483,9 @@ my-app = { path = "../my-app" }
 octara-host-native = "0.1"
 ```
 
-Use `cargo test -p my-app` to run headless tests for the app library on its own. Use `HeadlessDriver::launch(startup())` to launch the same app definition or open a single view for testing. The driver uses `octara-pipeline` for layout and semantics. Tests that assert painted pixels use an offscreen capture from `octara-render-metal` or `octara-render-vulkan`. Use `cargo tree -p my-app` to check whether the app library dependency graph includes desktop packages such as `octara-host-native` or `objc2`. [Cargo tree reference](https://doc.rust-lang.org/cargo/commands/cargo-tree.html) · [Cargo feature resolution](https://doc.rust-lang.org/cargo/reference/resolver.html#features)
+Use `cargo test -p my-app` to run headless tests for the app library on its own. Use `HeadlessDriver::launch(startup())` to launch the same app definition or open a single view for testing. The driver uses `octara-pipeline` for layout and reads semantics from the shared runtime. Tests that assert painted pixels use an offscreen capture from `octara-render-metal` or `octara-render-vulkan`. Use `cargo tree -p my-app` to check whether the app library dependency graph includes desktop packages such as `octara-host-native` or `objc2`. [Cargo tree reference](https://doc.rust-lang.org/cargo/commands/cargo-tree.html) · [Cargo feature resolution](https://doc.rust-lang.org/cargo/reference/resolver.html#features)
 
-Both the headless driver and live hosts accept observations and actions through `octara.inspect/1`. Get the complete target from an observation. Observe again after a node is recreated or moved to another window. Inspect receipts report delivery, the current tree revision, whether the window settled, and the committed frame. Hosts that report presentation also include the presented frame. When driving the runtime directly, `App::dispatch` and `App::advance_to` return `Result<CycleReceipt, AppError>`. The Cycle receipt reports delivery, handling, and the number of causal rounds.
+The headless driver and live inspectors accept `octara.semantic/1` observation and action requests. The `octara.inspect/1` envelope also carries geometry, audit, capture and reproduction data. Get the complete target from an observation. Observe again after a node is recreated or moved to another window. Inspect receipts report delivery, the current tree revision, whether the window settled, and the committed frame. Hosts that report presentation also include the presented frame. When driving the runtime directly, `App::dispatch` and `App::advance_to` return `Result<CycleReceipt, AppError>`. The Cycle receipt reports delivery, handling, and the number of causal rounds.
 
 ```rust
 use octara::prelude::*;
@@ -493,12 +493,12 @@ use octara_inspect::{HeadlessDriver, protocol::{AgentCommand, AgentRequest}};
 
 let mut driver = HeadlessDriver::default();
 let id = driver.app_mut().open_window(WindowOptions::default(), |_| {
-    text("Ready").test_id("status")
+    text("Ready").semantic_key("status")
 }).unwrap();
 let receipt = driver.execute(AgentRequest::new(Some(id), AgentCommand::Observe));
 assert!(receipt.ok && receipt.progress.settled);
-let snapshot = receipt.snapshot.unwrap();
-assert!(snapshot.nodes.iter().any(|node| node.test_id.as_deref() == Some("status")));
+let snapshot = receipt.semantic.unwrap();
+assert!(snapshot.nodes.iter().any(|node| node.key.as_deref() == Some("status")));
 ```
 
 The CLI calls the app library’s public `startup` function to launch a headless session. For a package named `my-app`, declare the entry in its `Cargo.toml`.
@@ -516,11 +516,15 @@ cargo run -q -p octara-cli -- inspect --manifest-path examples/Cargo.toml --json
 cargo run -q -p octara-cli -- audit --manifest-path examples/Cargo.toml --json
 ```
 
-Use `octara run` to send JSONL requests through the same protocol. Pass `--connect SOCKET` to connect to a running app. This request lists its windows.
+Open the same semantic outline with `octara inspect --tui --connect SOCKET` or `octara inspect --gui --connect SOCKET`. For an opt-in TUI host, pass its `OCTARA_TUI_INSPECT_SOCKET` path directly to either flag. These read-only viewers show the outline, labels and available actions. Terminal sources also report grid, hit-test and frame timing diagnostics. Embedded TUI hosts can call `TuiSession::semantic_snapshot` and `TuiSession::dispatch_semantic` on the session thread.
+
+Use `octara run` to send JSONL requests. Pass `--connect SOCKET` to connect to a running app inspector. This request lists its windows.
 
 ```json
-{"protocol":"octara.inspect/1","op":"list_windows"}
+{"protocol":"octara.semantic/1","op":"list_windows"}
 ```
+
+Send `{"protocol":"octara.semantic/1","op":"observe"}` for the compact outline. To activate a control, send `op: "act"` with the node's full `target` and `action: {"kind":"semantic","action":"activate"}`. Use `semantic_key` to locate a node and the complete target to act on its current allocation. Sensitive nodes redact their content and omit their keys and action hints.
 
 For native verification after source changes, launch again with `octara launch -p my-app --socket SOCKET --receipt FILE` using a fresh absolute socket path and a new receipt file. `octara launch` stages a copy of the rebuilt executable and records its SHA-256 digest and process ID. Verify that the responding process matches the receipt with `octara inspect --connect SOCKET --receipt FILE --json`. Use `octara run --connect SOCKET --require-build FILE` to check that identity before sending actions. A Cargo rebuild leaves any previously launched process running its staged executable.
 

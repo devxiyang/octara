@@ -362,7 +362,8 @@ impl AppRuntime {
                 HostReply::NativeLive { target, .. }
                 | HostReply::ScrollChanged { target, .. }
                 | HostReply::SemanticAction { target, .. }
-                | HostReply::ContextMenuRequested { target },
+                | HostReply::ContextMenuRequested { target }
+                | HostReply::ActivateRequested { target },
             ) => window.settled.is_some() && window.tree.contains_target(*target),
             Input::Host(HostReply::FocusChanged { target, .. }) => {
                 window.settled.is_some() && target.is_none_or(|target| target.node().is_some() && window.tree.contains_target(target))

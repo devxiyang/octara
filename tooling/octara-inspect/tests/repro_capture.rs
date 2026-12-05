@@ -1,7 +1,7 @@
 #![cfg(all(debug_assertions, feature = "native", not(target_arch = "wasm32")))]
 
 use octara::prelude::*;
-use octara_core::model::semantics::A11yAction;
+use octara_core::model::semantic::SemanticAction;
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, HeadlessDriver, Inspector, conformance, repro::Archive};
 
 const ENTRY: &str = "fixture::startup";
@@ -11,7 +11,7 @@ fn startup() -> AppDefinition {
         let count = build.persisted("count", || 0u32);
         hstack()
             .test_id("increment")
-            .role(Role::Button)
+            .semantic_role(SemanticRole::Button)
             .width(140)
             .height(40)
             .background(ColorToken::Accent)
@@ -41,7 +41,7 @@ fn budget_trigger_captures_a_replayable_archive_and_the_exact_action_cycle() {
     let initial = send(&mut driver, Some(window), AgentCommand::Observe).snapshot.unwrap();
     let target = initial.nodes.into_iter().find(|node| node.test_id.as_deref() == Some("increment")).unwrap().target;
     let clicked =
-        send(&mut driver, Some(window), AgentCommand::Act { target, action: AgentAction::Accessibility { action: A11yAction::Press } });
+        send(&mut driver, Some(window), AgentCommand::Act { target, action: AgentAction::Semantic { action: SemanticAction::Activate } });
     assert!(clicked.cycle.is_some_and(|cycle| cycle.delivered && cycle.handled));
     let captured = send(&mut driver, None, AgentCommand::CaptureRepro { automatic: true }).repro.unwrap();
     assert!(captured.trigger.as_deref().is_some_and(|trigger| trigger.contains("exceeded")));
@@ -74,7 +74,7 @@ fn registered_diagnostic_triggers_capture_before_the_receipt_drains_it() {
     let nodes = send(&mut driver, Some(window), AgentCommand::Observe).snapshot.unwrap().nodes;
     let target = nodes.into_iter().find(|node| node.test_id.as_deref() == Some("increment")).unwrap().target;
     let clicked =
-        send(&mut driver, Some(window), AgentCommand::Act { target, action: AgentAction::Accessibility { action: A11yAction::Press } });
+        send(&mut driver, Some(window), AgentCommand::Act { target, action: AgentAction::Semantic { action: SemanticAction::Activate } });
     assert!(clicked.diagnostics.iter().any(|item| item.code.id == diagnostic));
     let captured = send(&mut driver, None, AgentCommand::CaptureRepro { automatic: true }).repro.unwrap();
     assert_eq!(captured.trigger.as_deref(), Some("diagnostic MISSING_THEME_TOKEN"));
@@ -103,7 +103,8 @@ fn direct_frame_reference_pixels_verify_with_the_injected_provider() {
     let initial = send(&mut driver, Some(window), AgentCommand::Observe).snapshot.unwrap();
     let target = initial.nodes.into_iter().find(|node| node.test_id.as_deref() == Some("increment")).unwrap().target;
     assert!(
-        send(&mut driver, Some(window), AgentCommand::Act { target, action: AgentAction::Accessibility { action: A11yAction::Press } }).ok
+        send(&mut driver, Some(window), AgentCommand::Act { target, action: AgentAction::Semantic { action: SemanticAction::Activate } })
+            .ok
     );
 
     let recording = send(&mut driver, None, AgentCommand::CaptureRepro { automatic: false }).repro.unwrap();

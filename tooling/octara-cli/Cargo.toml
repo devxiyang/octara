@@ -44,4 +44,5 @@ octara-tui-kit.workspace = true
 libc = "0.2"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+octara-host-native.workspace = true
 notify = "9.0"

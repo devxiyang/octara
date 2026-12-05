@@ -100,3 +100,24 @@ fn semantic_projection_is_lazy_compact_guarded_and_redacted() {
     assert!(third.delta_from(&second).unwrap().removed.contains(&control.target));
     assert!(!app.dispatch(window, Input::Host(invoke())).unwrap().delivered);
 }
+
+#[test]
+fn semantic_text_actions_use_the_editor_commit_path() {
+    let mut app = App::new(|_, _| Box::new(Host));
+    let draft = app.build(|build| build.signal(String::from("old draft"))).unwrap();
+    let password = app.build(|build| build.signal(String::from("existing secret"))).unwrap();
+    let window = app
+        .open_window(WindowOptions::default(), move |_| {
+            vstack().child(text_input(draft).semantic_key("draft")).child(text_input(password).secure(true))
+        })
+        .unwrap();
+    let snapshot = app.semantic_snapshot(window).unwrap();
+    let draft_node = snapshot.nodes.iter().find(|node| node.key.as_deref() == Some("draft")).unwrap();
+    let secret_node = snapshot.nodes.iter().find(|node| node.sensitive).unwrap();
+    assert_eq!(secret_node.text.as_deref(), Some("<redacted>"));
+    let event = |target, text: &str| Input::Host(HostReply::SemanticAction { target, action: SemanticAction::SetText(text.into()) });
+    assert!(app.dispatch(window, event(draft_node.target, "새 초안")).unwrap().handled);
+    assert_eq!(app.update(|write| write.get(draft)).unwrap(), "새 초안");
+    assert!(!app.dispatch(window, event(secret_node.target, "new secret")).unwrap().handled);
+    assert_eq!(app.update(|write| write.get(password)).unwrap(), "existing secret");
+}

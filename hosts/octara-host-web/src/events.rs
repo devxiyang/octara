@@ -58,8 +58,7 @@ impl Driver {
             let Ok(consumed) = driver.cycle(|app, id| {
                 let action = driver.contact(app, id, &event).and_then(|contact| contact.action);
                 let Some(target) = action else { return Ok(false) };
-                app.dispatch(id, Input::Host(HostReply::AccessibilityAction { target, action: A11yAction::Press }))
-                    .map(|receipt| receipt.handled)
+                app.dispatch(id, Input::Host(HostReply::ActivateRequested { target })).map(|receipt| receipt.handled)
             }) else {
                 return;
             };

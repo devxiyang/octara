@@ -1,16 +1,16 @@
 //! Seeded simulation over independent retained trees and one virtual application clock.
 
-use crate::{HeadlessDriver, inspector::snapshot, protocol::TargetRef};
+use crate::{HeadlessDriver, protocol::TargetRef};
 use octara::{
     prelude::*,
-    runtime::{HostCommand, Input, cycle::AppError, engine::AccessibilityConsumer},
+    runtime::{HostCommand, Input, cycle::AppError},
     tree::{editor::EditorSession, overlay::LayerPolicy},
     view::MountBudget,
 };
 use octara_core::model::{
     ask::{Answer, Ask, AskId, PromptLevel},
     input::{ContactTarget, EditorEvent, HostReply, InteractionEvent, PointerId, PointerKind},
-    semantics::A11yAction,
+    semantic::SemanticAction,
     style::Overflow,
 };
 use octara_pipeline::NativeEngineConfig;
@@ -188,7 +188,6 @@ fn open(driver: &mut HeadlessDriver) -> Result<SimWindow, AppError> {
                 },
             )))
     })?;
-    driver.app().runtime().window(id).expect("open simulation window").set_accessibility_active(AccessibilityConsumer::Inspector, true);
     Ok(SimWindow { id, fixture: capture.get().expect("window built during open"), pointer: None })
 }
 
@@ -219,7 +218,7 @@ fn run(config: SimConfig, trace: &mut Vec<String>) -> Result<SimReport, String> 
     let mut rng = Rng(crate::repro::RandomState::from_seed(config.seed));
     let mut driver = HeadlessDriver::with_namespace(
         [0x4473_7400, config.seed],
-        NativeEngineConfig { check_a11y_cache: true, ..NativeEngineConfig::default() },
+        NativeEngineConfig { check_layout_cache: true, ..NativeEngineConfig::default() },
     );
     let app_nodes = driver.app().runtime().world().live_nodes();
     let mut windows = (0..config.windows).map(|_| open(&mut driver)).collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
@@ -252,11 +251,10 @@ fn run(config: SimConfig, trace: &mut Vec<String>) -> Result<SimReport, String> 
         }
     }
 
-    let state = driver
-        .app()
-        .runtime()
-        .windows()
-        .map(|(_, window)| serde_json::to_string(&snapshot(window, false)).map_err(|error| error.to_string()))
+    let ids: Vec<_> = driver.app().runtime().windows().map(|(&id, _)| id).collect();
+    let state = ids
+        .into_iter()
+        .map(|id| serde_json::to_string(&driver.app_mut().runtime_mut().semantic_snapshot(id)).map_err(|error| error.to_string()))
         .collect::<Result<Vec<_>, _>>()?;
     for window in &windows {
         trace.push(format!("close {:?}", window.id));
@@ -415,7 +413,7 @@ fn apply(driver: &mut HeadlessDriver, window: &mut SimWindow, action: Action) ->
         Action::Ask => {
             let node = state.tree().test_ids("ask")[0];
             let target = state.tree().guard(node);
-            driver.dispatch(id, Input::Host(HostReply::AccessibilityAction { target, action: A11yAction::Press }))?;
+            driver.dispatch(id, Input::Host(HostReply::SemanticAction { target, action: SemanticAction::Activate }))?;
         }
         Action::Advance(ms) => {
             let next = driver.app().runtime().now() + Duration::from_millis(ms);

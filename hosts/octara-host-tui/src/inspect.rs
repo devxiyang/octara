@@ -1,4 +1,4 @@
-//! Opt-in read-only terminal frame inspection over a Unix socket.
+//! Opt-in read-only semantic inspection over a Unix socket.
 
 use crate::{TuiHostEngine, TuiOptions, TuiSession};
 #[cfg(any(
@@ -46,7 +46,7 @@ pub(crate) struct Inspector {
     identity: (u64, u64),
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
-    frame: Option<u64>,
+    observed: Option<(u64, u64)>,
 }
 
 impl Inspector {
@@ -59,7 +59,8 @@ impl Inspector {
         let socket = private_socket_path(&socket)?;
         let listener = UnixListener::bind(&socket)?;
         let metadata = fs::symlink_metadata(&socket)?;
-        let mut inspector = Self { socket, identity: (metadata.dev(), metadata.ino()), shared: Arc::default(), worker: None, frame: None };
+        let mut inspector =
+            Self { socket, identity: (metadata.dev(), metadata.ino()), shared: Arc::default(), worker: None, observed: None };
         fs::set_permissions(&inspector.socket, fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
         let state = inspector.shared.clone();
@@ -72,20 +73,27 @@ impl Inspector {
         self.shared.watching.load(Ordering::Acquire)
     }
 
-    pub(crate) fn observe(&mut self, session: &TuiSession, cpu_micros: Option<u64>) {
+    pub(crate) fn observe(&mut self, session: &mut TuiSession, cpu_micros: Option<u64>) {
         if !self.watching() {
             return;
         }
-        let Some(window) = session.app().runtime().window(session.window()) else { return };
+        let id = session.window();
+        let runtime = session.app().runtime();
+        let Some(window) = runtime.window(id) else { return };
         let Some(engine) = window.host_engine::<TuiHostEngine>() else { return };
-        let frame = engine.frame_number();
-        if self.frame == Some(frame) {
+        let observation = (window.observation_revision(), engine.frame_number());
+        if self.observed == Some(observation) {
             return;
         }
-        let mut bytes = engine.inspect_frame(window.tree(), cpu_micros).to_string().into_bytes();
+        let Some(semantic) = session.semantic_snapshot() else { return };
+        let window = session.app().runtime().window(id).expect("observed window");
+        let engine = window.host_engine::<TuiHostEngine>().expect("observed terminal engine");
+        let mut snapshot = serde_json::to_value(semantic).expect("serializable semantic snapshot");
+        snapshot["terminal"] = engine.inspect_frame(window.tree(), cpu_micros);
+        let mut bytes = snapshot.to_string().into_bytes();
         bytes.push(b'\n');
         self.shared.latest.lock().expect("inspector frame lock poisoned").replace(bytes.into());
-        self.frame = Some(frame);
+        self.observed = Some(observation);
         self.shared.wake_io.notify_one();
     }
 }
@@ -248,6 +256,37 @@ mod tests {
     }
 
     #[test]
+    fn terminal_session_dispatches_the_same_guarded_semantic_action() {
+        use octara::prelude::*;
+        use octara_core::model::semantic::SemanticAction;
+
+        let mut harness = TestHarness::new(TuiOptions::default(), Capabilities::default(), (24, 6), |build| {
+            let active = build.signal(false);
+            vstack().child((
+                hstack().semantic_key("activate").semantic_label("Activate").on_tap(move |write| write.set(active, true)),
+                text(move |read: &mut ReadCx<'_>| if read.get(active) { "Active" } else { "Inactive" }),
+            ))
+        })
+        .unwrap();
+        let target = harness
+            .session_mut()
+            .semantic_snapshot()
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|node| node.key.as_deref() == Some("activate"))
+            .unwrap()
+            .target;
+        let stale = octara_core::model::identity::TargetGuard { tree: target.tree.next_generation().unwrap(), ..target };
+        let receipt = harness.session_mut().dispatch_semantic(stale, SemanticAction::Activate).unwrap();
+        assert!(!receipt.delivered && !receipt.handled);
+        let receipt = harness.session_mut().dispatch_semantic(target, SemanticAction::Activate).unwrap();
+        assert!(receipt.delivered && receipt.handled);
+        let outline = harness.session_mut().semantic_snapshot().unwrap();
+        assert!(outline.nodes.iter().any(|node| node.text.as_deref() == Some("Active")));
+    }
+
+    #[test]
     fn socket_serves_read_only_hit_grid_and_removes_its_own_endpoint() {
         let name = format!(
             "/tmp/octara-inspect-test-{}-{}",
@@ -259,7 +298,10 @@ mod tests {
         let options =
             TuiOptions { inspect_socket: Some(Box::leak(socket.clone().into_boxed_str())), inspect_from_env: false, ..Default::default() };
         let mut inspector = Inspector::open(options, Arc::new(|| {})).unwrap().unwrap();
-        let harness = TestHarness::new(options, Capabilities::default(), (12, 5), |_| octara::text("Inspect")).unwrap();
+        let mut harness = TestHarness::new(options, Capabilities::default(), (12, 5), |_| {
+            octara::vstack().child(octara::text("Inspect")).child(octara::text("private terminal text").sensitive())
+        })
+        .unwrap();
         let stream = UnixStream::connect(&socket).unwrap();
         assert_eq!(fs::metadata(&socket).unwrap().mode() & 0o777, 0o600);
         assert_eq!(peer_uid(&stream), Some(unsafe { libc::geteuid() }));
@@ -269,15 +311,19 @@ mod tests {
             assert!(Instant::now() < until);
             thread::sleep(Duration::from_millis(4));
         }
-        inspector.observe(harness.session(), Some(7));
+        inspector.observe(harness.session_mut(), Some(7));
         let mut line = String::new();
         std::io::BufReader::new(stream).read_line(&mut line).unwrap();
         let json: serde_json::Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(json["grid"]["columns"], 12);
-        assert_eq!(json["grid"]["cell_bytes"], 16);
-        assert_eq!(json["cpu_us"], 7);
-        assert!(!json["nodes"].as_array().unwrap().is_empty());
-        assert!(!json["hits"].as_array().unwrap().is_empty());
+        assert_eq!(json["terminal"]["grid"]["columns"], 12);
+        assert_eq!(json["terminal"]["grid"]["cell_bytes"], 16);
+        assert_eq!(json["terminal"]["cpu_us"], 7);
+        let semantic: octara_core::model::semantic::SemanticSnapshot = serde_json::from_str(&line).unwrap();
+        assert_eq!(semantic.protocol, octara_core::model::semantic::SEMANTIC_PROTOCOL);
+        assert!(semantic.nodes.iter().any(|node| node.text.as_deref() == Some("Inspect")));
+        assert!(semantic.nodes.iter().any(|node| node.sensitive && node.text.as_deref() == Some("<redacted>")));
+        assert!(!line.contains("private terminal text"));
+        assert!(!json["terminal"]["hits"].as_array().unwrap().is_empty());
         drop(inspector);
         assert!(!Path::new(&socket).exists());
         fs::remove_dir(name).unwrap();

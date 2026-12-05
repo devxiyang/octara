@@ -56,7 +56,7 @@ def smoke(executable):
                 target = node(before, "inc")["target"]
                 received = request(endpoint, {
                     "op": "act", "window": before["window"], "target": target,
-                    "action": {"kind": "accessibility", "action": "press"},
+                    "action": {"kind": "semantic", "action": "activate"},
                 })
                 if not received["ok"] or not received["handled"]:
                     raise RuntimeError(f"Counter action was not delivered: {received}")

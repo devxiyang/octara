@@ -39,6 +39,7 @@ impl JsonLines {
         };
         receipt.fail(&codes::INSPECT_RESPONSE, reason, receipt.delivery == Delivery::Delivered);
         receipt.snapshot = None;
+        receipt.semantic = None;
         receipt.telemetry = None;
         receipt.devtools = None;
         receipt.repro = None;

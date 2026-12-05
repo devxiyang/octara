@@ -90,7 +90,14 @@ fn reactive_dag_reports_early_cutoffs_and_updates_from_the_action_cycle() {
             let value = b.signal(0u32);
             let parity = b.memo(move |r| r.get(value) % 2);
             vstack()
-                .child(hstack().width(130).height(40).role(Role::Button).test_id("advance").on_tap(move |w| w.update(value, |n| *n += 2)))
+                .child(
+                    hstack()
+                        .width(130)
+                        .height(40)
+                        .semantic_role(SemanticRole::Button)
+                        .test_id("advance")
+                        .on_tap(move |w| w.update(value, |n| *n += 2)),
+                )
                 .child(text(move |r: &mut ReadCx<'_>| format!("Total {}", r.get(value))))
                 .child(text(move |r: &mut ReadCx<'_>| format!("Parity {}", r.get(parity))))
         })
@@ -101,7 +108,7 @@ fn reactive_dag_reports_early_cutoffs_and_updates_from_the_action_cycle() {
         inspect(
             &mut driver,
             window,
-            AgentCommand::Act { target, action: AgentAction::Accessibility { action: octara_core::model::semantics::A11yAction::Press } }
+            AgentCommand::Act { target, action: AgentAction::Semantic { action: octara_core::model::semantic::SemanticAction::Activate } }
         )
         .ok
     );

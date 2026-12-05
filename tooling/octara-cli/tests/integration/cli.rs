@@ -103,6 +103,16 @@ fn help_lists_every_command() {
 }
 
 #[test]
+fn inspector_frontends_are_explicit_and_exclusive() {
+    let (ok, help) = run(&["inspect", "--help"]);
+    assert!(ok && help.contains("--tui") && help.contains("--gui"), "{help}");
+    for incompatible in ["--gui", "--json"] {
+        let (ok, output) = run(&["inspect", "--tui", incompatible]);
+        assert!(!ok && output.contains("cannot be used with"), "{output}");
+    }
+}
+
+#[test]
 fn a_standalone_cli_has_the_public_api_and_skill() {
     let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let run = |args: &[&str]| {

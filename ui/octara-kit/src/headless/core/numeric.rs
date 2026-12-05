@@ -1,6 +1,6 @@
 //! Bounds, snapping, and numeric state shared by numeric inputs.
 
-use octara::prelude::{HandlerOutcome, NumericRange};
+use octara::prelude::NumericRange;
 
 /// Finite bounds and a positive increment for an editable numeric control.
 #[derive(Clone, Copy, Debug)]
@@ -57,10 +57,6 @@ impl Range {
 fn decimal_places(value: f64) -> usize {
     let value = value.to_string();
     value.split_once('.').map_or(0, |(_, fraction)| fraction.len())
-}
-
-pub(crate) fn consumed() -> HandlerOutcome {
-    HandlerOutcome { consumed: true, ..Default::default() }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

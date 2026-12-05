@@ -24,12 +24,7 @@ fn options() -> WindowOptions {
 }
 
 fn native_app() -> App {
-    App::new(|_, _| {
-        Box::new(
-            NativeEngine::new(NativeEngineConfig { check_a11y_cache: true, ..Default::default() })
-                .with_telemetry_backend(FrameBackend::DstHeadless),
-        )
-    })
+    App::new(|_, _| Box::new(NativeEngine::new(NativeEngineConfig::default()).with_telemetry_backend(FrameBackend::DstHeadless)))
 }
 
 fn engine(app: &App, window: WindowId) -> &NativeEngine {

@@ -4,7 +4,7 @@ use octara::declarative::{SCENE_FORMAT, ScenePacket};
 use octara::model::geometry::{LayoutBox, Point, WindowViewport};
 use octara::model::identity::TreeId;
 use octara::model::input::ContactTarget;
-use octara::model::semantics::A11yAction;
+use octara::model::semantic::SemanticAction;
 use octara::model::style::FlexDirection;
 use octara::model::theme::Color;
 use octara::prelude::{App, AppDefinition, WindowDefinition, WindowOptions, WriteCx};
@@ -119,7 +119,7 @@ fn verified_release_payload_compiles_to_an_authored_transaction() {
     let target = root.guard(card);
     assert_eq!(runtime.last_commit().unwrap().frame, Some(1));
     assert_eq!(startup.session.confirm().unwrap(), Some(version));
-    assert!(app.dispatch(windows[0], Input::Host(HostReply::AccessibilityAction { target, action: A11yAction::Press })).unwrap().handled);
+    assert!(app.dispatch(windows[0], Input::Host(HostReply::SemanticAction { target, action: SemanticAction::Activate })).unwrap().handled);
     assert_eq!(app.update(|write| write.get(selected)).unwrap(), 1);
 }
 

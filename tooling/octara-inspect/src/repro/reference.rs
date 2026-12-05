@@ -46,8 +46,10 @@ impl Reference {
             let window = app.runtime().window(id).ok_or(ReproError::Invalid("a reference window disappeared during capture"))?;
             let sampled_at = window.committed_at().unwrap_or(at);
             let layout = layout_digest(window);
-            let observation = observed_digest(window)?;
             let telemetry = window.frame_telemetry().map(|history| history.snapshot());
+            let snapshot =
+                app.runtime_mut().semantic_snapshot(id).ok_or(ReproError::Invalid("a reference window disappeared during capture"))?;
+            let observation = Sha256::digest(serde_json::to_vec(&snapshot)?).into();
             let pixels = if host.supports_capture(CaptureSource::Painted) {
                 let capture = host
                     .capture_at(app, id, CaptureSource::Painted, sampled_at)
@@ -60,11 +62,6 @@ impl Reference {
         }
         Ok(Self { at, windows })
     }
-}
-
-fn observed_digest(window: &WindowRuntime) -> Result<[u8; 32], ReproError> {
-    let observation = crate::inspector::snapshot(window, false);
-    Ok(Sha256::digest(serde_json::to_vec(&observation)?).into())
 }
 
 fn pixel_digest(picture: &Picture) -> [u8; 32] {

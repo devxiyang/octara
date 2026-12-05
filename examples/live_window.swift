@@ -40,7 +40,7 @@ case "close", "size":
         }
         exit(0)
     }
-    // AccessKit may also expose an application-root entry; use only a native close button.
+    // Use the native close button for this window.
     for window in windows {
         var button: CFTypeRef?
         if AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button) == .success,

@@ -188,7 +188,7 @@ fn dark_env_rebases_the_palette_and_tracks_sources_through_portals() {
 }
 
 #[test]
-fn disabled_environment_blocks_portal_clicks_tab_focus_and_accessibility() {
+fn disabled_environment_blocks_portal_clicks_tab_focus_and_semantic_actions() {
     use octara::runtime::EnvOverrides;
     let mut driver = driver();
     let hits = driver.app_mut().build(|build| build.signal(0)).unwrap();
@@ -203,7 +203,7 @@ fn disabled_environment_blocks_portal_clicks_tab_focus_and_accessibility() {
                         hstack()
                             .size(36)
                             .test_id("disabled-portal-control")
-                            .role(Role::Button)
+                            .semantic_role(SemanticRole::Button)
                             .focusable()
                             .on_tap(move |write| write.update(hits, |count| *count += 1))
                     },
@@ -219,9 +219,9 @@ fn disabled_environment_blocks_portal_clicks_tab_focus_and_accessibility() {
     let pos = Point::new(bounds.x + 4.0, bounds.y + 4.0);
     let window_target = observe(&mut driver, id).target;
     let _ = act(&mut driver, id, window_target, AgentAction::Tap { pos, modifiers: Modifiers::empty() });
-    let invoked = act(&mut driver, id, disabled, AgentAction::Accessibility { action: A11yAction::Press });
+    let invoked = act(&mut driver, id, disabled, AgentAction::Semantic { action: SemanticAction::Activate });
     assert!(!invoked.ok || invoked.handled != Some(true));
-    let focused = act(&mut driver, id, disabled, AgentAction::Accessibility { action: A11yAction::Focus });
+    let focused = act(&mut driver, id, disabled, AgentAction::Focus);
     assert!(!focused.ok || focused.handled != Some(true));
     let window_target = observe(&mut driver, id).target;
     assert!(act(&mut driver, id, window_target, AgentAction::Key { event: KeyEvent::new(Key::Tab, Modifiers::empty()) }).ok);

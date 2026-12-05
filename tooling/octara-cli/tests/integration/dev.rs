@@ -1,7 +1,7 @@
 //! Exercise the native dev runner with an actual Cargo source rebuild.
 
 use octara_cli::live::Client;
-use octara_core::model::semantics::A11yAction;
+use octara_core::model::semantic::SemanticAction;
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest};
 use std::{
     fs, io,
@@ -26,7 +26,7 @@ pub fn startup() -> AppDefinition {
         });
         vstack()
             .child(text(move |r: &mut ReadCx<'_>| format!("alpha {} {}", r.get(saved), r.get(transient))).test_id("value"))
-            .child(hstack().role(Role::Button).label("Increment").test_id("increment").width(100).height(40).on_tap(move |w| {
+            .child(hstack().semantic_role(SemanticRole::Button).label("Increment").test_id("increment").width(100).height(40).on_tap(move |w| {
                 w.update(saved, |n| *n += 1);
                 w.update(transient, |n| *n += 1);
             }))
@@ -150,8 +150,10 @@ fn dev_rebuilds_with_persisted_state_and_reaps_each_native_app() {
     let initial = observe(&socket, "alpha 4 0");
     let build = initial.build.unwrap();
     let increment = initial.snapshot.unwrap().nodes.into_iter().find(|node| node.test_id.as_deref() == Some("increment")).unwrap();
-    let action =
-        request(&socket, AgentCommand::Act { target: increment.target, action: AgentAction::Accessibility { action: A11yAction::Press } });
+    let action = request(
+        &socket,
+        AgentCommand::Act { target: increment.target, action: AgentAction::Semantic { action: SemanticAction::Activate } },
+    );
     assert_eq!(action.handled, Some(true));
     observe(&socket, "alpha 5 1");
 

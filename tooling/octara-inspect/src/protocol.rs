@@ -1,4 +1,4 @@
-//! The octara.inspect/1 command and receipt schema.
+//! Command and receipt schemas for semantic and diagnostic inspection.
 
 use octara::runtime::RestartState;
 use octara_core::model::{
@@ -8,7 +8,8 @@ use octara_core::model::{
     geometry::{LayoutBox, Point, SlotOrigin, Vec2, WindowViewport},
     identity::{EditorSessionId, TargetGuard, WindowId},
     input::{Button, EditorEvent, KeyEvent, Modifiers, PointerId, PointerKind},
-    semantics::{A11yAction, Checked, Relations, Role},
+    semantic::{SEMANTIC_PROTOCOL, SemanticAction, SemanticRole, SemanticSnapshot},
+    semantics::{Checked, Relations, TextPosition},
     telemetry::FrameTelemetrySnapshot,
 };
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,11 @@ impl AgentRequest {
     pub fn new(window: Option<WindowId>, command: AgentCommand) -> Self {
         let protocol = if matches!(command, AgentCommand::PollEvents { .. }) { events::EVENT_PROTOCOL } else { PROTOCOL };
         Self { protocol: protocol.into(), window: window.map(WindowRef::from), command }
+    }
+
+    /// Request a compact observation or guarded semantic action.
+    pub fn semantic(window: Option<WindowRef>, command: AgentCommand) -> Self {
+        Self { protocol: SEMANTIC_PROTOCOL.into(), window, command }
     }
 }
 
@@ -152,9 +158,16 @@ pub enum AgentAction {
     Editor {
         event: Box<EditorEvent>,
     },
-    Accessibility {
-        action: A11yAction,
+    Semantic {
+        action: SemanticAction,
     },
+    /// Move visible keyboard focus to the guarded node.
+    Focus,
+    /// Set or clear a retained document selection through the host input route.
+    DocumentSelection {
+        positions: Option<[TextPosition; 2]>,
+    },
+    ContextMenu,
     MenuCommand {
         name: String,
     },
@@ -203,6 +216,9 @@ pub struct AgentReceipt {
     pub cycle: Option<octara::CycleReceipt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<TreeSnapshot>,
+    /// The compact cross-host outline. Layout and editor diagnostics live in `snapshot`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<SemanticSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<FrameTelemetrySnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -248,6 +264,7 @@ impl AgentReceipt {
             handled: None,
             cycle: None,
             snapshot: None,
+            semantic: None,
             telemetry: None,
             devtools: None,
             events: None,
@@ -298,7 +315,7 @@ pub struct NodeSnapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env_sources: Vec<octara_core::runtime::EnvSource>,
     pub test_id: Option<String>,
-    pub role: Option<Role>,
+    pub role: Option<SemanticRole>,
     pub label: Option<String>,
     pub checked: Option<Checked>,
     pub relations: Relations<TargetRef>,

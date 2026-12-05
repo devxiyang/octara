@@ -13,7 +13,7 @@ Declare the app entry point in the library crate’s `Cargo.toml` (`[package.met
 - **Verify, audit, and drive UI (headless & live)**
   - `octara check -p my-app [--json]` — check runtime diagnostics and frame settling across light/dark themes and phone/desktop sizes.
   - `octara audit -p my-app [--json]` (or `--connect SOCKET`) — detect text clipping, missing accessible names, and invalid focus targets with `provenance.file` and `provenance.line` (exit code 1 on errors).
-  - `octara inspect -p my-app [--json]` (or `--connect SOCKET --receipt FILE`) — inspect the semantic tree, geometry, and frame progress; `octara inspect repro` captures reproduction archives.
+  - `octara inspect -p my-app [--json]` (or `--connect SOCKET --receipt FILE`) — inspect the semantic tree, geometry, and frame progress. Pass `--tui` or `--gui` to open a read-only viewer. `octara inspect repro` captures reproduction archives.
   - `octara launch -p my-app --socket SOCKET --receipt FILE` — launch the native host with an Inspector Unix socket and a SHA-256 build receipt.
   - `octara run -p my-app` (or `--connect SOCKET --require-build FILE [--script FILE]`) — drive interactive `octara.inspect/1` sessions (`list_windows`, `observe`, `act`, `painted` screenshot captures).
   - `octara replay` — rebuild and verify a deterministic reproduction archive.
@@ -66,7 +66,7 @@ Keep the app library (`my-app`, depending on `octara` and dev-depending on `octa
 - For live native verification:
   1. Run `octara check -p my-app` and `octara audit -p my-app --json`.
   2. Launch with `octara launch -p my-app --socket SOCKET --receipt FILE` (use a fresh socket + receipt after every source change; Cargo rebuilds do not replace an already-staged running process).
-  3. Drive with `octara run --connect SOCKET --require-build FILE` using one `octara.inspect/1` JSON line per request (`list_windows` → `observe` → `act` passing the snapshot’s `target` verbatim; look up payloads with `octara vocab AgentRequest` and `octara vocab AgentAction`).
+  3. Drive with `octara run --connect SOCKET --require-build FILE` using one `octara.semantic/1` JSON line per request (`list_windows` → `observe` → `act` passing the node’s `target` verbatim). Use `octara.inspect/1` for capture and diagnostics. Look up payloads with `octara vocab AgentRequest` and `octara vocab AgentAction`.
   4. Verify `delivery`, `progress.settled`, `progress.committed_frame`, and `progress.presented_frame`, then confirm state with a follow-up `observe` (or a `painted` capture for pixels). On `STALE_TARGET`, re-observe before retrying.
 - Native hosts render with Metal and `CAMetalDisplayLink` on macOS and iOS. The Web host uses DOM with optional WebGPU. Use Release builds when measuring frame timing.
 

@@ -6,7 +6,7 @@ mod patch;
 
 pub(crate) use patch::apply;
 
-use crate::inspector::snapshot;
+use crate::inspector::observe;
 use crate::protocol::devtools::{BoxModel, CausalCycle, DevtoolsSnapshot, ReactiveGraph, ReactiveKind, ReactiveNode};
 use crate::{AgentReceipt, InspectHost};
 use octara::runtime::arena::NodeKind;
@@ -73,9 +73,9 @@ impl Observations {
             self.painting[&id].write(window, &mut observation);
             observation
         };
-        receipt.snapshot = Some(snapshot(window, picking));
         receipt.telemetry = window.frame_telemetry().map(|history| history.snapshot());
         receipt.devtools = Some(observation);
+        observe(app, id, picking, receipt);
     }
 }
 

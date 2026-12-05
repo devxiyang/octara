@@ -219,15 +219,13 @@ fn callbacks_from_a_failed_mount_are_discarded() {
 
 #[test]
 fn null_and_ram_frames_publish_identical_headless_logic() {
-    use super::{accessible, active_editor, target};
+    use super::{active_editor, handled, target};
     use octara::runtime::Input;
     use octara_core::model::{
         input::EditorEvent,
-        semantics::A11yAction,
         text::{CommitKind, TextEdit},
     };
-    use octara_core::runtime::engine::AccessibilityConsumer;
-    use octara_inspect::HeadlessDriver;
+    use octara_inspect::{AgentAction, HeadlessDriver};
     use octara_render::frame::{DrawKind, DrawPayload, assets::GlyphAtlasPolicy};
 
     let run = |mut driver: HeadlessDriver, retains_frame| {
@@ -259,11 +257,10 @@ fn null_and_ram_frames_publish_identical_headless_logic() {
                 .child(hstack().height(180).shrink(0.0).background(rgb(0x203040)))
         }));
         let window = driver.launch(definition).unwrap()[0];
-        driver.app().runtime().window(window).unwrap().set_accessibility_active(AccessibilityConsumer::Inspector, true);
         let field = target(&driver, window, "field");
         let gauge = NativeId::from(target(&driver, window, "gauge").node().unwrap());
         let port = target(&driver, window, "port").node().unwrap();
-        accessible(&mut driver, window, field, A11yAction::Focus);
+        handled(&mut driver, window, field, AgentAction::Focus);
         let editor = active_editor(&mut driver, window);
         let event = EditorEvent::Edit {
             session: editor.session,
@@ -288,22 +285,22 @@ fn null_and_ram_frames_publish_identical_headless_logic() {
         }
 
         let field_id = field.node().unwrap();
-        driver
+        let semantic = driver.app_mut().runtime_mut().semantic_snapshot(window).unwrap();
+        assert!(semantic.nodes.iter().any(|node| node.target == field));
+        let observations = driver
             .with_sampled_frame(window, |sample| {
                 let geometry = sample.geometry(field_id).unwrap();
                 let hit = sample.hit_test(Point::new(8.0, 12.0)).unwrap();
                 assert_eq!(hit.hit, field);
                 let selection = sample.selection(field_id).expect("nonempty editor selection");
                 let caret = sample.editor_caret().expect("active editor caret");
-                let mut a11y = sample.accessibility().expect("active accessibility tree").clone();
-                a11y.nodes.sort_unstable_by_key(|(id, _)| *id);
-                assert!(a11y.nodes.iter().any(|(id, _)| id.0 == u64::from(field_id.bits())));
                 let placement = sample.native_placement(gauge).expect("sampled native view");
                 assert!(placement.visible);
                 assert_eq!(state.borrow().placements.last(), Some(placement));
-                (geometry, hit, selection, caret, a11y, sample.placement_plan.clone())
+                (geometry, hit, selection, caret, sample.placement_plan.clone())
             })
-            .unwrap()
+            .unwrap();
+        (observations, semantic)
     };
 
     assert_eq!(run(driver(), false), run(driver().with_ram_frames(), true));

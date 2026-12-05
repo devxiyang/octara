@@ -184,6 +184,7 @@ impl AppRuntime {
                 true
             }
             HostReply::SemanticAction { target, action } => self.route_semantic(id, target, action, routed),
+            HostReply::ActivateRequested { target } => self.activate_guarded(id, target),
             HostReply::ContextMenuRequested { target } => {
                 target.node().is_some_and(|node| self.windows[&id].tree.is_interactive(node) && self.context_menu(id, node, None))
             }

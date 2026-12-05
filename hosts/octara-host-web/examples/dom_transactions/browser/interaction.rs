@@ -507,16 +507,23 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
             toggles.set(Some(show_child));
             hstack()
                 .test_id("composite")
+                .semantic_key("test-toggle")
                 .checkbox_style()
                 .semantic_role(SemanticRole::Toggle)
                 .checked(Checked::Mixed)
+                .on_tap(move |write| write.set(show_child, true))
                 .child(show(move |r| r.get(show_child), |_| text("Now visible").test_id("child")))
         }
     })?;
     let composite = element(&surface, "composite");
     assert_ne!(composite.local_name(), "input");
     let visible = toggles.get().expect("mounted show signal");
-    app.update(|w| w.set(visible, true)).unwrap();
+    let outline = app.semantic_snapshot().expect("live Web semantic snapshot");
+    assert_eq!(outline.protocol, SEMANTIC_PROTOCOL);
+    let toggle = outline.nodes.iter().find(|node| node.key.as_deref() == Some("test-toggle")).unwrap();
+    assert_eq!(toggle.role, SemanticRole::Toggle);
+    assert!(app.dispatch_semantic(toggle.target, SemanticAction::Activate).unwrap().handled);
+    assert!(app.update(|read| read.get(visible)).unwrap());
     assert!(composite.contains(Some(&element(&surface, "child"))));
     assert_eq!(composite.get_attribute("aria-checked").as_deref(), Some("mixed"));
     drop(app);

@@ -497,6 +497,7 @@ pub enum HostReply {
     ExitFinished(ExitTicket),
     SemanticAction { target: TargetGuard, action: SemanticAction },
     ContextMenuRequested { target: TargetGuard },
+    ActivateRequested { target: TargetGuard },
 }
 
 /// The cursor requested by the active target.

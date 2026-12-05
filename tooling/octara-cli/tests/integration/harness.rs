@@ -1,6 +1,6 @@
 //! The generated driver builds and acts on real authored application entries.
 
-use octara_core::model::semantics::A11yAction;
+use octara_core::model::semantic::{SEMANTIC_PROTOCOL, SemanticAction};
 use octara_inspect::{AgentAction, AgentCommand, AgentReceipt, AgentRequest, protocol::Delivery};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -37,6 +37,7 @@ fn check_inspect_and_run_the_declared_counter() {
     let json = success(counter(&["inspect", "--json", "--size", "390x844", "--theme", "dark"]).output().unwrap());
     let inspected: AgentReceipt = serde_json::from_str(&json).unwrap();
     assert_eq!(inspected.protocol, "octara.inspect/1");
+    assert_eq!(inspected.semantic.as_ref().unwrap().protocol, SEMANTIC_PROTOCOL);
     assert!(inspected.progress.settled);
     assert_eq!(inspected.progress.presented_frame, None);
     let snapshot = inspected.snapshot.unwrap();
@@ -52,11 +53,12 @@ fn check_inspect_and_run_the_declared_counter() {
     let refused = send(
         &mut input,
         &mut output,
-        AgentCommand::Act { target: stale_target, action: AgentAction::Accessibility { action: A11yAction::Press } },
+        AgentCommand::Act { target: stale_target, action: AgentAction::Semantic { action: SemanticAction::Activate } },
     );
     assert_eq!(refused.code.as_deref(), Some("STALE_TARGET"));
     assert_eq!(refused.delivery, Delivery::Refused);
-    let act = send(&mut input, &mut output, AgentCommand::Act { target, action: AgentAction::Accessibility { action: A11yAction::Press } });
+    let act =
+        send(&mut input, &mut output, AgentCommand::Act { target, action: AgentAction::Semantic { action: SemanticAction::Activate } });
     assert!(act.ok, "{act:?}");
     assert_eq!(act.delivery, Delivery::Delivered);
     assert_eq!(act.handled, Some(true));
@@ -74,7 +76,7 @@ fn check_inspect_and_run_the_declared_counter() {
         &script,
         concat!(
             "// observe and stop at the first refused request\n",
-            "{\"protocol\":\"octara.inspect/1\",\"op\":\"observe\"}\n",
+            "{\"protocol\":\"octara.semantic/1\",\"op\":\"observe\"}\n",
             "{\"protocol\":\"unsupported\",\"op\":\"observe\"}\n",
             "{\"protocol\":\"octara.inspect/1\",\"op\":\"list_windows\"}\n",
         ),
@@ -86,6 +88,8 @@ fn check_inspect_and_run_the_declared_counter() {
         String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(replies.len(), 2);
     assert!(replies[0].ok);
+    assert_eq!(replies[0].protocol, SEMANTIC_PROTOCOL);
+    assert!(replies[0].semantic.is_some());
     assert_eq!(replies[1].code.as_deref(), Some("INSPECT_PROTOCOL"));
     assert_eq!(replies[1].delivery, Delivery::Refused);
 }

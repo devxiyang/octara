@@ -56,6 +56,10 @@ impl Session {
 
     pub(crate) fn command(&mut self, window: Option<WindowRef>, command: AgentCommand) -> Result<AgentReceipt, String> {
         let request = AgentRequest { window, ..AgentRequest::new(None, command) };
+        self.exchange(request)
+    }
+
+    pub(crate) fn exchange(&mut self, request: AgentRequest) -> Result<AgentReceipt, String> {
         let line = serde_json::to_string(&request).map_err(|error| error.to_string())?;
         self.request(&line)
     }
@@ -181,31 +185,32 @@ fn observation_text(out: &mut String, receipt: &AgentReceipt) {
             progress.committed_frame,
             progress.presented_frame,
         );
+    }
+    if let Some(semantic) = &receipt.semantic {
+        let _ = writeln!(out, "{} revision {}", semantic.protocol, semantic.revision);
+        let diagnostics: HashMap<_, _> = receipt.snapshot.iter().flat_map(|tree| &tree.nodes).map(|node| (node.target, node)).collect();
+        let focused = receipt.snapshot.as_ref().and_then(|snapshot| snapshot.focus);
         let mut depths = HashMap::new();
-        for node in &snapshot.nodes {
+        for node in &semantic.nodes {
             let depth = node.parent.and_then(|target| depths.get(&target)).map_or(0, |parent| parent + 1);
             depths.insert(node.target, depth);
-            let role = node.role.map_or_else(|| "node".into(), |role| format!("{role:?}"));
-            let _ = write!(out, "{:indent$}{role}", "", indent = depth * 2);
-            if let Some(id) = &node.test_id {
-                let _ = write!(out, " #{id}");
+            let _ = write!(out, "{:indent$}{:?}", "", node.role, indent = depth * 2);
+            let diagnostic = diagnostics.get(&node.target);
+            if let Some(key) = node.key.as_ref().or_else(|| diagnostic.and_then(|node| node.test_id.as_ref())) {
+                let _ = write!(out, " #{key}");
             }
-            if let Some(label) = node.label.as_ref().or(node.text.as_ref()) {
-                let _ = write!(out, " {label:?}");
+            for content in [node.label.as_ref(), node.text.as_ref().filter(|text| Some(*text) != node.label.as_ref())].into_iter().flatten()
+            {
+                let _ = write!(out, " {content:?}");
             }
-            if let Some(value) = &node.value {
-                let _ = write!(out, " value={value:?}");
-            }
-            if let Some(geometry) = node.geometry {
+            if let Some(geometry) = diagnostic.and_then(|node| node.geometry) {
                 let rect = geometry.rect;
                 let _ = write!(out, " {},{} {}×{}", rect.x, rect.y, rect.w, rect.h);
             }
-            if !node.shown {
-                *out += " [hidden]";
-            } else if node.interactive {
-                *out += " [interactive]";
+            if !node.actions.is_empty() {
+                let _ = write!(out, " [interactive]");
             }
-            if snapshot.focus == Some(node.target) {
+            if focused == Some(node.target) {
                 *out += " [focused]";
             }
             out.push('\n');

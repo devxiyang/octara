@@ -1,5 +1,6 @@
 //! A serialized JSON-lines connection to an inspection host.
 
+use octara_core::model::semantic::SEMANTIC_PROTOCOL;
 use octara_inspect::protocol::{AgentReceipt, PROTOCOL};
 use std::io::BufRead;
 use std::path::Path;
@@ -70,7 +71,7 @@ pub fn read_reply(stream: &mut impl BufRead) -> Result<AgentReceipt, String> {
         return Err(if reply.len() > MAX_REPLY_BYTES { "reply exceeds 32 MiB" } else { "host disconnected before a complete reply" }.into());
     }
     let receipt: AgentReceipt = serde_json::from_slice(&reply).map_err(|error| format!("unreadable receipt: {error}"))?;
-    if receipt.protocol != PROTOCOL {
+    if !matches!(receipt.protocol.as_str(), PROTOCOL | SEMANTIC_PROTOCOL) {
         return Err(format!("unsupported receipt protocol `{}`", receipt.protocol));
     }
     Ok(receipt)

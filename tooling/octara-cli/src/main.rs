@@ -14,13 +14,13 @@ mod bundle;
 mod capture;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod dev;
+mod inspect_view;
 mod launch;
 mod modules;
 mod receipt;
 mod release;
 mod repro;
 mod session;
-mod tui_inspect;
 mod web;
 
 #[derive(Parser)]
@@ -77,9 +77,12 @@ enum Command {
         /// Inspect an existing window at its OCTARA_INSPECT Unix socket, without building a harness.
         #[arg(long, value_name = "SOCKET", conflicts_with_all = ["manifest_path", "package", "size", "theme"])]
         connect: Option<std::path::PathBuf>,
-        /// Open a live TUI inspector for a configured terminal snapshot socket.
-        #[arg(long, num_args = 0..=1, default_missing_value = "-", value_name = "SOCKET", conflicts_with_all = ["connect", "manifest_path", "package", "json"])]
+        /// Open the terminal inspector. Pass a TUI socket or use --connect for an app inspector.
+        #[arg(long, num_args = 0..=1, default_missing_value = "-", value_name = "SOCKET", conflicts_with_all = ["gui", "json"])]
         tui: Option<PathBuf>,
+        /// Open the graphical inspector. Pass a TUI socket or use --connect for an app inspector.
+        #[arg(long, num_args = 0..=1, default_missing_value = "-", value_name = "SOCKET", conflicts_with = "json")]
+        gui: Option<PathBuf>,
         /// Compare the connected window with a receipt from `octara launch`.
         #[arg(long, value_name = "FILE", requires = "connect")]
         receipt: Option<std::path::PathBuf>,
@@ -90,7 +93,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Audit the app's settled windows for text clipping, accessibility names and focus targets.
+    /// Audit the app's settled windows for text clipping, semantic labels and focus targets.
     /// Exit 1 for errors in the report or 2 if the audit cannot run.
     Audit {
         #[command(flatten)]
@@ -294,9 +297,12 @@ fn main() -> ExitCode {
         Command::Explain { code, json } => explain(&mut out, code.as_deref(), json),
         Command::Check { app, json } => check(&mut out, &app, json),
         Command::Inspect { action: Some(action), .. } => result(action.run(&mut out).map(|()| ExitCode::SUCCESS)),
-        Command::Inspect { action: None, tui: Some(socket), .. } => result(tui_inspect::run(socket).map(|()| ExitCode::SUCCESS)),
-        Command::Inspect { action: None, app, window, connect, receipt, window_id, json, tui: None } => {
-            result(session::inspect(&mut out, &app, &window, connect.as_deref(), receipt.as_deref(), window_id, json))
+        Command::Inspect { action: None, app, window, connect, receipt, window_id, json, tui, gui } => {
+            result(if let Some((viewer, socket)) = inspect_view::Viewer::selected(tui, gui) {
+                viewer.run(socket, &app, &window, connect.as_deref(), receipt.as_deref(), window_id).map(|()| ExitCode::SUCCESS)
+            } else {
+                session::inspect(&mut out, &app, &window, connect.as_deref(), receipt.as_deref(), window_id, json)
+            })
         }
         Command::Audit { app, window, connect, window_id, json } => {
             result(audit::run(&mut out, &app, &window, connect.as_deref(), window_id, json))

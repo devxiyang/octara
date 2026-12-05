@@ -11,7 +11,7 @@ fn tooltip_portal(driver: &HeadlessDriver, id: WindowId) -> Option<NodeId> {
     let tree = driver.app().runtime().window(id).unwrap().tree();
     let mut tooltips = tree
         .overlay_nodes()
-        .filter(|&node| tree.is_live(node) && tree.semantics(node).is_some_and(|slot| slot.role == Some(Role::Tooltip)));
+        .filter(|&node| tree.is_live(node) && tree.semantics(node).is_some_and(|slot| slot.role == Some(SemanticRole::Status)));
     let tooltip = tooltips.next();
     assert!(tooltips.next().is_none());
     tooltip

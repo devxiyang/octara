@@ -184,7 +184,7 @@ impl Driver {
             #[cfg(all(unix, feature = "inspect"))]
             if let Some(inspector) = &mut self.inspector {
                 let cpu = cpu_before.and_then(|start| crate::inspect::thread_cpu_micros().map(|end| end.saturating_sub(start)));
-                inspector.observe(&self.session, cpu);
+                inspector.observe(&mut self.session, cpu);
             }
         }
         if let Some(error) = self.session.take_output_error() {

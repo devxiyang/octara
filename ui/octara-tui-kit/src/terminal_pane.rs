@@ -85,6 +85,7 @@ pub fn terminal_pane(build: &mut BuildCx<'_>, options: TerminalPaneOptions) -> E
     let drag_name = name.clone();
     let clipboard = build.env_key::<TuiClipboardKey>();
     let input = pane.clone();
+    let semantic_scroll = pane.clone();
     let paste = pane;
     vstack()
         .id(name)
@@ -92,7 +93,27 @@ pub fn terminal_pane(build: &mut BuildCx<'_>, options: TerminalPaneOptions) -> E
         .min_width(0)
         .min_height(0)
         .focusable()
-        .label("Embedded terminal")
+        .semantic_role(SemanticRole::Terminal)
+        .semantic_label("Embedded terminal")
+        .semantic_data(move |read| {
+            let bounds = read.get(geometry).map_or_else(Rect::default, |layout| layout.rect);
+            crate::semantic::object([
+                ("columns", (bounds.w as u32).into()),
+                ("rows", (bounds.h as u32).into()),
+                ("focused", read.get(focused).into()),
+            ])
+        })
+        .semantic_action("scrollback", "scrollback(direction)", move |write, args| {
+            let Some(direction) = args.and_then(SemanticValue::as_str) else { return false };
+            let up = match direction {
+                "up" => true,
+                "down" => false,
+                _ => return false,
+            };
+            semantic_scroll.scroll(up);
+            refresh(write, revision);
+            true
+        })
         .observe_geometry(geometry)
         .frame_buffer_with(move |read| read.get(frame))
         .on_focus(move |write| {

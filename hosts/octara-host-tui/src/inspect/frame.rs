@@ -9,14 +9,15 @@ impl TuiHostEngine {
     }
 
     pub(crate) fn inspect_frame(&self, tree: &Tree, cpu_micros: Option<u64>) -> Value {
-        let nodes: Vec<_> = tree
+        let bounds: Vec<_> = tree
             .nodes()
+            .filter(|(id, _)| !tree.is_semantically_sensitive(*id))
             .take(4096)
-            .map(|(id, node)| {
+            .map(|(id, _)| {
                 json!({
                     "id": format!("{id:?}"),
-                    "parent": tree.logical_parent(id).map(|p| format!("{p:?}")),
-                    "kind": format!("{:?}", node.kind),
+                    "target": tree.guard(id),
+                    "id": format!("{id:?}"),
                     "bounds": self.interaction_bounds(tree, id),
                 })
             })
@@ -26,7 +27,6 @@ impl TuiHostEngine {
         let cells = (0..grid.rows).flat_map(|row| grid.row(row));
         let colored = cells.filter(|cell| cell.fg != 0 || cell.bg != 0).count();
         json!({
-            "version": 1,
             "frame": self.frame,
             "cpu_us": cpu_micros,
             "paint_us": self.console.as_ref().and_then(|log| log.last_frame_time()).map(|time| time.as_micros() as u64),
@@ -38,7 +38,7 @@ impl TuiHostEngine {
             "focus": tree.focus().map(|id| format!("{id:?}")),
             "selections": tree.document_selections().count(),
             "grid": { "columns": grid.cols, "rows": grid.rows, "colored": colored, "cell_bytes": size_of::<crate::Cell>() },
-            "nodes": nodes,
+            "bounds": bounds,
             "hits": hits,
         })
     }
