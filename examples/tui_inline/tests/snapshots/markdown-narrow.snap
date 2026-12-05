@@ -1,0 +1,65 @@
+42×30
+
+Overview
+──────────────────────────────────────────
+
+
+Details
+
+▎ Note
+▎ Keep the body quiet.
+
+字段: 名称
+Value: 一二三四五六
+
+
+  diff · 3 lines               [Copy]
+  @@ -1 +1 @@
+  1 − old line
+  1 + new line
+
+
+
+
+
+
+
+
+
+
+
+
+-- styles --
+1:0..8 fg=#e7e8ea bg=- attrs=1
+2:0..42 fg=#41454c bg=- attrs=0
+5:0..7 fg=#e7e8ea bg=- attrs=1
+7:0..1 fg=#9eb9d5 bg=- attrs=0
+7:2..6 fg=#e8e8e9 bg=- attrs=1
+8:0..1 fg=#9eb9d5 bg=- attrs=0
+8:2..22 fg=#e8e8e9 bg=- attrs=0
+10:0..6 fg=#e8e8e9 bg=- attrs=1
+10:6..10 fg=#e8e8e9 bg=- attrs=0
+11:0..7 fg=#e8e8e9 bg=- attrs=1
+11:7..19 fg=#e8e8e9 bg=- attrs=0
+13:0..42 fg=- bg=#1d1e22 attrs=0
+14:0..2 fg=- bg=#1d1e22 attrs=0
+14:2..16 fg=#9298a2 bg=#1d1e22 attrs=0
+14:16..31 fg=- bg=#1d1e22 attrs=0
+14:31..37 fg=#9298a2 bg=#1d1e22 attrs=0
+14:37..42 fg=- bg=#1d1e22 attrs=0
+15:0..2 fg=- bg=#1d1e22 attrs=0
+15:2..13 fg=#9298a2 bg=#1d1e22 attrs=0
+15:13..42 fg=- bg=#1d1e22 attrs=0
+16:0..2 fg=- bg=#1d1e22 attrs=0
+16:2..6 fg=#e7e8ea bg=#402e36 attrs=0
+16:6..9 fg=#edb4bc bg=#402e36 attrs=9
+16:9..14 fg=#e7e8ea bg=#402e36 attrs=0
+16:14..40 fg=- bg=#402e36 attrs=0
+16:40..42 fg=- bg=#1d1e22 attrs=0
+17:0..2 fg=- bg=#1d1e22 attrs=0
+17:2..6 fg=#e7e8ea bg=#263a32 attrs=0
+17:6..9 fg=#a8d4ba bg=#263a32 attrs=9
+17:9..14 fg=#e7e8ea bg=#263a32 attrs=0
+17:14..40 fg=- bg=#263a32 attrs=0
+17:40..42 fg=- bg=#1d1e22 attrs=0
+18:0..42 fg=- bg=#1d1e22 attrs=0

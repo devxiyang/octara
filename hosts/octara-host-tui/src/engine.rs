@@ -141,28 +141,15 @@ impl TuiHostEngine {
 
     pub(crate) fn pointer_shape(&self, tree: &Tree, col: usize, row: usize) -> octara::tui::TuiPointer {
         use octara::tui::TuiPointer;
-        use octara_core::model::{input::CursorStyle, semantics::Role};
-        let Some(hit) = self.pointer(col, row).and_then(|pos| self.hits.hit(pos, self.mapping)) else {
-            return TuiPointer::Default;
-        };
-        std::iter::successors(Some(hit), |&node| tree.logical_parent(node))
-            .find_map(|node| {
-                let cursor = match tree.visual(node).cursor {
-                    Some(CursorStyle::IBeam) => TuiPointer::Text,
-                    Some(CursorStyle::ResizeLeftRight | CursorStyle::ResizeColumn) => TuiPointer::HorizontalResize,
-                    Some(CursorStyle::ResizeUpDown | CursorStyle::ResizeRow) => TuiPointer::VerticalResize,
-                    Some(CursorStyle::PointingHand) => TuiPointer::Link,
-                    _ if tree.editor(node).is_some() => TuiPointer::Text,
-                    _ if tree.link(node).is_some()
-                        || tree.semantics(node).is_some_and(|slot| matches!(slot.role, Some(Role::Button | Role::Tab | Role::Link))) =>
-                    {
-                        TuiPointer::Link
-                    }
-                    _ => return None,
-                };
-                Some(cursor)
-            })
-            .unwrap_or_default()
+        use octara_core::{model::input::CursorStyle, tree::resolve_cursor};
+        let hit = self.pointer(col, row).and_then(|pos| self.hits.hit(pos, self.mapping));
+        match resolve_cursor(tree, hit) {
+            CursorStyle::IBeam => TuiPointer::Text,
+            CursorStyle::ResizeLeftRight | CursorStyle::ResizeColumn => TuiPointer::HorizontalResize,
+            CursorStyle::ResizeUpDown | CursorStyle::ResizeRow => TuiPointer::VerticalResize,
+            CursorStyle::PointingHand => TuiPointer::Link,
+            _ => TuiPointer::Default,
+        }
     }
 
     pub(crate) fn wants_output(&self) -> bool {

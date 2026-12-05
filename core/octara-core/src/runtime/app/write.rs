@@ -146,7 +146,7 @@ impl WriteCx<'_> {
         let (window, tree) = (self.window_id()?, self.tree?);
         let [region] = tree.named_nodes(container) else { return None };
         let region = *region;
-        let scroll = active.and_then(|index| self.search_scroll(matches.get(index)?));
+        let scroll = active.and_then(|index| self.search_match_scroll_target(matches.get(index)?));
         let marks = matches
             .iter()
             .enumerate()
@@ -160,7 +160,8 @@ impl WriteCx<'_> {
         scroll
     }
 
-    fn search_scroll(&self, target: &crate::tree::search::SearchMatch) -> Option<(NodeId, Vec2)> {
+    /// Resolves the nearest scrollport and the centered position for a committed match.
+    pub fn search_match_scroll_target(&self, target: &crate::tree::search::SearchMatch) -> Option<(NodeId, Vec2)> {
         let tree = self.tree?;
         let engine = self.engine?;
         let port = std::iter::successors(tree.physical_parent(target.node), |&node| tree.physical_parent(node))

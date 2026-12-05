@@ -10,6 +10,9 @@ publish = false
 default = []
 pty = ["octara-tui-kit/pty"]
 inspect = ["octara-host-tui/inspect"]
+inline-images = ["octara-host-tui/inline-images"]
+theme-files = ["octara-tui-kit/theme-files"]
+math-symbols = ["octara-tui-kit/math-symbols"]
 syntax-highlight = ["octara-tui-kit/syntax-highlight"]
 
 [dependencies]

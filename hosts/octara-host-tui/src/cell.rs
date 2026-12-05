@@ -206,12 +206,13 @@ impl Grid {
     }
 
     pub(crate) fn retain_rows(&mut self, other: &Self, damage: &[u64], version: u64) {
+        let same_columns = self.cols == other.cols;
+        let old_rows = self.rows;
         self.resize(other.cols, other.rows);
         self.graphemes.reset();
         self.links.clear();
         self.underline_color_count = 0;
         self.damage.copy_from_slice(damage);
-        self.row_versions.copy_from_slice(&other.row_versions);
 
         for y in 0..self.rows {
             let start = y * self.cols;
@@ -220,13 +221,19 @@ impl Grid {
                 self.cells[start..end].fill(Cell::default());
                 self.complex[y] = false;
                 self.row_versions[y] = version;
-            } else {
-                let row = other.row(y);
-                self.cells[start..end].copy_from_slice(row);
-                self.complex[y] = other.complex[y];
-                if !other.complex[y] {
-                    continue;
-                }
+                continue;
+            }
+            let prior_version = self.row_versions[y];
+            self.row_versions[y] = other.row_versions[y];
+            self.complex[y] = other.complex[y];
+            // The scratch grid still contains the previous presentation's rows.
+            // Ordinary cells can be kept when both buffers already share this revision.
+            if !other.complex[y] && same_columns && y < old_rows && prior_version == other.row_versions[y] {
+                continue;
+            }
+            let row = other.row(y);
+            self.cells[start..end].copy_from_slice(row);
+            if other.complex[y] {
                 for (i, &cell) in row.iter().enumerate().filter(|(_, cell)| cell.is_complex()) {
                     let mut cell = cell;
                     if let Some(grapheme) = other.graphemes.get(cell.grapheme) {
@@ -292,30 +299,16 @@ impl Grid {
         }
     }
 
-    pub(crate) fn background(&mut self, y: usize, left: usize, right: usize, color: Color, canvas: Color) {
+    pub(crate) fn opaque_background(&mut self, y: usize, left: usize, right: usize, bg: u32) {
         if left >= right {
             return;
         }
         let start = y * self.cols + left;
         let end = y * self.cols + right;
-        // A clipped fill replaces complete wide glyphs it intersects, including
-        // the other half of a glyph extending across either edge of the fill.
+        // Preserve complete wide glyphs at the edges of the overwritten span.
         self.clear_wide(start);
         self.clear_wide(end - 1);
-        let row = &mut self.cells[start..end];
-        let mut under = row[0].bg;
-        let mut bg = composite(color, under, canvas);
-        if row.iter().all(|cell| cell.bg == under) {
-            row.fill(Cell { bg, ..Cell::default() });
-        } else {
-            for cell in row {
-                if cell.bg != under {
-                    under = cell.bg;
-                    bg = composite(color, under, canvas);
-                }
-                *cell = Cell { bg, ..Cell::default() };
-            }
-        }
+        self.cells[start..end].fill(Cell { bg, ..Cell::default() });
     }
 
     pub(crate) fn tint(&mut self, y: usize, columns: std::ops::Range<usize>, color: Color, canvas: Color, text: Color, oklab: bool) {

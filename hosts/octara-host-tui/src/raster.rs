@@ -1,5 +1,6 @@
 mod chrome;
 mod image;
+pub(crate) use image::image_pixels;
 
 use crate::cell::{self, Cell, Grid};
 use crate::compositor::{HitGrid, OpacityStack, ScissorStack};
@@ -135,10 +136,13 @@ impl Raster<'_> {
                 {
                     let color = alpha(color, opacity);
                     if visible.x < visible.right {
+                        let opaque = (color.components[3] >= 1.0).then(|| cell::composite(color, 0, self.canvas));
                         for y in visible.y..visible.bottom {
                             if self.grid.touched(y as usize) {
                                 let (y, left, right) = (y as usize, visible.x as usize, visible.right as usize);
-                                if color.components[3] < 1.0 {
+                                if let Some(bg) = opaque {
+                                    self.grid.opaque_background(y, left, right, bg);
+                                } else {
                                     self.grid.tint(
                                         y,
                                         left..right,
@@ -147,8 +151,6 @@ impl Raster<'_> {
                                         theme.palette.label,
                                         effect.is_some_and(|(hint, _)| hint == CellEffectHint::FadeOverlay) && !self.monochrome,
                                     );
-                                } else {
-                                    self.grid.background(y, left, right, color, self.canvas);
                                 }
                             }
                         }
@@ -199,7 +201,7 @@ impl Raster<'_> {
                     }
                 } else if let Some(source) = CellTextMeasure::source(self.tree, node) {
                     self.text(node, &source, clip.intersect(inner_border(bounds, border)), opacity);
-                } else if let Some(image) = self.tree.image(node) {
+                } else if let Some(image) = image_pixels(self.tree, node) {
                     #[cfg(feature = "inline-images")]
                     let fallback = !self.kitty_images;
                     #[cfg(not(feature = "inline-images"))]

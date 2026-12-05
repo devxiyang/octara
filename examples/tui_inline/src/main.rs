@@ -4,16 +4,20 @@ use octara_markdown::{
     Completion, DocumentPrefetch, MarkdownComposer, MarkdownRendererKey, MarkdownTheme, ParseOptions, StreamingFilter, markdown_block,
 };
 use octara_tui_kit::{BorderStyle, TuiTheme, markdown_view, panel, terminal_markdown_renderer, text_area};
+use octara_tui_kit::{ThemeSurfaceMode, TuiThemeKey};
 use std::{io, sync::Arc, time::Duration};
 
 const RESPONSE: &[&str] = &[
-    "### Workspace summary\n\n",
+    "# Workspace summary\n\n",
     "The terminal host shares Octara’s **retained layout** ",
     "and routes editing through EditorSession.\n\n",
     "~~~rust\n",
     "fn frame() {\n",
     "    commit_completed_markdown();\n    paint_live_composer();\n}\n",
     "~~~\n\n",
+    "> [!NOTE]\n> The prompt and response become one native scrollback turn.\n\n",
+    "| 字段 | Value |\n| --- | --- |\n| 状态 | 保持对齐 |\n\n",
+    "~~~diff\n@@ -1 +1 @@\n-fixed width\n+cell width\n~~~\n\n",
     "CJK and combining marks stay aligned: 終端, cafe\u{301}.\n\n",
     "Try resizing while a block is streaming, or use ",
     "[@README](https://github.com/octoii-works/octara) to explore the project.\n",
@@ -37,6 +41,10 @@ fn main() -> io::Result<()> {
 }
 
 fn agent(build: &mut BuildCx<'_>) -> El {
+    let env = build.env();
+    let theme =
+        build.memo(move |read| TuiTheme::for_scheme(read.get(env.color_scheme)).with_surface_mode(ThemeSurfaceMode::TerminalAdaptive));
+    build.provide_env::<TuiThemeKey>(theme);
     let sink = build.env_key::<octara::tui::TuiScrollbackKey>().expect("inline scrollback");
     let value = build.signal(String::new());
     let tail = build.signal(Tail::default());
@@ -57,6 +65,7 @@ fn agent(build: &mut BuildCx<'_>) -> El {
                         submit_sink.commit(document(remaining));
                     }
                     submit_sink.commit(history_card("Stopped", "Streaming cancelled"));
+                    submit_sink.end_turn();
                     write.set(tail, Tail::default());
                     return true;
                 }
@@ -74,7 +83,9 @@ fn agent(build: &mut BuildCx<'_>) -> El {
                 return true;
             }
             composer.set_markdown(write, "");
-            submit_sink.commit(panel(BorderStyle::LeftBar, None).child(text("You").font_weight(700)).child(text(prompt)));
+            if !submit_sink.begin_turn(rich().span("You › ", Span { weight: Some(700), ..Span::default() }).text(prompt)) {
+                return true;
+            }
             let token = write.get(generation) + 1;
             write.set(generation, token);
             write.set(streaming, true);
@@ -174,6 +185,7 @@ fn start_stream(
             }
         }
         sink.commit(history_card("Tool complete", "Workspace summary generated from the local demo fixture"));
+        sink.end_turn();
         task.write(|write| {
             write.set(tail, Tail::default());
             write.set(streaming, false);

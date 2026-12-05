@@ -188,6 +188,25 @@ fn open_browser(url: &str) -> bool {
     unsafe { ShellExecuteW(std::ptr::null_mut(), std::ptr::null(), url.as_ptr(), std::ptr::null(), std::ptr::null(), 1) as isize > 32 }
 }
 
+impl TuiDirectory for Integration {
+    fn set_directory(&self, path: &std::path::Path) -> bool {
+        if self.remote {
+            return false;
+        }
+        let Some(bytes) = crate::protocol::directory(path) else { return false };
+        let mut state = self.state.lock().expect("terminal integration lock poisoned");
+        if state.directory.as_deref() == Some(path) {
+            return true;
+        }
+        if self.send(bytes) {
+            state.directory = Some(path.to_owned());
+            true
+        } else {
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,25 +227,6 @@ mod tests {
             ["javascript:alert(1)", "file:///tmp/demo", "//sample.org", "https:///etc", "https:// user", "https://x\x1b", "https://user@x"]
         {
             assert!(!web_url(url), "{url}");
-        }
-    }
-}
-
-impl TuiDirectory for Integration {
-    fn set_directory(&self, path: &std::path::Path) -> bool {
-        if self.remote {
-            return false;
-        }
-        let Some(bytes) = crate::protocol::directory(path) else { return false };
-        let mut state = self.state.lock().expect("terminal integration lock poisoned");
-        if state.directory.as_deref() == Some(path) {
-            return true;
-        }
-        if self.send(bytes) {
-            state.directory = Some(path.to_owned());
-            true
-        } else {
-            false
         }
     }
 }

@@ -242,6 +242,10 @@ impl Terminal {
         let cursor_row = probe.cursor_row;
         let (mut enable, mut reset) = mode_sequences(options, capabilities, probe.mode_2027_enabled);
         if std::env::var("TERM").as_deref() != Ok("dumb") {
+            if !probe.mode_2031_enabled {
+                enable.extend_from_slice(b"\x1b[?2031h");
+                reset.extend_from_slice(b"\x1b[?2031l");
+            }
             let transport = crate::clipboard::ClipboardFormat::detect();
             enable.extend(transport.passthrough(b"\x1b[22;0t".to_vec()));
             reset.extend(transport.passthrough(b"\x1b]9;4;0;0\x1b\\\x1b[23;0t".to_vec()));
@@ -302,8 +306,6 @@ pub(crate) fn mode_sequences(options: TuiOptions, capabilities: Capabilities, mo
     }
     enable.extend_from_slice(b"\x1b[?2004h\x1b[?1004h");
     reset.extend_from_slice(b"\x1b[?2026l\x1b[?2004l\x1b[?1004l\x1b[?7h\x1b[0m\x1b[0 q\x1b[?25h");
-    enable.extend_from_slice(b"\x1b[?2031h");
-    reset.extend_from_slice(b"\x1b[?2031l");
     if capabilities.pointer_shapes && options.mouse() {
         reset.extend_from_slice(crate::protocol::pointer(octara::tui::TuiPointer::Default));
     }

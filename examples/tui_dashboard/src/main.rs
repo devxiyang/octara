@@ -1,8 +1,8 @@
 use octara::prelude::*;
 use octara_host_tui::TuiOptions;
 use octara_tui_kit::{
-    BorderStyle, ColumnSize, DataColumn, DialogState, FrameBuffer, FrameCell, TuiIcon, TuiTheme, button, data_table, dialog, keybind_bar,
-    panel, progress, scroll_box, split_pane, status_bar, tabs,
+    BorderStyle, ColumnSize, DataColumn, DialogState, FrameBuffer, FrameCell, ThemeSurfaceMode, TuiIcon, TuiTheme, TuiThemeKey, button,
+    data_table, dialog, keybind_bar, panel, progress, scroll_box, split_pane, status_bar, tabs,
 };
 use std::io;
 
@@ -11,6 +11,10 @@ fn main() -> io::Result<()> {
 }
 
 fn dashboard(build: &mut BuildCx<'_>) -> El {
+    let env = build.env();
+    let theme =
+        build.memo(move |read| TuiTheme::for_scheme(read.get(env.color_scheme)).with_surface_mode(ThemeSurfaceMode::TerminalAdaptive));
+    build.provide_env::<TuiThemeKey>(theme);
     let selected = build.signal(Some(1_u32));
     let tab = build.signal(0_usize);
     let modal = DialogState::new(build, false);

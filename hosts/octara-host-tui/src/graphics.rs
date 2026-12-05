@@ -87,7 +87,10 @@ impl Graphics {
     pub fn collect(&mut self, tree: &Tree, layout: &LayoutKernel, mapping: Mapping, cols: usize, rows: usize) {
         self.candidates.clear();
         let screen = Area { x: 0, y: 0, right: cols as i32, bottom: rows as i32 };
-        if self.pictures.is_empty() && tree.image_pixel_nodes().next().is_none() {
+        if self.pictures.is_empty()
+            && tree.image_pixel_nodes().next().is_none()
+            && !tree.media_sources().any(|(node, _)| crate::raster::image_pixels(tree, node).is_some())
+        {
             self.dirty = false;
             return;
         }
@@ -99,7 +102,7 @@ impl Graphics {
             if self.candidates.len() >= MAX_PICTURES {
                 break;
             }
-            let Some(image) = tree.image(node) else { continue };
+            let Some((image, _)) = crate::raster::image_pixels(tree, node) else { continue };
             let Some(content) = layout.content_bounds(node) else { continue };
             let rect = mapping.area(content);
             let Some(clip) = layout.clip(node) else { continue };
@@ -107,7 +110,7 @@ impl Graphics {
             if !visible.nonempty() {
                 continue;
             }
-            let pixels = image.image.frame();
+            let pixels = image.frame();
             if pixels.rgba.is_empty() || pixels.width == 0 || pixels.height == 0 {
                 continue;
             }
@@ -128,7 +131,7 @@ impl Graphics {
                 }
             }
             let placements = regions.into_iter().map(|screen| crop(rect, screen, &pixels)).collect();
-            self.candidates.push(Candidate { node, source: image.image.id(), pixels, placements });
+            self.candidates.push(Candidate { node, source: image.id(), pixels, placements });
         }
         self.dirty = self.pictures.len() != self.candidates.len()
             || self.candidates.iter().any(|new| {

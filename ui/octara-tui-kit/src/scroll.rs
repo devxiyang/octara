@@ -147,14 +147,14 @@ impl ScrollBox {
         if self.sticky_bottom {
             viewport = viewport.follow_tail();
         }
-        hstack()
-            .position(Position::Relative)
-            .fill_width()
-            .grow(1.0)
-            .min_height(0)
-            .child(self.search.bind_content(viewport))
-            .child(vstack().shrink(0.0).child(scroll_bar(build, self.clone())))
-            .child(self.search.overlay())
+        vstack().fill_width().grow(1.0).min_height(0).child(self.search.bar()).child(
+            hstack()
+                .fill_width()
+                .grow(1.0)
+                .min_height(0)
+                .child(self.search.bind_content(viewport))
+                .child(vstack().shrink(0.0).child(scroll_bar(build, self.clone()))),
+        )
     }
 }
 

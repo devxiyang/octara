@@ -375,7 +375,8 @@ fn project_inline(inline: &octara_markdown::Inline) -> octara_markdown::Inline {
     let images: Vec<_> = inline
         .styles
         .iter()
-        .filter_map(|(range, style)| matches!(style, Style::Image { .. }).then(|| (range.clone(), String::new())))
+        .filter(|(_, style)| matches!(style, Style::Image { .. }))
+        .map(|(range, _)| (range.clone(), String::new()))
         .collect();
     #[cfg(feature = "math-symbols")]
     let images = images

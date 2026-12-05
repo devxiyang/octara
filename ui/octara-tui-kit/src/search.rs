@@ -12,6 +12,7 @@ use std::sync::{
 pub struct SearchState {
     region: Arc<str>,
     field: Arc<str>,
+    reveal_command: Arc<str>,
     open: Signal<bool>,
     return_focus: Signal<Option<Arc<str>>>,
     query: Signal<String>,
@@ -40,6 +41,7 @@ impl SearchState {
             jump: ScrollJump::new(build),
             smooth_jumps,
             field: format!("{region}-find-query").into(),
+            reveal_command: format!("{region}-reveal-match").into(),
             region,
             open: build.signal(false),
             return_focus: build.signal(None),
@@ -124,31 +126,56 @@ impl SearchState {
             })
         };
         let colors = write.get(self.colors);
-        if let Some((port, target)) = write.set_search_marks(&self.region, &matches, active, colors) {
-            self.jump.run(write, port, target, None, self.smooth_jumps);
+        write.set_search_marks(&self.region, &matches, active, colors);
+        write.set_if_changed(self.matches, matches);
+        write.set_if_changed(self.active_index, active);
+        if active.is_some() {
+            // Watch effects see retained text but lack host geometry. Reveal from the
+            // mounted command after the runtime commits the new search marks.
+            write.request_command_after_commit(&self.reveal_command);
         } else {
             self.jump.cancel(write);
         }
-        write.set_if_changed(self.matches, matches);
-        write.set_if_changed(self.active_index, active);
+    }
+
+    fn reveal(&self, write: &mut WriteCx<'_>) {
+        let Some(index) = write.get(self.active_index) else { return };
+        let matched = write.with(self.matches, |matches| matches.get(index).cloned());
+        if let Some((port, target)) = matched.and_then(|target| write.search_match_scroll_target(&target)) {
+            self.jump.run(write, port, target, None, self.smooth_jumps);
+        }
     }
 
     pub fn bind_content(&self, content: El) -> El {
         let state = self.clone();
-        content.id(self.region.clone()).test_id(self.region.clone()).focusable().on_key(move |write, event| {
-            match (event.key, event.modifiers) {
-                (Key::Char('f'), Modifiers::CTRL) => state.open(write),
-                (Key::Char('/'), mods) if mods.is_empty() => state.open(write),
-                (Key::Char('n'), mods) if mods.is_empty() && write.get(state.open) => state.next(write),
-                (Key::Char('N'), mods) if (mods - Modifiers::SHIFT).is_empty() && write.get(state.open) => state.previous(write),
-                (Key::Escape, mods) if mods.is_empty() && write.get(state.open) => state.close(write),
-                _ => return false,
-            }
-            true
-        })
+        let reveal = self.clone();
+        content
+            .id(self.region.clone())
+            .test_id(self.region.clone())
+            .focusable()
+            .on_command(self.reveal_command.clone(), move |write| reveal.reveal(write))
+            .on_key(move |write, event| {
+                match (event.key, event.modifiers) {
+                    (Key::Char('f'), Modifiers::CTRL) => state.open(write),
+                    (Key::Char('/'), mods) if mods.is_empty() => state.open(write),
+                    (Key::Char('n'), mods) if mods.is_empty() && write.get(state.open) => state.next(write),
+                    (Key::Char('N'), mods) if (mods - Modifiers::SHIFT).is_empty() && write.get(state.open) => state.previous(write),
+                    (Key::Escape, mods) if mods.is_empty() && write.get(state.open) => state.close(write),
+                    _ => return false,
+                }
+                true
+            })
     }
 
     pub fn overlay(&self) -> View {
+        self.controls(true)
+    }
+
+    pub(crate) fn bar(&self) -> El {
+        vstack().fill_width().shrink(0.0).align(Align::End).padding_end(1).child(self.controls(false))
+    }
+
+    fn controls(&self, floating: bool) -> View {
         let state = self.clone();
         let visible = state.open;
         show(
@@ -167,10 +194,9 @@ impl SearchState {
                 let keyboard = state.clone();
                 let dismiss = state.clone();
                 let (matches, index, case) = (state.matches, state.active_index, state.case_sensitive);
-                hstack()
-                    .position(Position::Absolute)
-                    .top(0)
-                    .right(1)
+                let controls = hstack();
+                let controls = if floating { controls.position(Position::Absolute).top(0).right(1) } else { controls };
+                controls
                     .width(38)
                     .max_width(fraction(0.96))
                     .height(1)
@@ -225,6 +251,6 @@ impl SearchState {
     }
 
     pub fn view(&self, content: El) -> El {
-        vstack().position(Position::Relative).fill_width().min_height(0).child(self.bind_content(content)).child(self.overlay())
+        vstack().fill_width().min_height(0).child(self.bar()).child(self.bind_content(content))
     }
 }

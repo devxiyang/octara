@@ -1,7 +1,7 @@
 use crate::protocol;
 use crate::{Capabilities, ColorTier};
 
-pub(super) const QUERY: &[u8] = b"\x1b[?2026$p\x1b[?2027$p\x1b[?u\x1b[6n";
+pub(super) const QUERY: &[u8] = b"\x1b[?2026$p\x1b[?2027$p\x1b[?2031$p\x1b[?u\x1b[6n";
 #[cfg(feature = "inline-images")]
 pub(super) const GRAPHICS_QUERY: &[u8] = b"\x1b_Gi=4294967295,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\";
 pub(super) const DA: &[u8] = b"\x1b[c";
@@ -11,6 +11,7 @@ pub(super) struct Probe {
     pub capabilities: Capabilities,
     pub cursor_row: Option<usize>,
     pub mode_2027_enabled: bool,
+    pub mode_2031_enabled: bool,
     pub complete: bool,
     buffered: Vec<u8>,
     input: Vec<u8>,
@@ -88,6 +89,7 @@ impl Probe {
                             self.capabilities.grapheme_clusters = known;
                             self.mode_2027_enabled = matches!(status, "1" | "3");
                         }
+                        "2031" => self.mode_2031_enabled = matches!(status, "1" | "3"),
                         _ => return false,
                     }
                     return true;

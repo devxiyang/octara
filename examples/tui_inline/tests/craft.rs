@@ -17,7 +17,9 @@ fn markdown_uses_only_hairline_rules_and_stacks_cjk_tables_on_resize() {
     assert!(plain.contains("new line") && plain.contains("old line"), "{plain}");
     assert_eq!(plain.lines().filter(|line| line.starts_with('─')).count(), 2, "{plain}");
     assert!(!plain.contains("###") && !plain.contains("┌") && !plain.contains("┬"));
+    wide.assert_golden(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/snapshots/markdown-wide.snap")).unwrap();
     run.resize(42, 30).unwrap();
+    run.snapshot().unwrap().assert_golden(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/snapshots/markdown-narrow.snap")).unwrap();
     let narrow = run.snapshot().unwrap().plain_text();
     assert!(narrow.contains("字段: 名称") && narrow.contains("Value: 一二三四五六"), "{narrow}");
 }
@@ -88,4 +90,26 @@ fn clicking_soft_wrapped_cjk_editor_places_the_utf8_caret() {
     run.click(col + 1, row).unwrap();
     run.input(b"!").unwrap();
     assert_eq!(run.session_mut().app_mut().update(|write| write.get(draft.get().unwrap())).unwrap(), "甲乙丙丁戊己庚辛!壬癸");
+}
+
+#[test]
+fn search_brings_an_offscreen_match_into_a_tail_following_view() {
+    let mut run = TestHarness::new(TuiOptions::default(), Capabilities::default(), (32, 10), |build| {
+        let port = scroll_box(build, "transcript", true);
+        let search = port.search().clone();
+        build.on_chord(Chord { key: Key::Char('f'), modifiers: Modifiers::CTRL, platform_mod: false }, move |write| search.open(write));
+        port.view(
+            build,
+            vstack().child(text("A needle on the first row")).children((0..40).map(|i| text(format!("Line {i}")).height(1).shrink(0.0))),
+        )
+        .fill()
+    })
+    .unwrap();
+    assert!(!run.snapshot().unwrap().plain_text().contains("A needle"));
+    run.input(b"\x06needle").unwrap();
+    for _ in 0..6 {
+        run.advance(Duration::from_millis(15)).unwrap();
+    }
+    let snapshot = run.snapshot().unwrap().plain_text();
+    assert!(snapshot.contains("A needle"), "{snapshot}");
 }

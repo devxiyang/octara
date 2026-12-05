@@ -1,4 +1,5 @@
 mod external_editor;
+mod showcase;
 
 use octara::prelude::*;
 use octara::tui::{
@@ -131,6 +132,7 @@ enum Appearance {
     Dark,
     Light,
     Adaptive,
+    File,
 }
 
 impl Appearance {
@@ -138,7 +140,7 @@ impl Appearance {
         match self {
             Self::Dark => ColorScheme::Dark,
             Self::Light => ColorScheme::Light,
-            Self::Adaptive => terminal,
+            Self::Adaptive | Self::File => terminal,
         }
     }
 }
@@ -151,17 +153,25 @@ fn push_turn(write: &mut WriteCx<'_>, history: Signal<Vec<Turn>>, turn: Turn) {
 }
 
 fn main() -> io::Result<()> {
-    octara_host_tui::run(TuiOptions { target_fps: 120, ..TuiOptions::default() }, agent)
+    #[cfg(feature = "theme-files")]
+    let custom = std::env::var_os("OCTARA_TUI_THEME").map(TuiTheme::load).transpose().map_err(io::Error::other)?;
+    #[cfg(not(feature = "theme-files"))]
+    let custom = None;
+    octara_host_tui::run(TuiOptions { target_fps: 120, tint_cursor: true, ..TuiOptions::default() }, move |build| agent(build, custom))
 }
 
-fn agent(build: &mut BuildCx<'_>) -> El {
+fn agent(build: &mut BuildCx<'_>, custom: Option<TuiTheme>) -> El {
     let env = build.env();
-    let initial_scheme = build.read(|read| read.get(env.color_scheme));
-    let appearance = build.signal(if initial_scheme == ColorScheme::Dark { Appearance::Dark } else { Appearance::Light });
+    build.provide_env::<MediaResolverKey>(Arc::new(showcase::WorkspaceMedia));
+    let appearance = build.signal(if custom.is_some() { Appearance::File } else { Appearance::Adaptive });
     let theme = build.memo(move |read| {
         let appearance = read.get(appearance);
-        let theme = TuiTheme::for_scheme(appearance.scheme(initial_scheme));
-        if appearance == Appearance::Adaptive { theme.with_surface_mode(ThemeSurfaceMode::TerminalAdaptive) } else { theme }
+        let theme = TuiTheme::for_scheme(appearance.scheme(read.get(env.color_scheme)));
+        match appearance {
+            Appearance::Adaptive => theme.with_surface_mode(ThemeSurfaceMode::TerminalAdaptive),
+            Appearance::File => custom.unwrap_or(theme),
+            _ => theme,
+        }
     });
     build.provide_env::<TuiThemeKey>(theme);
     let services = Services {
@@ -216,7 +226,7 @@ fn agent(build: &mut BuildCx<'_>) -> El {
     let root = vstack()
         .fill()
         .min_height(0)
-        .theme_with(move |read, theme| theme.set_color_scheme(read.get(appearance).scheme(initial_scheme)))
+        .theme_with(move |read, theme| theme.set_color_scheme(read.get(appearance).scheme(read.get(env.color_scheme))))
         .style_in_env(|read, env, patch| {
             let theme = TuiTheme::read(read, env);
             patch.background(theme.canvas).foreground(theme.primary)
@@ -231,6 +241,7 @@ fn agent(build: &mut BuildCx<'_>) -> El {
         .on_command("theme.dark", move |write| write.set(appearance, Appearance::Dark))
         .on_command("theme.light", move |write| write.set(appearance, Appearance::Light))
         .on_command("theme.adaptive", move |write| write.set(appearance, Appearance::Adaptive))
+        .on_command("theme.file", move |write| write.set(appearance, Appearance::File))
         .on_command("keys.standard", move |write| state.set_keymap(write, EditorKeymap::Standard))
         .on_command("keys.emacs", move |write| state.set_keymap(write, EditorKeymap::Emacs))
         .on_command("keys.vim", move |write| state.set_keymap(write, EditorKeymap::Vim))
@@ -262,6 +273,13 @@ fn agent(build: &mut BuildCx<'_>) -> El {
         Command::new("Clear transcript", "clear").group("Session"),
         Command::new("Quit agent", "quit").group("Session").shortcut("Ctrl+C"),
     ];
+    let commands = if custom.is_some() {
+        let mut commands = commands;
+        commands.push(Command::new("Theme file", "theme.file").group("Appearance"));
+        commands
+    } else {
+        commands
+    };
     #[cfg(all(feature = "pty", any(unix, windows)))]
     let (root, commands) = {
         let mut commands = commands;
@@ -281,7 +299,7 @@ fn transcript(build: &mut BuildCx<'_>, conversation: Conversation, split_diff: S
     vstack()
         .fill_width()
         .spacing(1)
-        .child(markdown_view(build, "### Workspace\n\nAsk about the local demo or type @ to reference a file."))
+        .child(markdown_view(build, showcase::WORKSPACE))
         .child(tool_card(build, "Inspect workspace", ToolStatus::Succeeded, |_| text("Loaded the local demo fixture.")))
         .child(keyed(
             move |read| read.get(split_diff),

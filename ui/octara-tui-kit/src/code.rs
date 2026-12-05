@@ -115,7 +115,7 @@ pub(crate) fn code_shell(build: &mut BuildCx<'_>, source: ReadSignal<(Arc<str>, 
     let copy_task = build.signal(None::<TaskId>);
     let fold_after = options.fold_after;
     let folded = build.signal(false);
-    let title = (!options.filename.is_empty()).then(|| BorderTitle { text: options.filename, alignment: TitleAlignment::Left });
+    let title = (!options.filename.is_empty()).then_some(BorderTitle { text: options.filename, alignment: TitleAlignment::Left });
     let filename = title.as_ref().map(|title| title.text.clone());
     let header = hstack()
         .height(1)

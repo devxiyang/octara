@@ -66,19 +66,13 @@ struct Seed {
     accent: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct ThemeFile {
     polarity: Polarity,
     surface_mode: SurfaceMode,
     seed: Option<Seed>,
     tokens: BTreeMap<String, String>,
-}
-
-impl Default for ThemeFile {
-    fn default() -> Self {
-        Self { polarity: Polarity::default(), surface_mode: SurfaceMode::default(), seed: None, tokens: BTreeMap::new() }
-    }
 }
 
 impl ThemeFile {
