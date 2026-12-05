@@ -9,7 +9,6 @@ use super::{TerminalPaneOptions, keys, surface};
 use crate::TuiTheme;
 use octara::prelude::*;
 use octara::tui::FrameBuffer;
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
     io,
     num::NonZeroU16,
@@ -29,30 +28,28 @@ pub(super) struct Started {
 }
 
 pub(super) struct ManagedChild {
-    process: Option<Box<dyn Child + Send + Sync>>,
-    group: Option<platform::Group>,
+    process: Option<platform::Process>,
     pane: Arc<Pane>,
     workers: Workers,
 }
 
 impl Drop for ManagedChild {
     fn drop(&mut self) {
+        let deadline = Instant::now() + Duration::from_millis(150);
         let master = self.pane.master.lock().unwrap_or_else(|error| error.into_inner()).take();
-        if let Some(group) = self.group.take() {
-            group.terminate(master.as_deref());
-        } else if let Some(process) = &mut self.process {
-            let _ = process.kill();
+        if let Some(process) = &mut self.process {
+            process.terminate(master.as_ref());
         }
         self.workers.stop();
         if let Some(master) = master {
             platform::close_master(master);
         }
         if let Some(mut process) = self.process.take() {
-            let deadline = Instant::now() + Duration::from_millis(75);
-            while matches!(process.try_wait(), Ok(None)) {
+            let deadline = deadline.min(Instant::now() + Duration::from_millis(75));
+            while matches!(process.try_reap(), Ok(false)) {
                 if Instant::now() >= deadline {
                     let _ = thread::Builder::new().name("octara-pty-reaper".into()).spawn(move || {
-                        let _ = process.wait();
+                        process.reap();
                     });
                     return;
                 }
@@ -99,37 +96,22 @@ struct Viewport {
 
 pub(super) struct Pane {
     viewport: Arc<Mutex<Viewport>>,
-    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    master: Mutex<Option<platform::Master>>,
     input: SyncSender<Vec<u8>>,
 }
 
 pub(super) fn start(options: &TerminalPaneOptions) -> io::Result<Started> {
-    let size = dimensions(16, 80);
-    let pair = native_pty_system().openpty(size).map_err(io::Error::other)?;
-    let mut command = if let Some(program) = options.command.first() {
-        let mut command = CommandBuilder::new(program);
-        command.args(&options.command[1..]);
-        command
-    } else {
-        CommandBuilder::new_default_prog()
-    };
-    command.env("TERM", "xterm-256color");
-    command.env("COLORTERM", "truecolor");
-    if let Some(directory) = &options.working_directory {
-        command.cwd(directory);
-    }
-    let process = pair.slave.spawn_command(command).map_err(io::Error::other)?;
-    drop(pair.slave);
-    let parser = vt100::Parser::new(nonzero(size.rows), nonzero(size.cols), options.scrollback.min(16384));
+    let (rows, columns) = (16, 80);
+    let (master, process) = platform::spawn(options, rows, columns)?;
+    let parser = vt100::Parser::new(nonzero(rows), nonzero(columns), options.scrollback.min(16384));
     let viewport = Arc::new(Mutex::new(Viewport { parser, selection: None }));
     let (notice, updates) = bounded_channel(1);
     let (input, read_input) = sync_channel::<Vec<u8>>(64);
-    let pane = Arc::new(Pane { viewport: viewport.clone(), input, master: Mutex::new(Some(pair.master)) });
-    let mut child = ManagedChild { process: Some(process), group: None, pane: pane.clone(), workers: Workers::default() };
-    child.group = Some(platform::Group::new(child.process.as_deref().expect("started PTY child"))?);
+    let pane = Arc::new(Pane { viewport: viewport.clone(), input, master: Mutex::new(Some(master)) });
+    let mut child = ManagedChild { process: Some(process), pane: pane.clone(), workers: Workers::default() };
     {
-        let master = pane.master.lock().expect("PTY lock poisoned");
-        platform::start_io(master.as_deref().expect("opened PTY master"), read_input, viewport, notice, &mut child.workers)?;
+        let mut master = pane.master.lock().expect("PTY lock poisoned");
+        platform::start_io(master.as_mut().expect("opened PTY master"), read_input, viewport, notice, &mut child.workers)?;
     }
     Ok(Started { pane, updates, child })
 }
@@ -143,20 +125,11 @@ fn nonzero(value: u16) -> NonZeroU16 {
     NonZeroU16::new(value).unwrap_or(NonZeroU16::MIN)
 }
 
-fn dimensions(rows: u16, columns: u16) -> PtySize {
-    PtySize { rows, cols: columns, pixel_width: 0, pixel_height: 0 }
-}
-
 impl Pane {
     pub fn resize(&self, rows: u16, columns: u16) {
         let mut state = self.viewport.lock().expect("terminal screen lock poisoned");
         if state.parser.screen().size() != (nonzero(rows), nonzero(columns))
-            && self
-                .master
-                .lock()
-                .expect("PTY lock poisoned")
-                .as_ref()
-                .is_some_and(|master| master.resize(dimensions(rows, columns)).is_ok())
+            && self.master.lock().expect("PTY lock poisoned").as_ref().is_some_and(|master| platform::resize(master, rows, columns).is_ok())
         {
             state.parser.set_size(nonzero(rows), nonzero(columns));
             state.selection = None;
@@ -275,6 +248,53 @@ mod tests {
             fs::remove_file(&marker).unwrap();
         }
         assert!(!left_alive);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn dropping_the_pane_kills_a_separate_background_job_group() {
+        let marker = std::env::temp_dir().join(format!("octara-pty-job-{}-{:?}", std::process::id(), thread::current().id()));
+        let command = vec![
+            "/bin/bash".into(),
+            "--noprofile".into(),
+            "--norc".into(),
+            "-c".into(),
+            r#"set -m
+               ( trap '' HUP TERM; printf 'WORKER\n'; sleep 1; printf orphaned > "$1" ) &
+               printf 'JOB %s %s\n' "$$" "$!"
+               wait"#
+                .into(),
+            "octara-pty-test".into(),
+            marker.as_os_str().to_owned(),
+        ];
+        let Started { pane, child, .. } = start(&TerminalPaneOptions { command, ..Default::default() }).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        let (shell, worker) = loop {
+            let output = pane.viewport.lock().unwrap().parser.screen().contents();
+            if output.contains("WORKER")
+                && let Some(job) = output.lines().find_map(|line| line.strip_prefix("JOB "))
+                && let Some((shell, worker)) = job.split_once(' ')
+                && let (Ok(shell), Ok(worker)) = (shell.parse::<libc::pid_t>(), worker.parse::<libc::pid_t>())
+                && unsafe { libc::getsid(worker) } == shell
+            {
+                break (shell, worker);
+            }
+            assert!(Instant::now() < until, "{output}");
+            thread::sleep(Duration::from_millis(4));
+        };
+        assert_eq!(unsafe { libc::getpgid(worker) }, worker, "job control must create a separate process group");
+        let master = pane.master.lock().unwrap();
+        assert_eq!(master.as_ref().unwrap().process_group_leader(), Some(shell));
+        drop(master);
+        let started = Instant::now();
+        drop(child);
+        assert!(started.elapsed() < Duration::from_millis(500));
+        thread::sleep(Duration::from_millis(1100));
+        let left_alive = marker.exists();
+        if left_alive {
+            std::fs::remove_file(&marker).unwrap();
+        }
+        assert!(!left_alive, "the separate background job survived pane cleanup");
     }
 
     #[test]

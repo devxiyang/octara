@@ -1,35 +1,107 @@
 use super::*;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::sync::mpsc::TryRecvError;
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use std::{
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    sync::mpsc::TryRecvError,
+};
 
-pub(super) struct Group(libc::pid_t);
+#[cfg(target_os = "macos")]
+#[path = "session/darwin.rs"]
+mod session;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[path = "session/linux.rs"]
+mod session;
 
-impl Group {
-    pub(super) fn new(child: &dyn Child) -> io::Result<Self> {
-        // portable-pty calls setsid before it execs the command.
-        let leader = child.process_id().and_then(|pid| libc::pid_t::try_from(pid).ok()).filter(|&pid| pid > 1);
-        leader.map(Self).ok_or_else(|| io::Error::other("PTY child has no session leader"))
+pub(super) type Master = Box<dyn MasterPty + Send>;
+
+pub(super) struct Process {
+    child: Box<dyn Child + Send + Sync>,
+    sid: libc::pid_t,
+}
+
+pub(super) fn spawn(options: &TerminalPaneOptions, rows: u16, columns: u16) -> io::Result<(Master, Process)> {
+    let pair = native_pty_system().openpty(dimensions(rows, columns)).map_err(io::Error::other)?;
+    let mut command = match options.command.split_first() {
+        Some((program, args)) => {
+            let mut command = CommandBuilder::new(program);
+            command.args(args);
+            command
+        }
+        None => CommandBuilder::new_default_prog(),
+    };
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    if let Some(directory) = &options.working_directory {
+        command.cwd(directory);
+    }
+    let mut child = pair.slave.spawn_command(command).map_err(io::Error::other)?;
+    // portable-pty calls setsid before exec. The child's PID is also the new SID.
+    let Some(sid) = child.process_id().and_then(|pid| libc::pid_t::try_from(pid).ok()).filter(|&pid| pid > 1) else {
+        let _ = child.kill();
+        return Err(io::Error::other("PTY child has no session leader"));
+    };
+    Ok((pair.master, Process { child, sid }))
+}
+
+impl Process {
+    pub(super) fn terminate(&mut self, _master: Option<&Master>) {
+        // Keep the leader unreaped through all scans so the SID cannot be recycled.
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+        self.terminate_session();
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+        if let Some(group) = _master.as_ref().and_then(|master| master.process_group_leader())
+            && group > 1
+            && unsafe { libc::getsid(group) } == self.sid
+        {
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+        }
+        // The initial group ID is pinned by the unreaped child, even if the scan was unavailable.
+        unsafe { libc::kill(-self.sid, libc::SIGKILL) };
     }
 
-    pub(super) fn terminate(self, master: Option<&(dyn MasterPty + Send)>) {
-        let foreground = master.and_then(MasterPty::process_group_leader);
-        let host = unsafe { libc::getpgrp() };
-        for group in [foreground.filter(|&group| group != self.0), Some(self.0)].into_iter().flatten() {
-            if group > 1 && group != host {
-                unsafe { libc::kill(-group, libc::SIGKILL) };
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+    fn terminate_session(&self) {
+        let deadline = Instant::now() + Duration::from_millis(75);
+        for signal in [libc::SIGHUP, libc::SIGTERM, libc::SIGKILL] {
+            if signal == libc::SIGKILL {
+                // Re-scan for children forked during shutdown and for groups whose leader has exited.
+                while Instant::now() < deadline && session::signal_members(self.sid, signal, deadline) {
+                    thread::sleep(Duration::from_millis(2).min(deadline.saturating_duration_since(Instant::now())));
+                }
+            } else {
+                let grace_end = Instant::now() + Duration::from_millis(15);
+                if session::signal_members(self.sid, signal, grace_end) {
+                    thread::sleep(grace_end.saturating_duration_since(Instant::now()));
+                }
             }
         }
     }
+
+    pub(super) fn try_reap(&mut self) -> io::Result<bool> {
+        self.child.try_wait().map(|status| status.is_some())
+    }
+
+    pub(super) fn reap(&mut self) {
+        let _ = self.child.wait();
+    }
 }
 
-pub(super) fn close_master(master: Box<dyn MasterPty + Send>) {
+fn dimensions(rows: u16, cols: u16) -> PtySize {
+    PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }
+}
+
+pub(super) fn resize(master: &Master, rows: u16, columns: u16) -> io::Result<()> {
+    master.resize(dimensions(rows, columns)).map_err(io::Error::other)
+}
+
+pub(super) fn close_master(master: Master) {
     drop(master);
 }
 
 pub(super) fn cancel(_: &JoinHandle<()>) {}
 
 pub(super) fn start_io(
-    master: &(dyn MasterPty + Send),
+    master: &mut Master,
     input: InputReceiver<Vec<u8>>,
     viewport: Arc<Mutex<Viewport>>,
     notice: Sender<()>,
