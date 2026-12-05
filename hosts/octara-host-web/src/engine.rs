@@ -39,6 +39,7 @@ struct EntryState {
     virtual_slot: bool,
     text_rev: Option<(u64, u64, u64)>,
     rich_editor_rev: Option<(u64, u64, u64)>,
+    rich_placeholder: Option<Arc<str>>,
     rich_selection: Option<(usize, usize)>,
     inline_images: bool,
     image: Option<Sample>,

@@ -456,14 +456,14 @@ impl DomEngine {
                 let revision =
                     (editor.document_rev(), tree.theme_revision_at(node), if inline_images { Image::pixel_generation() } else { 0 });
                 let entry = &self.entries[&node];
-                let rebuild = entry.rich_editor_rev != Some(revision)
-                    || element.get_attribute("aria-placeholder").as_deref() != dom::editor_placeholder(tree, node);
+                let rebuild = entry.rich_editor_rev != Some(revision) || entry.rich_placeholder.as_deref() != Some(&*editor.placeholder);
                 let selection = editor.composition().map_or_else(|| Some(editor.selection()), |draft| draft.selection());
                 if rebuild || entry.rich_selection != selection {
                     dom::update_rich_editor(&mut self.pending().undo, &element, tree, node, rebuild)?;
                     self.remember(node);
                     let entry = self.entries.get_mut(&node).expect("retained rich editor");
                     entry.rich_editor_rev = Some(revision);
+                    entry.rich_placeholder = Some(editor.placeholder.clone());
                     entry.rich_selection = selection;
                     entry.inline_images = inline_images;
                     self.register_indexes(node);

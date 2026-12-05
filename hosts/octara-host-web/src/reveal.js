@@ -10,7 +10,7 @@ export function octara_clear_reveals(surface) {
     surfaces.delete(surface);
 }
 
-export function octara_sample_reveals(surface, samples) {
+export function octara_sample_reveals(surface, samples, attachmentSources) {
     octara_clear_reveals(surface);
     const doc = surface.ownerDocument;
     const browser = doc.defaultView;
@@ -47,7 +47,7 @@ export function octara_sample_reveals(surface, samples) {
                 offset += length;
             } else if (node.nodeType === 1) {
                 const source = node.getAttribute("data-octara-inline-source");
-                if (source !== null) offset += source.length;
+                if (source !== null) offset += (source || attachmentSources.get(node) || "").length;
                 else for (const child of node.childNodes) walk(child);
             }
         }

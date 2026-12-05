@@ -57,6 +57,14 @@ thread_local! {
     static ATTACHMENT_SOURCES: js_sys::WeakMap = js_sys::WeakMap::new();
 }
 
+pub(crate) fn with_attachment_sources<R>(use_sources: impl FnOnce(&js_sys::WeakMap) -> R) -> R {
+    ATTACHMENT_SOURCES.with(use_sources)
+}
+
+fn store_attachment_source(element: &Element, source: &str) {
+    with_attachment_sources(|sources| sources.set(element.as_ref(), &JsValue::from(source)));
+}
+
 pub(crate) fn attachment(
     doc: &Document,
     index: usize,
@@ -69,7 +77,7 @@ pub(crate) fn attachment(
     let Size { width, height } = attachment.layout_size();
     let element = dom::html(doc, "span")?;
     if sensitive && !source.is_empty() {
-        ATTACHMENT_SOURCES.with(|sources| sources.set(element.as_ref(), &JsValue::from(source)));
+        store_attachment_source(&element, source);
     }
     element.set_attribute(SOURCE, if sensitive { "" } else { source })?;
     element.set_attribute("contenteditable", "false")?;
@@ -237,7 +245,7 @@ fn source(node: &Node) -> Option<String> {
     let element = node.dyn_ref::<Element>()?;
     let content = element.get_attribute(SOURCE)?;
     Some(if content.is_empty() {
-        ATTACHMENT_SOURCES.with(|sources| sources.get(element.as_ref()).as_string()).unwrap_or(content)
+        with_attachment_sources(|sources| sources.get(element.as_ref()).as_string()).unwrap_or(content)
     } else {
         content
     })
@@ -271,20 +279,43 @@ pub(crate) struct SelectionPoint {
 
 impl SelectionPoint {
     pub(crate) fn logical_offset(&self, owner: &HtmlElement) -> Option<usize> {
-        let range = owner.owner_document()?.create_range().ok()?;
-        range.set_start(owner, 0).ok()?;
-        if let Some(object) = std::iter::successors(Some(self.node.clone()), Node::parent_node).find(|node| source(node).is_some()) {
-            if self.after_attachment {
-                range.set_end_after(&object).ok()?;
-            } else {
-                range.set_end_before(&object).ok()?;
-            }
-        } else {
-            range.set_end(&self.node, self.offset).ok()?;
+        let mut node = self.node.clone();
+        let mut offset = self.offset as usize;
+        if let Some(object) = std::iter::successors(Some(node.clone()), Node::parent_node).find(|node| source(node).is_some()) {
+            node = object.parent_node()?;
+            offset = children(&node).position(|child| child == object)? + usize::from(self.after_attachment);
         }
-        let prefix = range.clone_contents().ok()?;
-        Some(logical_text(&prefix).len())
+        let mut bytes = match node.node_value() {
+            Some(value) => utf8_prefix_len(&value, offset),
+            None => children(&node).take(offset).map(|child| logical_len(&child)).sum(),
+        };
+        // Traverse the original nodes so private attachments keep their logical length.
+        let owner: &Node = owner.as_ref();
+        while &node != owner {
+            let parent = node.parent_node()?;
+            bytes += children(&parent).take_while(|sibling| sibling != &node).map(|sibling| logical_len(&sibling)).sum::<usize>();
+            node = parent;
+        }
+        Some(bytes)
     }
+}
+
+fn logical_len(node: &Node) -> usize {
+    if let Some(text) = source(node).or_else(|| node.node_value()) {
+        text.len()
+    } else {
+        children(node).map(|child| logical_len(&child)).sum()
+    }
+}
+
+fn utf8_prefix_len(text: &str, units: usize) -> usize {
+    let mut remaining = units;
+    text.chars()
+        .map_while(|ch| {
+            remaining = remaining.checked_sub(ch.len_utf16())?;
+            Some(ch.len_utf8())
+        })
+        .sum()
 }
 
 pub(crate) fn selection_points(selection: &Selection) -> Option<[SelectionPoint; 2]> {
@@ -313,7 +344,7 @@ pub(crate) fn update_attachment_privacy(undo: &mut crate::undo::DomUndoLog, host
         let Some(element) = node.dyn_ref::<Element>() else { continue };
         let Some(source) = source(&node).filter(|source| !source.is_empty()) else { continue };
         if sensitive {
-            ATTACHMENT_SOURCES.with(|sources| sources.set(element.as_ref(), &JsValue::from(source.as_str())));
+            store_attachment_source(element, &source);
         }
         undo.attr(element, SOURCE, Some(if sensitive { "" } else { &source }))?;
         if element.has_attribute("aria-label") {

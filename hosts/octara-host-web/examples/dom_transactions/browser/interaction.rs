@@ -454,6 +454,7 @@ pub fn run_dom_semantics() -> Result<(), JsValue> {
         NodeChange::RichText(Box::new(octara::tree::transaction::RichText {
             text: "Source".into(),
             runs: Vec::new(),
+            links: Vec::new(),
             attachments: vec![pill.attachment(0..6)],
         })),
     );

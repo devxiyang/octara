@@ -1,5 +1,5 @@
 use super::DomEngine;
-use js_sys::{Array, Uint8Array};
+use js_sys::{Array, Uint8Array, WeakMap};
 use octara::Tree;
 use octara_core::model::motion::TextRevealTrack;
 use rustc_hash::FxHashMap;
@@ -11,7 +11,7 @@ use web_sys::HtmlElement;
 #[wasm_bindgen(module = "/src/reveal.js")]
 extern "C" {
     #[wasm_bindgen(catch)]
-    fn octara_sample_reveals(surface: &HtmlElement, samples: &Array) -> Result<(), JsValue>;
+    fn octara_sample_reveals(surface: &HtmlElement, samples: &Array, attachment_sources: &WeakMap) -> Result<(), JsValue>;
     pub(super) fn octara_clear_reveals(surface: &HtmlElement);
 }
 
@@ -50,7 +50,8 @@ impl DomEngine {
 
     pub(super) fn publish_reveals(&mut self, projection: Option<(FxHashMap<octara::NodeId, TextRevealTrack>, Array)>) {
         if let Some((tracks, samples)) = projection {
-            if let Err(error) = octara_sample_reveals(&self.surface, &samples) {
+            let result = crate::rich::with_attachment_sources(|sources| octara_sample_reveals(&self.surface, &samples, sources));
+            if let Err(error) = result {
                 octara_clear_reveals(&self.surface);
                 web_sys::console::error_1(&error);
             }
