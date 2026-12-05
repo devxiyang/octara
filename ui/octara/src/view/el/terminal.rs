@@ -28,4 +28,10 @@ impl<C> El<C> {
         self.terminal_metadata().frame = Some(frame.into());
         self
     }
+    /// Updates a cell canvas from a reactive computation.
+    pub fn frame_buffer_with(mut self, frame: impl FnMut(&mut octara_core::runtime::ReadCx<'_>) -> Arc<FrameBuffer> + 'static) -> Self {
+        self.terminal_metadata();
+        self.props.rare_mut().terminal_frame = Some(Box::new(frame));
+        self
+    }
 }

@@ -25,7 +25,11 @@ pub fn run<V: IntoView>(options: TuiOptions, build: impl FnOnce(&mut BuildCx<'_>
     let integration = Arc::new(Integration::new(terminal.output()));
     let terminal_services = integration.clone();
     let process = handoff.clone();
+    #[cfg(all(unix, feature = "inspect"))]
+    let inspector = crate::inspect::Inspector::open(options, terminal.wake())?;
     let mut driver = Driver {
+        #[cfg(all(unix, feature = "inspect"))]
+        inspector,
         session: TuiSession::start(options, capabilities, terminal.size()?, cursor_row, terminal.output(), move |cx| {
             cx.provide_env::<TuiProcessHandoffKey>(process);
             cx.provide_env::<TuiWindowKey>(terminal_services.clone());
@@ -61,6 +65,8 @@ struct Driver {
     handoff: Arc<Handoff>,
     integration: Arc<Integration>,
     stop_requested: bool,
+    #[cfg(all(unix, feature = "inspect"))]
+    inspector: Option<crate::inspect::Inspector>,
     decoder: InputDecoder,
     events: Vec<TerminalEvent>,
     clipboard: Option<(WindowId, ServiceId, Instant)>,
@@ -94,6 +100,9 @@ impl Driver {
             .min()
             .map(|when| when.saturating_duration_since(now));
             let ready = self.terminal.read(timeout, &mut bytes)?;
+            #[cfg(all(unix, feature = "inspect"))]
+            let cpu_before =
+                self.inspector.as_ref().filter(|inspector| inspector.watching()).and_then(|_| crate::inspect::thread_cpu_micros());
             if ready.interrupt {
                 self.events.push(TerminalEvent::Interrupt);
             }
@@ -145,6 +154,11 @@ impl Driver {
             }
             self.deliver()?;
             self.session.flush_history().map_err(io::Error::other)?;
+            #[cfg(all(unix, feature = "inspect"))]
+            if let Some(inspector) = &mut self.inspector {
+                let cpu = cpu_before.and_then(|start| crate::inspect::thread_cpu_micros().map(|end| end.saturating_sub(start)));
+                inspector.observe(&self.session, cpu);
+            }
         }
         if let Some(error) = self.session.take_output_error() {
             return Err(error);

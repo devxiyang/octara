@@ -39,6 +39,8 @@ octara-kit.workspace = true
 octara-markdown.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+octara-host-tui = { workspace = true, features = ["inspect"] }
+octara-tui-kit.workspace = true
 libc = "0.2"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]

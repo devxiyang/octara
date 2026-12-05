@@ -148,6 +148,7 @@ struct RareProps {
     transition_paint: Option<(PaintProgram, Prop<u64>, Animation)>,
     native_props: Option<Prop<TypedNativeProps>>,
     terminal: Option<Box<octara_core::model::terminal::CellMetadata>>,
+    terminal_frame: Option<ReadValue<Arc<octara_core::model::terminal::FrameBuffer>>>,
     image_state: Option<Signal<ImageState>>,
 }
 

@@ -1,0 +1,145 @@
+//! An opt-in PTY surface driven by a Rust VT parser.
+
+mod keys;
+mod process;
+mod surface;
+
+use crate::TuiTheme;
+use octara::prelude::*;
+use octara::tui::TuiClipboardKey;
+use std::{
+    ffi::OsString,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+#[derive(Clone, Debug)]
+pub struct TerminalPaneOptions {
+    /// An empty command selects the platform shell.
+    pub command: Vec<OsString>,
+    pub working_directory: Option<PathBuf>,
+    pub scrollback: usize,
+    pub escape: Chord,
+}
+
+impl Default for TerminalPaneOptions {
+    fn default() -> Self {
+        Self {
+            command: Vec::new(),
+            working_directory: None,
+            scrollback: 2048,
+            escape: Chord { key: Key::Char('\\'), modifiers: Modifiers::CTRL, platform_mod: false },
+        }
+    }
+}
+
+/// Owns its child process for the lifetime of the pane's mounted scope.
+pub fn terminal_pane(build: &mut BuildCx<'_>, options: TerminalPaneOptions) -> El {
+    let process::Started { pane, mut updates, child } = match process::start(&options) {
+        Ok(pane) => pane,
+        Err(error) => return vstack().fill().child(text(format!("Terminal could not start: {error}"))),
+    };
+    build.on_cleanup(move |_| drop(child));
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let name: Arc<str> = format!("pty-pane-{}", NEXT.fetch_add(1, Ordering::Relaxed)).into();
+    let geometry = build.signal(None::<LayoutBox>);
+    let revision = build.signal(0_u64);
+    let focused = build.signal(false);
+    let env = build.env();
+    let for_draw = pane.clone();
+    let frame = build.memo(move |read| {
+        read.get(revision);
+        let focused = read.get(focused);
+        let palette = TuiTheme::read(read, env);
+        Arc::new(for_draw.capture(palette, focused))
+    });
+    build.spawn("terminal output", move |task| async move {
+        while updates.recv().await.is_some() {
+            task.sleep(Duration::from_millis(8)).await;
+            if task.write(|write| refresh(write, revision)).is_none() {
+                return;
+            }
+        }
+    });
+    let resizing = pane.clone();
+    build.watch(
+        move |read| {
+            read.get(geometry).map(|layout| {
+                let rows = layout.rect.h.clamp(1.0, 240.0) as u16;
+                let columns = layout.rect.w.clamp(1.0, 512.0) as u16;
+                (rows, columns)
+            })
+        },
+        move |write, size, _| {
+            if let Some((rows, columns)) = *size {
+                resizing.resize(rows, columns);
+                refresh(write, revision);
+            }
+        },
+    );
+    let dragging = pane.clone();
+    let drag_name = name.clone();
+    let clipboard = build.env_key::<TuiClipboardKey>();
+    let input = pane.clone();
+    let paste = pane;
+    vstack()
+        .id(name)
+        .fill()
+        .min_width(0)
+        .min_height(0)
+        .focusable()
+        .label("Embedded terminal")
+        .observe_geometry(geometry)
+        .frame_buffer_with(move |read| read.get(frame))
+        .on_focus(move |write| {
+            write.set_if_changed(focused, true);
+        })
+        .on_blur(move |write| {
+            write.set_if_changed(focused, false);
+        })
+        .on_drag(move |write, event| {
+            let Some(bounds) = write.named_bounds(&drag_name) else { return };
+            let position = ((event.pos.y - bounds.y).max(0.0) as u16, (event.pos.x - bounds.x).max(0.0) as u16);
+            dragging.select(event.phase, position);
+            refresh(write, revision);
+        })
+        .on_paste(move |_, paste_event| {
+            let Some(text) = paste_event.items.iter().find_map(|item| match item {
+                ClipboardItem::Text(text) => Some(text),
+                _ => None,
+            }) else {
+                return false;
+            };
+            paste.paste(text);
+            true
+        })
+        .on_key(move |write, event| {
+            if options.escape.matches(*event, Modifiers::CTRL) {
+                write.blur();
+                return true;
+            }
+            if event.modifiers == Modifiers::SHIFT && matches!(event.key, Key::PageUp | Key::PageDown) {
+                input.scroll(event.key == Key::PageUp);
+                refresh(write, revision);
+                return true;
+            }
+            if event.key == Key::Char('c')
+                && event.modifiers == Modifiers::CTRL
+                && let Some(selection) = input.selection()
+                && let Some(clipboard) = &clipboard
+            {
+                clipboard.copy(&selection);
+                return true;
+            }
+            input.key(event)
+        })
+}
+
+fn refresh(write: &mut WriteCx<'_>, revision: Signal<u64>) {
+    let next = write.get(revision).wrapping_add(1);
+    write.set(revision, next);
+}

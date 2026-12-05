@@ -1,7 +1,7 @@
 //! Cell-native metadata shared by terminal hosts and authoring libraries.
 
 use crate::model::theme::Color;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UnitScale {
@@ -115,17 +115,38 @@ impl FrameCell {
     }
 }
 
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct FrameStyle: u8 {
+        const BOLD = 1;
+        const DIM = 2;
+        const ITALIC = 4;
+        const UNDERLINE = 8;
+        const INVERSE = 16;
+    }
+}
+
+/// Geometry and SGR attributes of a cell supplied by a terminal surface.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameDecoration {
+    /// The full grapheme when the leading scalar is insufficient.
+    pub grapheme: Option<Arc<str>>,
+    pub columns: u8,
+    pub style: FrameStyle,
+}
+
 /// A row-major cell canvas. Cells left empty are transparent.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FrameBuffer {
     columns: u16,
     rows: u16,
     cells: Vec<Option<FrameCell>>,
+    decorations: BTreeMap<usize, FrameDecoration>,
 }
 
 impl FrameBuffer {
     pub fn new(columns: u16, rows: u16) -> Self {
-        Self { columns, rows, cells: vec![None; usize::from(columns) * usize::from(rows)] }
+        Self { columns, rows, cells: vec![None; usize::from(columns) * usize::from(rows)], decorations: BTreeMap::new() }
     }
 
     pub fn size(&self) -> (u16, u16) {
@@ -134,8 +155,24 @@ impl FrameBuffer {
 
     pub fn set(&mut self, x: u16, y: u16, cell: FrameCell) {
         if x < self.columns && y < self.rows {
-            self.cells[usize::from(y) * usize::from(self.columns) + usize::from(x)] = Some(cell);
+            let index = usize::from(y) * usize::from(self.columns) + usize::from(x);
+            self.cells[index] = Some(cell);
+            self.decorations.remove(&index);
         }
+    }
+
+    pub fn set_decorated(&mut self, x: u16, y: u16, cell: FrameCell, decoration: FrameDecoration) {
+        if x < self.columns && y < self.rows {
+            self.set(x, y, cell);
+            self.decorations.insert(usize::from(y) * usize::from(self.columns) + usize::from(x), decoration);
+        }
+    }
+
+    pub fn decoration(&self, x: u16, y: u16) -> Option<&FrameDecoration> {
+        if x >= self.columns || y >= self.rows {
+            return None;
+        }
+        self.decorations.get(&(usize::from(y) * usize::from(self.columns) + usize::from(x)))
     }
 
     pub fn get(&self, x: u16, y: u16) -> Option<FrameCell> {

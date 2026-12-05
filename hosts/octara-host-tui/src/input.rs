@@ -212,6 +212,7 @@ fn character(bytes: &[u8], modifiers: Modifiers) -> Option<(usize, Option<Termin
         13 => key(Key::Enter, modifiers),
         1..=26 => key(Key::Char(char::from(b'a' + b - 1)), modifiers | Modifiers::CTRL),
         0 => key(Key::Space, modifiers | Modifiers::CTRL),
+        28 => key(Key::Char('\\'), modifiers | Modifiers::CTRL),
         32 => key(Key::Space, modifiers),
         33..=126 => key(Key::Char(char::from(b)), modifiers),
         0xc2..=0xf4 => {

@@ -63,7 +63,7 @@ ALLOWED = {
     "tui_dashboard": {"octara", "octara-host-tui", "octara-tui-kit"},
     "tui_inline": {"octara", "octara-host-tui", "octara-tui-kit", "octara-markdown"},
     "octara-inspect": {"octara", "octara-core", "octara-pipeline", "octara-render", "octara-shader-compiler"},
-    "octara-cli": {"octara", "octara-core", "octara-inspect", "octara-modules"},
+    "octara-cli": {"octara", "octara-core", "octara-inspect", "octara-modules", "octara-host-tui", "octara-tui-kit"},
     "octara-chat": {"octara", "octara-kit", "octara-markdown"},
     "octara-chat-desktop": {"octara", "octara-chat", "octara-host-native"},
     "octara-examples": {
@@ -76,6 +76,7 @@ ALLOWED = {
     },
 }
 
+TUI_PTY = {"portable-pty", "vt100"}
 TUI_SYNTAX = {
     "tree-sitter", "tree-sitter-bash", "tree-sitter-diff", "tree-sitter-javascript",
     "tree-sitter-json", "tree-sitter-md", "tree-sitter-python", "tree-sitter-rust",
@@ -279,7 +280,7 @@ def violations(metadata):
             resolved_path = path.resolve() if path else None
             if dependency["kind"] == "dev":
                 if name in {"octara-host-tui", "octara-tui-kit"} and target not in allowed | (
-                    TUI_EXTERNAL if name == "octara-host-tui" else TUI_SYNTAX
+                    TUI_EXTERNAL if name == "octara-host-tui" else TUI_SYNTAX | TUI_PTY
                 ):
                     errors.append(f"forbidden terminal development dependency: {name} -> {target}")
                 if not is_app and not is_module and (
@@ -291,11 +292,11 @@ def violations(metadata):
                 path.is_relative_to(root) or resolved_path.is_relative_to(root)
             )
             if name == "octara-host-tui":
-                if dependency["kind"] == "build" or target not in allowed | TUI_EXTERNAL:
+                if dependency["kind"] == "build" or target not in allowed | TUI_EXTERNAL and not (target == "serde_json" and dependency["optional"]):
                     errors.append(f"forbidden terminal host dependency: {target}")
             if name == "octara-tui-kit":
                 if dependency["kind"] == "build" or (target not in allowed and not (
-                    target in TUI_SYNTAX and dependency["optional"]
+                    target in TUI_SYNTAX | TUI_PTY and dependency["optional"]
                 )):
                     errors.append(f"forbidden terminal kit dependency: {target}")
                 if target == "octara-kit" and (

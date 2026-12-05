@@ -20,6 +20,7 @@ mod receipt;
 mod release;
 mod repro;
 mod session;
+mod tui_inspect;
 mod web;
 
 #[derive(Parser)]
@@ -76,6 +77,9 @@ enum Command {
         /// Inspect an existing window at its OCTARA_INSPECT Unix socket, without building a harness.
         #[arg(long, value_name = "SOCKET", conflicts_with_all = ["manifest_path", "package", "size", "theme"])]
         connect: Option<std::path::PathBuf>,
+        /// Open a live TUI inspector for a configured terminal snapshot socket.
+        #[arg(long, num_args = 0..=1, default_missing_value = "-", value_name = "SOCKET", conflicts_with_all = ["connect", "manifest_path", "package", "json"])]
+        tui: Option<PathBuf>,
         /// Compare the connected window with a receipt from `octara launch`.
         #[arg(long, value_name = "FILE", requires = "connect")]
         receipt: Option<std::path::PathBuf>,
@@ -290,7 +294,8 @@ fn main() -> ExitCode {
         Command::Explain { code, json } => explain(&mut out, code.as_deref(), json),
         Command::Check { app, json } => check(&mut out, &app, json),
         Command::Inspect { action: Some(action), .. } => result(action.run(&mut out).map(|()| ExitCode::SUCCESS)),
-        Command::Inspect { action: None, app, window, connect, receipt, window_id, json } => {
+        Command::Inspect { action: None, tui: Some(socket), .. } => result(tui_inspect::run(socket).map(|()| ExitCode::SUCCESS)),
+        Command::Inspect { action: None, app, window, connect, receipt, window_id, json, tui: None } => {
             result(session::inspect(&mut out, &app, &window, connect.as_deref(), receipt.as_deref(), window_id, json))
         }
         Command::Audit { app, window, connect, window_id, json } => {

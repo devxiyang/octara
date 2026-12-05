@@ -5,6 +5,10 @@ use octara_core::model::theme::{Color, ColorScheme, Theme};
 
 #[derive(Clone, Copy, Debug)]
 pub struct TuiOptions {
+    #[cfg(feature = "inspect")]
+    pub inspect_socket: Option<&'static str>,
+    #[cfg(feature = "inspect")]
+    pub inspect_from_env: bool,
     pub screen: ScreenMode,
     pub target_fps: u8,
     pub copy_on_select: Option<bool>,
@@ -20,6 +24,10 @@ pub struct TuiOptions {
 impl Default for TuiOptions {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "inspect")]
+            inspect_socket: None,
+            #[cfg(feature = "inspect")]
+            inspect_from_env: true,
             screen: ScreenMode::AlternateScreen,
             target_fps: 60,
             copy_on_select: None,

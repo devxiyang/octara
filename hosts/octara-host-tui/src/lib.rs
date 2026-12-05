@@ -15,6 +15,8 @@ mod config;
 mod effects;
 mod engine;
 mod history;
+#[cfg(all(unix, feature = "inspect"))]
+mod inspect;
 mod raster;
 mod screen;
 mod scrollback;
@@ -33,6 +35,7 @@ mod integration;
 pub use input::{InputDecoder, KeyPhase, MouseEvent, TerminalEvent};
 
 mod session;
+pub mod testing;
 #[cfg(any(unix, windows))]
 mod tty;
 

@@ -1,6 +1,6 @@
 use super::{Area, Raster, alpha};
 use crate::cell::{self, Cell};
-use octara::tui::{BorderStyle, BorderTitle, FrameBuffer, TitleAlignment};
+use octara::tui::{BorderStyle, BorderTitle, FrameBuffer, FrameStyle, TitleAlignment};
 use octara_core::model::theme::Color;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -98,19 +98,47 @@ impl Raster<'_> {
                 continue;
             }
             for x in area.x..area.right {
-                let Some(cell) = frame.get((x - rect.x) as u16, (y - rect.y) as u16) else { continue };
-                if cell.glyph.is_control() {
-                    continue;
-                }
+                let column = (x - rect.x) as u16;
+                let row = (y - rect.y) as u16;
+                let Some(value) = frame.get(column, row) else { continue };
+                let decoration = frame.decoration(column, row);
                 let mut bytes = [0; 4];
-                let (glyph, width) = self.measure.policy.glyph(cell.glyph.encode_utf8(&mut bytes));
-                if width != 1 {
+                let scalar = value.glyph.encode_utf8(&mut bytes);
+                let glyph = decoration.and_then(|value| value.grapheme.as_deref()).unwrap_or(scalar);
+                if glyph.chars().any(char::is_control) {
                     continue;
                 }
+                let (glyph, width) = if let Some(cell) = decoration {
+                    (glyph, usize::from(cell.columns.clamp(1, 2)))
+                } else {
+                    self.measure.policy.glyph(glyph)
+                };
+                if width == 0 || x + width as i32 > area.right {
+                    continue;
+                }
+                let flags = decoration.map_or(FrameStyle::empty(), |value| value.style);
+                let attrs = [
+                    (FrameStyle::BOLD, cell::BOLD),
+                    (FrameStyle::DIM, cell::DIM),
+                    (FrameStyle::ITALIC, cell::ITALIC),
+                    (FrameStyle::UNDERLINE, cell::UNDERLINE),
+                    (FrameStyle::INVERSE, cell::REVERSE),
+                ]
+                .into_iter()
+                .fold(0, |attrs, (flag, style)| attrs | if flags.contains(flag) { style } else { 0 });
                 let (x, y) = (x as usize, y as usize);
-                let bg = cell::composite(alpha(cell.background, opacity), self.grid.cell(x, y).bg, self.canvas);
-                let fg = cell::composite(alpha(cell.foreground, opacity), bg, self.canvas);
-                self.grid.draw(x, y, glyph, 1, Cell { fg, bg, ..Cell::default() });
+                let under = self.grid.cell(x, y).bg;
+                let bg = if value.background.components[3] == 0.0 {
+                    under
+                } else {
+                    cell::composite(alpha(value.background, opacity), under, self.canvas)
+                };
+                let fg = if value.foreground.components[3] == 0.0 {
+                    0
+                } else {
+                    cell::composite(alpha(value.foreground, opacity), bg, self.canvas)
+                };
+                self.grid.draw(x, y, glyph, width, Cell { fg, bg, attrs, ..Cell::default() });
             }
         }
     }

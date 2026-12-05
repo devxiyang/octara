@@ -1,3 +1,7 @@
+#[cfg(all(unix, feature = "inspect"))]
+#[path = "inspect/frame.rs"]
+mod inspect_frame;
+
 use crate::cell::Grid;
 use crate::compositor::HitGrid;
 use crate::effects::Effects;
@@ -86,6 +90,10 @@ impl TuiHostEngine {
 
     pub fn take_error(&mut self) -> Option<io::Error> {
         self.error.take()
+    }
+
+    pub(crate) fn snapshot(&self) -> crate::testing::ScreenSnapshot {
+        crate::testing::ScreenSnapshot::from_grid(&self.screen.grid)
     }
 
     pub fn exit_sequence(&self) -> Vec<u8> {

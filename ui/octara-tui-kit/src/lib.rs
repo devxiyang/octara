@@ -38,3 +38,8 @@ pub use octara_kit::headless::{DialogState, SelectionModel, ToastOptions, ToastQ
 pub use markdown::{completion_menu, markdown_view, terminal_markdown_renderer};
 #[cfg(all(feature = "syntax-highlight", not(target_arch = "wasm32")))]
 pub use syntax::TreeSitterHighlighter;
+
+#[cfg(all(feature = "pty", any(unix, windows)))]
+mod terminal_pane;
+#[cfg(all(feature = "pty", any(unix, windows)))]
+pub use terminal_pane::{TerminalPaneOptions, terminal_pane};

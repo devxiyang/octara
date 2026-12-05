@@ -11,12 +11,14 @@ readme = "README.md"
 [features]
 default = []
 inline-images = []
+inspect = ["dep:serde_json"]
 
 [dependencies]
 octara = { workspace = true, features = ["preset-tui"] }
 octara-core = { workspace = true, features = ["retained-layout"] }
 unicode-segmentation.workspace = true
 unicode-width = "0.2.2"
+serde_json = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
