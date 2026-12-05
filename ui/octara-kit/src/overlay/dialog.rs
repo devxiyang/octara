@@ -142,7 +142,7 @@ impl IntoView for Dialog {
 }
 
 pub(super) fn portal_owner() -> El {
-    hstack().position(Position::Absolute).size(0.0).decorative()
+    hstack().position(Position::Absolute).size(0.0)
 }
 
 pub(super) type Content = Box<dyn FnMut(&mut BuildCx<'_>) -> View>;

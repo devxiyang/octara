@@ -32,7 +32,7 @@ fn diagnostics(window: &WindowRuntime, picking: bool, semantic: &SemanticSnapsho
             let sensitive = tree.is_semantically_sensitive(node);
             let metadata = tree.semantics(node).filter(|_| !sensitive);
             let editor = tree.editor(node).filter(|_| !sensitive);
-            let label = projected.and_then(|node| node.label.clone());
+            let label = projected.and_then(|node| node.label.clone()).or_else(|| metadata?.label.as_deref().map(str::to_owned));
             let value = editor
                 .and_then(|editor| editor.reportable_value())
                 .or_else(|| metadata.and_then(|slot| slot.value.as_deref()))
@@ -42,7 +42,7 @@ fn diagnostics(window: &WindowRuntime, picking: bool, semantic: &SemanticSnapsho
                 parent: tree.physical_parent(node).map(|parent| tree.guard(parent)),
                 env_sources: Vec::new(),
                 test_id: tree.provenance(node).filter(|_| !sensitive).and_then(|slot| slot.test_id.as_deref()).map(str::to_owned),
-                role: projected.map(|node| node.role),
+                role: projected.map(|node| node.role).or_else(|| metadata?.role),
                 label,
                 checked: metadata.and_then(|slot| slot.checked),
                 relations: metadata.filter(|_| projected.is_some()).map_or_else(Relations::default, |slot| {
@@ -55,7 +55,11 @@ fn diagnostics(window: &WindowRuntime, picking: bool, semantic: &SemanticSnapsho
                     }
                 }),
                 value,
-                text: if sensitive { Some(REDACTED.into()) } else { projected.and_then(|node| node.text.clone()) },
+                text: if sensitive {
+                    Some(REDACTED.into())
+                } else {
+                    projected.and_then(|node| node.text.clone()).or_else(|| tree.text(node).map(|slot| slot.text.to_string()))
+                },
                 native_props: tree.native(node).filter(|_| !sensitive).and_then(|view| view.props.as_ref()?.inspect.clone()),
                 geometry: window.geometry(node),
                 slot_origin: tree.slot_origin(node),

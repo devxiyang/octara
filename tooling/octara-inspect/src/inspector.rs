@@ -365,7 +365,14 @@ impl InspectionState {
                 }
                 Input::Editor(*event)
             }
-            AgentAction::Semantic { action } => Input::Host(HostReply::SemanticAction { target, action }),
+            AgentAction::Semantic { action } => {
+                if target.node().is_none_or(|node| {
+                    !tree.is_interactive(node) || tree.is_semantically_decorative(node) || tree.is_semantically_sensitive(node)
+                }) {
+                    return Err(ActionError::rejected("the semantic target is blocked"));
+                }
+                Input::Host(HostReply::SemanticAction { target, action })
+            }
             AgentAction::Focus | AgentAction::ContextMenu | AgentAction::DocumentSelection { .. } => {
                 if target.node().is_none_or(|node| !tree.is_interactive(node)) {
                     return Err(ActionError::rejected("the input target is blocked"));
